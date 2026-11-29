@@ -340,22 +340,60 @@ test("Q4: a timed-out handshake requeues the follow-up and the late reopen deliv
 	const refusedAt = types.indexOf("native_followup_refused");
 	const deliveredAt = types.indexOf("native_followup_delivered", refusedAt);
 	assert.ok(types.indexOf("agent_settled", refusedAt) < deliveredAt, types.join(","));
-	// The delivering turn is the worker's late-ok turn (native_report_slot_late) or the parent's settle nudge; both
-	// race, so the test names which one ran and checks that path's own evidence.
+	// The delivering turn was started by the worker's late ok (native_report_slot_late) or by the parent's settle
+	// nudge; both race here, so exactly one path must hold with its own evidence (Q5 pins the late ok alone).
 	const lateAt = types.indexOf("native_report_slot_late", refusedAt);
-	const path = lateAt !== -1 && lateAt < deliveredAt ? "late ok" : "settle nudge";
-	t.diagnostic(`Q4 delivered by: ${path}`);
-	if (path === "late ok") assert.equal((events[lateAt]?.payload as { count?: number } | undefined)?.count, 1);
-	else {
-		const nudgedAt = types.indexOf("report_nudged", refusedAt);
-		assert.ok(nudgedAt !== -1 && nudgedAt < deliveredAt, `neither path delivered: ${types.join(",")}`);
-		const delivering = modelCalls(h.claude.requests).find((request) => messages(request).includes(queued));
-		assert.ok(messages(delivering).includes(REPORT_NUDGE_TEXT.slice(0, 60)), "the nudge turn did not carry the follow-up");
-	}
+	const byLateOk = lateAt !== -1 && lateAt < deliveredAt && (events[lateAt]?.payload as { count?: number } | undefined)?.count === 1;
+	const nudgedAt = types.indexOf("report_nudged", refusedAt);
+	const delivering = modelCalls(h.claude.requests).find((request) => messages(request).includes(queued));
+	const byNudge = lateAt === -1 && nudgedAt !== -1 && nudgedAt < deliveredAt && messages(delivering).includes(REPORT_NUDGE_TEXT.slice(0, 60));
+	assert.equal(Number(byLateOk) + Number(byNudge), 1, `the delivering path is not exactly one of late ok / settle nudge: ${types.join(",")}`);
 	assert.ok(generations(events).includes(2), JSON.stringify(generations(events)));
 	assert.ok(events.filter((event) => event.type === "native_run").every((event) => (event.payload as { report_refusals?: number }).report_refusals === 0));
 	assert.equal(messages(modelCalls(h.claude.requests).at(-1)).split(queued).length - 1, 1, "the follow-up reached the model once");
 	assert.equal(queuedFollowUps(join(h.b.home, paths.runDir(id))).includes(queued), false);
+	assert.equal(h.claude.overrun(), 0);
+});
+
+// Scenario: Given a merge receipt on disk (the settle nudge skips a landed delivery; the reopen never reads it), When
+// the slot wait times out, Then only the late ok can deliver: native_report_slot_late, then the delivery.
+test("Q5: with the settle nudge suppressed, the late ok alone delivers the requeued follow-up", { skip, timeout: 420_000 }, async (t) => {
+	let id = "";
+	const filed = (summary: string): ClaudeStep => ({ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => ({ ...report(id, h.b.home), summary }) }] });
+	const h = await nativeHome(t, [
+		{ kind: "tool_use", calls: [{ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(id)), content: "# native\n" }) }], beforeAnswer: () => sleep(6_000) },
+		filed("Native research done."),
+		{ kind: "text", text: "Reported." },
+		filed("QUEUED_LATE_ONLY_DONE"),
+		{ kind: "text", text: "Reported the late follow-up." },
+	]);
+	id = (await h.job()).id;
+	const sha = "a".repeat(40), at = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+	const receipt = { schema_version: 1, job_id: id, pr_url: "https://example.invalid/pr/1", merge_commit_sha: sha, head_sha: sha, head_branch: id, recorded_at: at, recorded_by: "q5 test" };
+	mkdirSync(dirname(join(h.b.home, paths.mergeFile(id))), { recursive: true });
+	writeFileSync(join(h.b.home, paths.mergeFile(id)), JSON.stringify(receipt));
+	const queued = "Queued follow-up: also note the license.";
+	await h.b.run([
+		h.dispatch(id),
+		tool("cp_send", { job_id: id, message: queued }),
+		h.wait(id, "native_followup_refused", 1),
+		h.wait(id, "native_followup_delivered", 1),
+		h.wait(id, "agent_settled", 2),
+	], { ...h.env, CP_NATIVE_REPORT_SLOT_WAIT_MS: "1" });
+	const events = readRunEvents(h.b.home, id);
+	const types = events.map((event) => event.type);
+	const refusedAt = types.indexOf("native_followup_refused");
+	assert.match((events[refusedAt]?.payload as { reason?: string } | undefined)?.reason ?? "", /within 1 ms/);
+	assert.equal(types.includes("report_nudged"), false, `the nudge was not suppressed: ${types.join(",")}`);
+	const lateAt = types.indexOf("native_report_slot_late", refusedAt);
+	const deliveredAt = types.indexOf("native_followup_delivered", refusedAt);
+	assert.ok(lateAt !== -1, `no native_report_slot_late: ${types.join(",")}`);
+	assert.equal((events[lateAt]?.payload as { count?: number } | undefined)?.count, 1);
+	assert.ok(lateAt < deliveredAt, types.join(","));
+	assert.deepEqual(generations(events), [1, 2]);
+	const delivering = modelCalls(h.claude.requests).find((request) => messages(request).includes(queued));
+	assert.equal(messages(delivering).includes(REPORT_NUDGE_TEXT.slice(0, 60)), false, "a nudge carried the follow-up");
+	assert.equal(JSON.parse(readFileSync(join(h.b.home, paths.envelopeFile(id)), "utf8")).envelope.summary, "QUEUED_LATE_ONLY_DONE");
 	assert.equal(h.claude.overrun(), 0);
 });
 
