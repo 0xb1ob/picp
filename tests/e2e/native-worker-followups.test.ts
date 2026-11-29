@@ -306,6 +306,45 @@ test("Q3: a reopen the parent refuses keeps the follow-up queued and names why",
 	assert.equal(h.claude.overrun(), 0);
 });
 
+// Scenario: Given a 1 ms slot wait, When the queued turn's handshake times out, Then native_followup_refused names
+// the timeout, the claim is requeued and the parent's late ok (or the settle nudge) delivers it as generation 2.
+test("Q4: a timed-out handshake requeues the follow-up and the late reopen delivers it once", { skip, timeout: 420_000 }, async (t) => {
+	let id = "";
+	const filed = (summary: string): ClaudeStep => ({ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => ({ ...report(id, h.b.home), summary }) }] });
+	const h = await nativeHome(t, [
+		{ kind: "tool_use", calls: [{ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(id)), content: "# native\n" }) }], beforeAnswer: () => sleep(6_000) },
+		filed("Native research done."),
+		{ kind: "text", text: "Reported." },
+		filed("QUEUED_LATE_DONE"),
+		{ kind: "text", text: "Reported the late follow-up." },
+		// A settle nudge racing the late ok may queue behind it and take one more reported turn.
+		filed("Nudge answered."),
+		{ kind: "text", text: "Reported after the nudge." },
+	]);
+	id = (await h.job()).id;
+	const queued = "Queued follow-up: also note the license.";
+	await h.b.run([
+		h.dispatch(id),
+		tool("cp_send", { job_id: id, message: queued }),
+		h.wait(id, "native_followup_refused", 1),
+		h.wait(id, "native_followup_delivered", 1),
+		h.wait(id, "agent_settled", 2),
+	], { ...h.env, CP_NATIVE_REPORT_SLOT_WAIT_MS: "1" });
+	const events = readRunEvents(h.b.home, id);
+	const types = events.map((event) => event.type);
+	const refused = events.find((event) => event.type === "native_followup_refused")?.payload as { reason?: string; count?: number } | undefined;
+	assert.match(refused?.reason ?? "", /did not reopen the filed report slot within 1 ms/, JSON.stringify(refused));
+	assert.equal(refused?.count, 1);
+	// Requeued, not run in that busy period: the worker settled between the refusal and the delivery.
+	const refusedAt = types.indexOf("native_followup_refused");
+	assert.ok(types.indexOf("agent_settled", refusedAt) < types.indexOf("native_followup_delivered", refusedAt), types.join(","));
+	assert.ok(generations(events).includes(2), JSON.stringify(generations(events)));
+	assert.ok(events.filter((event) => event.type === "native_run").every((event) => (event.payload as { report_refusals?: number }).report_refusals === 0));
+	assert.equal(messages(modelCalls(h.claude.requests).at(-1)).split(queued).length - 1, 1, "the follow-up reached the model once");
+	assert.equal(queuedFollowUps(join(h.b.home, paths.runDir(id))).includes(queued), false);
+	assert.equal(h.claude.overrun(), 0);
+});
+
 test("F2/F5/F6: switch-off and freeze refuse resume and revive, revive resumes once", { skip, timeout: 420_000 }, async (t) => {
 	const ids: string[] = [];
 	const h = await nativeHome(t, [

@@ -198,9 +198,11 @@ export const REPORT_SLOT_WAIT_MS = 30_000;
 /**
  * The worker side of the report-slot handshake: `open()` writes `native_report_slot {id}` and resolves on the parent's
  * `report_slot {for: id, ok, error?}` (passed to `answer`); it returns the refusal or timeout reason, undefined if open.
+ * A late `ok` for a timed-out id calls `onLateOk`: the slot is open now, so the requeued claim is owed a turn.
  */
-export function reportSlotHandshake(write: (record: Record<string, unknown>) => void, waitMs = REPORT_SLOT_WAIT_MS) {
+export function reportSlotHandshake(write: (record: Record<string, unknown>) => void, waitMs = REPORT_SLOT_WAIT_MS, onLateOk: () => void = () => {}) {
 	const waiters = new Map<string, (body: { ok?: unknown; error?: unknown }) => void>();
+	const late = new Set<string>();
 	return {
 		async open(): Promise<string | undefined> {
 			const id = randomUUID();
@@ -210,16 +212,38 @@ export function reportSlotHandshake(write: (record: Record<string, unknown>) => 
 			const body = await Promise.race([answered, sleep(waitMs, undefined, { signal: timeout.signal }).catch(() => undefined)]);
 			timeout.abort();
 			waiters.delete(id);
-			if (body === undefined) return `the parent did not reopen the filed report slot within ${waitMs / 1000} s`;
+			if (body === undefined) {
+				late.add(id);
+				return `the parent did not reopen the filed report slot within ${waitMs} ms`;
+			}
 			return body.ok === true ? undefined : `the parent refused to reopen the report slot: ${String(body.error ?? "no reason given")}`;
 		},
-		/** False when no open() waits on `id` (a late answer after its timeout). */
+		/** False when `id` is neither awaited nor timed out. */
 		answer(id: string, body: { ok?: unknown; error?: unknown }): boolean {
 			const waiter = waiters.get(id);
-			waiter?.(body);
-			return waiter !== undefined;
+			if (waiter) return (waiter(body), true);
+			if (!late.delete(id)) return false;
+			if (body.ok === true) onLateOk();
+			return true;
 		},
 	};
+}
+export type ReportSlotHandshake = ReturnType<typeof reportSlotHandshake>;
+
+/**
+ * Before a queued turn whose slot is filed: the handshake, then `halted()` (a stop or freeze during the wait). The
+ * claim is kept only when both pass; otherwise it goes back to the queue and no turn may start.
+ */
+export async function slotForQueuedTurn(slot: ReportSlotHandshake, input: { runDir: string; envelopeFile: string; claimed: string[]; halted: () => boolean; write: (record: Record<string, unknown>) => void }): Promise<{ claimed: string[]; reopened: boolean }> {
+	if (input.claimed.length === 0 || !existsSync(input.envelopeFile)) return { claimed: input.claimed, reopened: false };
+	const refused = await slot.open();
+	if (refused !== undefined) {
+		returnClaim(input.runDir);
+		input.write({ type: "native_followup_refused", count: input.claimed.length, reason: refused });
+		return { claimed: [], reopened: false };
+	}
+	if (input.halted()) return (returnClaim(input.runDir), { claimed: [], reopened: true });
+	return { claimed: input.claimed, reopened: true };
 }
 
 /**

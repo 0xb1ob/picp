@@ -31,11 +31,14 @@ import {
 	type NativeSession,
 	nativeDoorRefusal,
 	nativeSessionMoved,
+	queuedFollowUps,
 	readNativeSession,
 	removeNativeScratch,
+	REPORT_SLOT_WAIT_MS,
 	reportSlotHandshake,
 	returnClaim,
 	settleClaim,
+	slotForQueuedTurn,
 	writeNativeSession,
 } from "./claude-followup.ts";
 
@@ -63,7 +66,9 @@ let stopping = false;
 // Set by a `checkpoint` (a freeze drain): the turn is aborted, its WIP committed, and the worker settles idle.
 let freezing = false;
 const checkpointReplies: Array<(body: Record<string, unknown>) => void> = [];
-const reportSlot = reportSlotHandshake(write);
+// `CP_NATIVE_REPORT_SLOT_WAIT_MS` is test-only: it shortens the wait so the timeout path is reachable.
+const slotWait = Number(env.CP_NATIVE_REPORT_SLOT_WAIT_MS);
+const reportSlot = reportSlotHandshake(write, Number.isInteger(slotWait) && slotWait > 0 ? slotWait : REPORT_SLOT_WAIT_MS, () => lateQueuedTurn());
 // Set while an idle prompt's resume admission is pending: busy, but no turn exists to checkpoint.
 let admitting = false;
 let session: NativeSession | undefined;
@@ -292,7 +297,7 @@ async function dueFollowUps(ran: Turn): Promise<string[]> {
 }
 
 /** Turns until no admitted follow-up is queued; settles when the open slot's turn reported or the last ended clean. */
-async function serve(first: string): Promise<number> {
+async function serve(first: string | undefined): Promise<number> {
 	busy = true;
 	write({ type: "agent_start" });
 	let reported = false;
@@ -301,7 +306,7 @@ async function serve(first: string): Promise<number> {
 	try {
 		const runDir = env.CP_RUN_DIR ?? "";
 		let claimed = claimFollowUps(runDir);
-		let prompt: string | undefined = [first, ...claimed].join("\n\n");
+		let prompt: string | undefined = [...(first === undefined ? [] : [first]), ...claimed].join("\n\n");
 		const envelopeFile = join(runDir, ENVELOPE_FILE);
 		while (prompt !== undefined) {
 			// A claim settles only once its turn ran: a throw puts the sends back ahead of newer ones, never delivered.
@@ -317,15 +322,9 @@ async function serve(first: string): Promise<number> {
 			// A named stop takes no queued follow-up: another turn would be the nudge the stop forbids.
 			claimed = (end.kind === "stop" && end.stop !== "other") || end.kind === "frozen" ? [] : await dueFollowUps(ran);
 			// A queued turn owes its own report: the parent intakes the filed one and reopens the slot first.
-			if (claimed.length > 0 && existsSync(envelopeFile)) {
-				const refused = await reportSlot.open();
-				if (refused === undefined) reported = false;
-				else {
-					returnClaim(runDir);
-					write({ type: "native_followup_refused", count: claimed.length, reason: refused });
-					claimed = [];
-				}
-			}
+			const slot = await slotForQueuedTurn(reportSlot, { runDir, envelopeFile, claimed, halted: () => stopping || freezing, write });
+			claimed = slot.claimed;
+			if (slot.reopened && claimed.length > 0) reported = false;
 			// A checkpoint during the admission or slot await: the claim goes back and the freeze ends the loop.
 			if (freezing && claimed.length > 0) claimed = (returnClaim(runDir), []);
 			prompt = claimed.length > 0 ? claimed.join("\n\n") : undefined;
@@ -347,6 +346,43 @@ async function serve(first: string): Promise<number> {
 	if (!reported && end?.kind !== "settle") return code;
 	write({ type: "agent_settled" });
 	return 0;
+}
+
+/** Starts `serve`; a run that fails or ends non-zero exits the worker. `first` undefined runs the queue alone. */
+function begin(first: string | undefined): void {
+	run = serve(first).catch((error: unknown) => {
+		if (resuming) write({ type: "native_resume_failed", reason: (error as Error).message });
+		freezing = false;
+		for (const answer of checkpointReplies.splice(0)) answer({ success: false, error: `the turn failed before a checkpoint: ${(error as Error).message}` });
+		process.stderr.write(`[claude cli] refused: ${(error as Error).message}\n`);
+		return 1;
+	});
+	void run.then((code) => (code === 0 ? undefined : process.exit(code)));
+}
+
+/** A late `ok` after a slot timeout: the slot is open, so the requeued follow-ups run once admitted again. */
+function lateQueuedTurn(): void {
+	// A running serve delivers the queue at its own turn end.
+	if (busy || stopping) return;
+	const runDir = env.CP_RUN_DIR ?? "";
+	busy = true;
+	admitting = true;
+	void assertNativeResume({ home: env.CP_HOME ?? "", jobId: env.CP_JOB_ID ?? "", what: "queued follow-up" }).then(
+		() => {
+			admitting = false;
+			if (!stopping && !freezing && queuedFollowUps(runDir).length > 0) return begin(undefined);
+			busy = false;
+		},
+		(error: unknown) => {
+			admitting = false;
+			busy = false;
+			write({ type: "native_followup_refused", count: queuedFollowUps(runDir).length, reason: (error as Error).message });
+		},
+	).catch((error: unknown) => {
+		// An unreadable queue: named, never a silent idle.
+		busy = false;
+		write({ type: "native_followup_refused", count: 0, reason: (error as Error).message });
+	});
 }
 
 function command(line: string): void {
@@ -390,14 +426,7 @@ function command(line: string): void {
 			admitting = false;
 			// "resuming" is admitted and starting, not yet run: a resume that throws is journaled as native_resume_failed.
 			reply({ success: true, data: { disposition: resuming ? "resuming" : "started" } });
-			run = serve(message).catch((error: unknown) => {
-				if (resuming) write({ type: "native_resume_failed", reason: (error as Error).message });
-				freezing = false;
-				for (const answer of checkpointReplies.splice(0)) answer({ success: false, error: `the turn failed before a checkpoint: ${(error as Error).message}` });
-				process.stderr.write(`[claude cli] refused: ${(error as Error).message}\n`);
-				return 1;
-			});
-			void run.then((code) => (code === 0 ? undefined : process.exit(code)));
+			begin(message);
 		};
 		void startIdlePrompt({ home: env.CP_HOME ?? "", jobId, resumed: resuming }, start).then((refused) => {
 			if (refused === undefined) return;
