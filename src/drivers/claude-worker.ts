@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import { configureLayout, type Delivery, paths, type Usage } from "../contracts.ts";
+import { ENVELOPE_FILE } from "../../extensions/worker-reporter/index.ts";
 import { estimatedRunUsage, liveUsageUpdate, NATIVE_REPORTED_GRACE_MS, NATIVE_RESULT_GRACE_MS, nativeDenials, nativeRunUsage, noteStreamedUsage, type StreamedUsage } from "./claude-usage.ts";
 import { checkpointCommit, commitIdentityEnv } from "./native-forge.ts";
 import { workerSigning } from "./worker-signing.ts";
@@ -32,6 +33,7 @@ import {
 	nativeSessionMoved,
 	readNativeSession,
 	removeNativeScratch,
+	reportSlotHandshake,
 	returnClaim,
 	settleClaim,
 	writeNativeSession,
@@ -61,6 +63,7 @@ let stopping = false;
 // Set by a `checkpoint` (a freeze drain): the turn is aborted, its WIP committed, and the worker settles idle.
 let freezing = false;
 const checkpointReplies: Array<(body: Record<string, unknown>) => void> = [];
+const reportSlot = reportSlotHandshake(write);
 // Set while an idle prompt's resume admission is pending: busy, but no turn exists to checkpoint.
 let admitting = false;
 let session: NativeSession | undefined;
@@ -288,7 +291,7 @@ async function dueFollowUps(ran: Turn): Promise<string[]> {
 	return queued;
 }
 
-/** Turns until no admitted follow-up is queued; settles when any turn reported or the last ended clean, else fails. */
+/** Turns until no admitted follow-up is queued; settles when the open slot's turn reported or the last ended clean. */
 async function serve(first: string): Promise<number> {
 	busy = true;
 	write({ type: "agent_start" });
@@ -299,6 +302,7 @@ async function serve(first: string): Promise<number> {
 		const runDir = env.CP_RUN_DIR ?? "";
 		let claimed = claimFollowUps(runDir);
 		let prompt: string | undefined = [first, ...claimed].join("\n\n");
+		const envelopeFile = join(runDir, ENVELOPE_FILE);
 		while (prompt !== undefined) {
 			// A claim settles only once its turn ran: a throw puts the sends back ahead of newer ones, never delivered.
 			const ran = await turn(prompt).catch((error: unknown) => {
@@ -312,7 +316,17 @@ async function serve(first: string): Promise<number> {
 			end = ran.end;
 			// A named stop takes no queued follow-up: another turn would be the nudge the stop forbids.
 			claimed = (end.kind === "stop" && end.stop !== "other") || end.kind === "frozen" ? [] : await dueFollowUps(ran);
-			// A checkpoint during the admission await: the claim goes back and the freeze ends the loop.
+			// A queued turn owes its own report: the parent intakes the filed one and reopens the slot first.
+			if (claimed.length > 0 && existsSync(envelopeFile)) {
+				const refused = await reportSlot.open();
+				if (refused === undefined) reported = false;
+				else {
+					returnClaim(runDir);
+					write({ type: "native_followup_refused", count: claimed.length, reason: refused });
+					claimed = [];
+				}
+			}
+			// A checkpoint during the admission or slot await: the claim goes back and the freeze ends the loop.
 			if (freezing && claimed.length > 0) claimed = (returnClaim(runDir), []);
 			prompt = claimed.length > 0 ? claimed.join("\n\n") : undefined;
 		}
@@ -336,7 +350,7 @@ async function serve(first: string): Promise<number> {
 }
 
 function command(line: string): void {
-	let request: { id?: unknown; type?: unknown; message?: unknown };
+	let request: { id?: unknown; type?: unknown; message?: unknown; for?: unknown; ok?: unknown; error?: unknown };
 	try {
 		request = JSON.parse(line) as typeof request;
 	} catch {
@@ -345,6 +359,10 @@ function command(line: string): void {
 	const reply = (body: Record<string, unknown>) => write({ type: "response", id: request.id, command: request.type, ...body });
 	const jobId = env.CP_JOB_ID ?? "this job";
 	if (request.type === "get_state") return reply({ success: true, data: { sessionId: jobId, sessionFile } });
+	if (request.type === "report_slot") {
+		const waited = reportSlot.answer(String(request.for), { ok: request.ok, error: request.error });
+		return reply(waited ? { success: true } : { success: false, error: `${jobId}: no report-slot request ${String(request.for)} is pending` });
+	}
 	if (request.type === "checkpoint") {
 		if (!busy) return reply({ success: false, error: `${jobId}: the native worker is idle; there is no turn to checkpoint` });
 		// No turn runs yet: a freeze set now would outlive a refused admission and abort the next turn.

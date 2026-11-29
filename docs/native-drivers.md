@@ -382,7 +382,7 @@ only path, with the same Bash policy, R1, lockdown, managed hooks, env allow-lis
 | Follow-up | pi | Claude CLI |
 |---|---|---|
 | `cp_send`, worker idle | prompt into the live session | admission, then ONE new claude process resumes the session with the message; worker disposition `resuming` (admitted, process starting, not yet run), ack `native: resuming: …`; a resume that throws journals `native_resume_failed` and the worker exits non-zero |
-| `cp_send`, worker busy (auto/follow_up) | steer (auto) or follow_up | queued in `native-followups.jsonl`; ack `receipt: queued`, `native: queued until the current turn ends …` |
+| `cp_send`, worker busy (auto/follow_up) | steer (auto) or follow_up | queued in `native-followups.jsonl`; ack `receipt: queued`, `native: queued until the current turn ends …`; its turn starts with a reopened report slot (generation N+1) |
 | `cp_send` mode `steer` | steer into the turn | refused by name; nothing sent |
 | `cp_revive` | respawn idle | respawn, then resume with picp's revive prompt (also from `failed`) |
 | `cp_revive continue_failed` / bounded recovery | continue / automatic | both run the plain native revive (admission, then the revive prompt): `continue_failed` records `continue_failed_as_revive`, and bounded recovery spends its one attempt, never redispatches, and refuses the named stops `turn_limit`, `provider_limit`, `model_call_failed` and `spawn_failed` (`native_refused`) |
@@ -395,8 +395,18 @@ It then re-runs `assertNativeResume`; if admitted it delivers exactly the claime
 refused it puts them back ahead of any newer ones and logs `native_followup_refused` with the reason. A claim (this
 one, or sends left queued when an idle send or revive starts a turn) settles and logs `native_followup_delivered` only
 after its turn returns; a turn that throws puts them back the same way and logs `native_resume_failed`, so the next
-admitted turn delivers them once. A queued follow-up does not reopen the report slot; an idle send does, so
-reports stay one accepted per generation.
+admitted turn delivers them once.
+
+**Each native turn starts with an open report slot (Claude CLI).** An idle send reopens the slot at send time. A queued
+follow-up whose slot is already filed when its turn is due asks the parent first: the worker writes
+`native_report_slot {id}` and waits up to 30 s for the parent's `report_slot {for: id, ok, error?}`. The parent intakes
+the filed report first (so generation N is stamped and woken before it is archived), then reopens the slot
+(`envelope_superseded`, reason `queued native turn starting`) and answers. The queued turn's report is then generation
+N+1 and wakes the parent like any other. A refused reopen (a landed delivery, a `done` or `failed` job) or no answer
+within 30 s runs no turn: the claim goes back to the queue and `native_followup_refused` names the reason. Builds
+before this rule refused the queued turn's report as "already filed"; there, confirm a busy send by a new
+`envelope_received` generation, and re-send it once the job is idle if none came. The Codex worker does not do this
+handshake yet.
 
 **Usage across resume.** A resumed `claude` restores the session's cumulative `modelUsage` and `total_cost_usd`. The
 record keeps the last result's per-model ledger (with its `cache_read`/`cache_write` split) and cost as the baseline; a

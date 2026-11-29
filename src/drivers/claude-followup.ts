@@ -2,8 +2,10 @@
  * Claude CLI follow-ups (N3c): the durable session record that makes a native job resumable, the admission every
  * resume passes before a claude process starts, the busy-send queue, and teardown's scratch removal.
  */
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { isScriptFleetRecord, type JobKind, type Usage } from "../contracts.ts";
@@ -188,6 +190,36 @@ export function returnClaim(runDir: string): void {
 	if (!existsSync(claimed)) return;
 	if (existsSync(file)) writeFileSync(claimed, readFileSync(file, "utf8"), { flag: "a", mode: 0o600 });
 	renameSync(claimed, file);
+}
+
+/** How long a queued native turn waits for the parent to reopen its filed report slot. */
+export const REPORT_SLOT_WAIT_MS = 30_000;
+
+/**
+ * The worker side of the report-slot handshake: `open()` writes `native_report_slot {id}` and resolves on the parent's
+ * `report_slot {for: id, ok, error?}` (passed to `answer`); it returns the refusal or timeout reason, undefined if open.
+ */
+export function reportSlotHandshake(write: (record: Record<string, unknown>) => void, waitMs = REPORT_SLOT_WAIT_MS) {
+	const waiters = new Map<string, (body: { ok?: unknown; error?: unknown }) => void>();
+	return {
+		async open(): Promise<string | undefined> {
+			const id = randomUUID();
+			const timeout = new AbortController();
+			const answered = new Promise<{ ok?: unknown; error?: unknown }>((resolve) => waiters.set(id, resolve));
+			write({ type: "native_report_slot", id });
+			const body = await Promise.race([answered, sleep(waitMs, undefined, { signal: timeout.signal }).catch(() => undefined)]);
+			timeout.abort();
+			waiters.delete(id);
+			if (body === undefined) return `the parent did not reopen the filed report slot within ${waitMs / 1000} s`;
+			return body.ok === true ? undefined : `the parent refused to reopen the report slot: ${String(body.error ?? "no reason given")}`;
+		},
+		/** False when no open() waits on `id` (a late answer after its timeout). */
+		answer(id: string, body: { ok?: unknown; error?: unknown }): boolean {
+			const waiter = waiters.get(id);
+			waiter?.(body);
+			return waiter !== undefined;
+		},
+	};
 }
 
 /**

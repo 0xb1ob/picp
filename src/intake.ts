@@ -57,6 +57,7 @@ import { boardLink } from "./viewer/board-link.ts";
 import { type EscalationStore, raiseLoopExhausted } from "./escalation.ts";
 import type { FleetStore } from "./fleet.ts";
 import { readStatusFile } from "./run-artifacts.ts";
+import { reopenEnvelopeSlot } from "./supersede.ts";
 import type { RunRegistry } from "./runs.ts";
 import type { WorkerEvent, WorkerProcess } from "./worker-process.ts";
 import { githubRepoFromCloneUrl } from "./mandate.ts";
@@ -167,6 +168,7 @@ export class EnvelopeIntake {
 	 */
 	watch(jobId: string, worker: WorkerProcess): () => void {
 		const trigger = (event: WorkerEvent) => {
+			if (event.type === "native_report_slot") return void this.#reportSlot(jobId, worker, String((event as { id?: unknown }).id));
 			if (event.type === "tool_execution_end") {
 				const name = (event as { toolName?: unknown }).toolName;
 				if (name !== "report_result") return;
@@ -179,6 +181,24 @@ export class EnvelopeIntake {
 			});
 		};
 		return worker.onEvent(trigger);
+	}
+
+	/**
+	 * A queued native turn's handshake: intake the filed report first (so it is stamped and woken before it is
+	 * archived), reopen the slot, then answer the worker; a refusal or error is the answer, never silence.
+	 */
+	async #reportSlot(jobId: string, worker: WorkerProcess, id: string): Promise<void> {
+		const { home, fleet, runs } = this.#options;
+		let answer: { ok: boolean; error?: string };
+		try {
+			await this.intake(jobId);
+			await reopenEnvelopeSlot({ home, fleet, runs, jobId, reason: "queued native turn starting (queued cp_send)" });
+			await fleet.clearUnreportedSettles(jobId);
+			answer = { ok: true };
+		} catch (error) {
+			answer = { ok: false, error: error instanceof Error ? error.message : String(error) };
+		}
+		await worker.request("report_slot", { for: id, ...answer }, 10_000).catch(() => undefined);
 	}
 
 	/** Idempotent, serialized per job. */
