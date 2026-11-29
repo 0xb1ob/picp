@@ -11,6 +11,7 @@ import { type TestContext, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { CommandPost } from "../../src/command-post.ts";
 import { FleetStore } from "../../src/fleet.ts";
+import { REPORT_NUDGE_TEXT } from "../../src/settle.ts";
 import { QUOTA_CONTINUE_NUDGE, type QuotaIntent, quotaContinuationFile } from "../../src/quota-continuation.ts";
 import { recordRecoveryAttempt } from "../../src/recovery.ts";
 import { childPids } from "../../src/revive.ts";
@@ -337,7 +338,20 @@ test("Q4: a timed-out handshake requeues the follow-up and the late reopen deliv
 	assert.equal(refused?.count, 1);
 	// Requeued, not run in that busy period: the worker settled between the refusal and the delivery.
 	const refusedAt = types.indexOf("native_followup_refused");
-	assert.ok(types.indexOf("agent_settled", refusedAt) < types.indexOf("native_followup_delivered", refusedAt), types.join(","));
+	const deliveredAt = types.indexOf("native_followup_delivered", refusedAt);
+	assert.ok(types.indexOf("agent_settled", refusedAt) < deliveredAt, types.join(","));
+	// The delivering turn is the worker's late-ok turn (native_report_slot_late) or the parent's settle nudge; both
+	// race, so the test names which one ran and checks that path's own evidence.
+	const lateAt = types.indexOf("native_report_slot_late", refusedAt);
+	const path = lateAt !== -1 && lateAt < deliveredAt ? "late ok" : "settle nudge";
+	t.diagnostic(`Q4 delivered by: ${path}`);
+	if (path === "late ok") assert.equal((events[lateAt]?.payload as { count?: number } | undefined)?.count, 1);
+	else {
+		const nudgedAt = types.indexOf("report_nudged", refusedAt);
+		assert.ok(nudgedAt !== -1 && nudgedAt < deliveredAt, `neither path delivered: ${types.join(",")}`);
+		const delivering = modelCalls(h.claude.requests).find((request) => messages(request).includes(queued));
+		assert.ok(messages(delivering).includes(REPORT_NUDGE_TEXT.slice(0, 60)), "the nudge turn did not carry the follow-up");
+	}
 	assert.ok(generations(events).includes(2), JSON.stringify(generations(events)));
 	assert.ok(events.filter((event) => event.type === "native_run").every((event) => (event.payload as { report_refusals?: number }).report_refusals === 0));
 	assert.equal(messages(modelCalls(h.claude.requests).at(-1)).split(queued).length - 1, 1, "the follow-up reached the model once");

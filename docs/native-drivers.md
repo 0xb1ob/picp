@@ -405,8 +405,10 @@ the filed report first (so generation N is stamped and woken before it is archiv
 N+1 and wakes the parent like any other. A refused reopen (a landed delivery, a `done` or `failed` job) or no answer
 within 30 s runs no turn: the claim goes back to the queue and `native_followup_refused` names the reason. A late
 `ok` for a timed-out request is honoured: the slot is open by then, so the idle worker passes the queued-follow-up
-admission again and runs the requeued sends as their own turn (`native_followup_delivered`); a settle nudge that wins
-that race claims them with it instead. A late refusal changes nothing. A stop or freeze that lands during the wait starts no turn and returns the claim undelivered. Builds
+admission again and runs the requeued sends as their own turn (`native_report_slot_late`, then
+`native_followup_delivered`); a settle nudge that wins that race claims them with it instead. A late `ok` that finds the
+worker busy is re-checked when that serve settles, so it never waits for a nudge. A late refusal changes nothing, and
+an answer later than 10 x the 30 s wait is dropped. A stop or freeze that lands during the wait starts no turn and returns the claim undelivered. Builds
 before this rule refused the queued turn's report as "already filed"; there, confirm a busy send by a new
 `envelope_received` generation, and re-send it once the job is idle if none came. The Codex worker does not do this
 handshake yet.

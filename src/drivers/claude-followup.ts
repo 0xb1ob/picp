@@ -202,7 +202,11 @@ export const REPORT_SLOT_WAIT_MS = 30_000;
  */
 export function reportSlotHandshake(write: (record: Record<string, unknown>) => void, waitMs = REPORT_SLOT_WAIT_MS, onLateOk: () => void = () => {}) {
 	const waiters = new Map<string, (body: { ok?: unknown; error?: unknown }) => void>();
-	const late = new Set<string>();
+	// Timed-out ids by when they timed out; an answer later than 10 x REPORT_SLOT_WAIT_MS is dropped, never kept forever.
+	const late = new Map<string, number>();
+	const prune = () => {
+		for (const [id, at] of late) if (Date.now() - at > 10 * REPORT_SLOT_WAIT_MS) late.delete(id);
+	};
 	return {
 		async open(): Promise<string | undefined> {
 			const id = randomUUID();
@@ -213,7 +217,8 @@ export function reportSlotHandshake(write: (record: Record<string, unknown>) => 
 			timeout.abort();
 			waiters.delete(id);
 			if (body === undefined) {
-				late.add(id);
+				prune();
+				late.set(id, Date.now());
 				return `the parent did not reopen the filed report slot within ${waitMs} ms`;
 			}
 			return body.ok === true ? undefined : `the parent refused to reopen the report slot: ${String(body.error ?? "no reason given")}`;
@@ -222,6 +227,7 @@ export function reportSlotHandshake(write: (record: Record<string, unknown>) => 
 		answer(id: string, body: { ok?: unknown; error?: unknown }): boolean {
 			const waiter = waiters.get(id);
 			if (waiter) return (waiter(body), true);
+			prune();
 			if (!late.delete(id)) return false;
 			if (body.ok === true) onLateOk();
 			return true;

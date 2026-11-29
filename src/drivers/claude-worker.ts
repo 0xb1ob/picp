@@ -71,6 +71,8 @@ const slotWait = Number(env.CP_NATIVE_REPORT_SLOT_WAIT_MS);
 const reportSlot = reportSlotHandshake(write, Number.isInteger(slotWait) && slotWait > 0 ? slotWait : REPORT_SLOT_WAIT_MS, () => lateQueuedTurn());
 // Set while an idle prompt's resume admission is pending: busy, but no turn exists to checkpoint.
 let admitting = false;
+// Set by a late slot `ok` that found the worker busy: the queue is re-checked when that serve settles.
+let lateOwed = false;
 let session: NativeSession | undefined;
 let transcript: NativeTranscript | undefined;
 
@@ -357,20 +359,31 @@ function begin(first: string | undefined): void {
 		process.stderr.write(`[claude cli] refused: ${(error as Error).message}\n`);
 		return 1;
 	});
-	void run.then((code) => (code === 0 ? undefined : process.exit(code)));
+	// A late ok that landed after this serve's last queue check is honoured once it settles.
+	void run.then((code) => (code !== 0 ? process.exit(code) : lateOwed ? lateQueuedTurn() : undefined));
 }
 
 /** A late `ok` after a slot timeout: the slot is open, so the requeued follow-ups run once admitted again. */
 function lateQueuedTurn(): void {
-	// A running serve delivers the queue at its own turn end.
-	if (busy || stopping) return;
+	if (stopping) return;
+	if (busy) return void (lateOwed = true);
+	lateOwed = false;
 	const runDir = env.CP_RUN_DIR ?? "";
+	try {
+		if (queuedFollowUps(runDir).length === 0) return;
+	} catch (error) {
+		return void write({ type: "native_followup_refused", count: 0, reason: (error as Error).message });
+	}
 	busy = true;
 	admitting = true;
 	void assertNativeResume({ home: env.CP_HOME ?? "", jobId: env.CP_JOB_ID ?? "", what: "queued follow-up" }).then(
 		() => {
 			admitting = false;
-			if (!stopping && !freezing && queuedFollowUps(runDir).length > 0) return begin(undefined);
+			const count = !stopping && !freezing ? queuedFollowUps(runDir).length : 0;
+			if (count > 0) {
+				write({ type: "native_report_slot_late", count });
+				return begin(undefined);
+			}
 			busy = false;
 		},
 		(error: unknown) => {
