@@ -397,6 +397,55 @@ test("Q5: with the settle nudge suppressed, the late ok alone delivers the reque
 	assert.equal(h.claude.overrun(), 0);
 });
 
+// Scenario: Given the parent paused (SIGSTOP) once generation 1 is stamped, When SIGTERM reaches the worker before the
+// parent's slot ok (sent on SIGCONT), Then no turn starts, the claim is back in the queue and nothing is delivered.
+test("Q6: a stop during the report-slot wait starts no turn and returns the claim undelivered", { skip, timeout: 420_000 }, async (t) => {
+	let id = "";
+	const runDir = () => join(h.b.home, paths.runDir(id));
+	const stopDuringWait = async (parent: number, worker: number) => {
+		try {
+			await waitFor(() => existsSync(join(runDir(), `${NATIVE_FOLLOWUPS_FILE}.claimed`)), Boolean, { timeoutMs: 30_000, what: "the claimed follow-up" });
+			await sleep(1_500);
+			process.kill(worker, "SIGTERM");
+			await sleep(500);
+		} finally {
+			process.kill(parent, "SIGCONT");
+		}
+	};
+	// Pauses the parent so the worker's handshake waits unanswered, then stops the worker inside that wait.
+	const pause = async () => {
+		const fleet = new FleetStore({ home: h.b.home });
+		await waitFor(() => fleet.get(id)?.reported_at, Boolean, { timeoutMs: 30_000, what: "generation 1 stamped" });
+		const worker = fleet.get(id)!.worker.pid;
+		const parent = Number(/^PPid:\s+(\d+)/m.exec(readFileSync(`/proc/${worker}/status`, "utf8"))?.[1]);
+		process.kill(parent, "SIGSTOP");
+		void stopDuringWait(parent, worker);
+	};
+	const h = await nativeHome(t, [
+		{ kind: "tool_use", calls: [{ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(id)), content: "# native\n" }) }], beforeAnswer: () => sleep(6_000) },
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(id, h.b.home) }] },
+		{ kind: "text", text: "Reported.", beforeAnswer: pause },
+	]);
+	id = (await h.job()).id;
+	const queued = "Queued follow-up: also note the license.";
+	await h.b.run([
+		h.dispatch(id),
+		tool("cp_send", { job_id: id, message: queued }),
+		h.wait(id, "process_exit", 1),
+	], { ...h.env, CP_NATIVE_REPORT_SLOT_WAIT_MS: "60000" });
+	const events = readRunEvents(h.b.home, id);
+	const types = events.map((event) => event.type);
+	// The parent's ok did arrive (the slot reopened), so the stop, not a timeout or refusal, kept the turn from starting.
+	assert.ok(types.includes("native_report_slot"), types.join(","));
+	assert.match((events.find((event) => event.type === "envelope_superseded")?.payload as { reason?: string } | undefined)?.reason ?? "", /queued native turn/);
+	assert.equal(types.includes("native_followup_refused"), false, types.join(","));
+	assert.equal(types.includes("native_followup_delivered"), false, "the claim was marked delivered");
+	assert.equal(types.filter((type) => type === "native_run").length, 1, "a turn started after the stop");
+	assert.deepEqual(queuedFollowUps(runDir()), [queued], "the claim was not returned to the queue");
+	assert.equal(existsSync(join(runDir(), `${NATIVE_FOLLOWUPS_FILE}.claimed`)), false);
+	assert.equal(h.claude.overrun(), 0);
+});
+
 test("F2/F5/F6: switch-off and freeze refuse resume and revive, revive resumes once", { skip, timeout: 420_000 }, async (t) => {
 	const ids: string[] = [];
 	const h = await nativeHome(t, [
