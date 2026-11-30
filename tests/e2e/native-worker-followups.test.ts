@@ -24,12 +24,15 @@ import { recordNativeObservation } from "../../src/native-availability.ts";
 import { REPORT_TOOL } from "../../src/drivers/claude-spike.ts";
 import { VERDICT_TOOL } from "../../src/drivers/claude-verdict.ts";
 import { dispatchS29 } from "../harness/dispatch-s29.ts";
-import { type ClaudeStep, FAKE_CLAUDE_AUTH_TOKEN, FAKE_NATIVE_MODEL, type RecordedClaudeRequest, routeNativeModel, startClaudeMockProvider, toolResults } from "../harness/claude-mock-provider.ts";
+import { type ClaudeStep, FAKE_CLAUDE_AUTH_TOKEN, FAKE_CLAUDE_MODEL, FAKE_NATIVE_MODEL, type RecordedClaudeRequest, routeNativeModel, startClaudeMockProvider, toolResults } from "../harness/claude-mock-provider.ts";
+import { assertOwedLateOk, liveNativeJob, owedLateOkRun } from "../harness/driven-worker.ts";
+import { nativeWorkerHome } from "../harness/native-worker.ts";
 import { seedOperatorPick } from "../harness/operator-pick.ts";
 import { LIVE_TESTS_ENABLED, readFleet, readRunEvents, readRunStatus, REPO_ROOT, routeDriver, type ScriptStep, treehouseAvailable, waitFor } from "../harness/index.ts";
 
 const missing = [whichAll("claude", process.env)[0] === undefined && "claude", !treehouseAvailable() && "treehouse"].filter(Boolean);
 const skip = missing.length > 0 ? `needs ${missing.join(" and ")} on PATH` : false;
+const CLAUDE_WORKER = join(REPO_ROOT, "src", "drivers", "claude-worker.ts");
 type Tool = { toolName: string; isError?: boolean; result: { details?: Record<string, unknown>; content?: unknown } };
 const text = (end: Tool | undefined) => JSON.stringify(end?.result.content ?? "");
 const call = (name: string, input: unknown): ClaudeStep => ({ kind: "tool_use", calls: [{ name, input }] });
@@ -452,6 +455,30 @@ test("Q6: a stop during the report-slot wait starts no turn and returns the clai
 	assert.deepEqual(queuedFollowUps(runDir()), [queued], "the claim was not returned to the queue");
 	assert.equal(existsSync(join(runDir(), `${NATIVE_FOLLOWUPS_FILE}.claimed`)), false);
 	assert.equal(types.filter((type) => type === "native_run").length, 1, "a turn started after the stop");
+	// A started turn that throws returns the claim through serve's catch and logs no native_run: only these show it.
+	assert.equal(types.includes("native_resume_failed"), false, "a turn started after the stop and threw");
+	assert.equal((events.find((event) => event.type === "process_exit")?.payload as { code?: number | null } | undefined)?.code, 0, types.join(","));
+	assert.equal(h.claude.overrun(), 0);
+});
+
+// Scenario: Given three timed-out slot handshakes and a freeze drain, When a late ok lands while a late-turn admission
+// or an idle prompt's admission is pending, Then that refused admission re-checks the owed ok: one more named refusal,
+// the follow-up still queued. The real parent answers before it reads the prompt, so the test drives the worker's RPC.
+test("Q7: a refused admission re-checks the late ok owed during it", { skip: treehouseAvailable() ? false : "needs treehouse on PATH", timeout: 300_000 }, async (t) => {
+	const reached = new Set<number>();
+	const opened: Array<() => void> = [];
+	const held = (turn: number): ClaudeStep => ({ kind: "text", text: `Turn ${turn} done.`, beforeAnswer: () => (reached.add(turn), new Promise<void>((done) => (opened[turn] = done))) });
+	const h = await nativeWorkerHome(t, [held(1), held(2), held(3)]);
+	const job = await liveNativeJob(t, h.b.home, "claude", FAKE_NATIVE_MODEL);
+	const system = join(job.runDir, "system.md");
+	writeFileSync(system, "You are a test planner.\n");
+	const result = await owedLateOkRun(t, {
+		home: h.b.home, entry: CLAUDE_WORKER, runDir: job.runDir,
+		env: { ...h.env, ...job.env, CP_NATIVE_MODEL: FAKE_CLAUDE_MODEL, CP_NATIVE_SYSTEM_PROMPT_FILE: system },
+		held: (turn) => waitFor(() => reached.has(turn), Boolean, { timeoutMs: 60_000, what: `turn ${turn} at the model` }).then(() => undefined),
+		release: (turn) => opened[turn]?.(),
+	});
+	assertOwedLateOk(result);
 	assert.equal(h.claude.overrun(), 0);
 });
 
