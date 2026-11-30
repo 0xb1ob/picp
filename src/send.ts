@@ -497,7 +497,9 @@ export class Sender {
 		await fleet.clearUnreportedSettles(request.jobId);
 
 		this.#assertContinuationPermission(request.jobId);
-		const outcome = await managed.worker.send(message, mode);
+		// A native worker queues a busy prompt and starts a turn on an idle one, but refuses an idle follow_up:
+		// the busy read above can be stale by delivery, so the native follow_up travels as the verb both states take.
+		const outcome = await managed.worker.send(message, native && mode === "follow_up" ? "prompt" : mode);
 		// A native worker that failed the prompt, for any reason, took no brief: its filed envelope stands again (N4l).
 		if (native && superseded && outcome.receipt === "failed") {
 			await restoreEnvelopeSlot({ home: this.#options.home ?? fleet.home, fleet, runs, jobId: request.jobId, reason: outcome.error ?? "the native worker failed the prompt", supersession: superseded, phase: record.phase });
@@ -509,7 +511,7 @@ export class Sender {
 			recordPlanRevise(home, planDecision.researchId, planDecision.text, new Date().toISOString());
 		}
 
-		const rearmed = mode === "prompt" && outcome.receipt === "delivered" && !request.keepRound && this.#options.onPromptDelivered?.(request.jobId) === true;
+		const rearmed = (mode === "prompt" || (native && mode === "follow_up")) && outcome.receipt === "delivered" && !request.keepRound && this.#options.onPromptDelivered?.(request.jobId) === true;
 
 		// The marker is written whatever the receipt says: a refused delivery is
 		// exactly the kind of fact a run log exists to keep.
