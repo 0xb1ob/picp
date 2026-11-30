@@ -1,0 +1,1 @@
+- Native Codex CLI: a cp_send queued while the worker is busy now reports as its own envelope generation and wakes the parent, through the same report-slot handshake as the Claude CLI worker (a refusal or timeout returns the send to the queue, named in `native_followup_refused`; a late reopen still delivers it). Migration: none. Rollback: revert.

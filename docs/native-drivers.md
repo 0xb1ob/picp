@@ -397,8 +397,8 @@ one, or sends left queued when an idle send or revive starts a turn) settles and
 after its turn returns; a turn that throws puts them back the same way and logs `native_resume_failed`, so the next
 admitted turn delivers them once.
 
-**Each native turn starts with an open report slot (Claude CLI).** An idle send reopens the slot at send time. A queued
-follow-up whose slot is already filed when its turn is due asks the parent first: the worker writes
+**Each native turn starts with an open report slot (Claude CLI and Codex CLI).** An idle send reopens the slot at send
+time. A queued follow-up whose slot is already filed when its turn is due asks the parent first: the worker writes
 `native_report_slot {id}` and waits up to 30 s for the parent's `report_slot {for: id, ok, error?}`. The parent intakes
 the filed report first (so generation N is stamped and woken before it is archived), then reopens the slot
 (`envelope_superseded`, reason `queued native turn starting`) and answers. The queued turn's report is then generation
@@ -410,8 +410,8 @@ admission again and runs the requeued sends as their own turn (`native_report_sl
 worker busy is re-checked when that serve settles, so it never waits for a nudge. A late refusal changes nothing, and
 an answer later than 10 x the 30 s wait is dropped. A stop or freeze that lands during the wait starts no turn and returns the claim undelivered. Builds
 before this rule refused the queued turn's report as "already filed"; there, confirm a busy send by a new
-`envelope_received` generation, and re-send it once the job is idle if none came. The Codex worker does not do this
-handshake yet.
+`envelope_received` generation, and re-send it once the job is idle if none came. The Codex worker runs the same
+handshake; a reopen also clears its "this busy period reported" mark, so a refused steer during the queued turn queues.
 
 **Usage across resume.** A resumed `claude` restores the session's cumulative `modelUsage` and `total_cost_usd`. The
 record keeps the last result's per-model ledger (with its `cache_read`/`cache_write` split) and cost as the baseline; a
@@ -1311,7 +1311,7 @@ and the lockdown reads the resumed thread back; no app-server lives between turn
 | Door | What happens |
 |---|---|
 | `cp_send` idle (`auto` or `prompt`) | admission (`assertNativeResume`: drain and update hold, model, project, per-job budget, `codexSelectionRefusal`), then one new app-server with `thread/resume` on the recorded thread; `native` starts `resuming:` |
-| `cp_send` busy, `follow_up` (or `prompt`) | appended to `native-followups.jsonl`; at the turn end the queue is claimed, admitted again and delivered as the next resumed turn; `native_followup_delivered`, or `native_followup_refused` with the claim returned; a claim settles only after its turn returned |
+| `cp_send` busy, `follow_up` (or `prompt`) | appended to `native-followups.jsonl`; at the turn end the queue is claimed, admitted again and delivered as the next resumed turn; `native_followup_delivered`, or `native_followup_refused` with the claim returned; a claim settles only after its turn returned; its turn starts with a reopened report slot (generation N+1, the `report_slot` handshake) |
 | `cp_send` busy, `steer` or `auto` (C2b) | `turn/steer` with the live turn id: the CLI's ack is receipt `delivered` with disposition `steered` and run event `native_steered`; `-32600` (no or another active turn) or no live turn queues as a follow-up (`queued`); once this busy period reported, a refused steer fails by name with nothing queued |
 | `cp_send` steer after the report | refused by name: a steer never reopens a filed slot. `auto` resolves to `follow_up` instead, which reopens it (`envelope_superseded`) and queues a turn |
 | settle nudge | a clean unreported turn (`completed`, lockdown ok, no error) settles; settle.ts's one nudge resumes the thread under the same admission (`ownPrompt`) |

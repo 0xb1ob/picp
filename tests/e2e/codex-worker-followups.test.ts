@@ -79,7 +79,8 @@ test("CX-2b: a busy follow_up is queued durably and delivered once on a resumed 
 	const h = await codexWorkerHome(t);
 	const job = await h.job();
 	const [artifact, hold, ...rest] = h.reporting(job.id, [{ kind: "hold", marker: "held", forMs: 8_000 }]);
-	h.setScript({ turns: [[artifact!, hold!, ...rest], [{ kind: "message", text: "Follow-up handled." }]] });
+	// The queued turn starts on a reopened slot, so it reports too (generation 2).
+	h.setScript({ turns: [[artifact!, hold!, ...rest], [{ kind: "tool", tool: "report_result", arguments: h.report(job.id) }, { kind: "message", text: "Follow-up handled." }]] });
 	const ends = await h.run([
 		job.dispatch(), h.awaitFile(join(h.state, "held")),
 		send(job.id, "Queued follow-up text.", "follow_up"),
@@ -96,6 +97,51 @@ test("CX-2b: a busy follow_up is queued durably and delivered once on a resumed 
 	assert.ok(methods.indexOf("thread/resume") >= 0 && methods.lastIndexOf("turn/start") > methods.indexOf("thread/resume"), methods.join(","));
 	noQueueLeft(h, job.id);
 	assertCountedOnce(h, job.id);
+	assertClean(h);
+});
+
+type Wake = { customType?: string; content?: string; details?: { job_id?: string; generation?: number } };
+/** The parent's cp-envelope wakes for `id` by generation (one wake may be recorded as several message_start lines). */
+const envelopeWakes = (h: H, id: string) => {
+	const wakes = new Map<number, string>();
+	for (const record of h.b.parents.at(-1)?.records() ?? []) {
+		const wake = record.message as Wake | undefined;
+		if (record.type === "message_start" && wake?.customType === "cp-envelope" && wake.details?.job_id === id) wakes.set(wake.details.generation ?? 0, wake.content ?? "");
+	}
+	return wakes;
+};
+
+// Scenario (bao8, Codex): Given a turn still running, When a cp_send queues and the turn files generation 1, Then the
+// queued turn starts on a reopened slot, its report is generation 2 and wakes the parent. Base refused it as filed.
+test("CX-2i: a send queued before the first report is its own generation and wakes the parent", { skip, timeout: 300_000 }, async (t) => {
+	const h = await codexWorkerHome(t);
+	const job = await h.job();
+	const [artifact, ...rest] = h.reporting(job.id);
+	h.setScript({ turns: [
+		[artifact!, { kind: "hold", marker: "held", forMs: 8_000 }, ...rest],
+		[{ kind: "tool", tool: "report_result", arguments: h.report(job.id, { summary: "QUEUED_TURN_DONE" }) }, { kind: "message", text: "Reported the queued follow-up." }],
+	] });
+	const ends = await h.run([
+		job.dispatch(), h.awaitFile(join(h.state, "held")),
+		send(job.id, "Queued follow-up: also note the license.", "follow_up"),
+		h.waitEvent(job.id, "envelope_received", 2), h.waitEvent(job.id, "agent_settled", 1),
+	]);
+	const sent = ends.find((end) => end.toolName === "cp_send");
+	assert.equal(sent?.result.details?.receipt, "queued", text(sent));
+	const events = readRunEvents(h.b.home, job.id);
+	assert.deepEqual(ofType(h, job.id, "envelope_received").map((event) => (event.payload as { generation?: number }).generation), [1, 2]);
+	const superseded = events.filter((event) => event.type === "envelope_superseded").map((event) => (event.payload as { reason?: string }).reason);
+	assert.equal(superseded.length, 1);
+	assert.match(superseded[0] ?? "", /queued native turn/);
+	const runs = await h.runs(job.id);
+	assert.deepEqual(runs.map((run) => [run.report, run.report_refusals]), [[true, 0], [true, 0]], JSON.stringify(runs));
+	const live = JSON.parse(readFileSync(join(h.b.home, paths.envelopeFile(job.id)), "utf8")) as { envelope: { summary: string } };
+	assert.equal(live.envelope.summary, "QUEUED_TURN_DONE");
+	const wakes = await waitFor(() => envelopeWakes(h, job.id), (seen) => seen.has(2), { timeoutMs: 60_000, what: "the generation 2 cp-envelope wake" })
+		.catch((error: Error) => assert.fail(`${error.message}: ${JSON.stringify([...envelopeWakes(h, job.id)])}`));
+	assert.deepEqual([...wakes.keys()].sort(), [1, 2]);
+	assert.match(wakes.get(2) ?? "", /QUEUED_TURN_DONE/);
+	noQueueLeft(h, job.id);
 	assertClean(h);
 });
 
@@ -201,7 +247,10 @@ test("CX-2g: a steer the CLI refuses with -32600 is queued and delivered once as
 	const h = await codexWorkerHome(t);
 	const job = await h.job();
 	const [artifact, ...rest] = h.reporting(job.id);
-	h.setScript({ knobs: { steer: "refuse" }, turns: [[artifact!, { kind: "hold", marker: "held", forMs: 8_000 }, ...rest], [{ kind: "message", text: "Steer handled." }]] });
+	h.setScript({ knobs: { steer: "refuse" }, turns: [
+		[artifact!, { kind: "hold", marker: "held", forMs: 8_000 }, ...rest],
+		[{ kind: "tool", tool: "report_result", arguments: h.report(job.id) }, { kind: "message", text: "Steer handled." }],
+	] });
 	const ends = await h.run([
 		job.dispatch(), h.awaitFile(join(h.state, "held")),
 		send(job.id, "Refused steer text."),
