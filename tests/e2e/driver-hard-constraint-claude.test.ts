@@ -260,13 +260,19 @@ test("T9/T10/T11: a held claude author lends its slot to its own reviewer; a sen
 	assert.match(String(sent?.result.details?.waiting), /^waiting for Claude CLI capacity: its reviewer is using the held author's slot \(/);
 	const unrelated = ends.find((end) => end.toolName === "cp_dispatch" && JSON.stringify(end.result.details ?? {}).includes(other.id));
 	assert.deepEqual([unrelated?.result.details?.state, unrelated?.result.details?.waiting], ["queued", "waiting for Claude CLI capacity"], text(unrelated));
-	// After the verdict: the send was delivered to X on claude (its second report), and the unrelated job still waits.
+	// After the verdict: the send was delivered to X on claude (its second report). The unrelated job never borrowed:
+	// it still waits, or (PR-B) once X is idle again its queue replay released X and started it on claude only.
 	const prompts = readRunEvents(h.b.home, id).filter((event) => event.type === "prompt_sent").map((event) => event.payload as { receipt?: string });
 	assert.ok(prompts.some((each) => each.receipt === "delivered"), JSON.stringify(prompts));
 	assert.equal(readRunEvents(h.b.home, id).filter((event) => event.type === "envelope_received").length, 2);
 	assert.equal(h.record(id)?.worker.driver, "claude");
-	assert.equal(h.record(other.id), undefined, "the unrelated job never borrowed and never ran on another CLI");
-	assert.match(readFileSync(join(h.b.home, LAYOUT.dispatchQueueFile), "utf8"), new RegExp(other.id));
+	const started = h.record(other.id);
+	if (started === undefined) assert.match(readFileSync(join(h.b.home, LAYOUT.dispatchQueueFile), "utf8"), new RegExp(other.id));
+	else {
+		assert.deepEqual([started.worker.driver, started.routing?.driver_reason?.endsWith(`; released ${id}`)], ["claude", true], JSON.stringify(started.routing));
+		assert.ok(!(started.routing?.driver_reason ?? "").startsWith("borrowed:"), "the unrelated job never borrowed");
+		assert.deepEqual(readRunEvents(h.b.home, id).filter((event) => event.type === "held_released").map((event) => (event.payload as { for_job?: string }).for_job), [other.id]);
+	}
 	assert.equal(h.claude.requests.some((request) => JSON.stringify(request.body).includes(message)), true, "the follow-up reached claude");
 });
 
