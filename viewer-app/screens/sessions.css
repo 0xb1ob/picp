@@ -14,6 +14,14 @@
 .session-choice-head > .session-ctx, .session-choice-head > .session-time { flex-shrink: 0; font-size: 12px; color: var(--dim); }
 .session-choice small { font-size: 12px; line-height: 17px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-choice small.session-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+/* Fleet groups (cp-4qfg): a header button per group, rows only while open; a stuck row's reason in amber. */
+.fleet-group-head { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 6px 18px 6px 28px; border: 0; background: transparent; color: var(--dim); font: inherit; font-size: 11px; font-weight: 500; text-align: left; cursor: pointer; }
+.fleet-group-head::before { content: "▾"; width: 10px; flex-shrink: 0; }
+.fleet-group-head[aria-expanded=false]::before { content: "▸"; }
+.fleet-group-head:hover, .fleet-group-head:focus-visible { color: var(--hover); }
+.fleet-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fleet-group-count { margin-left: auto; flex-shrink: 0; }
+.fleet-group-stuck .fleet-group-count, .session-choice small.session-stuck-reason { color: var(--amber); }
 /* The Operator's project rows: the retired `.thread-row*` sizes; hover/focus mirror shell.css's `a:hover`. */
 .project-rows { display: flex; flex-direction: column; gap: 1px; margin: 4px 8px 0; padding: 0; list-style: none; }
 .project-row { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 10px; border-radius: 8px; color: var(--muted); text-decoration: none; font-size: 13px; }

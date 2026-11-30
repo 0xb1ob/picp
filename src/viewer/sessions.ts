@@ -53,6 +53,8 @@ export interface SessionRow {
 	live: boolean;
 	/** Context-window usage; the Sessions view fills it (src/viewer/context-usage.ts). */
 	context?: ContextUsage;
+	/** Workers in the Sessions view: the Chats Fleet group and its one-line reason (src/viewer/fleet-groups.ts). */
+	fleet_group?: { group: "in_progress" | "automated_review" | "waiting_for_team" | "stuck" | "done"; reason: string };
 }
 
 export interface Sidebar {

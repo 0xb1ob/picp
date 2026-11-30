@@ -843,6 +843,47 @@ a historical file and a phone never open it on load, and a session change still 
 `desktop`, `phone`, `899`, `900` and `drawer` `.png` under
 `docs/tui-verification/full-match-shell/`.
 
+**Fleet groups (cp-4qfg).** Below the CP parent row, the Chats Fleet (sidebar and phone drawer alike,
+`components/FleetGroups.tsx`) groups its workers under one header button per non-empty group, in this order: In
+progress, Automated review, Waiting for team, Stuck, Done. Each header shows its count and toggles `aria-expanded`; a
+collapsed group renders no rows. The collapsed set persists in localStorage `cp-sessions-fleet-collapsed` (a JSON
+array, Done alone when absent or invalid), and the group holding the open worker always renders open. The server
+(`src/viewer/fleet-groups.ts`) attaches `fleet_group: {group, reason}` to each `/api/sessions` worker and adds
+`done_workers`: the recent done rows (at most `RECENT_LIMIT`, 10), which link to the job page. It reads `fleet.json`,
+`escalations.json` (open items), `native-wait.json` (review, gate and quality entries), `ci-watch.json` and
+`awaiting-merge-watch.json` once per request, and per job only files under `runs/<id>/`. The predicates run top to
+bottom and the first match wins (`J` fleet record, `S` `status.json`, `I` `integration.json`, `H`
+`integration-hold.json`, `E` the job's open escalations, oldest first, `Q` its wait-queue entry, `P` a review, quality
+or gate `pending.json`; live means `S.phase` working or starting):
+
+1. Done: `J.phase` done; the reason is `merged` with a valid `merge.json`, else `closed`.
+2. Stuck, with a fixed one-line reason shown under the row:
+   - ST-1: `J.phase` failed. Reason: the first line of the failure message, or the failure class.
+   - ST-2: an `E` of kind `loop_exhausted` or `budget_exhausted`.
+   - ST-3: `J.awaiting_merge.pending.kind` is `closed_unmerged`.
+   - ST-4: `I.next` is `surface` and `I.reason` lacks the team-review token. Reason: `merge refused: …`.
+   - ST-5: `REVIEW_CAP` review attempts and no pass on the current head.
+   - ST-6: CI failed on the head with no live worker, after a resolve attempt or a `repair` send.
+   - ST-7: a waiting job whose run exited with no `reported_at`, or `J.unreported_settles` ≥ `UNREPORTED_SETTLE_CAP`.
+   - ST-8: a live, non-retrying worker whose last activity or tool update is `STUCK_SILENT_SECONDS` old.
+   - ST-9: the oldest `E`, or `H.held_at`, is `STUCK_HOLD_HOURS` old.
+   - ST-10: an Automated review row whose step is `STUCK_PICP_STEP_HOURS` old. The step's age comes from the first
+     of `I.updated_at`, the parked `pending.observed_at`, the `pending.json` mtime, `Q.queued_at` and `J.reported_at`.
+3. In progress: live, or `J.phase` launching or waiting.
+4. Automated review, the first that matches: `P`; `Q`; `I.next` review; `I.next` wait at step `ci`; `I.next`
+   advance, retry or wait; `I.next` resolve; a parked pending event; or a held job with no `I`. A parked job's
+   `integration.json` (`next: wait`, written by `cp_integrate`) is skipped, because the awaiting-merge watch owns it.
+5. Waiting for team: a quiescent parked job (its age and observed approvals), `I.next` surface whose reason carries
+   `REVIEW_WAIT` (`reviewDecision=REVIEW_REQUIRED|CHANGES_REQUESTED`, from `src/merge-permission.ts`), or an
+   `E` younger than `STUCK_HOLD_HOURS`.
+6. No match: the row gets no group and renders after the groups. It is never hidden and never guessed.
+
+The thresholds are exported constants: `STUCK_SILENT_SECONDS` = 1800 (mirrors `WEDGED_TOOL_CALL_SECONDS`),
+`STUCK_PICP_STEP_HOURS` = 6, `STUCK_HOLD_HOURS` = 24, `REVIEW_CAP` = 5 (mirrors `REVIEW_MAX_ATTEMPTS`) and
+`UNREPORTED_SETTLE_CAP` = 2 (the `unreported_settles` doc). Stuck is a display label only. It is never a fleet state,
+a wake or an action, so AGENTS.md's "nothing is inferred from age" still governs what the parent does.
+`tests/e2e/viewer-fleet-groups.test.ts` pins every rule, each threshold boundary, collapse and 300 parked rows.
+
 **Composer menu (M3 slice 4, cp-zm9f; commands full match S6).** In the operator chat's composer (`ComposerMenu.tsx`), a
 draft that is exactly `/` or `/word` lists the matching commands — `/status`, `/jobs`, `/stop` — in the composer's
 listbox (arrows, Enter/Tab pick one, Escape closes it; an IME Enter is the composition's). The footer's `@ job` and

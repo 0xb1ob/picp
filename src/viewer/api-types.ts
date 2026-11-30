@@ -178,6 +178,8 @@ export interface OperatorStartResponse { state: "starting" | "already_running" |
 export interface SessionsResponse {
  generated_at: string; selected: SessionTier; session_id: string | null;
  parent: SessionRow; workers: SessionRow[]; entries: SessionEntry[];
+ /** Recent done workers (≤ RECENT_LIMIT), newest first; their rows link to the job page. */
+ done_workers?: SessionRow[];
  title: string; subtitle: string; warnings: string[]; truncated: boolean;
  /** Operator tier's Full transcript only: the recorded session files, newest first, and the one shown. */
  transcript?: boolean; operator_sessions?: {id: string; at: string}[]; operator_session?: string | null;
