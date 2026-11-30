@@ -120,8 +120,7 @@ export class HeldRelease {
 
 	async #makeNativeRoom(forJob: string, driver: NativeDriver): Promise<string | undefined> {
 		const { home, fleet, manager, journal } = this.#options;
-		const mutate = fleet.mutate;
-		if (!mutate) return undefined;
+		if (!fleet.mutate) return undefined;
 		const victim = this.releasable(forJob, driver)[0];
 		if (victim === undefined) return undefined;
 		// No await from selection through the call to shutdown; the slot is `forJob`'s from here (holdNativeSlot frees it).
@@ -129,7 +128,7 @@ export class HeldRelease {
 		journal(victim, "held_released", { for_job: forJob, reason: "native slot", driver });
 		await manager.shutdown(victim);
 		try {
-			await mutate((jobs) => {
+			await fleet.mutate((jobs) => {
 				const job = jobs.find((candidate) => candidate.job_id === victim);
 				if (job && !isScriptFleetRecord(job) && job.worker.exited_at === undefined) job.worker.exited_at = isoTimestamp();
 			});

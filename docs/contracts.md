@@ -2317,6 +2317,23 @@ Other spawn-time policy, all fail-closed:
   notifying once) on any failure; while it is held every other non-reviewer
   spawn is refused `spawn_cap`. A later `cp_send` waits out a shutdown in
   flight, then restores a released author before delivering (§Revival).
+- **Native CLI slots (PR-B).** A fresh dispatch or a revive refused `occupied`
+  on a full Claude or Codex CLI calls `makeRoom` with that driver once: it
+  releases the oldest-reported releasable author *on that CLI* under three
+  more guards — no reviewer borrowing its slot (cp-912x), no queued native
+  follow-up, a readable native session record — reserves the freed slot for
+  the caller until its admission settles (`holdNativeSlot`), journals
+  `held_released {reason: "native slot", driver, for_job}`, and after the
+  observed exit stamps the fleet `worker.exited_at`, so the fleet slot count
+  frees (a failed stamp is journaled `stamp_failed`: over-counted until
+  restart, never overfilled). The session record and scratch dir stay until
+  teardown. A revive drops a stale `exited_at`/`exit_code`. Any send that
+  would restore a released native author (operator, CI or conflict repair,
+  review revise) first passes the mandate's `repair` permission; a refusal
+  names the job as held and released and relaunches nothing. The restart
+  recovery notice lists a released job as `released to free a slot; cp_send
+  restores it on its session`. Release stays on demand; nothing parks on a
+  timer. The pi spawn-cap release is unchanged.
 - **Dispatch queue (cp-itl4 4b-2).** A `cp_dispatch` refused only by
   `spawn_cap` (non-script job, `queue` not `false`) is appended to
   `state/dispatch-queue.json` (`src/dispatch-queue.ts`, at most
