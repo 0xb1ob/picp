@@ -100,7 +100,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { retryTransientRead } from "./actions-ci.ts";
 import { CI_UNREADABLE, ciReadDenied } from "./ci-access.ts";
-import { ciRunRef, failedRunOn, failingTestsLine, formatRunRef } from "./ci-run-ref.ts";
+import { type CiRunRef, ciRunRef, failedRunOn, failingTestsLine, formatRunRef, rerunsOn } from "./ci-run-ref.ts";
 import { parseChangeRequestUrl } from "./forge-url.ts";
 import { atomicWriteJson, canonicalDir } from "./json-store.ts";
 import {
@@ -183,8 +183,8 @@ export interface PrObservation {
 	head_ref?: string;
 }
 
-/** One new fact about one job. The whole payload of a `cp-ci` wake-up. */
-export interface CiObservation {
+/** One new fact about one job. The whole payload of a `cp-ci` wake-up; the run ref is never part of the key. */
+export interface CiObservation extends CiRunRef {
 	job_id: string;
 	event: CiWatchEvent;
 	/** `${job_id}|${head_sha}|${event}` — the idempotence key, verbatim. */
@@ -202,9 +202,6 @@ export interface CiObservation {
 	closed_at?: string;
 	/** The head's completed-run identity behind a CI event, when there is one (`ciRunIdentity`). */
 	run_identity?: string;
-	/** ci_failed only: the failing run (src/ci-run-ref.ts); never part of the key. */
-	run_id?: number;
-	run_url?: string;
 	/** ci_failed only: the failing run's listed tests (`name (file)`), or why they were not read. */
 	failing_tests?: string[];
 	failing_tests_unread?: string;
@@ -290,7 +287,7 @@ export function deriveCiEvents(facts: CiFacts): CiObservation[] {
 	// defers the whole aggregate.
 	const verdict = evaluateMergeAskCi({ branch: facts.branch, head: { sha: head }, runs: facts.runs });
 	if (verdict.ci === "green") {
-		return [at("ci_green", { reason: verdict.reason, conclusion: "success" }, identity)];
+		return [at("ci_green", { reason: verdict.reason, conclusion: "success", ...rerunsOn(facts.runs, head) }, identity)];
 	}
 	if (verdict.ci === "failed") {
 		const failing = failedRunOn(facts.runs, head);
@@ -300,6 +297,7 @@ export function deriveCiEvents(facts: CiFacts): CiObservation[] {
 				...(verdict.conclusion ? { conclusion: verdict.conclusion } : {}),
 				...(failing?.workflowName ? { workflow: failing.workflowName } : {}),
 				...ciRunRef(facts.runs, head, facts.pr?.url),
+				...rerunsOn(facts.runs, head),
 			}, identity),
 		];
 	}

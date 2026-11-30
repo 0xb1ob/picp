@@ -7,9 +7,20 @@
  */
 import { type CiRun, GREEN_CONCLUSIONS, shaMatches } from "./merge-ask.ts";
 
+/** One completed re-run attempt on the head, named so its wake differs from the earlier red notice. */
+export interface RerunFact {
+	run_id: number;
+	workflow?: string;
+	attempt: number;
+	conclusion: string;
+}
+
+/** The failing run (never part of the key), its workflow, and the head's completed re-run attempts. */
 export interface CiRunRef {
 	run_id?: number;
 	run_url?: string;
+	workflow?: string;
+	reruns?: RerunFact[];
 }
 
 /** The first completed run on `head` whose conclusion is not green, or `undefined`. */
@@ -31,9 +42,25 @@ export function ciRunRef(runs: readonly CiRun[], head: string | undefined, prUrl
 	return { run_id: id, ...(url ? { run_url: url } : {}) };
 }
 
-/** `""`, or ` (run <id>[ <url>])` to append to a CI fact. */
+/** Completed runs on `head` past their first attempt (at most 5, by id); `{}` when there are none. */
+export function rerunsOn(runs: readonly CiRun[], head: string | undefined): { reruns?: RerunFact[] } {
+	const reruns = runs
+		.filter((run) => shaMatches(run.headSha, head) && run.status === "completed" && run.databaseId !== undefined && (run.attempt ?? 1) > 1)
+		.map((run): RerunFact => ({ run_id: run.databaseId!, ...(run.workflowName ? { workflow: run.workflowName } : {}), attempt: run.attempt!, conclusion: (run.conclusion ?? "unknown").toLowerCase() }))
+		.sort((a, b) => a.run_id - b.run_id)
+		.slice(0, 5);
+	return reruns.length > 0 ? { reruns } : {};
+}
+
+/**
+ * `""`, or ` (run <id>[ <url>])`, then `; rerun: <workflow> run <id> attempt <n> -> <conclusion>` per re-run,
+ * and `; still red: <workflow> run <id>` when a re-run went green while another run stays red.
+ */
 export function formatRunRef(ref: CiRunRef): string {
-	return ref.run_id === undefined ? "" : ` (run ${ref.run_id}${ref.run_url ? ` ${ref.run_url}` : ""})`;
+	const failing = ref.run_id === undefined ? "" : ` (run ${ref.run_id}${ref.run_url ? ` ${ref.run_url}` : ""})`;
+	const reruns = (ref.reruns ?? []).map((rerun) => `; rerun: ${rerun.workflow ?? "workflow"} run ${rerun.run_id} attempt ${rerun.attempt} -> ${rerun.conclusion}`);
+	const stillRed = ref.run_id !== undefined && (ref.reruns ?? []).some((rerun) => rerun.run_id !== ref.run_id && GREEN_CONCLUSIONS.has(rerun.conclusion));
+	return `${failing}${reruns.join("")}${stillRed ? `; still red: ${ref.workflow ?? "workflow"} run ${ref.run_id}` : ""}`;
 }
 
 /** One bounded line naming a red fact's failing tests (src/ci-watch.ts reads them), or why none are named. */
