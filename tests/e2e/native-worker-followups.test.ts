@@ -356,7 +356,8 @@ test("Q4: a timed-out handshake requeues the follow-up and the late reopen deliv
 });
 
 // Scenario: Given a merge receipt on disk (the settle nudge skips a landed delivery; the reopen never reads it), When
-// the slot wait times out, Then only the late ok can deliver: native_report_slot_late, then the delivery.
+// the slot wait times out, Then only the late ok can deliver: native_report_slot_late, then the delivery. Pinned to the
+// fixed late-id retention (10 x REPORT_SLOT_WAIT_MS, not 10 x the 1 ms wait): a retention derived from it fails here.
 test("Q5: with the settle nudge suppressed, the late ok alone delivers the requeued follow-up", { skip, timeout: 420_000 }, async (t) => {
 	let id = "";
 	const filed = (summary: string): ClaudeStep => ({ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => ({ ...report(id, h.b.home), summary }) }] });
@@ -399,8 +400,10 @@ test("Q5: with the settle nudge suppressed, the late ok alone delivers the reque
 
 // Scenario: Given the parent paused (SIGSTOP) once generation 1 is stamped, When SIGTERM reaches the worker before the
 // parent's slot ok (sent on SIGCONT), Then no turn starts, the claim is back in the queue and nothing is delivered.
+// The halt=false control (slot reopened, claim kept, turn delivered) is Q1.
 test("Q6: a stop during the report-slot wait starts no turn and returns the claim undelivered", { skip, timeout: 420_000 }, async (t) => {
 	let id = "";
+	let paused = 0;
 	const runDir = () => join(h.b.home, paths.runDir(id));
 	const stopDuringWait = async (parent: number, worker: number) => {
 		try {
@@ -418,6 +421,9 @@ test("Q6: a stop during the report-slot wait starts no turn and returns the clai
 		await waitFor(() => fleet.get(id)?.reported_at, Boolean, { timeoutMs: 30_000, what: "generation 1 stamped" });
 		const worker = fleet.get(id)!.worker.pid;
 		const parent = Number(/^PPid:\s+(\d+)/m.exec(readFileSync(`/proc/${worker}/status`, "utf8"))?.[1]);
+		// Never this test runner: only the cp parent the worker hangs off is paused (asserted after the run).
+		if (parent !== h.b.parents.at(-1)?.pid || parent === process.pid) throw new Error(`PPid ${parent} is not the cp parent`);
+		paused = parent;
 		process.kill(parent, "SIGSTOP");
 		void stopDuringWait(parent, worker);
 	};
@@ -433,16 +439,19 @@ test("Q6: a stop during the report-slot wait starts no turn and returns the clai
 		tool("cp_send", { job_id: id, message: queued }),
 		h.wait(id, "process_exit", 1),
 	], { ...h.env, CP_NATIVE_REPORT_SLOT_WAIT_MS: "60000" });
+	assert.ok(paused > 0 && paused !== process.pid, `paused ${paused}, not the cp parent`);
+	assert.equal(paused, h.b.parents.at(-1)?.pid);
 	const events = readRunEvents(h.b.home, id);
 	const types = events.map((event) => event.type);
 	// The parent's ok did arrive (the slot reopened), so the stop, not a timeout or refusal, kept the turn from starting.
 	assert.ok(types.includes("native_report_slot"), types.join(","));
 	assert.match((events.find((event) => event.type === "envelope_superseded")?.payload as { reason?: string } | undefined)?.reason ?? "", /queued native turn/);
 	assert.equal(types.includes("native_followup_refused"), false, types.join(","));
+	// The claim checks lead, so a dropped halted() check fails on the delivered claim, not only on the run count.
 	assert.equal(types.includes("native_followup_delivered"), false, "the claim was marked delivered");
-	assert.equal(types.filter((type) => type === "native_run").length, 1, "a turn started after the stop");
 	assert.deepEqual(queuedFollowUps(runDir()), [queued], "the claim was not returned to the queue");
 	assert.equal(existsSync(join(runDir(), `${NATIVE_FOLLOWUPS_FILE}.claimed`)), false);
+	assert.equal(types.filter((type) => type === "native_run").length, 1, "a turn started after the stop");
 	assert.equal(h.claude.overrun(), 0);
 });
 

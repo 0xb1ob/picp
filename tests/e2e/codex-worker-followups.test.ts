@@ -4,12 +4,12 @@
  * fake `systemd-run` at the boundary. Every case checks the synthetic Codex home is untouched.
  */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { paths } from "../../src/contracts.ts";
-import { nativeRevivePrompt } from "../../src/drivers/claude-followup.ts";
-import { isPidAlive } from "../../src/fleet.ts";
+import { nativeRevivePrompt, queuedFollowUps } from "../../src/drivers/claude-followup.ts";
+import { FleetStore, isPidAlive } from "../../src/fleet.ts";
 import { AUTH_SENTINEL, fakePids, fakePrompts, fakeRpcMethods, fakeScopes, fakeSpawns, fakeThreadTotal } from "../harness/codex-mock.ts";
 import { codexWorkerHome } from "../harness/codex-worker.ts";
 import { readRunEvents, readRunStatus, treehouseAvailable, waitFor } from "../harness/index.ts";
@@ -285,5 +285,85 @@ test("CX-2h: after the report a steer is refused by name and auto queues a new t
 	assert.equal((ofType(h, job.id, "envelope_superseded")[0]?.payload as { generation?: number } | undefined)?.generation, 1);
 	assert.equal(fakePrompts(h.state).some((each) => each.method === "turn/steer"), false);
 	assert.equal(ofType(h, job.id, "envelope_received").length, 2);
+	assertClean(h);
+});
+
+const generations = (h: H, id: string) => ofType(h, id, "envelope_received").map((event) => (event.payload as { generation?: number }).generation);
+
+// Scenario (Q3, Codex): Given a landed PR receipt and a queued follow-up, When the reporting turn ends, Then the parent
+// refuses the reopen, no turn starts, the follow-up stays queued and native_followup_refused names the landed delivery.
+test("CX-2j: a reopen the parent refuses keeps the follow-up queued and names why", { skip, timeout: 300_000 }, async (t) => {
+	const h = await codexWorkerHome(t);
+	const job = await h.job();
+	const [artifact, report] = h.reporting(job.id);
+	// The post-report hold keeps the turn open until the receipt below has landed.
+	h.setScript({ turns: [[artifact!, { kind: "hold", marker: "held", forMs: 8_000 }, report!, { kind: "hold", marker: "reported", forMs: 15_000 }, { kind: "message", text: "Reported." }]] });
+	const land = (async () => {
+		const fleet = new FleetStore({ home: h.b.home });
+		await waitFor(() => fleet.get(job.id)?.reported_at, Boolean, { timeoutMs: 120_000, what: "generation 1 stamped" });
+		await fleet.mutate((jobs) => {
+			const record = jobs.find((each) => each.job_id === job.id)!;
+			record.receipts = [...(record.receipts ?? []), { kind: "pr", status: "merged", title: "landed", url: "https://example.invalid/pr/1" }];
+		});
+	})();
+	const queued = "Queued follow-up: also note the license.";
+	await h.run([
+		job.dispatch(), h.awaitFile(join(h.state, "held")),
+		send(job.id, queued, "follow_up"),
+		h.waitEvent(job.id, "native_followup_refused", 1), h.waitEvent(job.id, "agent_settled", 1),
+	]);
+	await land;
+	const refused = ofType(h, job.id, "native_followup_refused")[0]?.payload as { reason?: string; count?: number } | undefined;
+	assert.match(refused?.reason ?? "", /landed delivery/, JSON.stringify(refused));
+	assert.equal(refused?.count, 1);
+	assert.deepEqual(queuedFollowUps(join(h.b.home, paths.runDir(job.id))), [queued]);
+	assert.equal(ofType(h, job.id, "native_run").length, 1, "a turn started on a refused reopen");
+	assert.deepEqual(generations(h, job.id), [1]);
+	assert.equal(ofType(h, job.id, "native_followup_delivered").length, 0);
+	assert.equal(fakePrompts(h.state).some((each) => each.text.includes(queued)), false, "the refused follow-up reached the CLI");
+	assertClean(h);
+});
+
+// Scenario (Q4/Q5, Codex): Given a merge receipt on disk (the settle nudge skips a landed delivery; the reopen never
+// reads it) and a 1 ms slot wait, When the handshake times out, Then the claim is requeued and the late ok alone
+// delivers it: native_report_slot_late, then one delivery as generation 2. Relies on the fixed late-id retention.
+test("CX-2k: a timed-out handshake requeues the follow-up and the late ok alone delivers it once", { skip, timeout: 300_000 }, async (t) => {
+	const h = await codexWorkerHome(t);
+	const job = await h.job();
+	const [artifact, ...rest] = h.reporting(job.id);
+	h.setScript({ turns: [
+		[artifact!, { kind: "hold", marker: "held", forMs: 8_000 }, ...rest],
+		[{ kind: "tool", tool: "report_result", arguments: h.report(job.id, { summary: "QUEUED_LATE_ONLY_DONE" }) }, { kind: "message", text: "Reported the late follow-up." }],
+	] });
+	const sha = "a".repeat(40), at = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+	const receipt = { schema_version: 1, job_id: job.id, pr_url: "https://example.invalid/pr/1", merge_commit_sha: sha, head_sha: sha, head_branch: job.id, recorded_at: at, recorded_by: "cx-2k test" };
+	mkdirSync(dirname(join(h.b.home, paths.mergeFile(job.id))), { recursive: true });
+	writeFileSync(join(h.b.home, paths.mergeFile(job.id)), JSON.stringify(receipt));
+	const queued = "Queued follow-up: also note the license.";
+	await h.run([
+		job.dispatch(), h.awaitFile(join(h.state, "held")),
+		send(job.id, queued, "follow_up"),
+		h.waitEvent(job.id, "native_followup_refused", 1), h.waitEvent(job.id, "native_followup_delivered", 1), h.waitEvent(job.id, "agent_settled", 2),
+	], { CP_NATIVE_REPORT_SLOT_WAIT_MS: "1" });
+	const events = readRunEvents(h.b.home, job.id);
+	const types = events.map((event) => event.type);
+	const refusedAt = types.indexOf("native_followup_refused");
+	const refused = events[refusedAt]?.payload as { reason?: string; count?: number } | undefined;
+	assert.match(refused?.reason ?? "", /did not reopen the filed report slot within 1 ms/, JSON.stringify(refused));
+	assert.equal(refused?.count, 1);
+	// Requeued, not run in that busy period: the worker settled before the late ok started the delivering turn.
+	const lateAt = types.indexOf("native_report_slot_late", refusedAt);
+	const deliveredAt = types.indexOf("native_followup_delivered", refusedAt);
+	assert.ok(lateAt !== -1, `no native_report_slot_late: ${types.join(",")}`);
+	assert.equal((events[lateAt]?.payload as { count?: number } | undefined)?.count, 1);
+	assert.ok(types.indexOf("agent_settled", refusedAt) < lateAt && lateAt < deliveredAt, types.join(","));
+	assert.equal(types.includes("report_nudged"), false, `the nudge was not suppressed: ${types.join(",")}`);
+	assert.deepEqual(generations(h, job.id), [1, 2]);
+	const live = JSON.parse(readFileSync(join(h.b.home, paths.envelopeFile(job.id)), "utf8")) as { envelope: { summary: string } };
+	assert.equal(live.envelope.summary, "QUEUED_LATE_ONLY_DONE");
+	const delivered = fakePrompts(h.state).filter((each) => each.text.includes(queued));
+	assert.deepEqual(delivered.map((each) => each.method), ["turn/start"], "the follow-up reached the CLI once");
+	assert.equal(delivered[0]?.text.trim(), queued, "the late turn carried exactly the requeued follow-up");
+	noQueueLeft(h, job.id);
 	assertClean(h);
 });
