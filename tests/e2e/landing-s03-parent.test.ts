@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { CommandPost } from "../../src/command-post.ts";
 import { isoTimestamp, paths } from "../../src/contracts.ts";
 import { IntegrationHolds } from "../../src/integration-hold.ts";
 import { lastFiledEnvelopeFile } from "../../src/supersede.ts";
@@ -39,6 +40,37 @@ test("landing S03: actual parent CI notices carry facts and integration advice",
 		assert.ok(text.includes("(run 302 https://github.com/example/demo/actions/runs/302)"), "only the failing run is named");
 		assert.ok(!text.includes("(run 300"), "a skipped run is never blamed");
 	});
+});
+
+// The #81 incident: a green rerun on a head whose other run stays red woke the parent with the earlier red text,
+// so it was dismissed as a repeat. The wake must name the rerun and the still-red run, and never replay once arrived.
+test("landing S03: a rerun attempt concluding on a mixed-red head wakes the real parent once, naming the rerun", { skip: SKIP, timeout: 600_000 }, async (t) => {
+	const s = await startStack(t);
+	const live = await s.held("rerun on a mixed-red head", 330);
+	new IntegrationHolds(s.home).hold(live.jobId, "rerun notice verification");
+	const contextOf = (script: string) => () => JSON.stringify(s.provider.requests(`${script}-startup`).concat(s.provider.requests(script)).map((request) => request.body.messages));
+	s.setGh({ runs: [run(330, live.head, "completed", "failure", { name: "Windows node" }), run(331, live.head, "completed", "failure", { name: "Linux CI" })] });
+	await s.parent("Observe the failing CI notice without taking action.", [{ kind: "text", text: "Observed red." }], async () => {
+		const received = await waitFor(contextOf("landing-parent-1"), (text) => text.includes("CI/PR OBSERVED"), { timeoutMs: 30_000, what: "first red notice reaches the parent" });
+		assert.ok(!received.includes("; rerun:"), "a first attempt names no rerun");
+	});
+	await waitFor(() => s.post.ciWatch.store.job(live.jobId)?.announced.length ?? 0, (count) => count >= 1, { timeoutMs: 10_000, what: "the first red fact is confirmed" });
+	s.setGh({ runs: [run(330, live.head, "completed", "failure", { name: "Windows node" }), run(331, live.head, "completed", "success", { name: "Linux CI", run_attempt: 2 })] });
+	const notice = "; rerun: Linux CI run 331 attempt 2 -> success; still red: Windows node run 330";
+	await s.parent("Observe the rerun CI notice without taking action.", [{ kind: "text", text: "Observed rerun." }], async () => {
+		const received = await waitFor(contextOf("landing-parent-2"), (text) => text.includes(notice), { timeoutMs: 30_000, what: "the rerun notice reaches the parent" });
+		assert.equal(received.split(notice).length - 1, 1, "the rerun wakes the parent once");
+		assert.ok(received.includes("(run 330 https://github.com/example/demo/actions/runs/330)"), "the still-red run keeps its reference");
+	});
+	await waitFor(() => s.post.ciWatch.store.job(live.jobId)?.announced.length ?? 0, (count) => count >= 2, { timeoutMs: 10_000, what: "the rerun fact is confirmed" });
+	assert.deepEqual((await s.tick(live.jobId)).observations, [], "a confirmed rerun is not re-sent on the next tick");
+	await s.post.shutdown();
+	const restarted = new CommandPost({ home: s.home, packageRoot: REPO_ROOT, holdsParentLock: () => true });
+	t.after(() => restarted.shutdown());
+	let tick = await restarted.ciTick();
+	for (const deadline = Date.now() + 30_000; !tick.checked.includes(live.jobId) && Date.now() < deadline; tick = await restarted.ciTick()) await new Promise((resolve) => setTimeout(resolve, 200));
+	assert.ok(tick.checked.includes(live.jobId), "the restarted watch checks the job");
+	assert.deepEqual(tick.observations, [], "a confirmed rerun is not re-sent after a restart");
 });
 
 test("landing S03: a real parent relays a newly parked handoff without a model turn", { skip: SKIP, timeout: 180_000 }, async (t) => {

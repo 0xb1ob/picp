@@ -1,0 +1,1 @@
+- A `cp-ci` wake for a CI rerun attempt now names it: `; rerun: <workflow> run <id> attempt <n> -> <conclusion>`, plus `; still red: <workflow> run <id>` when another run on the head stays red, so the parent no longer reads the rerun as a repeat of the earlier red notice.
