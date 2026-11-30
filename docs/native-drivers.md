@@ -1808,3 +1808,7 @@ only, so a pipeline's planner on a codex row is refused by name before any queue
 Cases: CXF-1…CXF-4 in `tests/e2e/codex-forge-parity.test.ts`; CX-7a and CX-7j in `tests/e2e/codex-ship.test.ts`;
 T9c, CX-qmry-refusals and T7-codex in `tests/e2e/driver-hard-constraint.test.ts`; P24c in
 `tests/e2e/host-compatibility.test.ts`.
+
+Slot park (PR-B): a full CLI releases a reported, held, idle author on that CLI for a fresh dispatch or revive, and
+its next send restores it on its own session; see docs/contracts.md "Native CLI slots". Cases: B1–B5, C4 in
+`tests/e2e/native-slot-park.test.ts`.

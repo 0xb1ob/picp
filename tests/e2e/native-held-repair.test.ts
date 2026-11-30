@@ -5,7 +5,8 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { CommandPost } from "../../src/command-post.ts";
@@ -109,28 +110,34 @@ test("C1: a CI-red head on a held idle native author promotes it with purpose re
 });
 
 // Scenario C2 (the race in PR #891's run log): Given a native author whose reporting turn is still running, When the
-// continuation decides the CI repair while it is busy (a follow_up) and the turn settles right after the reopen, Then
+// continuation decides the CI repair while it is busy (a follow_up) and the turn settles before the delivery, Then
 // the send is never refused as an idle follow_up: no failed receipt, no envelope restore, and a new generation follows.
-test("C2: a repair decided while the native author is busy and delivered as it settles starts a new turn, never a refused follow_up", { skip, timeout: 420_000 }, async (t) => {
-	const gate = { events: "" };
-	const superseded = () => existsSync(gate.events) && readFileSync(gate.events, "utf8").includes('"type":"envelope_superseded"');
-	const f = await repairHome(t, 42, { reported: () => waitFor(superseded, Boolean, { timeoutMs: 120_000, what: "the busy promotion's reopen" }).then(() => undefined) });
-	gate.events = join(f.h.b.home, paths.eventsFile(f.id));
+test("C2: a repair decided while the native author is busy and delivered after it settles starts a new turn, never a refused follow_up", { skip, timeout: 420_000 }, async (t) => {
+	// The parent's native admission (between its busy read and the delivery) runs `claude --version`: a gate on the
+	// parent's PATH only holds it there until the reporting turn has settled, so the delivery always finds it idle.
+	const gate = mkdtempSync(join(tmpdir(), "cp-c2-gate-"));
+	t.after(() => rmSync(gate, { recursive: true, force: true }));
+	const [hold, entered] = [join(gate, "hold"), join(gate, "entered")];
+	const f = await repairHome(t, 42, { reported: () => waitFor(() => existsSync(entered), Boolean, { timeoutMs: 120_000, what: "the busy promotion's admission" }).then(() => undefined) });
+	writeFileSync(join(gate, "claude"), `#!/bin/sh\nif [ "$1" = "--version" ] && [ -f '${hold}' ]; then : > '${entered}'; while [ -f '${hold}' ]; do sleep 0.05; done; fi\nexec '${join(f.h.fakeHome, "bin", "claude")}' "$@"\n`, { mode: 0o755 });
 	await f.post.dispatch({ jobId: f.id, task: "Add src/held.ts, push and open a PR.", model: FAKE_NATIVE_MODEL, driver: "claude", fetch: false });
 	await f.waitCount("envelope_received", 1, "the first report while the turn still runs");
 	assert.equal(f.count("agent_settled"), 0, "the reporting turn is still running");
 	await f.post.continuation.serialize(f.id, async () => {});
+	writeFileSync(hold, "hold");
+	process.env.PATH = [gate, process.env.PATH].join(delimiter);
+	const settled = f.waitCount("agent_settled", 1, "the reporting turn settles before the delivery").then(() => rmSync(hold));
 	await tickRed(f, 42, f.git("rev-parse", "HEAD"));
+	await settled;
 	await f.waitCount("envelope_received", 2, "the repair's report");
 	const [repair] = sends(f);
 	assert.deepEqual([repair?.type, repair?.purpose, repair?.busy_before], ["follow_up_sent", "repair", true], JSON.stringify(sends(f)));
-	assert.ok(repair?.receipt === "queued" || repair?.receipt === "delivered", JSON.stringify(repair));
-	assert.equal(repair?.error, undefined);
-	// Order: the send lands mid-turn, the reporting turn ends (its native_run; a queued turn drains with no settle
-	// between), and only then does the repair run as its own turn and file the second envelope.
+	// The base sent an RPC follow_up here, which the idle worker refused (receipt failed, envelope restored).
+	assert.deepEqual([repair?.receipt, repair?.disposition, repair?.error], ["delivered", "resuming", undefined], JSON.stringify(repair));
+	// Order anchored on the reporting turn's end: it settled, then the repair arrived and ran as its own turn.
 	const types = f.events().map((event) => event.type);
-	const [sent, ended, second] = [types.indexOf("follow_up_sent"), types.indexOf("native_run"), types.lastIndexOf("envelope_received")];
-	assert.ok(sent >= 0 && sent < ended && ended < second, JSON.stringify(types));
+	const [ended, sent, second] = [types.indexOf("agent_settled"), types.indexOf("follow_up_sent"), types.lastIndexOf("envelope_received")];
+	assert.ok(ended >= 0 && ended < sent && sent < second, JSON.stringify(types));
 	assert.equal(f.count("envelope_restored"), 0, "the filed envelope was never restored by a refused send");
 	assert.equal(f.post.fleet.require(f.id).supersessions, 1);
 	assert.notEqual(f.post.integrator.get(f.id)?.next, "surface");

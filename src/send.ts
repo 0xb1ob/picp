@@ -291,11 +291,14 @@ export class Sender {
 			await continueForJob(this.#options.mandates, request.jobId, fleet.read().jobs, "promote");
 			this.#assertContinuationPermission(request.jobId);
 		}
-		if ((parked || (request.purpose === "repair" && request.task === undefined && request.taskFile === undefined)) && this.#options.mandates) {
+		// PR-B: restoring a released native worker relaunches it, so any send (operator, repair, revise) is gated first.
+		const releasedNative = native && !parked && this.#options.released?.(request.jobId) === true;
+		if ((parked || releasedNative || (request.purpose === "repair" && request.task === undefined && request.taskFile === undefined)) && this.#options.mandates) {
 			try {
 				this.#options.mandates.assertPermitted("repair", { jobId: request.jobId, project: record.project, kind: record.kind }, fleet.read().jobs);
 			} catch (error) {
-				throw new SendError((error as Error).message);
+				const message = (error as Error).message;
+				throw new SendError(releasedNative ? `${request.jobId} stays held and released (its ${spec?.label} slot was given up); nothing was sent or relaunched: ${message}` : message);
 			}
 		}
 		if (parked) {

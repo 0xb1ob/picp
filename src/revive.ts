@@ -35,6 +35,7 @@ import { isAbsolute, join } from "node:path";
 import { type Failure, type FleetRecord, isScriptFleetRecord, isoTimestamp, type JobRouting, paths, type Role, type ThinkingLevel } from "./contracts.ts";
 import { NATIVE_UNREVIEWED_FILE_ENV, nativeDoorRefusal, nativeReviveBase, nativeReviveRefusal, sendNativeRevive, writeNativeUnreviewed } from "./drivers/claude-followup.ts";
 import { observeNative } from "./native-availability-observer.ts";
+import { holdNativeSlot } from "./dispatch-driver.ts";
 import { nativeBaseEnv, NativeDriverError, nativeThinkingEnv } from "./drivers/claude.ts";
 import { nativeDriverSpec } from "./drivers/registry.ts";
 import { projectBaseBranch } from "./forge-runtime.ts";
@@ -210,8 +211,8 @@ export interface ReviverOptions {
 	fileExists?: (path: string) => boolean;
 	git?: GitRunner;
 	now?: () => Date;
-	/** 4b-1: at the spawn cap, release another idle held author and reserve its slot (HeldRelease.makeRoom). */
-	makeRoom?: (jobId: string, role: Role) => Promise<(() => void) | undefined>;
+	/** 4b-1/PR-B: free another held author's spawn slot (a release) or, with `driver`, CLI slot (its id). */
+	makeRoom?: (jobId: string, role: Role, driver?: NativeDriver) => Promise<(() => void) | string | undefined>;
 	/** 4b-1: this job's process was stopped by HeldRelease; its revival journals `continuation: "held_release"`. */
 	released?: (jobId: string) => boolean;
 	/** pi's agent dir for skill re-resolution; tests pass a scratch dir. */
@@ -604,8 +605,17 @@ export class Reviver {
 	 * the fleet patch fails, so a crash mid-revival can never leave a live
 	 * worker the fleet does not know about (symmetric with `Dispatcher#dispatch`).
 	 */
-	async revive(jobId: string, options?: RevivePlanOptions): Promise<ReviveResult> {
-		const plan = await this.plan(jobId, options);
+	revive(jobId: string, options?: RevivePlanOptions): Promise<ReviveResult> {
+		return holdNativeSlot(this.#options.home, jobId, () => this.#revive(jobId, options));
+	}
+
+	async #revive(jobId: string, options?: RevivePlanOptions): Promise<ReviveResult> {
+		let plan = await this.plan(jobId, options);
+		// PR-B: a full CLI releases one reported, held, idle author on it once, then plans again on the freed slot.
+		const role = this.#options.fleet.get(jobId)?.worker?.role;
+		if (!plan.ok && plan.code === "native_waiting" && plan.driver && role && typeof (await this.#options.makeRoom?.(jobId, role, plan.driver)) === "string") {
+			plan = await this.plan(jobId, options);
+		}
 		if (!plan.ok) {
 			const message = `cannot revive ${jobId} (${plan.code}): ${plan.message}`;
 			throw plan.driver ? new NativeDriverError(message, "occupied", plan.driver) : new ReviveError(message);
@@ -621,7 +631,7 @@ export class Reviver {
 		// cp-mub7: two processes on one session file fork it — the stale worker goes first.
 		if (plan.closesWorker) await this.#options.manager.shutdown(jobId);
 		const restoring = !continuing && this.#options.released?.(jobId) === true;
-		const reservation = await this.#options.makeRoom?.(jobId, plan.role);
+		const reservation = await this.#options.makeRoom?.(jobId, plan.role).then((made) => (typeof made === "function" ? made : undefined));
 		let managed: ReturnType<WorkerManager["spawn"]>;
 		try {
 			// C8 (c): the list travels by file, so a large dirty tree cannot overflow the spawn's env (E2BIG).
@@ -681,7 +691,9 @@ export class Reviver {
 					: {}),
 				...(this.#options.onUsage ? { onUsage: this.#options.onUsage } : {}),
 			});
-			const worker = { ...record.worker, model: plan.model, pid: managed.worker.pid as number, started_at: isoTimestamp(now()) };
+			// A stale exit (a release, a restart reconcile) would drop the live worker from its CLI's slot count.
+			const { exited_at: _exited, exit_code: _code, ...kept } = record.worker;
+			const worker = { ...kept, model: plan.model, pid: managed.worker.pid as number, started_at: isoTimestamp(now()) };
 			if (options?.recovering || continuing) {
 				// This record entered `revive()` as `phase: failed` (bounded recovery or
 				// operator continuation): the worker just relaunched, so `failed` is no
@@ -698,7 +710,13 @@ export class Reviver {
 					if (plan.routing) job.routing = plan.routing;
 				});
 			} else {
-				await this.#options.fleet.patch(jobId, { worker, ...(plan.routing ? { routing: plan.routing } : {}) });
+				// `mutate`, not `patch`: replacing the worker handle drops the stale exit fields.
+				await this.#options.fleet.mutate((jobs) => {
+					const job = jobs.find((candidate) => candidate.job_id === jobId);
+					if (!job) return;
+					job.worker = worker;
+					if (plan.routing) job.routing = plan.routing;
+				});
 			}
 		} catch (error) {
 			// The fleet must never disagree with the manager: a worker the fleet
