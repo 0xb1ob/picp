@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { formatCiNotice } from "../../src/ci-watch.ts";
 import { CommandPost } from "../../src/command-post.ts";
 import { isoTimestamp, paths } from "../../src/contracts.ts";
 import { IntegrationHolds } from "../../src/integration-hold.ts";
@@ -73,7 +74,21 @@ test("landing S03: a rerun attempt concluding on a mixed-red head wakes the real
 	assert.deepEqual(tick.observations, [], "a confirmed rerun is not re-sent after a restart");
 });
 
-test("landing S03: a real parent relays a newly parked handoff without a model turn", { skip: SKIP, timeout: 180_000 }, async (t) => {
+// PR-A review low: gh named no workflow for either run, and the wake and the held integration step printed the
+// placeholder word "workflow" in its place. Both must name the run by id alone.
+test("landing S03: a rerun with no workflow name is named by its run id in the CI wake and the held integration step", { skip: SKIP, timeout: 300_000 }, async (t) => {
+	const s = await startStack(t);
+	const live = await s.held("nameless rerun", 340);
+	new IntegrationHolds(s.home).hold(live.jobId, "nameless rerun verification");
+	s.setGh({ runs: [run(340, live.head, "completed", "failure", { name: "" }), run(341, live.head, "completed", "success", { name: "", run_attempt: 2 })] });
+	const wake = formatCiNotice((await s.tick(live.jobId)).observations);
+	assert.ok(wake.includes("; rerun: run 341 attempt 2 -> success; still red: run 340"), wake);
+	const held = await s.integrate(live.jobId);
+	assert.ok(held.text.includes("; rerun: run 341 attempt 2 -> success; still red: run 340"), held.text);
+	for (const text of [wake, held.text]) assert.doesNotMatch(text, /workflow run \d/, "no placeholder workflow name");
+});
+
+test("landing S03: a real parent relays a newly parked handoff without a model turn",{ skip: SKIP, timeout: 180_000 }, async (t) => {
 	const s = await startStack(t);
 	const live = await s.held("quiet parked handoff", 306);
 	await s.post.manager.shutdown(live.jobId);

@@ -62,7 +62,7 @@ import type { RunRecorder } from "./run-artifacts.ts";
 import { RunRegistry } from "./runs.ts";
 import type { WorkerManager } from "./worker-manager.ts";
 import type { WorkerProcess } from "./worker-process.ts";
-import { type DriverContext, driverFields, NativeDriverError, holdNativeSlot, liveNativeWorkers, nativeSpawn, observeNative, resolveDriverRoute } from "./dispatch-driver.ts";
+import { type DriverContext, driverFields, NativeDriverError, holdNativeSlot, liveNativeWorkers, nativeRoom, nativeSpawn, observeNative, resolveDriverRoute } from "./dispatch-driver.ts";
 import { type DepsPorts, prepareNodeDeps } from "./worktree-deps.ts";
 import type { MandateStore } from "./mandate.ts";
 import { assertContinuationTask, continuityInputsBlock } from "./mandate-continuity.ts";
@@ -416,8 +416,8 @@ export interface DispatcherOptions extends Pick<WorkerObserverOptions, "onUsage"
 	mandates?: MandateStore;
 	/** node_modules refresh ports (`prepareNodeDeps`), injected in tests: no real npm. */
 	deps?: DepsPorts;
-	/** 4b-1: at the spawn cap, release one idle held author and reserve its slot (HeldRelease.makeRoom); the returned release frees it on failure. */
-	makeRoom?: (jobId: string, role: Role) => Promise<(() => void) | undefined>;
+	/** 4b-1: at the spawn cap (or, with `driver`, a full CLI: the released author's id) free an idle held author's slot (HeldRelease.makeRoom). */
+	makeRoom?: (jobId: string, role: Role, driver?: Parameters<NonNullable<DriverContext["makeNativeRoom"]>>[0]) => Promise<(() => void) | string | undefined>;
 	/** pi's agent dir for skill resolution; tests pass a scratch dir. Defaults to `agentDirFor(process.env)`. */
 	skillAgentDir?: string;
 	/** Reads and gates a `pr` ref; tests inject it. Defaults to `gh pr view` against the project's GitHub origin. */
@@ -571,7 +571,7 @@ export class Dispatcher {
 			},
 			options.routing,
 			options.probe,
-			options.capacity, { home: options.home, jobId: issue.id, kind, delivery, role: profile.frontmatter.role, profile: profile.frontmatter.name, jobs: options.fleet.read().jobs, reserve: true, nativeLive: liveNativeWorkers(options.manager, issue.id), ...(request.driver ? { explicit: request.driver } : {}), ...driverOverrideOf(request.pick) },
+			options.capacity, { home: options.home, jobId: issue.id, kind, delivery, role: profile.frontmatter.role, profile: profile.frontmatter.name, jobs: options.fleet.read().jobs, reserve: true, nativeLive: liveNativeWorkers(options.manager, issue.id), ...(request.driver ? { explicit: request.driver } : {}), ...driverOverrideOf(request.pick), ...nativeRoom(options.makeRoom, issue.id, profile.frontmatter.role) },
 		);
 
 		// Frozen on the record below; an invalid data/worker-bounds.json refuses before any lease.
@@ -712,7 +712,7 @@ export class Dispatcher {
 			// --- 6. spawn + first prompt ------------------------------------
 			recorder = this.#runs.open(issue.id);
 			if (kind === "research") mkdirSync(join(options.home, paths.artifactDir(issue.id)), { recursive: true });
-			reservation = await options.makeRoom?.(issue.id, profile.frontmatter.role);
+			reservation = await options.makeRoom?.(issue.id, profile.frontmatter.role).then((made) => (typeof made === "function" ? made : undefined));
 			await options.manager.ready();
 			assertPipelineProjectionReady(options.home, issue.id);
 			let operatorPick: OperatorPickRecord | undefined;

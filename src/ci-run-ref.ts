@@ -53,14 +53,15 @@ export function rerunsOn(runs: readonly CiRun[], head: string | undefined): { re
 }
 
 /**
- * `""`, or ` (run <id>[ <url>])`, then `; rerun: <workflow> run <id> attempt <n> -> <conclusion>` per re-run,
- * and `; still red: <workflow> run <id>` when a re-run went green while another run stays red.
+ * `""`, or ` (run <id>[ <url>])`, then `; rerun: [<workflow> ]run <id> attempt <n> -> <conclusion>` per re-run,
+ * and `; still red: [<workflow> ]run <id>` when a re-run went green while another run stays red.
  */
 export function formatRunRef(ref: CiRunRef): string {
 	const failing = ref.run_id === undefined ? "" : ` (run ${ref.run_id}${ref.run_url ? ` ${ref.run_url}` : ""})`;
-	const reruns = (ref.reruns ?? []).map((rerun) => `; rerun: ${rerun.workflow ?? "workflow"} run ${rerun.run_id} attempt ${rerun.attempt} -> ${rerun.conclusion}`);
+	const named = (workflow: string | undefined) => (workflow ? `${workflow} ` : "");
+	const reruns = (ref.reruns ?? []).map((rerun) => `; rerun: ${named(rerun.workflow)}run ${rerun.run_id} attempt ${rerun.attempt} -> ${rerun.conclusion}`);
 	const stillRed = ref.run_id !== undefined && (ref.reruns ?? []).some((rerun) => rerun.run_id !== ref.run_id && GREEN_CONCLUSIONS.has(rerun.conclusion));
-	return `${failing}${reruns.join("")}${stillRed ? `; still red: ${ref.workflow ?? "workflow"} run ${ref.run_id}` : ""}`;
+	return `${failing}${reruns.join("")}${stillRed ? `; still red: ${named(ref.workflow)}run ${ref.run_id}` : ""}`;
 }
 
 /** One bounded line naming a red fact's failing tests (src/ci-watch.ts reads them), or why none are named. */

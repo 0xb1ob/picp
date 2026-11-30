@@ -31,7 +31,13 @@ export interface DriverContext {
 	driverOverride?: { driver: RoutingDriver; reason: string };
 	/** Reviewer only: the held, idle author on the same CLI whose slot this reviewer may borrow (cp-912x ruling). */
 	borrowFrom?: string;
+	/** Admission on a full CLI: release one reported, held, idle author there (HeldRelease.makeRoom); its id or none. */
+	makeNativeRoom?: (driver: NativeDriver) => Promise<string | undefined>;
 }
+
+/** Adapts a `makeRoom(jobId, role, driver)` port to `makeNativeRoom`; only a released author's id passes. */
+export const nativeRoom = (makeRoom: ((jobId: string, role: Role, driver: NativeDriver) => Promise<unknown>) | undefined, jobId: string, role: Role) =>
+	makeRoom ? { makeNativeRoom: async (driver: NativeDriver) => { const made = await makeRoom(jobId, role, driver); return typeof made === "string" ? made : undefined; } } : {};
 
 type Capacity = Parameters<typeof resolveWithCapacity>[3];
 
@@ -101,28 +107,40 @@ export async function resolveDriverRoute(
 	// A config error, never a silent fallback: the native primary is the row's (or caller's) own explicit model.
 	spec.modelId(picked.model);
 	spec.assertEffort(picked.thinking);
-	// Selection counts fleet slots too: a lent author's is not counted there either.
-	const jobs = ctx.borrowFrom === undefined ? ctx.jobs : ctx.jobs.filter((job) => job.job_id !== ctx.borrowFrom);
-	const selection = { home: ctx.home, jobId: ctx.jobId, driver: wanted, kind: ctx.kind, role: ctx.role, delivery: ctx.delivery, jobs,
-		...(ctx.profile !== undefined ? { profile: ctx.profile } : {}) };
-	let selected: ReturnType<NativeDriverSpec["selectionRefusal"]> | undefined;
-	let note: string | undefined;
-	let model: string | undefined;
-	let skipped: { category: NativeRefusal; why: string } | undefined;
-	// J5: the row's native candidates in order; the first allowed one S2's subscription evidence does not block wins.
-	// An explicit model is never substituted: a blocked override refuses.
-	const candidates = route.override ? [picked.model] : [picked.model, ...(rule?.fallbacks ?? [])];
-	for (const candidate of candidates.filter(spec.isModel)) {
-		const blocked = allowRefusal(config, ctx.role, candidate)
-			?? await (selected ??= spec.selectionRefusal(selection))
-			?? (spec.availability ? await spec.availability(ctx.home, candidate).then((seen) => ((note = seen.note), seen.blocked)) : undefined);
-		if (!blocked) { model = candidate; break; }
-		skipped ??= blocked;
+	const choose = async (at: DriverContext) => {
+		// Selection counts fleet slots too: a lent author's is not counted there either.
+		const jobs = at.borrowFrom === undefined ? at.jobs : at.jobs.filter((job) => job.job_id !== at.borrowFrom);
+		const selection = { home: at.home, jobId: at.jobId, driver: wanted, kind: at.kind, role: at.role, delivery: at.delivery, jobs,
+			...(at.profile !== undefined ? { profile: at.profile } : {}) };
+		let selected: ReturnType<NativeDriverSpec["selectionRefusal"]> | undefined;
+		let note: string | undefined;
+		let model: string | undefined;
+		let skipped: { category: NativeRefusal; why: string } | undefined;
+		// J5: the row's native candidates in order; the first allowed one S2's subscription evidence does not block wins.
+		// An explicit model is never substituted: a blocked override refuses.
+		const candidates = route.override ? [picked.model] : [picked.model, ...(rule?.fallbacks ?? [])];
+		for (const candidate of candidates.filter(spec.isModel)) {
+			const blocked = allowRefusal(config, at.role, candidate)
+				?? await (selected ??= spec.selectionRefusal(selection))
+				?? (spec.availability ? await spec.availability(at.home, candidate).then((seen) => ((note = seen.note), seen.blocked)) : undefined);
+			if (!blocked) { model = candidate; break; }
+			skipped ??= blocked;
+		}
+		// The slot is still taken synchronously after the last await.
+		return { model, note, skipped, refusal: model === undefined ? skipped : slotRefusal(at, wanted) };
+	};
+	let chosen = await choose(ctx);
+	// PR-B: a full CLI releases one reported, held, idle author on it once; makeRoom holds the freed slot for this job.
+	const released = chosen.refusal?.category === "occupied" && ctx.reserve ? await ctx.makeNativeRoom?.(wanted) : undefined;
+	if (released !== undefined) {
+		const live = ctx.nativeLive?.[wanted]?.filter((key) => key !== released);
+		ctx = { ...ctx, jobs: ctx.jobs.filter((job) => job.job_id !== released), ...(live ? { nativeLive: { ...ctx.nativeLive, [wanted]: live } } : {}) };
+		chosen = await choose(ctx);
 	}
-	// The slot is still taken synchronously after the last await.
-	const refusal = model === undefined ? skipped : slotRefusal(ctx, wanted);
+	const { model, note, skipped, refusal } = chosen;
+	const freed = released === undefined ? "" : `; released ${released}`;
 	// Never another CLI: a full CLI is `occupied` (the caller queues), every other refusal is named.
-	if (refusal) throw new NativeDriverError(`refused: ${ctx.jobId} cannot run on the ${spec.label} driver: ${refusal.why}`, refusal.category, wanted);
+	if (refusal) throw new NativeDriverError(`refused: ${ctx.jobId} cannot run on the ${spec.label} driver: ${refusal.why}${freed}`, refusal.category, wanted);
 	const borrowed = ctx.borrowFrom !== undefined && slotRefusal({ ...ctx, borrowFrom: undefined }, wanted) !== undefined
 		? `borrowed: reviewer using held author's slot (${ctx.borrowFrom}); ` : "";
 	if (ctx.reserve) reserveNativeSlot(ctx.home, ctx.jobId, wanted);
@@ -133,7 +151,7 @@ export async function resolveDriverRoute(
 		...(route.thinking ? { requested_thinking: route.thinking } : {}),
 	};
 	const fellBack = skipped ? `; ${skipped.category}: ${skipped.why}; native fallback ${model}` : "";
-	return { ...native, requested_driver: wanted, driver: wanted, driver_reason: bounded(`${borrowed}${why}; effort ${picked.thinking ?? "CLI default"}${fellBack}${note ? `; ${note}` : ""}`) };
+	return { ...native, requested_driver: wanted, driver: wanted, driver_reason: bounded(`${borrowed}${why}; effort ${picked.thinking ?? "CLI default"}${fellBack}${note ? `; ${note}` : ""}${freed}`) };
 }
 
 const rowOf = (picked: ReturnType<typeof pickModel>, config: RoutingConfig) =>

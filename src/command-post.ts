@@ -921,7 +921,7 @@ export class CommandPost {
 	#journalRecovery(report: ReconcileReport): void {
 		const candidates = report.entries.filter(
 			(entry) => entry.outcome === "failed" || entry.outcome === "revivable" || entry.outcome === "orphan",
-		);
+		).map((entry) => (entry.outcome === "revivable" && this.heldRelease.wasReleased(entry.job_id) ? { ...entry, detail: "released to free a slot; cp_send restores it on its session" } : entry));
 		if (candidates.length === 0) return;
 		const ids = candidates.map((entry) => entry.job_id).sort();
 		this.#journalDurable({
@@ -1147,7 +1147,7 @@ export class CommandPost {
 	/** One observer set for every spawn path (dispatch, revive, bounded recovery), so wiring cannot diverge. */
 	#observers() {
 		const usage = { fleet: this.fleet, runs: this.runs, mandates: this.mandates, journal: (input: DurableWakeupInput) => this.#journalDurable(input) };
-		return { intake: this.intake, settle: this.settle, failures: this.failures, bounds: this.bounds, onUsage: (jobId: string, previous: Usage, current: Usage) => runAuthority(this.mandates.runContext(), jobId).source === "schedule-run" ? observeRunUsage({ ...this.mandates.runContext(), jobs: () => this.fleet.read().jobs, journal: usage.journal }, jobId, previous, current) : observeMandateUsage(usage, jobId, previous, current), makeRoom: (id: string, role: Role) => this.heldRelease.makeRoom(id, role), released: (id: string) => this.heldRelease.wasReleased(id) };
+		return { intake: this.intake, settle: this.settle, failures: this.failures, bounds: this.bounds, onUsage: (jobId: string, previous: Usage, current: Usage) => runAuthority(this.mandates.runContext(), jobId).source === "schedule-run" ? observeRunUsage({ ...this.mandates.runContext(), jobs: () => this.fleet.read().jobs, journal: usage.journal }, jobId, previous, current) : observeMandateUsage(usage, jobId, previous, current), makeRoom: (...room: Parameters<HeldRelease["makeRoom"]>) => this.heldRelease.makeRoom(...room), released: (id: string) => this.heldRelease.wasReleased(id) };
 	}
 
 	async dispatch(request: DispatchRequest & { task: string }): Promise<DispatchResult>;

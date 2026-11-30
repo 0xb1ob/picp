@@ -1,6 +1,6 @@
 import type { FleetRecord } from "./contracts.ts";
 import type { IntegrateResult } from "./integrate.ts";
-import { ciRunRef, formatRunRef } from "./ci-run-ref.ts";
+import { ciRunRef, formatRunRef, rerunsOn } from "./ci-run-ref.ts";
 import { GREEN_CONCLUSIONS, ghCiRuns, readCiForHead, shaMatches } from "./merge-ask.ts";
 import { cancellationSignature } from "./ci-infra-rerun.ts";
 import { statusRunner } from "./actions-ci.ts";
@@ -85,7 +85,7 @@ export async function advanceHeld(input: { jobId: string; record: FleetRecord; c
 		}
 		const parsed = read.runs;
 		const ci = readCiForHead({ branch: record.branch, headSha: head, runs: parsed });
-		const ref = ci.ci === "failed" ? ciRunRef(parsed, head, prUrl) : {};
+		const ref = { ...(ci.ci === "failed" ? ciRunRef(parsed, head, prUrl) : {}), ...rerunsOn(parsed, head) };
 		seen.facts.push(`ci: ${ci.ci} — ${ci.reason}${formatRunRef(ref)}`);
 		seen.lead = `CI ${ci.ci} on ${head.slice(0, 12)}${ref.run_id === undefined ? "" : ` (run ${ref.run_id})`}`;
 		if (ci.ci !== "failed") return wait();
