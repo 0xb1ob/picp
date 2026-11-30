@@ -1,6 +1,6 @@
 import { ToolRunRow } from "../components/ToolRunRow.tsx";
 import { type ComponentChild, createContext } from "preact";
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { matchesSelection, type ProjectSelection, selectionHash, selectionValue } from "../project-filter.ts";
 import type { ContextUsage, SessionEntry, SessionsResponse } from "../../src/viewer/api-types.ts";
 import { contextText, tokens } from "../components/ContextChip.tsx";
@@ -43,8 +43,9 @@ function rowHash(hash: string, value: string): string {
  const rest = q.toString();
  return rest ? `${path}?${rest}` : path;
 }
+const plainClick = (e: MouseEvent): boolean => !(e.button > 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
 function pickRow(e: MouseEvent, value: string): void {
- if (e.button > 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+ if (!plainClick(e)) return;
  e.preventDefault();
  location.hash = selectionHash(location.hash, value);
 }
@@ -102,6 +103,29 @@ function remember(key: string, value: string, what: string) {
 const TOOLS_KEY = "cp-sessions-tool-calls";
 const readToolCalls = (): boolean => readStored(TOOLS_KEY) === "1";
 const rememberToolCalls = (show: boolean) => remember(TOOLS_KEY, show ? "1" : "0", "tool-call toggle");
+/** The project list's remembered state, "1" collapsed or "0" open; absent collapses past COLLAPSE_OVER projects. */
+const PROJECTS_KEY = "cp-sessions-projects-collapsed";
+const COLLAPSE_OVER = 5;
+const narrow = () => typeof matchMedia === "function" && !matchMedia("(min-width: 900px)").matches;
+/**
+ * The project rows under Operator (All, the session's projects, a selection outside them) behind one header naming
+ * the active filter; a click moves the hash and, on a narrow screen, folds the list.
+ */
+function ProjectRows({names,selection,filterable,you}: {names:readonly string[];selection:ProjectSelection;filterable:boolean;you:string}) {
+ const id=useId(), [stored,setStored]=useState(()=>readStored(PROJECTS_KEY));
+ const current=selectionValue(selection), kept=selection && "project" in selection && !names.includes(current) ? [current] : [];
+ const values=["",...[...names,...kept].sort()];
+ const collapsed=stored === null ? values.length-1 > COLLAPSE_OVER : stored === "1";
+ const fold=(next:boolean)=>{const v=next ? "1" : "0"; setStored(v); remember(PROJECTS_KEY,v,"project list");};
+ const label=!selection ? "All projects" : "project" in selection ? selection.project : "Untagged";
+ return <>
+  <button type="button" class="project-rows-head" aria-expanded={!collapsed} aria-controls={id} aria-label={`Project filter: ${label}`} title={label} onClick={()=>fold(!collapsed)}>
+   <span aria-hidden="true">#</span><span class="project-rows-name">{label}</span><span class="project-rows-chevron" aria-hidden="true">{collapsed ? "▸" : "▾"}</span></button>
+  <ul id={id} class="project-rows" aria-label="Projects" hidden={collapsed}>{values.map(v=><li key={v || "all"}>
+  <a href={rowHash(filterable ? location.hash : you,v)} onClick={e=>{if(filterable) pickRow(e,v); if(plainClick(e) && narrow()) fold(true);}} class="project-row" aria-current={filterable && v === current ? "page" : undefined} title={v || "All projects"}>
+   <span aria-hidden="true">#</span><span class="project-row-name">{v || "All projects"}</span></a></li>)}</ul>
+ </>;
+}
 
 const isBubble = (e: SessionEntry) => e.kind === "say" || e.kind === "via";
 type Segment = NonNullable<SessionEntry["segments"]>[number];
@@ -378,11 +402,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const shell=useContext(ShellContext);
  // Combine: from 900 px the chat column carries the rail's chrome, so the shell drops its own rail.
  useLayoutEffect(()=>shell.claimRail?.(),[shell.claimRail]);
- /** The project rows under Operator (All, the session's projects, a selection outside them); a click moves the hash. */
- const projectRows=(you:string)=>{const current=selectionValue(selection), names=data.projects ?? [], kept=selection && "project" in selection && !names.includes(current) ? [current] : [];
-  return <ul class="project-rows" aria-label="Projects">{["",...[...names,...kept].sort()].map(v=><li key={v || "all"}>
-  <a href={rowHash(filterable ? location.hash : you,v)} onClick={filterable ? (e => pickRow(e,v)) : undefined} class="project-row" aria-current={filterable && v === current ? "page" : undefined} title={v || "All projects"}>
-   <span aria-hidden="true">#</span><span class="project-row-name">{v || "All projects"}</span></a></li>)}</ul>;};
+ const projectRows=(you:string)=><ProjectRows names={data.projects ?? []} selection={selection} filterable={filterable} you={you}/>;
  /** Chats: the sidebar from 900 px; the phone's Conversations drawer passes an Operator href keeping the selection. */
  const chats=(you:string)=><><section aria-label="Operator">{row(you,"Operator",history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),data.selected === "you",{avatar:"OP",at:last?.at,context:preview ? null : data.operator_context,preview:!!preview})}{projectRows(you)}</section>
   <section><h2>Fleet · {data.workers.filter(countedLive).length} live</h2>{row(sessionHref("parent"),"CP parent",`${modelText(data.parent.context ?? {})} · ${data.parent.live ? "recent activity" : "no recent activity"}`,data.selected === "parent",{avatar:"CP",phase:data.parent.live ? "working" : "unknown",at:data.parent.last_activity,context:data.parent.context})}<FleetGroups workers={data.workers} done={data.done_workers ?? []} selected={data.selected === "workers" ? data.session_id : null} row={(w,note,href)=>row(href ?? sessionHref("workers",w.id),w.id,`${modelText({model:w.context?.model ?? w.model,thinking:w.thinking})} · ${workerPhase(w)}`,data.session_id === w.id,
