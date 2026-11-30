@@ -25,6 +25,12 @@
 .fleet-group-stuck .fleet-group-count, .session-choice small.session-stuck-reason { color: var(--text); font-weight: 600; }
 /* The Operator's project rows: the retired `.thread-row*` sizes; hover/focus mirror shell.css's `a:hover`. */
 .project-rows { display: flex; flex-direction: column; gap: 1px; margin: 4px 8px 0; padding: 0; list-style: none; }
+.project-rows[hidden] { display: none; }
+/* The list's header: the active filter and a chevron, row-sized; shell.css's focus ring stays. */
+.project-rows-head { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: calc(100% - 16px); min-height: 36px; margin: 4px 8px 0; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.project-rows-head:hover { color: var(--hover); }
+.project-rows-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-rows-chevron { flex-shrink: 0; color: var(--dim); }
 .project-row { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 10px; border-radius: 8px; color: var(--muted); text-decoration: none; font-size: 13px; }
 .project-row[aria-current=page] { background: var(--nav-selected); color: var(--text); }
 .project-row:hover, .project-row:focus-visible { color: var(--hover); }

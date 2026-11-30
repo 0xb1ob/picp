@@ -1,0 +1,1 @@
+- Dashboard: the chat sidebar's project filter list is collapsible behind a header button naming the active filter (`# All projects ▸`); it starts collapsed past five projects, remembers its state in localStorage, and a pick on a narrow screen folds it again.
