@@ -10,6 +10,8 @@ import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { CommandPost } from "../../src/command-post.ts";
+import { FleetStore } from "../../src/fleet.ts";
+import { REPORT_NUDGE_TEXT } from "../../src/settle.ts";
 import { QUOTA_CONTINUE_NUDGE, type QuotaIntent, quotaContinuationFile } from "../../src/quota-continuation.ts";
 import { recordRecoveryAttempt } from "../../src/recovery.ts";
 import { childPids } from "../../src/revive.ts";
@@ -78,6 +80,7 @@ test("F1/F3/F4/F8: a busy send queues until the turn ends, idle sends resume the
 		{ kind: "tool_use", calls: [{ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(ids[0]!)), content: "# native\n" }) }], beforeAnswer: () => sleep(6_000) },
 		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(ids[0]!, h.b.home) }] },
 		{ kind: "text", text: "Reported." },
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(ids[0]!, h.b.home) }] },
 		{ kind: "text", text: "Noted the queued follow-up." },
 		call("Bash", { command: "echo x > native-write.txt" }),
 		{ kind: "tool_use", calls: [{ name: "Read", input: () => ({ file_path: h.settings }) }] },
@@ -143,9 +146,9 @@ test("F1/F3/F4/F8: a busy send queues until the turn ends, idle sends resume the
 	assert.ok(messages(run3).includes("Noted the queued follow-up."), "the idle send resumed the same session");
 	assert.equal(runs.length, 4);
 	assert.deepEqual(runs.map((run) => run.resumed), [false, true, true, true]);
-	// Reports: one accepted per generation (dispatch, then each idle send's reopened slot); the queued turn adds none.
-	assert.equal(events.filter((event) => event.type === "envelope_received").length, 3);
-	assert.equal(events.filter((event) => event.type === "envelope_superseded").length, 2);
+	// Reports: one accepted per generation (dispatch, the queued turn, then each idle send's reopened slot).
+	assert.equal(events.filter((event) => event.type === "envelope_received").length, 4);
+	assert.equal(events.filter((event) => event.type === "envelope_superseded").length, 3);
 
 	// F8: the resumed run still refuses a Bash write and a settings read.
 	const results = toolResults(h.claude.requests);
@@ -178,6 +181,268 @@ test("F1/F3/F4/F8: a busy send queues until the turn ends, idle sends resume the
 	assert.equal(transcript.filter((line) => line.type === "custom_message" && line.content === "Resumed the recorded Claude session").length, 3);
 	const said = transcript.flatMap((line) => line.message?.content?.map((block) => block.text ?? "") ?? []).join("\n");
 	for (const text of ["Queued follow-up: also note the license.", "Idle follow-up two.", "Reported a third time."]) assert.ok(said.includes(text), text);
+	assert.equal(h.claude.overrun(), 0);
+});
+
+type Wake = { customType?: string; content?: string; details?: { job_id?: string; generation?: number } };
+/** The parent's cp-envelope wakes for `id` by generation (one wake may be recorded as several message_start lines). */
+const envelopeWakes = (h: Awaited<ReturnType<typeof nativeHome>>, id: string) => {
+	const wakes = new Map<number, string>();
+	for (const record of h.b.parents.at(-1)?.records() ?? []) {
+		const wake = record.message as Wake | undefined;
+		if (record.type === "message_start" && wake?.customType === "cp-envelope" && wake.details?.job_id === id) wakes.set(wake.details.generation ?? 0, wake.content ?? "");
+	}
+	return wakes;
+};
+const generations = (events: ReturnType<typeof readRunEvents>) =>
+	events.filter((event) => event.type === "envelope_received").map((event) => (event.payload as { generation?: number }).generation);
+
+// Scenario (bao8): Given a turn still running, When a cp_send queues and the turn files generation 1, Then the queued
+// turn starts on a reopened slot, its report is generation 2 and the parent is woken for it. Base refused it as filed.
+test("Q1: a send queued before the first report is its own generation and wakes the parent", { skip, timeout: 420_000 }, async (t) => {
+	let id = "";
+	const h = await nativeHome(t, [
+		{ kind: "tool_use", calls: [{ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(id)), content: "# native\n" }) }], beforeAnswer: () => sleep(6_000) },
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(id, h.b.home) }] },
+		{ kind: "text", text: "Reported." },
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => ({ ...report(id, h.b.home), summary: "QUEUED_TURN_DONE" }) }] },
+		{ kind: "text", text: "Reported the queued follow-up." },
+	]);
+	id = (await h.job()).id;
+	const ends = (await h.b.run([
+		h.dispatch(id),
+		tool("cp_send", { job_id: id, message: "Queued follow-up: also note the license." }),
+		h.wait(id, "agent_settled", 1),
+	], h.env)) as Tool[];
+	const queued = ends.find((end) => end.toolName === "cp_send");
+	assert.equal(queued?.result.details?.receipt, "queued", text(queued));
+	const events = readRunEvents(h.b.home, id);
+	assert.deepEqual(generations(events), [1, 2]);
+	const superseded = events.filter((event) => event.type === "envelope_superseded").map((event) => (event.payload as { reason?: string }).reason);
+	assert.equal(superseded.length, 1);
+	assert.match(superseded[0] ?? "", /queued native turn/);
+	const runs = events.filter((event) => event.type === "native_run").map((event) => event.payload as { report?: boolean; report_refusals?: number });
+	assert.deepEqual(runs.map((run) => [run.report, run.report_refusals]), [[true, 0], [true, 0]]);
+	const live = JSON.parse(readFileSync(join(h.b.home, paths.envelopeFile(id)), "utf8")) as { envelope: { summary: string } };
+	assert.equal(live.envelope.summary, "QUEUED_TURN_DONE");
+	const wakes = await waitFor(() => envelopeWakes(h, id), (seen) => seen.has(2), { timeoutMs: 60_000, what: "the generation 2 cp-envelope wake" })
+		.catch((error: Error) => assert.fail(`${error.message}: ${JSON.stringify([...envelopeWakes(h, id)])}`));
+	assert.deepEqual([...wakes.keys()].sort(), [1, 2]);
+	assert.match(wakes.get(2) ?? "", /QUEUED_TURN_DONE/);
+	assert.equal(h.claude.overrun(), 0);
+});
+
+// Scenario (ko10): Given a queued turn running after generation 1, When a second cp_send queues behind it, Then the
+// queued turns report generations 2 and 3, no report is refused, and each queued message reaches the model once.
+test("Q2: a send queued behind another queued turn reports as the next generation, none refused", { skip, timeout: 420_000 }, async (t) => {
+	let id = "";
+	const h = await nativeHome(t, [
+		{ kind: "tool_use", calls: [{ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(id)), content: "# native\n" }) }], beforeAnswer: () => sleep(6_000) },
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(id, h.b.home) }] },
+		{ kind: "text", text: "Reported." },
+		// The first queued turn holds its first answer so the second send queues behind it.
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => ({ ...report(id, h.b.home), summary: "QUEUED_A_DONE" }) }], beforeAnswer: () => sleep(6_000) },
+		{ kind: "text", text: "Reported queued A." },
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => ({ ...report(id, h.b.home), summary: "QUEUED_B_DONE" }) }] },
+		{ kind: "text", text: "Reported queued B." },
+	]);
+	id = (await h.job()).id;
+	const [a, b] = ["Queued follow-up A: note the license.", "Queued follow-up B: note the author."];
+	const ends = (await h.b.run([
+		h.dispatch(id),
+		tool("cp_send", { job_id: id, message: a }),
+		h.wait(id, "envelope_received", 1),
+		tool("cp_send", { job_id: id, message: b }),
+		h.wait(id, "agent_settled", 1),
+	], h.env)) as Tool[];
+	for (const send of ends.filter((end) => end.toolName === "cp_send")) assert.equal(send.result.details?.receipt, "queued", text(send));
+	const events = readRunEvents(h.b.home, id);
+	assert.deepEqual(generations(events), [1, 2, 3]);
+	const runs = events.filter((event) => event.type === "native_run").map((event) => event.payload as { report?: boolean; report_refusals?: number });
+	assert.deepEqual(runs.map((run) => [run.report, run.report_refusals]), [[true, 0], [true, 0], [true, 0]]);
+	assert.deepEqual(events.filter((event) => event.type === "native_followup_delivered").map((event) => (event.payload as { count?: number }).count), [1, 1]);
+	const last = messages(modelCalls(h.claude.requests).at(-1));
+	for (const message of [a, b]) assert.equal(last.split(message).length - 1, 1, `${message} reached the model once`);
+	const wakes = await waitFor(() => envelopeWakes(h, id), (seen) => seen.has(3), { timeoutMs: 60_000, what: "the generation 3 cp-envelope wake" })
+		.catch((error: Error) => assert.fail(`${error.message}: ${JSON.stringify([...envelopeWakes(h, id)])}`));
+	assert.deepEqual([...wakes.keys()].sort(), [1, 2, 3]);
+	assert.match(wakes.get(2) ?? "", /QUEUED_A_DONE/);
+	assert.match(wakes.get(3) ?? "", /QUEUED_B_DONE/);
+	assert.equal(h.claude.overrun(), 0);
+});
+
+// Scenario: Given a landed PR receipt and a queued follow-up, When the reporting turn ends, Then the parent refuses
+// the reopen, no turn starts, the follow-up stays queued and native_followup_refused names the landed delivery.
+test("Q3: a reopen the parent refuses keeps the follow-up queued and names why", { skip, timeout: 420_000 }, async (t) => {
+	let id = "";
+	const land = async () => {
+		const fleet = new FleetStore({ home: h.b.home });
+		await waitFor(() => fleet.get(id)?.reported_at, Boolean, { timeoutMs: 30_000, what: "generation 1 stamped" });
+		await fleet.mutate((jobs) => {
+			const job = jobs.find((each) => each.job_id === id)!;
+			job.receipts = [...(job.receipts ?? []), { kind: "pr", status: "merged", title: "landed", url: "https://example.invalid/pr/1" }];
+		});
+	};
+	const h = await nativeHome(t, [
+		{ kind: "tool_use", calls: [{ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(id)), content: "# native\n" }) }], beforeAnswer: () => sleep(6_000) },
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(id, h.b.home) }] },
+		{ kind: "text", text: "Reported.", beforeAnswer: land },
+	]);
+	id = (await h.job()).id;
+	const queued = "Queued follow-up: also note the license.";
+	await h.b.run([
+		h.dispatch(id),
+		tool("cp_send", { job_id: id, message: queued }),
+		h.wait(id, "native_followup_refused", 1),
+		h.wait(id, "agent_settled", 1),
+	], h.env);
+	const events = readRunEvents(h.b.home, id);
+	const refused = events.find((event) => event.type === "native_followup_refused")?.payload as { reason?: string; count?: number } | undefined;
+	assert.match(refused?.reason ?? "", /landed delivery/, JSON.stringify(refused));
+	assert.equal(refused?.count, 1);
+	assert.deepEqual(queuedFollowUps(join(h.b.home, paths.runDir(id))), [queued]);
+	assert.equal(events.filter((event) => event.type === "native_run").length, 1);
+	assert.deepEqual(generations(events), [1]);
+	assert.equal(events.some((event) => event.type === "native_followup_delivered"), false);
+	assert.equal(h.claude.overrun(), 0);
+});
+
+// Scenario: Given a 1 ms slot wait, When the queued turn's handshake times out, Then native_followup_refused names
+// the timeout, the claim is requeued and the parent's late ok (or the settle nudge) delivers it as generation 2.
+test("Q4: a timed-out handshake requeues the follow-up and the late reopen delivers it once", { skip, timeout: 420_000 }, async (t) => {
+	let id = "";
+	const filed = (summary: string): ClaudeStep => ({ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => ({ ...report(id, h.b.home), summary }) }] });
+	const h = await nativeHome(t, [
+		{ kind: "tool_use", calls: [{ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(id)), content: "# native\n" }) }], beforeAnswer: () => sleep(6_000) },
+		filed("Native research done."),
+		{ kind: "text", text: "Reported." },
+		filed("QUEUED_LATE_DONE"),
+		{ kind: "text", text: "Reported the late follow-up." },
+		// A settle nudge racing the late ok may queue behind it and take one more reported turn.
+		filed("Nudge answered."),
+		{ kind: "text", text: "Reported after the nudge." },
+	]);
+	id = (await h.job()).id;
+	const queued = "Queued follow-up: also note the license.";
+	await h.b.run([
+		h.dispatch(id),
+		tool("cp_send", { job_id: id, message: queued }),
+		h.wait(id, "native_followup_refused", 1),
+		h.wait(id, "native_followup_delivered", 1),
+		h.wait(id, "agent_settled", 2),
+	], { ...h.env, CP_NATIVE_REPORT_SLOT_WAIT_MS: "1" });
+	const events = readRunEvents(h.b.home, id);
+	const types = events.map((event) => event.type);
+	const refused = events.find((event) => event.type === "native_followup_refused")?.payload as { reason?: string; count?: number } | undefined;
+	assert.match(refused?.reason ?? "", /did not reopen the filed report slot within 1 ms/, JSON.stringify(refused));
+	assert.equal(refused?.count, 1);
+	// Requeued, not run in that busy period: the worker settled between the refusal and the delivery.
+	const refusedAt = types.indexOf("native_followup_refused");
+	const deliveredAt = types.indexOf("native_followup_delivered", refusedAt);
+	assert.ok(types.indexOf("agent_settled", refusedAt) < deliveredAt, types.join(","));
+	// The delivering turn was started by the worker's late ok (native_report_slot_late) or by the parent's settle
+	// nudge; both race here, so exactly one path must hold with its own evidence (Q5 pins the late ok alone).
+	const lateAt = types.indexOf("native_report_slot_late", refusedAt);
+	const byLateOk = lateAt !== -1 && lateAt < deliveredAt && (events[lateAt]?.payload as { count?: number } | undefined)?.count === 1;
+	const nudgedAt = types.indexOf("report_nudged", refusedAt);
+	const delivering = modelCalls(h.claude.requests).find((request) => messages(request).includes(queued));
+	const byNudge = lateAt === -1 && nudgedAt !== -1 && nudgedAt < deliveredAt && messages(delivering).includes(REPORT_NUDGE_TEXT.slice(0, 60));
+	assert.equal(Number(byLateOk) + Number(byNudge), 1, `the delivering path is not exactly one of late ok / settle nudge: ${types.join(",")}`);
+	assert.ok(generations(events).includes(2), JSON.stringify(generations(events)));
+	assert.ok(events.filter((event) => event.type === "native_run").every((event) => (event.payload as { report_refusals?: number }).report_refusals === 0));
+	assert.equal(messages(modelCalls(h.claude.requests).at(-1)).split(queued).length - 1, 1, "the follow-up reached the model once");
+	assert.equal(queuedFollowUps(join(h.b.home, paths.runDir(id))).includes(queued), false);
+	assert.equal(h.claude.overrun(), 0);
+});
+
+// Scenario: Given a merge receipt on disk (the settle nudge skips a landed delivery; the reopen never reads it), When
+// the slot wait times out, Then only the late ok can deliver: native_report_slot_late, then the delivery.
+test("Q5: with the settle nudge suppressed, the late ok alone delivers the requeued follow-up", { skip, timeout: 420_000 }, async (t) => {
+	let id = "";
+	const filed = (summary: string): ClaudeStep => ({ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => ({ ...report(id, h.b.home), summary }) }] });
+	const h = await nativeHome(t, [
+		{ kind: "tool_use", calls: [{ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(id)), content: "# native\n" }) }], beforeAnswer: () => sleep(6_000) },
+		filed("Native research done."),
+		{ kind: "text", text: "Reported." },
+		filed("QUEUED_LATE_ONLY_DONE"),
+		{ kind: "text", text: "Reported the late follow-up." },
+	]);
+	id = (await h.job()).id;
+	const sha = "a".repeat(40), at = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+	const receipt = { schema_version: 1, job_id: id, pr_url: "https://example.invalid/pr/1", merge_commit_sha: sha, head_sha: sha, head_branch: id, recorded_at: at, recorded_by: "q5 test" };
+	mkdirSync(dirname(join(h.b.home, paths.mergeFile(id))), { recursive: true });
+	writeFileSync(join(h.b.home, paths.mergeFile(id)), JSON.stringify(receipt));
+	const queued = "Queued follow-up: also note the license.";
+	await h.b.run([
+		h.dispatch(id),
+		tool("cp_send", { job_id: id, message: queued }),
+		h.wait(id, "native_followup_refused", 1),
+		h.wait(id, "native_followup_delivered", 1),
+		h.wait(id, "agent_settled", 2),
+	], { ...h.env, CP_NATIVE_REPORT_SLOT_WAIT_MS: "1" });
+	const events = readRunEvents(h.b.home, id);
+	const types = events.map((event) => event.type);
+	const refusedAt = types.indexOf("native_followup_refused");
+	assert.match((events[refusedAt]?.payload as { reason?: string } | undefined)?.reason ?? "", /within 1 ms/);
+	assert.equal(types.includes("report_nudged"), false, `the nudge was not suppressed: ${types.join(",")}`);
+	const lateAt = types.indexOf("native_report_slot_late", refusedAt);
+	const deliveredAt = types.indexOf("native_followup_delivered", refusedAt);
+	assert.ok(lateAt !== -1, `no native_report_slot_late: ${types.join(",")}`);
+	assert.equal((events[lateAt]?.payload as { count?: number } | undefined)?.count, 1);
+	assert.ok(lateAt < deliveredAt, types.join(","));
+	assert.deepEqual(generations(events), [1, 2]);
+	const delivering = modelCalls(h.claude.requests).find((request) => messages(request).includes(queued));
+	assert.equal(messages(delivering).includes(REPORT_NUDGE_TEXT.slice(0, 60)), false, "a nudge carried the follow-up");
+	assert.equal(JSON.parse(readFileSync(join(h.b.home, paths.envelopeFile(id)), "utf8")).envelope.summary, "QUEUED_LATE_ONLY_DONE");
+	assert.equal(h.claude.overrun(), 0);
+});
+
+// Scenario: Given the parent paused (SIGSTOP) once generation 1 is stamped, When SIGTERM reaches the worker before the
+// parent's slot ok (sent on SIGCONT), Then no turn starts, the claim is back in the queue and nothing is delivered.
+test("Q6: a stop during the report-slot wait starts no turn and returns the claim undelivered", { skip, timeout: 420_000 }, async (t) => {
+	let id = "";
+	const runDir = () => join(h.b.home, paths.runDir(id));
+	const stopDuringWait = async (parent: number, worker: number) => {
+		try {
+			await waitFor(() => existsSync(join(runDir(), `${NATIVE_FOLLOWUPS_FILE}.claimed`)), Boolean, { timeoutMs: 30_000, what: "the claimed follow-up" });
+			await sleep(1_500);
+			process.kill(worker, "SIGTERM");
+			await sleep(500);
+		} finally {
+			process.kill(parent, "SIGCONT");
+		}
+	};
+	// Pauses the parent so the worker's handshake waits unanswered, then stops the worker inside that wait.
+	const pause = async () => {
+		const fleet = new FleetStore({ home: h.b.home });
+		await waitFor(() => fleet.get(id)?.reported_at, Boolean, { timeoutMs: 30_000, what: "generation 1 stamped" });
+		const worker = fleet.get(id)!.worker.pid;
+		const parent = Number(/^PPid:\s+(\d+)/m.exec(readFileSync(`/proc/${worker}/status`, "utf8"))?.[1]);
+		process.kill(parent, "SIGSTOP");
+		void stopDuringWait(parent, worker);
+	};
+	const h = await nativeHome(t, [
+		{ kind: "tool_use", calls: [{ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(id)), content: "# native\n" }) }], beforeAnswer: () => sleep(6_000) },
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(id, h.b.home) }] },
+		{ kind: "text", text: "Reported.", beforeAnswer: pause },
+	]);
+	id = (await h.job()).id;
+	const queued = "Queued follow-up: also note the license.";
+	await h.b.run([
+		h.dispatch(id),
+		tool("cp_send", { job_id: id, message: queued }),
+		h.wait(id, "process_exit", 1),
+	], { ...h.env, CP_NATIVE_REPORT_SLOT_WAIT_MS: "60000" });
+	const events = readRunEvents(h.b.home, id);
+	const types = events.map((event) => event.type);
+	// The parent's ok did arrive (the slot reopened), so the stop, not a timeout or refusal, kept the turn from starting.
+	assert.ok(types.includes("native_report_slot"), types.join(","));
+	assert.match((events.find((event) => event.type === "envelope_superseded")?.payload as { reason?: string } | undefined)?.reason ?? "", /queued native turn/);
+	assert.equal(types.includes("native_followup_refused"), false, types.join(","));
+	assert.equal(types.includes("native_followup_delivered"), false, "the claim was marked delivered");
+	assert.equal(types.filter((type) => type === "native_run").length, 1, "a turn started after the stop");
+	assert.deepEqual(queuedFollowUps(runDir()), [queued], "the claim was not returned to the queue");
+	assert.equal(existsSync(join(runDir(), `${NATIVE_FOLLOWUPS_FILE}.claimed`)), false);
 	assert.equal(h.claude.overrun(), 0);
 });
 
@@ -514,6 +779,8 @@ test("J7 quota: a native job's due quota continuation revives it plainly and del
 		{ kind: "tool_use", calls: [{ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(id)), content: "# native\n" }) }], beforeAnswer: () => sleep(6_000) },
 		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(id, h.b.home) }] },
 		{ kind: "text", text: "Reported after the quota reset." },
+		// The queued nudge turn starts on a reopened slot, so it reports too.
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(id, h.b.home) }] },
 		{ kind: "text", text: "Continued after the nudge." },
 	]);
 	id = (await h.job()).id;

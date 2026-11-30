@@ -2,8 +2,10 @@
  * Claude CLI follow-ups (N3c): the durable session record that makes a native job resumable, the admission every
  * resume passes before a claude process starts, the busy-send queue, and teardown's scratch removal.
  */
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { isScriptFleetRecord, type JobKind, type Usage } from "../contracts.ts";
@@ -188,6 +190,66 @@ export function returnClaim(runDir: string): void {
 	if (!existsSync(claimed)) return;
 	if (existsSync(file)) writeFileSync(claimed, readFileSync(file, "utf8"), { flag: "a", mode: 0o600 });
 	renameSync(claimed, file);
+}
+
+/** How long a queued native turn waits for the parent to reopen its filed report slot. */
+export const REPORT_SLOT_WAIT_MS = 30_000;
+
+/**
+ * The worker side of the report-slot handshake: `open()` writes `native_report_slot {id}` and resolves on the parent's
+ * `report_slot {for: id, ok, error?}` (passed to `answer`); it returns the refusal or timeout reason, undefined if open.
+ * A late `ok` for a timed-out id calls `onLateOk`: the slot is open now, so the requeued claim is owed a turn.
+ */
+export function reportSlotHandshake(write: (record: Record<string, unknown>) => void, waitMs = REPORT_SLOT_WAIT_MS, onLateOk: () => void = () => {}) {
+	const waiters = new Map<string, (body: { ok?: unknown; error?: unknown }) => void>();
+	// Timed-out ids by when they timed out; an answer later than 10 x REPORT_SLOT_WAIT_MS is dropped, never kept forever.
+	const late = new Map<string, number>();
+	const prune = () => {
+		for (const [id, at] of late) if (Date.now() - at > 10 * REPORT_SLOT_WAIT_MS) late.delete(id);
+	};
+	return {
+		async open(): Promise<string | undefined> {
+			const id = randomUUID();
+			const timeout = new AbortController();
+			const answered = new Promise<{ ok?: unknown; error?: unknown }>((resolve) => waiters.set(id, resolve));
+			write({ type: "native_report_slot", id });
+			const body = await Promise.race([answered, sleep(waitMs, undefined, { signal: timeout.signal }).catch(() => undefined)]);
+			timeout.abort();
+			waiters.delete(id);
+			if (body === undefined) {
+				prune();
+				late.set(id, Date.now());
+				return `the parent did not reopen the filed report slot within ${waitMs} ms`;
+			}
+			return body.ok === true ? undefined : `the parent refused to reopen the report slot: ${String(body.error ?? "no reason given")}`;
+		},
+		/** False when `id` is neither awaited nor timed out. */
+		answer(id: string, body: { ok?: unknown; error?: unknown }): boolean {
+			const waiter = waiters.get(id);
+			if (waiter) return (waiter(body), true);
+			prune();
+			if (!late.delete(id)) return false;
+			if (body.ok === true) onLateOk();
+			return true;
+		},
+	};
+}
+export type ReportSlotHandshake = ReturnType<typeof reportSlotHandshake>;
+
+/**
+ * Before a queued turn whose slot is filed: the handshake, then `halted()` (a stop or freeze during the wait). The
+ * claim is kept only when both pass; otherwise it goes back to the queue and no turn may start.
+ */
+export async function slotForQueuedTurn(slot: ReportSlotHandshake, input: { runDir: string; envelopeFile: string; claimed: string[]; halted: () => boolean; write: (record: Record<string, unknown>) => void }): Promise<{ claimed: string[]; reopened: boolean }> {
+	if (input.claimed.length === 0 || !existsSync(input.envelopeFile)) return { claimed: input.claimed, reopened: false };
+	const refused = await slot.open();
+	if (refused !== undefined) {
+		returnClaim(input.runDir);
+		input.write({ type: "native_followup_refused", count: input.claimed.length, reason: refused });
+		return { claimed: [], reopened: false };
+	}
+	if (input.halted()) return (returnClaim(input.runDir), { claimed: [], reopened: true });
+	return { claimed: input.claimed, reopened: true };
 }
 
 /**
