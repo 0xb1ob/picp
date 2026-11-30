@@ -416,7 +416,7 @@ export interface DispatcherOptions extends Pick<WorkerObserverOptions, "onUsage"
 	mandates?: MandateStore;
 	/** node_modules refresh ports (`prepareNodeDeps`), injected in tests: no real npm. */
 	deps?: DepsPorts;
-	/** 4b-1: at the spawn cap (or, with `driver`, a full CLI: the released author's id) free an idle held author's slot (HeldRelease.makeRoom). */
+	/** 4b-1/PR-B: free an idle held author's spawn slot (a release) or, with `driver`, CLI slot (its id); HeldRelease. */
 	makeRoom?: (jobId: string, role: Role, driver?: Parameters<NonNullable<DriverContext["makeNativeRoom"]>>[0]) => Promise<(() => void) | string | undefined>;
 	/** pi's agent dir for skill resolution; tests pass a scratch dir. Defaults to `agentDirFor(process.env)`. */
 	skillAgentDir?: string;

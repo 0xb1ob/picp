@@ -211,7 +211,7 @@ export interface ReviverOptions {
 	fileExists?: (path: string) => boolean;
 	git?: GitRunner;
 	now?: () => Date;
-	/** 4b-1: at the spawn cap (or, with `driver`, a full CLI: the released author's id) free another held author's slot. */
+	/** 4b-1/PR-B: free another held author's spawn slot (a release) or, with `driver`, CLI slot (its id). */
 	makeRoom?: (jobId: string, role: Role, driver?: NativeDriver) => Promise<(() => void) | string | undefined>;
 	/** 4b-1: this job's process was stopped by HeldRelease; its revival journals `continuation: "held_release"`. */
 	released?: (jobId: string) => boolean;
