@@ -886,7 +886,9 @@ or gate `pending.json`; live means `S.phase` working or starting):
 The thresholds are exported constants: `STUCK_SILENT_SECONDS` = 1800 (mirrors `WEDGED_TOOL_CALL_SECONDS`),
 `STUCK_PICP_STEP_HOURS` = 6, `STUCK_HOLD_HOURS` = 24, `REVIEW_CAP` = 5 (mirrors `REVIEW_MAX_ATTEMPTS`) and
 `UNREPORTED_SETTLE_CAP` = 2 (the `unreported_settles` doc). Stuck is a display label only. It is never a fleet state,
-a wake or an action, so AGENTS.md's "nothing is inferred from age" still governs what the parent does.
+a wake or an action, so AGENTS.md's "nothing is inferred from age" still governs what the parent does. So Stuck
+stays off the reserved amber and coral (`tests/viewer-palette.test.ts`: open human decisions and red CI only). Its
+count and reason line use `--text` at weight 600 over the muted meta line, and the reason text carries the meaning.
 `tests/e2e/viewer-fleet-groups.test.ts` pins every rule, each threshold boundary, collapse and 300 parked rows.
 
 **Composer menu (M3 slice 4, cp-zm9f; commands full match S6).** In the operator chat's composer (`ComposerMenu.tsx`), a
