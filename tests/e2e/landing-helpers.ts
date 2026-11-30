@@ -412,15 +412,20 @@ export async function startStack(t: TestContext, options: { project?: boolean; e
 		agentDir.writeModels(provider);
 		const child = startPiChild({ cwd: home.path, model: direct ? model : startup, env: { ...agentDir.env, CP_HOME: home.path }, extensions: [COMMAND_POST_EXTENSION] });
 		try {
-			await child.prompt(prompt);
+			// A startup CI wake may already be streaming; a plain RPC prompt is then refused ("already processing").
+			const send = async (text: string) => {
+				const response = await child.prompt(text, "followUp");
+				assert.equal(response.success, true, `operator prompt refused: ${JSON.stringify(response)}`);
+			};
+			await send(prompt);
 			if (!direct) {
-				await waitFor(() => provider.requests(`${script}-startup`).some((request) => JSON.stringify(request.body.messages).includes(prompt.split("\n")[0]!)), Boolean, { timeoutMs: 180_000, what: "operator request reaches parent context" });
+				await waitFor(() => provider.requests(`${script}-startup`).some((request) => JSON.stringify(request.body.messages).includes(prompt.split("\n")[0]!)), Boolean, { timeoutMs: 90_000, what: "operator request reaches parent context" });
 				await child.waitForSettled(90_000);
 				const [providerId, modelId] = model.split("/");
 				child.send({ id: script, type: "set_model", provider: providerId, modelId });
 				const switched = await child.waitFor((event) => event.type === "response" && event.id === script);
 				assert.equal(switched.success, true, JSON.stringify(switched));
-				await child.prompt("Continue the operator request already in context.");
+				await send("Continue the operator request already in context.");
 				await waitFor(() => provider.remaining(script), (remaining) => remaining === 0, { timeoutMs: 90_000, what: "operator script consumed" });
 			}
 			await child.waitForSettled(90_000);
