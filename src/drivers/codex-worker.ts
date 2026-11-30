@@ -354,11 +354,13 @@ async function checkpointed(last: Turn | undefined): Promise<number> {
 /** Turns until no admitted follow-up is queued; settles when the open slot's turn reported or the last ended clean. */
 async function serve(first: string | undefined): Promise<number> {
 	busy = true;
-	write({ type: "agent_start" });
 	let reported = false;
 	let last: Turn | undefined;
 	try {
 		let claimed = claimFollowUps(runDir);
+		// A queue-only serve that claimed nothing runs no turn: never an empty prompt.
+		if (first === undefined && claimed.length === 0) return 0;
+		write({ type: "agent_start" });
 		let prompt: string | undefined = [...(first === undefined ? [] : [first]), ...claimed].join("\n\n");
 		const envelopeFile = join(runDir, ENVELOPE_FILE);
 		while (prompt !== undefined) {
@@ -404,6 +406,12 @@ function begin(first: string | undefined): void {
 	void run.then((code) => (code !== 0 ? process.exit(code) : lateOwed ? lateQueuedTurn() : undefined));
 }
 
+/** Idle again with no turn begun: a late ok owed meanwhile has no serve to re-check it, so it is re-checked here. */
+function idleAgain(): void {
+	busy = false;
+	if (lateOwed) lateQueuedTurn();
+}
+
 /** A late `ok` after a slot timeout: the slot is open, so the requeued follow-ups run once admitted again. */
 function lateQueuedTurn(): void {
 	if (stopping) return;
@@ -425,12 +433,12 @@ function lateQueuedTurn(): void {
 				write({ type: "native_report_slot_late", count });
 				return begin(undefined);
 			}
-			busy = false;
+			idleAgain();
 		},
 		(error: unknown) => {
 			admitting = false;
-			busy = false;
 			write({ type: "native_followup_refused", count: queuedFollowUps(runDir).length, reason: (error as Error).message });
+			idleAgain();
 		},
 	).catch((error: unknown) => {
 		// An unreadable queue: named, never a silent idle.
@@ -511,9 +519,9 @@ function command(line: string): void {
 		void startIdlePrompt({ home: env.CP_HOME ?? "", jobId, resumed: resuming }, start).then((refused) => {
 			if (refused === undefined) return;
 			admitting = false;
-			busy = false;
 			say(refused);
 			reply({ success: false, error: refused });
+			idleAgain();
 		});
 		return;
 	}
