@@ -363,6 +363,12 @@ function begin(first: string | undefined): void {
 	void run.then((code) => (code !== 0 ? process.exit(code) : lateOwed ? lateQueuedTurn() : undefined));
 }
 
+/** Idle again with no turn begun: a late ok owed meanwhile has no serve to re-check it, so it is re-checked here. */
+function idleAgain(): void {
+	busy = false;
+	if (lateOwed) lateQueuedTurn();
+}
+
 /** A late `ok` after a slot timeout: the slot is open, so the requeued follow-ups run once admitted again. */
 function lateQueuedTurn(): void {
 	if (stopping) return;
@@ -384,12 +390,12 @@ function lateQueuedTurn(): void {
 				write({ type: "native_report_slot_late", count });
 				return begin(undefined);
 			}
-			busy = false;
+			idleAgain();
 		},
 		(error: unknown) => {
 			admitting = false;
-			busy = false;
 			write({ type: "native_followup_refused", count: queuedFollowUps(runDir).length, reason: (error as Error).message });
+			idleAgain();
 		},
 	).catch((error: unknown) => {
 		// An unreadable queue: named, never a silent idle.
@@ -444,9 +450,9 @@ function command(line: string): void {
 		void startIdlePrompt({ home: env.CP_HOME ?? "", jobId, resumed: resuming }, start).then((refused) => {
 			if (refused === undefined) return;
 			admitting = false;
-			busy = false;
 			process.stderr.write(`[claude cli] ${refused}\n`);
 			reply({ success: false, error: refused });
+			idleAgain();
 		});
 		return;
 	}

@@ -202,7 +202,8 @@ export const REPORT_SLOT_WAIT_MS = 30_000;
  */
 export function reportSlotHandshake(write: (record: Record<string, unknown>) => void, waitMs = REPORT_SLOT_WAIT_MS, onLateOk: () => void = () => {}) {
 	const waiters = new Map<string, (body: { ok?: unknown; error?: unknown }) => void>();
-	// Timed-out ids by when they timed out; an answer later than 10 x REPORT_SLOT_WAIT_MS is dropped, never kept forever.
+	// Timed-out ids by when they timed out, dropped after a fixed 10 x REPORT_SLOT_WAIT_MS: it bounds the parent's answer
+	// latency, which a shortened `waitMs` (CP_NATIVE_REPORT_SLOT_WAIT_MS) does not shorten.
 	const late = new Map<string, number>();
 	const prune = () => {
 		for (const [id, at] of late) if (Date.now() - at > 10 * REPORT_SLOT_WAIT_MS) late.delete(id);
