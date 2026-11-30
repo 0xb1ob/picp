@@ -60,7 +60,7 @@ export function drivenWorker(t: TestContext, entry: string, env: Record<string, 
 
 /**
  * Three turns each queue a busy follow-up whose 1 ms slot handshake times out (late ids A, B, C), then a freeze drain:
- * `[ok A, ok B]` and `[prompt, ok C]` each owe a late ok to a refused admission. `held(n)` resolves once turn n is busy.
+ * `[ok A, ok B]` and `[prompt, ok C]` each owe a late ok to a refused admission. `held(n)`: turn n is busy.
  */
 export async function owedLateOkRun(t: TestContext, input: {
 	home: string; entry: string; env: Record<string, string>; runDir: string; held: (turn: number) => Promise<void>; release: (turn: number) => void;
@@ -110,7 +110,7 @@ export async function owedLateOkRun(t: TestContext, input: {
 	};
 }
 
-/** Each owed ok was re-checked once by the refused admission's idle path: refused again by name, the claim kept queued. */
+/** Each owed ok was re-checked once by the refused admission: refused again by name, the follow-up kept queued. */
 export function assertOwedLateOk(r: Awaited<ReturnType<typeof owedLateOkRun>>): void {
 	const log = `${r.lines.map((line) => JSON.stringify(line)).join("\n")}\n${r.stderr}`;
 	assert.deepEqual(r.lateTurn.map((line) => line.count), [1, 1], log);
