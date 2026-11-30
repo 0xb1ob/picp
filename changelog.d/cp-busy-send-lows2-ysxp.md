@@ -1,0 +1,1 @@
+- #895 follow-up (tests only): Q7 and CX-2l drive a Claude and a Codex worker over their RPC to pin that a refused idle-prompt or late-turn admission re-checks a late report-slot ok owed during it; Q6 now also fails when a turn started after the stop throws (`native_resume_failed`, non-zero exit).

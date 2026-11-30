@@ -16,7 +16,8 @@ import { parseObject, source, timestamp } from "./overview-read.ts";
 import { modelWindows, operatorContext, parentContext, workerContext } from "./context-usage.ts";
 import { modelText } from "./model-text.ts";
 import { parseSkillLines } from "./skill-mentions.ts";
-import { jobProjects, num, obj, recordedDriver, resolveSessionFile, sessionLogFile, sessionRoots, sidebar, str, type Json, type ViewerState } from "./sessions.ts";
+import { jobProjects, num, obj, recordedDriver, resolveSessionFile, sessionLogFile, sessionRoots, sidebar, str, type Json, type SessionRow, type ViewerState } from "./sessions.ts";
+import { fleetGroups } from "./fleet-groups.ts";
 import { BACKLOG_BYTES, readLines, startOffset } from "./tail.ts";
 
 const sendId = (v: unknown): v is string => typeof v === "string" && /^ps-\d{14}-[a-f0-9]{8}$/.test(v);
@@ -338,10 +339,13 @@ export function sessionsView(state: ViewerState, tier: SessionTier, workerId: st
  const now=options.now ?? Date.now();
  const base=sidebar(state,now), windows=modelWindows(state.stateDir);
  const rows={...base,parent:{...base.parent,context:parentContext(state,base.parent,windows)}};
- const workers=[...rows.active,...rows.recent].filter(w=>w.phase !== "done").map(w=>{const context=workerContext(state,w.id,w.model,windows), thinking=context?.thinking ?? w.thinking; return {...w,...(thinking ? {thinking} : {}),...(context ? {context} : {})};});
+ const listed=[...rows.active,...rows.recent].filter(w=>w.phase !== "done").map(w=>{const context=workerContext(state,w.id,w.model,windows), thinking=context?.thinking ?? w.thinking; return {...w,...(thinking ? {thinking} : {}),...(context ? {context} : {})};});
+ const done=rows.recent.filter(w=>w.phase === "done"), groups=fleetGroups(state,[...listed,...done],now);
+ const grouped=(w:SessionRow):SessionRow=>{const g=groups.get(w.id); return g ? {...w,fleet_group:g} : w;};
+ const workers=listed.map(grouped), done_workers=done.map(grouped);
  const selected=tier === "workers" ? workers.find(w=>w.id===(workerId ?? workers[0]?.id)) : null;
  if (tier === "workers" && workerId && !selected) return undefined;
- if (tier === "you" && options.transcript === true) { const view=operatorTranscript(state,options.session ?? null,now,rows,workers); return view && {...view,operator_context:operatorContext(state,windows)}; }
+ if (tier === "you" && options.transcript === true) { const view=operatorTranscript(state,options.session ?? null,now,rows,workers); return view && {...view,operator_context:operatorContext(state,windows),done_workers}; }
  const operatorFile=readOperatorSessions(sessionRoots(state)[0]!)[0]?.file, operator_driver=operatorFile ? recordedDriver(operatorFile) ?? null : null;
  const d=decisions(state,now), warnings:string[]=[];
  for (const [name,availability] of [["escalations",d.escalations.availability],["asks",d.askSource.availability]]) if (availability === "unavailable") warnings.push(`${name} unavailable`);
@@ -382,5 +386,5 @@ export function sessionsView(state: ViewerState, tier: SessionTier, workerId: st
   }
  }
  const shown=entries.slice(-300), pr_chips=attachPrChips(state,shown);
- return {generated_at:new Date(now).toISOString(),selected:tier,session_id:tier === "parent" ? rows.parent.id : selected?.id ?? null,parent:rows.parent,workers,entries:shown,title:tier === "you" ? "Operator ↔ you" : tier === "parent" ? "CP parent" : selected?.id ?? "Workers",subtitle:tier === "you" ? "Recorded decisions and questions" : tier === "workers" && selected ? modelText({model:selected.context?.model ?? selected.model,thinking:selected.thinking}) : "",warnings,truncated,operator_context:operatorContext(state,windows),operator_driver,pr_chips};
+ return {generated_at:new Date(now).toISOString(),selected:tier,session_id:tier === "parent" ? rows.parent.id : selected?.id ?? null,parent:rows.parent,workers,done_workers,entries:shown,title:tier === "you" ? "Operator ↔ you" : tier === "parent" ? "CP parent" : selected?.id ?? "Workers",subtitle:tier === "you" ? "Recorded decisions and questions" : tier === "workers" && selected ? modelText({model:selected.context?.model ?? selected.model,thinking:selected.thinking}) : "",warnings,truncated,operator_context:operatorContext(state,windows),operator_driver,pr_chips};
 }

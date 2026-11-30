@@ -11,10 +11,12 @@ import { paths } from "../../src/contracts.ts";
 import { nativeRevivePrompt, queuedFollowUps } from "../../src/drivers/claude-followup.ts";
 import { FleetStore, isPidAlive } from "../../src/fleet.ts";
 import { AUTH_SENTINEL, fakePids, fakePrompts, fakeRpcMethods, fakeScopes, fakeSpawns, fakeThreadTotal } from "../harness/codex-mock.ts";
-import { codexWorkerHome } from "../harness/codex-worker.ts";
-import { readRunEvents, readRunStatus, treehouseAvailable, waitFor } from "../harness/index.ts";
+import { codexWorkerHome, FAKE_CODEX_REF } from "../harness/codex-worker.ts";
+import { assertOwedLateOk, liveNativeJob, owedLateOkRun } from "../harness/driven-worker.ts";
+import { readRunEvents, readRunStatus, REPO_ROOT, treehouseAvailable, waitFor } from "../harness/index.ts";
 
 const skip = treehouseAvailable() ? false : "needs treehouse on PATH";
+const CODEX_WORKER = join(REPO_ROOT, "src", "drivers", "codex-worker.ts");
 type H = Awaited<ReturnType<typeof codexWorkerHome>>;
 type End = Awaited<ReturnType<H["run"]>>[number];
 const text = (end: End | undefined) => JSON.stringify(end?.result.content ?? "");
@@ -365,5 +367,23 @@ test("CX-2k: a timed-out handshake requeues the follow-up and the late ok alone 
 	assert.deepEqual(delivered.map((each) => each.method), ["turn/start"], "the follow-up reached the CLI once");
 	assert.equal(delivered[0]?.text.trim(), queued, "the late turn carried exactly the requeued follow-up");
 	noQueueLeft(h, job.id);
+	assertClean(h);
+});
+
+// Scenario (Q7 on Codex): Given three timed-out slot handshakes and a freeze drain, When a late ok lands while a
+// late-turn admission or an idle prompt's admission is pending, Then that refused admission re-checks the owed ok.
+// The real parent answers before it reads the prompt, so the test drives the worker's RPC, as Q7 does.
+test("CX-2l: a refused Codex admission re-checks the late ok owed during it", { skip, timeout: 300_000 }, async (t) => {
+	const h = await codexWorkerHome(t);
+	h.setScript({ turns: [1, 2, 3].map((turn) => [{ kind: "hold", marker: `held-${turn}`, forMs: 4_000 }, { kind: "message", text: `Turn ${turn} done.` }]) });
+	const job = await liveNativeJob(t, h.b.home, "codex", FAKE_CODEX_REF);
+	const system = join(job.runDir, "system.md");
+	writeFileSync(system, "You are a test planner.\n");
+	const result = await owedLateOkRun(t, {
+		home: h.b.home, entry: CODEX_WORKER, runDir: job.runDir, env: { ...h.env, ...job.env, CP_CODEX_SYSTEM_PROMPT_FILE: system },
+		held: (turn) => waitFor(() => existsSync(join(h.state, `held-${turn}`)), Boolean, { timeoutMs: 60_000, what: `turn ${turn} held` }).then(() => undefined),
+		release: () => {},
+	});
+	assertOwedLateOk(result);
 	assertClean(h);
 });
