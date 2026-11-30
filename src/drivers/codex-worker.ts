@@ -11,9 +11,11 @@ import { configureLayout, type Delivery, paths, type Usage } from "../contracts.
 import { agentDirOf, claudeMcpSection, type CodexMcpServers, codexMcpConfig, readUserMcpServers } from "../worker-mcp.ts";
 import {
 	assertNativeResume, claimFollowUps, enqueueFollowUp, NATIVE_CODEX_SCRATCH_PREFIX, NATIVE_CODEX_SESSION_FILE, NATIVE_UNREVIEWED_FILE_ENV, type NativeSession,
-	nativeSessionMoved,
-	readNativeSession, readNativeUnreviewed, removeNativeScratch, returnClaim, settleClaim, writeNativeSession,
+	nativeSessionMoved, queuedFollowUps,
+	readNativeSession, readNativeUnreviewed, removeNativeScratch, REPORT_SLOT_WAIT_MS, reportSlotHandshake, returnClaim, settleClaim, slotForQueuedTurn,
+	writeNativeSession,
 } from "./claude-followup.ts";
+import { ENVELOPE_FILE } from "../../extensions/worker-reporter/index.ts";
 import { startIdlePrompt } from "./claude-lifecycle.ts";
 import {
 	implementerArtifactPath, implementerExclusions, nativeWorkerChildEnv, plannerReadOwners,
@@ -56,6 +58,11 @@ let freezing = false;
 const checkpointReplies: Array<(body: Record<string, unknown>) => void> = [];
 // Set while an idle prompt's resume admission is pending: busy, but no turn exists to checkpoint.
 let admitting = false;
+// As the Claude worker: `CP_NATIVE_REPORT_SLOT_WAIT_MS` is test-only, so the timeout path is reachable.
+const slotWait = Number(env.CP_NATIVE_REPORT_SLOT_WAIT_MS);
+const reportSlot = reportSlotHandshake(write, Number.isInteger(slotWait) && slotWait > 0 ? slotWait : REPORT_SLOT_WAIT_MS, () => lateQueuedTurn());
+// Set by a late slot `ok` that found the worker busy: the queue is re-checked when that serve settles.
+let lateOwed = false;
 
 /** Condition 2: `totals` is first written only while the job's class switch is on; a record holding it is updated by
  * every counted run. */
@@ -344,15 +351,16 @@ async function checkpointed(last: Turn | undefined): Promise<number> {
 	return 0;
 }
 
-/** Turns until no admitted follow-up is queued; settles when any turn reported or the last ended clean, else fails. */
-async function serve(first: string): Promise<number> {
+/** Turns until no admitted follow-up is queued; settles when the open slot's turn reported or the last ended clean. */
+async function serve(first: string | undefined): Promise<number> {
 	busy = true;
 	write({ type: "agent_start" });
 	let reported = false;
 	let last: Turn | undefined;
 	try {
 		let claimed = claimFollowUps(runDir);
-		let prompt: string | undefined = [first, ...claimed].join("\n\n");
+		let prompt: string | undefined = [...(first === undefined ? [] : [first]), ...claimed].join("\n\n");
+		const envelopeFile = join(runDir, ENVELOPE_FILE);
 		while (prompt !== undefined) {
 			// A claim settles only once its turn ran: a throw puts the sends back ahead of newer ones, never delivered.
 			const ran = await turn(prompt).catch((error: unknown) => {
@@ -365,7 +373,11 @@ async function serve(first: string): Promise<number> {
 			last = ran;
 			// A named stop takes no queued follow-up: another turn would be the nudge the stop forbids.
 			claimed = ran.stopped || freezing ? [] : await dueFollowUps(ran);
-			// A checkpoint during the admission await: the claim goes back and the freeze ends the loop.
+			// A queued turn owes its own report: the parent intakes the filed one and reopens the slot first.
+			const slot = await slotForQueuedTurn(reportSlot, { runDir, envelopeFile, claimed, halted: () => stopping || freezing, write });
+			claimed = slot.claimed;
+			if (slot.reopened && claimed.length > 0) reported = reportedNow = false;
+			// A checkpoint during the admission or slot await: the claim goes back and the freeze ends the loop.
 			if (freezing && claimed.length > 0) claimed = (returnClaim(runDir), []);
 			prompt = claimed.length > 0 ? claimed.join("\n\n") : undefined;
 		}
@@ -377,6 +389,54 @@ async function serve(first: string): Promise<number> {
 	if (!reported && !last?.settles) return last?.code ?? 1;
 	write({ type: "agent_settled" });
 	return 0;
+}
+
+/** Starts `serve`; a run that fails or ends non-zero exits the worker. `first` undefined runs the queue alone. */
+function begin(first: string | undefined): void {
+	run = serve(first).catch((error: unknown) => {
+		if (resuming) write({ type: "native_resume_failed", reason: (error as Error).message });
+		freezing = false;
+		for (const answer of checkpointReplies.splice(0)) answer({ success: false, error: `the turn failed before a checkpoint: ${(error as Error).message}` });
+		say(`refused: ${(error as Error).message}`);
+		return 1;
+	});
+	// A late ok that landed after this serve's last queue check is honoured once it settles.
+	void run.then((code) => (code !== 0 ? process.exit(code) : lateOwed ? lateQueuedTurn() : undefined));
+}
+
+/** A late `ok` after a slot timeout: the slot is open, so the requeued follow-ups run once admitted again. */
+function lateQueuedTurn(): void {
+	if (stopping) return;
+	if (busy) return void (lateOwed = true);
+	lateOwed = false;
+	try {
+		if (queuedFollowUps(runDir).length === 0) return;
+	} catch (error) {
+		return void write({ type: "native_followup_refused", count: 0, reason: (error as Error).message });
+	}
+	busy = true;
+	admitting = true;
+	void assertNativeResume({ home: env.CP_HOME ?? "", jobId, what: "queued follow-up" }).then(
+		() => {
+			admitting = false;
+			const count = !stopping && !freezing ? queuedFollowUps(runDir).length : 0;
+			if (count > 0) {
+				reportedNow = false;
+				write({ type: "native_report_slot_late", count });
+				return begin(undefined);
+			}
+			busy = false;
+		},
+		(error: unknown) => {
+			admitting = false;
+			busy = false;
+			write({ type: "native_followup_refused", count: queuedFollowUps(runDir).length, reason: (error as Error).message });
+		},
+	).catch((error: unknown) => {
+		// An unreadable queue: named, never a silent idle.
+		busy = false;
+		write({ type: "native_followup_refused", count: 0, reason: (error as Error).message });
+	});
 }
 
 /** Queues a steer the CLI refused, unless this busy period already reported: then it fails with nothing queued. */
@@ -405,7 +465,7 @@ function steer(message: string, reply: (body: Record<string, unknown>) => void):
 }
 
 function command(line: string): void {
-	let request: { id?: unknown; type?: unknown; message?: unknown };
+	let request: { id?: unknown; type?: unknown; message?: unknown; for?: unknown; ok?: unknown; error?: unknown };
 	try {
 		request = JSON.parse(line) as typeof request;
 	} catch {
@@ -413,6 +473,10 @@ function command(line: string): void {
 	}
 	const reply = (body: Record<string, unknown>) => write({ type: "response", id: request.id, command: request.type, ...body });
 	if (request.type === "get_state") return reply({ success: true, data: { sessionId: jobId, sessionFile } });
+	if (request.type === "report_slot") {
+		const waited = reportSlot.answer(String(request.for), { ok: request.ok, error: request.error });
+		return reply(waited ? { success: true } : { success: false, error: `${jobId}: no report-slot request ${String(request.for)} is pending` });
+	}
 	if (request.type === "checkpoint") {
 		if (!ship) return reply({ success: false, error: codexDoorRefusal(jobId, "checkpoint") });
 		if (!busy) return reply({ success: false, error: `${jobId}: the native worker is idle; there is no turn to checkpoint` });
@@ -442,14 +506,7 @@ function command(line: string): void {
 		const start = () => {
 			admitting = false;
 			reply({ success: true, data: { disposition: resuming ? "resuming" : "started" } });
-			run = serve(message).catch((error: unknown) => {
-				if (resuming) write({ type: "native_resume_failed", reason: (error as Error).message });
-				freezing = false;
-				for (const answer of checkpointReplies.splice(0)) answer({ success: false, error: `the turn failed before a checkpoint: ${(error as Error).message}` });
-				say(`refused: ${(error as Error).message}`);
-				return 1;
-			});
-			void run.then((code) => (code === 0 ? undefined : process.exit(code)));
+			begin(message);
 		};
 		void startIdlePrompt({ home: env.CP_HOME ?? "", jobId, resumed: resuming }, start).then((refused) => {
 			if (refused === undefined) return;
