@@ -1,0 +1,321 @@
+/**
+ * Fleet groups in the Chats sidebar (cp-4qfg) through `bin/cp-view` on a scratch home with a pinned clock: the
+ * `/api/sessions` `fleet_group` and `done_workers` fields, and the served sidebar and phone drawer they group.
+ */
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { test } from "node:test";
+import { operatorSessionsFile } from "../../src/viewer/operator-sessions.ts";
+import { browserShims, openTab, type Tab, until } from "../harness/dashboard.ts";
+import { type Json, jsonl, viewer, write } from "../harness/conversations.ts";
+
+const PINNED = "2026-11-30T12:00:00.000Z";
+const NOW = Date.parse(PINNED);
+const ago = (seconds: number) => new Date(NOW - seconds * 1000).toISOString();
+const HOUR = 3600;
+const HEAD = "0123456789abcdef0123456789abcdef01234567";
+const PR = (n: number) => `https://github.com/acme/demo/pull/${n}`;
+const PARENT = "/api/sessions?view=parent";
+
+type Seeder = (stateDir: string, home: string) => void;
+const job = (job_id: string, phase: string, extra: Json = {}) => ({
+	job_id, project: "demo", kind: "ship", delivery: "pr", phase, dispatched_at: ago(10 * HOUR),
+	worker: { profile: "implementer", role: "implementer", model: "acme/x" }, ...extra,
+});
+const parked = (n: number, extra: Json = {}) => ({ handed_at: ago(2 * HOUR), head_sha: HEAD, pr_url: PR(n), base: "main", cycle: 1, frozen_seconds: 60, ...extra });
+const run = (stateDir: string, id: string, ...parts: string[]) => join(stateDir, "runs", id, ...parts);
+const status = (stateDir: string, id: string, phase: string, extra: Json = {}) =>
+	write(run(stateDir, id, "status.json"), { job_id: id, phase, started_at: ago(9 * HOUR), ...extra });
+const integration = (stateDir: string, id: string, next: string, extra: Json = {}) =>
+	write(run(stateDir, id, "integration.json"), { schema_version: 1, job_id: id, branch: id, step: "review", next, resolve_attempts: 0, facts: [], reason: `${id}: ${next}`, started_at: ago(HOUR), updated_at: ago(600), ...extra });
+const envelope = (stateDir: string, id: string) => write(run(stateDir, id, "envelope.json"), { envelope: { head_sha: HEAD } });
+const escalation = (id: string, kind: string, jobId: string, createdAt: string) =>
+	({ id, kind, status: "open", job_ids: [jobId], question: `Demo question for ${jobId}?`, created_at: createdAt });
+/** One operator transcript, so the phone's Conversations drawer (operator Full transcript only) can open. */
+function operatorChat(stateDir: string, home: string) {
+	const chat = join(home, "pi-sessions", "chat.jsonl");
+	write(chat, jsonl([{ type: "message", timestamp: ago(60), message: { role: "assistant", content: [{ type: "text", text: "DEMO-REPLY" }] } }]));
+	write(operatorSessionsFile(join(stateDir, "sessions")), jsonl([{ at: ago(120), session_file: chat }]));
+}
+
+/**
+ * One job per group: live, review owed, parked with the team 7 h after its `next: wait` record, failed, merged, closed;
+ * Waiting for team also gets operator rows (an escalation, 1 h holds over `wait` and `review`), seeded first.
+ */
+const CATEGORIES: Seeder = (stateDir, home) => {
+	operatorChat(stateDir, home);
+	write(join(stateDir, "fleet.json"), { jobs: [
+		job("cp-live-a1b2", "waiting"),
+		job("cp-owed-c3d4", "held", { reported_at: ago(HOUR) }),
+		job("cp-asked-m3n4", "held"),
+		job("cp-hold-n5p6", "held"),
+		job("cp-hold-q7r8", "held"),
+		job("cp-team-e5f6", "awaiting_merge", { awaiting_merge: parked(7) }),
+		job("cp-review-s9t0", "held"),
+		job("cp-failed-g7h8", "failed", { failure: { class: "spawn_failed", message: "worker exited 1\nat spawn" } }),
+		job("cp-merged-i9j0", "done", { closed_at: ago(HOUR) }),
+		job("cp-closed-k1l2", "done", { closed_at: ago(2 * HOUR) }),
+	] });
+	status(stateDir, "cp-live-a1b2", "working", { last_activity_at: ago(60) });
+	for (const id of ["cp-owed-c3d4", "cp-asked-m3n4", "cp-hold-n5p6", "cp-hold-q7r8", "cp-review-s9t0"]) status(stateDir, id, "exited");
+	envelope(stateDir, "cp-owed-c3d4");
+	integration(stateDir, "cp-owed-c3d4", "review");
+	integration(stateDir, "cp-team-e5f6", "wait", { step: "start", updated_at: ago(7 * HOUR) });
+	integration(stateDir, "cp-asked-m3n4", "done", { step: "close" });
+	write(join(stateDir, "escalations.json"), { items: [escalation("es-plan4", "plan_approval", "cp-asked-m3n4", ago(HOUR))] });
+	integration(stateDir, "cp-hold-n5p6", "wait", { step: "ci", updated_at: ago(7 * HOUR) });
+	write(run(stateDir, "cp-hold-n5p6", "integration-hold.json"), { job_id: "cp-hold-n5p6", reason: "demo release freeze", held_at: ago(HOUR) });
+	integration(stateDir, "cp-hold-q7r8", "review", { updated_at: ago(7 * HOUR) });
+	write(run(stateDir, "cp-hold-q7r8", "integration-hold.json"), { job_id: "cp-hold-q7r8", reason: "waiting on the demo security sign-off", held_at: ago(HOUR) });
+	integration(stateDir, "cp-review-s9t0", "surface", { step: "permit",
+		reason: "cp-review-s9t0: GitHub blocks this merge: 2 approving review(s) still required (reviewDecision=REVIEW_REQUIRED)" });
+	write(join(stateDir, "awaiting-merge-watch.json"), { prs: [{ job_id: "cp-team-e5f6", cycle: 1, head_sha: HEAD, approvals: 1, approvals_required: 2 }] });
+	write(run(stateDir, "cp-merged-i9j0", "merge.json"), { job_id: "cp-merged-i9j0", merged_at: ago(HOUR), pr_url: PR(9), merge_commit_sha: "f".repeat(40) });
+};
+const CATEGORY_GROUPS = {
+	"cp-live-a1b2": { group: "in_progress", reason: "working" },
+	"cp-owed-c3d4": { group: "automated_review", reason: "review owed on 0123456789ab" },
+	"cp-team-e5f6": { group: "waiting_for_team", reason: "with team 2h 0m · 1/2 approvals" },
+	"cp-review-s9t0": { group: "waiting_for_team", reason: "merge waits on team review" },
+	"cp-asked-m3n4": { group: "waiting_for_team", reason: "awaiting operator: plan approval (es-plan4)" },
+	"cp-hold-n5p6": { group: "waiting_for_team", reason: "held by operator: demo release freeze" },
+	"cp-hold-q7r8": { group: "waiting_for_team", reason: "held by operator: waiting on the demo security sign-off" },
+	"cp-failed-g7h8": { group: "stuck", reason: "failed: worker exited 1" },
+};
+const DONE_GROUPS = { "cp-merged-i9j0": { group: "done", reason: "merged" }, "cp-closed-k1l2": { group: "done", reason: "closed" } };
+
+const groupsOf = (rows: Json[]) => Object.fromEntries(rows.map((w) => [w.id, w.fleet_group]));
+async function sessions(d: Awaited<ReturnType<typeof viewer>>, path = PARENT): Promise<Json> {
+	const got = await d.send(path);
+	assert.equal(got.status, 200, path);
+	return got.body;
+}
+/** Each rendered group of `scope`: id, header label, count and the row ids it renders. */
+const shown = (tab: Tab, scope: string) => tab.$$(`${scope} .fleet-group`).map((g) => ({
+	group: g.getAttribute("data-group"), name: g.querySelector(".fleet-group-name")?.textContent,
+	count: g.querySelector(".fleet-group-count")?.textContent, open: g.querySelector(".fleet-group-head")?.getAttribute("aria-expanded"),
+	rows: [...g.querySelectorAll(".session-choice strong")].map((s) => s.getAttribute("title")),
+}));
+const CATEGORY_DOM = [
+	{ group: "in_progress", name: "In progress", count: "1", open: "true", rows: ["cp-live-a1b2"] },
+	{ group: "automated_review", name: "Automated review", count: "1", open: "true", rows: ["cp-owed-c3d4"] },
+	{ group: "waiting_for_team", name: "Waiting for team", count: "5", open: "true",
+		rows: ["cp-team-e5f6", "cp-review-s9t0", "cp-asked-m3n4", "cp-hold-n5p6", "cp-hold-q7r8"] },
+	{ group: "stuck", name: "Stuck", count: "1", open: "true", rows: ["cp-failed-g7h8"] },
+	{ group: "done", name: "Done", count: "2", open: "false", rows: [] },
+];
+
+// Scenario FG-1: Given the CATEGORIES fleet, When the parent view loads, Then /api/sessions groups every worker and
+//   lists the done ones newest first; desktop and phone show the five groups in order with counts. A team-parked PR's
+//   7 h `next: wait` and a 1 h hold over `wait` or `review` never read Automated review; team rows list first.
+test("FG-1: the Fleet groups each job by recorded state, in order, with counts, on desktop and phone", { timeout: 120_000 }, async (t) => {
+	const d = await viewer(t, { at: PINNED, seed: CATEGORIES });
+	const body = await sessions(d);
+	assert.deepEqual(groupsOf(body.workers), CATEGORY_GROUPS, "workers[].fleet_group");
+	assert.deepEqual(body.done_workers.map((w: Json) => w.id), ["cp-merged-i9j0", "cp-closed-k1l2"], "done_workers newest first");
+	assert.deepEqual(groupsOf(body.done_workers), DONE_GROUPS, "done_workers[].fleet_group");
+	const chat = await sessions(d, "/api/sessions?view=you&transcript=1");
+	assert.deepEqual([groupsOf(chat.workers), groupsOf(chat.done_workers)], [CATEGORY_GROUPS, DONE_GROUPS], "the operator transcript carries the same");
+
+	const desk = await d.open("#sessions?view=parent");
+	await desk.find(".session-sidebar .fleet-group");
+	assert.deepEqual(shown(desk, ".session-sidebar"), CATEGORY_DOM, "desktop sidebar");
+	assert.deepEqual(desk.$$(".session-sidebar h2").map((h) => h.textContent), ["Fleet · 1 live"], "the Fleet heading is unchanged");
+	assert.equal(desk.$$(".session-sidebar .session-stuck-reason").length, 1, "only the stuck row carries a reason");
+
+	const phone = await d.open("#sessions?view=you&transcript=1");
+	browserShims(t, phone);
+	phone.click(await phone.find(".session-bar .workspace-sessions-open"));
+	await phone.find("dialog.workspace-sessions[open] .fleet-group");
+	assert.deepEqual(shown(phone, ".workspace-sessions"), CATEGORY_DOM, "phone Conversations drawer");
+});
+
+/** One Stuck job per rule ST-1…ST-10 (two for ST-7, ST-8 and ST-9). */
+const STUCK: Seeder = (stateDir) => {
+	write(join(stateDir, "fleet.json"), { jobs: [
+		job("cp-st1-fail", "failed", { failure: { class: "bounds_exceeded" } }),
+		job("cp-st2-loop", "held"),
+		job("cp-st3-gone", "awaiting_merge", { awaiting_merge: parked(3, { pending: { kind: "closed_unmerged", event_id: "ev-3", observed_at: ago(60) } }) }),
+		job("cp-st4-refused", "held"),
+		job("cp-st5-capped", "held"),
+		job("cp-st6-red", "held"),
+		job("cp-st7-exited", "waiting"),
+		job("cp-st7-settled", "waiting", { unreported_settles: 2, unreported_work: { state: "dirty", files: ["a.ts"], file_count: 1, commits_ahead: 0 } }),
+		job("cp-st8-quiet", "waiting"),
+		job("cp-st8-tool", "waiting"),
+		job("cp-st9-asked", "held"),
+		job("cp-st9-held", "held"),
+		job("cp-st10-queued", "held"),
+	] });
+	for (const id of ["cp-st2-loop", "cp-st4-refused", "cp-st5-capped", "cp-st6-red", "cp-st9-asked", "cp-st9-held", "cp-st10-queued"]) status(stateDir, id, "exited");
+	write(join(stateDir, "escalations.json"), { items: [
+		escalation("es-loop2", "loop_exhausted", "cp-st2-loop", ago(60)),
+		escalation("es-ask9", "product_ambiguity", "cp-st9-asked", ago(25 * HOUR)),
+	] });
+	integration(stateDir, "cp-st4-refused", "surface", { step: "permit", reason: "cp-st4-refused: the repository refuses this merge (mergeStateStatus=DIRTY)" });
+	envelope(stateDir, "cp-st5-capped");
+	for (let n = 1; n <= 5; n++) write(run(stateDir, "cp-st5-capped", `review-${n}.json`), { job_id: "cp-st5-capped", attempt: n, head_sha: HEAD, verdict: "revise", diff_stat: { truncated: false }, decided_at: ago(6000 - n) });
+	envelope(stateDir, "cp-st6-red");
+	write(join(stateDir, "ci-watch.json"), { jobs: [{ job_id: "cp-st6-red", head_sha: HEAD, last_ci: "failed" }] });
+	integration(stateDir, "cp-st6-red", "resolve", { step: "ci", resolve_attempts: 1 });
+	status(stateDir, "cp-st7-exited", "exited");
+	status(stateDir, "cp-st7-settled", "idle");
+	status(stateDir, "cp-st8-quiet", "working", { last_activity_at: ago(1800) });
+	status(stateDir, "cp-st8-tool", "working", { last_activity_at: ago(2000), current_tool: { name: "bash", tool_call_id: "call-1", started_at: ago(2400) } });
+	write(run(stateDir, "cp-st9-held", "integration-hold.json"), { job_id: "cp-st9-held", reason: "operator asked to wait for the release train", held_at: ago(24 * HOUR) });
+	write(join(stateDir, "native-wait.json"), { schema_version: 1, entries: [
+		{ kind: "review", job_id: "cp-st10-queued", driver: "codex", text: "waiting for Codex CLI capacity", request: {}, queued_at: ago(6 * HOUR) },
+	] });
+};
+const STUCK_REASONS = {
+	"cp-st1-fail": "failed: bounds_exceeded",
+	"cp-st2-loop": "loop exhausted (es-loop2)",
+	"cp-st3-gone": "PR closed without merge",
+	"cp-st4-refused": "merge refused: the repository refuses this merge (mergeStateStatus=DIRTY)",
+	"cp-st5-capped": "5 reviews, no pass on 0123456789ab",
+	"cp-st6-red": "CI red on 0123456789ab after a repair",
+	"cp-st7-exited": "worker exited with no report",
+	"cp-st7-settled": "settled 2× without a report, uncommitted work on disk",
+	"cp-st8-quiet": "no activity for 30m",
+	"cp-st8-tool": "tool bash silent 33m",
+	"cp-st9-asked": "es-ask9 product ambiguity unanswered 25h 0m",
+	"cp-st9-held": "integration held 24h 0m: operator asked to wait for the release train",
+	"cp-st10-queued": "waiting for Codex CLI capacity for 6h 0m",
+};
+
+// Scenario FG-2: Given one job per stuck rule, When the parent view loads, Then each is Stuck with its rule's exact
+//   reason in the payload and in one `small.session-stuck-reason` (full text in its title), the meta line unchanged.
+test("FG-2: every stuck rule fires with its one-line reason, the meta line kept", { timeout: 120_000 }, async (t) => {
+	const d = await viewer(t, { at: PINNED, seed: STUCK });
+	const body = await sessions(d);
+	assert.deepEqual(Object.fromEntries(body.workers.map((w: Json) => [w.id, w.fleet_group?.group])), Object.fromEntries(Object.keys(STUCK_REASONS).map((id) => [id, "stuck"])));
+	assert.deepEqual(Object.fromEntries(body.workers.map((w: Json) => [w.id, w.fleet_group?.reason])), STUCK_REASONS, "payload reasons");
+	const tab = await d.open("#sessions?view=parent");
+	await tab.find(".session-sidebar .fleet-group-stuck .session-stuck-reason");
+	const rows = tab.$$(".session-sidebar .fleet-group-stuck .session-choice");
+	const read = (row: Element) => [row.querySelector("strong")?.getAttribute("title"), {
+		reason: row.querySelector("small.session-stuck-reason")?.textContent, title: row.querySelector("small.session-stuck-reason")?.getAttribute("title"),
+		meta: row.querySelector("small.session-model")?.textContent }];
+	const metaOf = (w: Json) => `x · ${w.run_phase ?? "no run status"}`;
+	assert.deepEqual(Object.fromEntries(rows.map(read)), Object.fromEntries(body.workers.map((w: Json) => [w.id, { reason: STUCK_REASONS[w.id as keyof typeof STUCK_REASONS], title: STUCK_REASONS[w.id as keyof typeof STUCK_REASONS], meta: metaOf(w) }])), "one reason line per stuck row");
+	assert.equal(tab.$(".session-sidebar .fleet-group-stuck .fleet-group-count")?.textContent, "13");
+});
+
+// Scenario FG-3: Given the category fixture, When Done is opened and In progress collapsed, Then Done's rows link to
+//   their job pages and a collapsed group renders no rows; the choice survives a reopen, and opening a worker of a
+//   collapsed group shows that group open whatever its stored state.
+test("FG-3: groups collapse, Done starts collapsed, the choice persists and the selected group stays open", { timeout: 120_000 }, async (t) => {
+	const d = await viewer(t, { at: PINNED, seed: CATEGORIES });
+	const tab = await d.open("#sessions?view=parent");
+	const head = (id: string) => tab.$(`.session-sidebar .fleet-group-${id} .fleet-group-head`)!;
+	const rowsOf = (id: string) => tab.$$(`.session-sidebar .fleet-group-${id} .session-choice`);
+	await tab.find(".session-sidebar .fleet-group-done");
+	assert.deepEqual([head("done").getAttribute("aria-expanded"), rowsOf("done").length], ["false", 0], "Done collapsed on first load");
+	tab.click(head("done"));
+	await until(() => rowsOf("done").length, (n) => n === 2, "Done rows");
+	assert.deepEqual(rowsOf("done").map((a) => a.getAttribute("href")), ["#job/cp-merged-i9j0", "#job/cp-closed-k1l2"], "Done rows open the job page");
+	tab.click(head("in_progress"));
+	await until(() => rowsOf("in_progress").length, (n) => n === 0, "In progress collapsed");
+	assert.equal(head("in_progress").getAttribute("aria-expanded"), "false");
+	assert.deepEqual(JSON.parse(tab.storage.get("cp-sessions-fleet-collapsed")!), ["in_progress"], "stored collapse state");
+
+	const again = await tab.reopen();
+	await again.find(".session-sidebar .fleet-group-done .session-choice");
+	assert.deepEqual(shown(again, ".session-sidebar").map((g) => [g.group, g.open, g.rows.length]),
+		[["in_progress", "false", 0], ["automated_review", "true", 1], ["waiting_for_team", "true", 5], ["stuck", "true", 1], ["done", "true", 2]], "after reopen");
+
+	const picked = await tab.reopen("#sessions?view=workers&id=cp-live-a1b2");
+	const row = await picked.find('.session-sidebar .fleet-group-in_progress .session-choice[aria-current="page"]');
+	assert.equal(row.getAttribute("href"), "#sessions?view=workers&id=cp-live-a1b2", "the selected worker's group renders open");
+	picked.click(picked.$(".session-sidebar .fleet-group-in_progress .fleet-group-head")!);
+	await new Promise((done) => setTimeout(done, 100));
+	assert.equal(picked.$$(".session-sidebar .fleet-group-in_progress .session-choice").length, 1, "the selected group does not collapse");
+});
+
+// Scenario FG-4: Given a silent live worker, an owed review, an escalation, holds and a team-parked PR whose record
+//   says `next: wait`, all from T0, When the clock moves to 1 s before and onto each threshold, Then each row keeps its
+//   group until its threshold and is Stuck from it; the parked PR and the held review never pass Automated review.
+test("FG-4: each threshold is a boundary: one second before it the row keeps its group, at it the row is Stuck", { timeout: 120_000 }, async (t) => {
+	const T0 = ago(0);
+	const d = await viewer(t, { at: PINNED, seed: (stateDir) => {
+		write(join(stateDir, "fleet.json"), { jobs: [
+			job("cp-silent", "waiting"), job("cp-owed", "held"), job("cp-held-review", "held"),
+			job("cp-asked", "awaiting_merge", { awaiting_merge: parked(4, { handed_at: T0 }) }),
+			job("cp-holding", "awaiting_merge", { awaiting_merge: parked(5, { handed_at: T0 }) }),
+			job("cp-parked-wait", "awaiting_merge", { awaiting_merge: parked(6, { handed_at: T0 }) }),
+		] });
+		status(stateDir, "cp-silent", "working", { last_activity_at: T0 });
+		status(stateDir, "cp-owed", "exited");
+		status(stateDir, "cp-held-review", "exited");
+		integration(stateDir, "cp-owed", "review", { updated_at: T0 });
+		integration(stateDir, "cp-held-review", "review", { updated_at: T0 });
+		integration(stateDir, "cp-parked-wait", "wait", { step: "start", updated_at: T0 });
+		write(join(stateDir, "escalations.json"), { items: [escalation("es-wait4", "merge_refused", "cp-asked", T0)] });
+		write(run(stateDir, "cp-holding", "integration-hold.json"), { job_id: "cp-holding", reason: "release freeze", held_at: T0 });
+		write(run(stateDir, "cp-held-review", "integration-hold.json"), { job_id: "cp-held-review", reason: "demo hold", held_at: T0 });
+	} });
+	const read = async (seconds: number, key = "group") => {
+		d.pin(new Date(NOW + seconds * 1000).toISOString());
+		return Object.fromEntries((await sessions(d)).workers.map((w: Json) => [w.id, w.fleet_group?.[key]]));
+	};
+	const at = (seconds: number) => read(seconds);
+	const groups = { "cp-silent": "in_progress", "cp-owed": "automated_review", "cp-held-review": "waiting_for_team",
+		"cp-asked": "waiting_for_team", "cp-holding": "waiting_for_team", "cp-parked-wait": "waiting_for_team" };
+	assert.deepEqual(await at(1799), groups, "1 s before STUCK_SILENT_SECONDS");
+	assert.deepEqual(await at(1800), { ...groups, "cp-silent": "stuck" }, "at STUCK_SILENT_SECONDS");
+	assert.deepEqual(await at(6 * HOUR - 1), { ...groups, "cp-silent": "stuck" }, "1 s before STUCK_PICP_STEP_HOURS");
+	assert.deepEqual(await at(6 * HOUR), { ...groups, "cp-silent": "stuck", "cp-owed": "stuck" }, "at STUCK_PICP_STEP_HOURS");
+	const held = await read(6 * HOUR, "reason");
+	assert.deepEqual([held["cp-held-review"], held["cp-parked-wait"]], ["held by operator: demo hold", "with team 6h 0m · ?/? approvals"],
+		"a held review and a team-parked `next: wait` never reach ST-10");
+	const late = { ...groups, "cp-silent": "stuck", "cp-owed": "stuck" };
+	assert.deepEqual(await at(24 * HOUR - 1), late, "1 s before STUCK_HOLD_HOURS");
+	assert.deepEqual(await at(24 * HOUR), { ...late, "cp-asked": "stuck", "cp-holding": "stuck", "cp-held-review": "stuck" }, "at STUCK_HOLD_HOURS");
+	assert.deepEqual(await read(24 * HOUR, "reason"), { "cp-silent": "no activity for 24h 0m", "cp-owed": "review owed on unknown head for 24h 0m",
+		"cp-asked": "es-wait4 merge refused unanswered 24h 0m", "cp-holding": "integration held 24h 0m: release freeze",
+		"cp-held-review": "integration held 24h 0m: demo hold", "cp-parked-wait": "with team 24h 0m · ?/? approvals" });
+});
+
+// Scenario FG-5: Given 300 parked jobs with the team, When the parent view loads, Then Waiting for team counts 300, and
+//   collapsing it leaves none of those rows in the DOM.
+test("FG-5: 300 parked jobs count 300 and a collapsed group renders none of them", { timeout: 120_000 }, async (t) => {
+	const ids = Array.from({ length: 300 }, (_, i) => `cp-park-${String(i).padStart(3, "0")}`);
+	const d = await viewer(t, { at: PINNED, seed: (stateDir) => {
+		write(join(stateDir, "fleet.json"), { jobs: ids.map((id, i) => job(id, "awaiting_merge", { awaiting_merge: parked(100 + i) })) });
+	} });
+	const body = await sessions(d);
+	assert.equal(body.workers.filter((w: Json) => w.fleet_group?.group === "waiting_for_team").length, 300);
+	const tab = await d.open("#sessions?view=parent");
+	await tab.find(".session-sidebar .fleet-group-waiting_for_team .session-choice");
+	assert.equal(tab.$(".session-sidebar .fleet-group-waiting_for_team .fleet-group-count")?.textContent, "300");
+	assert.equal(tab.$$(".session-sidebar .session-choice-nested").length, 300);
+	tab.click(tab.$(".session-sidebar .fleet-group-waiting_for_team .fleet-group-head")!);
+	await until(() => tab.$$(".session-sidebar .session-choice-nested").length, (n) => n === 0, "the collapsed group's rows gone");
+});
+
+// Scenario FG-6: Given an unparseable integration.json, no escalations.json, a native-wait.json that is an array and a
+//   job no predicate matches, When the parent view loads, Then it answers 200, the malformed rows fall through to their
+//   phase-based group and the unmatched row has no group and renders after the groups: no fleet row is missing.
+test("FG-6: malformed files never crash the view, never hide a row and never guess a group", { timeout: 120_000 }, async (t) => {
+	const d = await viewer(t, { at: PINNED, seed: (stateDir) => {
+		write(join(stateDir, "fleet.json"), { jobs: [job("cp-bad-int", "held"), job("cp-live-ok", "waiting"), job("cp-landed", "held")] });
+		status(stateDir, "cp-bad-int", "exited");
+		status(stateDir, "cp-live-ok", "working", { last_activity_at: ago(60) });
+		status(stateDir, "cp-landed", "exited");
+		write(run(stateDir, "cp-bad-int", "integration.json"), "{not json");
+		integration(stateDir, "cp-landed", "done", { step: "close" });
+		write(join(stateDir, "native-wait.json"), "[]");
+	} });
+	const body = await sessions(d);
+	assert.deepEqual(groupsOf(body.workers), {
+		"cp-bad-int": { group: "automated_review", reason: "review not started" },
+		"cp-live-ok": { group: "in_progress", reason: "working" },
+		"cp-landed": undefined,
+	});
+	const tab = await d.open("#sessions?view=parent");
+	await tab.find(".session-sidebar .fleet-group");
+	const all = tab.$$(".session-sidebar .session-choice-nested").map((a) => a.querySelector("strong")?.getAttribute("title"));
+	assert.deepEqual(all, ["cp-live-ok", "cp-bad-int", "cp-landed"], "every fleet row rendered, the unmatched one last");
+	const landed = tab.$$(".session-sidebar .session-choice-nested").find((a) => a.textContent!.includes("cp-landed"))!;
+	assert.equal(landed.closest(".fleet-group"), null, "the unmatched row sits outside every group");
+});

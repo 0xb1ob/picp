@@ -362,7 +362,7 @@ test("M3-context-phone: the context sheet and the Conversations drawer are modal
 	const conversations = await tab.find(".session-bar .workspace-sessions-open");
 	tab.click(conversations);
 	await tab.find("dialog.workspace-sessions[open]");
-	assert.deepEqual(texts(tab, ".workspace-sessions .session-choice strong"), ["Operator", "CP parent", "cp-other", "cp-live-t7ah"], "current session, then the Fleet");
+	assert.deepEqual(texts(tab, ".workspace-sessions .session-choice strong"), ["Operator", "CP parent", "cp-live-t7ah", "cp-other"], "current session, then the Fleet by group");
 	assert.deepEqual([!!tab.$(".workspace-sessions-head h2"), !!tab.$(".workspace-sessions-head .shell-rail-search"), tab.$$('.workspace-sessions nav[aria-label="Drawer primary"] a').map((a) => a.getAttribute("href"))],
 		[false, true, ["#sessions", "#jobs", "#more"]], "Full match S1: the rail's chrome replaces the Conversations title row");
 	assert.deepEqual(texts(tab, ".workspace-sessions-list h2"), ["Fleet · 2 live"]);

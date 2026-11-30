@@ -1,0 +1,1 @@
+- Chats sidebar groups fleet jobs into In progress, Automated review, Waiting for team, Stuck (with a reason) and Done

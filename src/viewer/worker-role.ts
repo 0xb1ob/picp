@@ -41,7 +41,7 @@ const parsed = (line: string): Json | undefined => {
 };
 
 /** The last delivered send marker's `purpose` (src/send.ts); an older log or a marker without one is null. */
-const lastPurpose = fileCache((file: string) => {
+export const lastPurpose = fileCache((file: string) => {
 	const markers = readLines(file, startOffset(file, undefined, EVENTS_BYTES).offset, EVENTS_BYTES).lines
 		.filter((line) => line.text.includes('_sent"')).map((line) => parsed(line.text))
 		.filter((e): e is Json => e?.source === "cp" && SENT.has(String(e.type)) && record(e.payload)?.receipt !== "failed");
