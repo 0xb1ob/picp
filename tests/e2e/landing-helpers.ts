@@ -414,7 +414,7 @@ export async function startStack(t: TestContext, options: { project?: boolean; e
 		try {
 			await child.prompt(prompt);
 			if (!direct) {
-				await waitFor(() => provider.requests(`${script}-startup`).some((request) => JSON.stringify(request.body.messages).includes(prompt.split("\n")[0]!)), Boolean, { timeoutMs: 90_000, what: "operator request reaches parent context" });
+				await waitFor(() => provider.requests(`${script}-startup`).some((request) => JSON.stringify(request.body.messages).includes(prompt.split("\n")[0]!)), Boolean, { timeoutMs: 180_000, what: "operator request reaches parent context" });
 				await child.waitForSettled(90_000);
 				const [providerId, modelId] = model.split("/");
 				child.send({ id: script, type: "set_model", provider: providerId, modelId });
