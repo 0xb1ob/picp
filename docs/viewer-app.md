@@ -870,13 +870,18 @@ or gate `pending.json`; live means `S.phase` working or starting):
    - ST-10: an Automated review row whose step is `STUCK_PICP_STEP_HOURS` old. The step's age comes from the first
      of `I.updated_at`, the parked `pending.observed_at`, the `pending.json` mtime, `Q.queued_at` and `J.reported_at`.
 3. In progress: live, or `J.phase` launching or waiting.
-4. Automated review, the first that matches: `P`; `Q`; `I.next` review; `I.next` wait at step `ci`; `I.next`
+4. Waiting for team, people's step whatever `I` says: a quiescent parked job (`with team <age> · <approvals>`), then
+   an `H` younger than `STUCK_HOLD_HOURS` (`held by operator: <H.reason>`). Neither ever reads Automated review
+   or reaches ST-10.
+5. Automated review, the first that matches: `P`; `Q`; `I.next` review; `I.next` wait at step `ci`; `I.next`
    advance, retry or wait; `I.next` resolve; a parked pending event; or a held job with no `I`. A parked job's
    `integration.json` (`next: wait`, written by `cp_integrate`) is skipped, because the awaiting-merge watch owns it.
-5. Waiting for team: a quiescent parked job (its age and observed approvals), `I.next` surface whose reason carries
-   `REVIEW_WAIT` (`reviewDecision=REVIEW_REQUIRED|CHANGES_REQUESTED`, from `src/merge-permission.ts`), or an
-   `E` younger than `STUCK_HOLD_HOURS`.
-6. No match: the row gets no group and renders after the groups. It is never hidden and never guessed.
+6. Waiting for team, the rest: `I.next` surface whose reason carries `REVIEW_WAIT`
+   (`reviewDecision=REVIEW_REQUIRED|CHANGES_REQUESTED`, from `src/merge-permission.ts`) reads `merge waits on team
+   review`; an `E` younger than `STUCK_HOLD_HOURS` reads `awaiting operator: <kind> (<es-id>)`. The group lists the
+   team rows (`with team`, `merge waits on team review`) first, then the operator rows (`held by operator`, `awaiting
+   operator`), each kind in fleet order; there is no sixth group.
+7. No match: the row gets no group and renders after the groups. It is never hidden and never guessed.
 
 The thresholds are exported constants: `STUCK_SILENT_SECONDS` = 1800 (mirrors `WEDGED_TOOL_CALL_SECONDS`),
 `STUCK_PICP_STEP_HOURS` = 6, `STUCK_HOLD_HOURS` = 24, `REVIEW_CAP` = 5 (mirrors `REVIEW_MAX_ATTEMPTS`) and

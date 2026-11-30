@@ -52,7 +52,7 @@ function pendingReview(state: ViewerState, id: string): number | undefined {
 
 interface Shared { escalations: Json[]; waits: Json[]; ciRows: Json[]; team: Map<string, ReturnType<typeof withTeam>[number]> }
 
-/** One job's group: the ordered predicates of docs/viewer-app.md "Fleet groups", first match wins; none is undefined. */
+/** One job's group: the ordered predicates of docs/viewer-app.md "Fleet groups", first match wins; none: undefined. */
 function classify(state: ViewerState, id: string, J: Json, shared: Shared, now: number): FleetGroup | undefined {
  const run = join(state.stateDir, "runs", id), S = readStatus(state, id);
  if (J.phase === "done") return { group: "done", reason: mergeReceipt(state, id) ? "merged" : "closed" };
@@ -101,6 +101,12 @@ function classify(state: ViewerState, id: string, J: Json, shared: Shared, now: 
  if (H && held !== undefined && held >= hold) return stuck(`integration held ${age(held)}: ${clip(str(H.reason) ?? "", 60)}`);
 
  if (live || J.phase === "launching" || J.phase === "waiting") return { group: "in_progress", reason: str(S?.phase) ?? "no run status" };
+ // Team-parked and operator-held jobs wait on people, whatever their integration record says: never picp's step.
+ if (quiescent(J)) {
+  const t = shared.team.get(id), handed = since(parked?.handed_at);
+  return { group: "waiting_for_team", reason: `with team ${handed !== undefined ? age(handed) : "?"} · ${t?.approvals ?? "?"}/${t?.approvals_required ?? "?"} approvals` };
+ }
+ if (H) return { group: "waiting_for_team", reason: `held by operator: ${clip(str(H.reason) ?? "", 60)}` };
  // A parked job's integration record is `next: wait` until the awaiting-merge watch acts: the team's step, not picp's.
  const step = J.phase === "awaiting_merge" ? undefined : I, stepNext = step ? next : undefined;
  const auto = P !== undefined ? "review running"
@@ -118,16 +124,12 @@ function classify(state: ViewerState, id: string, J: Json, shared: Shared, now: 
   if (owed !== undefined && owed >= STUCK_PICP_STEP_HOURS * 3600) return stuck(`${auto} for ${age(owed)}`);
   return { group: "automated_review", reason: auto };
  }
- if (quiescent(J)) {
-  const t = shared.team.get(id), handed = since(parked?.handed_at);
-  return { group: "waiting_for_team", reason: `with team ${handed !== undefined ? age(handed) : "?"} · ${t?.approvals ?? "?"}/${t?.approvals_required ?? "?"} approvals` };
- }
  if (next === "surface" && REVIEW_WAIT.test(reason)) return { group: "waiting_for_team", reason: "merge waits on team review" };
- if (oldest) return { group: "waiting_for_team", reason: `awaiting you: ${words(oldest.kind)} (${oldest.id})` };
+ if (oldest) return { group: "waiting_for_team", reason: `awaiting operator: ${words(oldest.kind)} (${oldest.id})` };
  return undefined;
 }
 
-/** Each row's group by id; shared files are read once, the rest only under `runs/<id>/`. A row with no match is absent. */
+/** Each row's group by id; shared files are read once, the rest only under `runs/<id>/`. No match: absent. */
 export function fleetGroups(state: ViewerState, rows: readonly SessionRow[], now: number): Map<string, FleetGroup> {
  const jobs = fleetJobs(state), byId = new Map<string, Json>();
  for (const job of jobs) { const id = str(job.job_id); if (id && !byId.has(id)) byId.set(id, job); }
