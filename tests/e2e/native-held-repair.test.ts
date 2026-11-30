@@ -1,6 +1,7 @@
 /**
  * PR-C: the held-PR continuation's CI repair reaches an idle or settling Claude CLI author through the real
- * CommandPost (continuation on, CI watch tick), fake-claude against the loopback model and a scripted gh at the boundary.
+ * CommandPost (continuation on, CI watch tick), fake-claude against the loopback model and a scripted gh at
+ * the boundary.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -21,7 +22,7 @@ const skip = treehouseAvailable() ? false : "needs treehouse on PATH (the ship j
 type Payload = Record<string, unknown>;
 const calls = (...uses: Array<{ name: string; input: unknown }>): ClaudeStep => ({ kind: "tool_use", calls: uses as never });
 
-/** A native ship author whose first turn pushes and reports a PR, and whose repair turn pushes a new head and re-reports. */
+/** A native ship author: its first turn pushes and reports a PR; its repair turn pushes a new head and re-reports. */
 async function repairHome(t: TestContext, number: number, hooks: { reported?: () => Promise<void>; review?: ClaudeStep[] } = {}) {
 	const ids = { job: "" };
 	const prUrl = `https://github.com/example/demo/pull/${number}`;
@@ -82,7 +83,10 @@ async function tickRed(f: Awaited<ReturnType<typeof repairHome>>, runId: number,
 
 /** The repair sends in the run log: the marker type plus its payload. */
 const sends = (f: { events: () => Array<{ type: string; payload: unknown }> }) =>
-	f.events().filter((event) => event.type === "prompt_sent" || event.type === "follow_up_sent").map((event): Payload => ({ type: event.type, ...(event.payload as Payload) })).filter((send) => send.purpose === "repair");
+	f.events()
+		.filter((event) => event.type === "prompt_sent" || event.type === "follow_up_sent")
+		.map((event): Payload => ({ type: event.type, ...(event.payload as Payload) }))
+		.filter((send) => send.purpose === "repair");
 
 // Scenario C1: Given a held Claude CLI ship job that reported and settled idle, When CI turns red on its head and the
 // continuation promotes it, Then the repair is a delivered, resuming prompt with purpose repair, the envelope is
@@ -122,6 +126,11 @@ test("C2: a repair decided while the native author is busy and delivered as it s
 	assert.deepEqual([repair?.type, repair?.purpose, repair?.busy_before], ["follow_up_sent", "repair", true], JSON.stringify(sends(f)));
 	assert.ok(repair?.receipt === "queued" || repair?.receipt === "delivered", JSON.stringify(repair));
 	assert.equal(repair?.error, undefined);
+	// Order: the send lands mid-turn, the reporting turn ends (its native_run; a queued turn drains with no settle
+	// between), and only then does the repair run as its own turn and file the second envelope.
+	const types = f.events().map((event) => event.type);
+	const [sent, ended, second] = [types.indexOf("follow_up_sent"), types.indexOf("native_run"), types.lastIndexOf("envelope_received")];
+	assert.ok(sent >= 0 && sent < ended && ended < second, JSON.stringify(types));
 	assert.equal(f.count("envelope_restored"), 0, "the filed envelope was never restored by a refused send");
 	assert.equal(f.post.fleet.require(f.id).supersessions, 1);
 	assert.notEqual(f.post.integrator.get(f.id)?.next, "surface");
