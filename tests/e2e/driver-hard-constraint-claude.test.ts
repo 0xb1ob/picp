@@ -209,8 +209,8 @@ test("P3: an explicit claude on a pi or codex row refuses; the human's claude pi
 // T9-T11 (ruling ps-20261123080922): at the default claude max_concurrent 1, a held idle ship job X lends its slot to
 // its own reviewer (routing line names it; a verdict lands, no deadlock). Meanwhile a cp_send to X queues (its reviewer
 // uses the held author's slot) and an unrelated claude job queues with no borrow and no pi; after the verdict the send
-// reaches X on claude and X reports again, while the unrelated job still waits.
-test("T9/T10/T11: a held claude author lends its slot to its own reviewer; a send waits for the verdict, an unrelated job keeps waiting", { skip, timeout: 300_000 }, async (t) => {
+// reaches X on claude and X reports again; then (PR-B) the idle X releases its slot to the unrelated job, on claude.
+test("T9/T10/T11: a held claude author lends its slot to its own reviewer; a send waits for the verdict, an unrelated job waits until the author is idle again", { skip, timeout: 300_000 }, async (t) => {
 	let id = "";
 	const release = { file: "" };
 	const blocked = () => ({ job_id: id, kind: "ship", status: "blocked", summary: "T9 change pushed.", blockers: ["the e2e case ends here"] });
@@ -227,6 +227,7 @@ test("T9/T10/T11: a held claude author lends its slot to its own reviewer; a sen
 		{ kind: "text", text: "Reviewed." },
 		calls({ name: REPORT_TOOL, input: blocked }),
 		{ kind: "text", text: "Reported again." },
+		{ kind: "text", text: "Unrelated job's turn." },
 	]);
 	release.file = join(h.fakeHome, "t9-release");
 	writeFileSync(join(h.b.home, LAYOUT.data, "native.json"), JSON.stringify({ claude_research: true, claude_ship: true, claude_review: true }));
@@ -245,7 +246,9 @@ test("T9/T10/T11: a held claude author lends its slot to its own reviewer; a sen
 		step("cp_dispatch", { job_id: other.id, task: "Report what README.md says.", model: FAKE_NATIVE_MODEL, driver: "claude" }),
 		step("bash", { command: `touch '${release.file}'` }),
 		h.awaitEnvelope(id), waitEvents('"type":"envelope_received"', 2), waitEvents('"type":"native_run"', 2),
-	]);
+		// The 1 s backstop tick replays the dispatch queue: once X is idle again the unrelated job takes its slot.
+		waitEvents(`"for_job":"${other.id}"`, 1),
+	], { CP_SCHEDULER_TICK_SECONDS: "1" });
 	const review = ends.find((end) => end.toolName === "cp_review");
 	assert.notEqual(review?.isError, true, text(review));
 	const reviewEvents = readFileSync(join(h.b.home, paths.reviewRunDir(id, 1), "events.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { type: string; payload: Record<string, unknown> });
@@ -260,19 +263,18 @@ test("T9/T10/T11: a held claude author lends its slot to its own reviewer; a sen
 	assert.match(String(sent?.result.details?.waiting), /^waiting for Claude CLI capacity: its reviewer is using the held author's slot \(/);
 	const unrelated = ends.find((end) => end.toolName === "cp_dispatch" && JSON.stringify(end.result.details ?? {}).includes(other.id));
 	assert.deepEqual([unrelated?.result.details?.state, unrelated?.result.details?.waiting], ["queued", "waiting for Claude CLI capacity"], text(unrelated));
-	// After the verdict: the send was delivered to X on claude (its second report). The unrelated job never borrowed:
-	// it still waits, or (PR-B) once X is idle again its queue replay released X and started it on claude only.
+	// After the verdict: the send was delivered to X on claude first (its second report). The unrelated job never
+	// borrowed; PR-B: once X is idle again, the queue replay released X and started the job on claude only.
 	const prompts = readRunEvents(h.b.home, id).filter((event) => event.type === "prompt_sent").map((event) => event.payload as { receipt?: string });
 	assert.ok(prompts.some((each) => each.receipt === "delivered"), JSON.stringify(prompts));
 	assert.equal(readRunEvents(h.b.home, id).filter((event) => event.type === "envelope_received").length, 2);
 	assert.equal(h.record(id)?.worker.driver, "claude");
-	const started = h.record(other.id);
-	if (started === undefined) assert.match(readFileSync(join(h.b.home, LAYOUT.dispatchQueueFile), "utf8"), new RegExp(other.id));
-	else {
-		assert.deepEqual([started.worker.driver, started.routing?.driver_reason?.endsWith(`; released ${id}`)], ["claude", true], JSON.stringify(started.routing));
-		assert.ok(!(started.routing?.driver_reason ?? "").startsWith("borrowed:"), "the unrelated job never borrowed");
-		assert.deepEqual(readRunEvents(h.b.home, id).filter((event) => event.type === "held_released").map((event) => (event.payload as { for_job?: string }).for_job), [other.id]);
-	}
+	const started = await waitFor(() => h.record(other.id), (found) => found !== undefined, { timeoutMs: 30_000, what: "the unrelated job's start" });
+	assert.deepEqual([started?.worker.driver, started?.routing?.driver_reason?.endsWith(`; released ${id}`)], ["claude", true], JSON.stringify(started?.routing));
+	assert.ok(!(started?.routing?.driver_reason ?? "").startsWith("borrowed:"), "the unrelated job never borrowed");
+	const order = readRunEvents(h.b.home, id).map((event) => event.type);
+	assert.ok(order.lastIndexOf("envelope_received") < order.indexOf("held_released"), "X re-reported before its slot was released");
+	assert.deepEqual(readRunEvents(h.b.home, id).filter((event) => event.type === "held_released").map((event) => (event.payload as { for_job?: string }).for_job), [other.id]);
 	assert.equal(h.claude.requests.some((request) => JSON.stringify(request.body).includes(message)), true, "the follow-up reached claude");
 });
 

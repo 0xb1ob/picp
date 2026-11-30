@@ -5,7 +5,8 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { CommandPost } from "../../src/command-post.ts";
@@ -28,7 +29,7 @@ const calls = (...uses: Array<{ name: string; input: unknown }>): ClaudeStep => 
 const flags = { destructive_scope: false, scope_growth: false, blocking_unknowns: false };
 
 /** Author X (ship/pr) and planner Y (research) on one Claude CLI; `compose` orders the one shared model script. */
-async function parkHome(t: TestContext, number: number, compose: (s: Steps) => ClaudeStep[], opts: { continuation?: boolean } = {}) {
+async function parkHome(t: TestContext, number: number, compose: (s: Steps) => ClaudeStep[], opts: { continuation?: boolean; owns?: { value: boolean } } = {}) {
 	const ids = { x: "", y: "" };
 	const prUrl = `https://github.com/example/demo/pull/${number}`;
 	let h!: Home;
@@ -79,7 +80,7 @@ async function parkHome(t: TestContext, number: number, compose: (s: Steps) => C
 		}
 	});
 	const parentEnv = { ...process.env, ...h.b.agent.env, ...h.env, PATH: path };
-	const post = h.b.ownPost(new CommandPost({ home: h.b.home, packageRoot: REPO_ROOT, holdsParentLock: () => true, continuation: opts.continuation === true, parentEnv }));
+	const post = h.b.ownPost(new CommandPost({ home: h.b.home, packageRoot: REPO_ROOT, holdsParentLock: () => opts.owns?.value ?? true, continuation: opts.continuation === true, parentEnv }));
 	ids.x = (await h.job("ship", "pr")).id;
 	ids.y = (await h.job("research")).id;
 	setGh({ prs: { [ids.x]: { number, url: prUrl } } });
@@ -107,6 +108,14 @@ async function parkHome(t: TestContext, number: number, compose: (s: Steps) => C
 		const torn = await post.tearDown(ids.y);
 		assert.equal(torn.torn_down, true, JSON.stringify(torn));
 	};
+	/** CI watch ticks until X was checked on a red head, then X's continuation lane drains. */
+	const tickRed = async (runId: number, head: string) => {
+		setGh({ runs: [run(runId, head, "completed", "failure")] });
+		for (const deadline = Date.now() + 60_000; !(await post.ciTick()).checked.includes(ids.x); await new Promise((resolve) => setTimeout(resolve, 200))) {
+			if (Date.now() > deadline) assert.fail("the CI watch never checked X");
+		}
+		await drained();
+	};
 	/** The restore: one held_release revive, a resuming revive prompt, a second generation on a new head. */
 	const assertRestored = async (purpose?: "repair") => {
 		await waitCount(ids.x, "envelope_received", 2, "X's restored report");
@@ -120,9 +129,26 @@ async function parkHome(t: TestContext, number: number, compose: (s: Steps) => C
 		assert.equal(post.fleet.require(ids.x).supersessions, 1);
 		assert.equal(post.heldRelease.wasReleased(ids.x), false);
 	};
-	return { h, post, ids, prUrl, git, setGh, events, count, waitCount, payloads, drained, dispatchX, dispatchY, park, freeY, assertRestored };
+	return { h, post, ids, prUrl, git, setGh, events, count, waitCount, payloads, drained, tickRed, dispatchX, dispatchY, park, freeY, assertRestored };
 }
 type Steps = { author: (beforeAnswer?: () => Promise<void>) => ClaudeStep[]; planner: () => ClaudeStep[]; restored: () => ClaudeStep[] };
+
+/**
+ * A `claude` first on the parent's PATH only (workers keep theirs): while `hold()` is on, the first `--version` (a
+ * native send's admission, after its in-flight count is taken) waits until `release()`; later calls pass through.
+ */
+function versionGate(t: TestContext, f: { h: Home }) {
+	const dir = mkdtempSync(join(tmpdir(), "cp-park-gate-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const [hold, entered] = [join(dir, "hold"), join(dir, "entered")];
+	writeFileSync(join(dir, "claude"), `#!/bin/sh\nif [ "$1" = "--version" ] && [ -f '${hold}' ] && [ ! -f '${entered}' ]; then : > '${entered}'; while [ -f '${hold}' ]; do sleep 0.05; done; fi\nexec '${join(f.h.fakeHome, "bin", "claude")}' "$@"\n`, { mode: 0o755 });
+	process.env.PATH = [dir, process.env.PATH].join(delimiter);
+	return {
+		hold: () => writeFileSync(hold, "hold"),
+		entered: () => waitFor(() => existsSync(entered), Boolean, { timeoutMs: 60_000, what: "the send's admission at the gate" }),
+		release: () => rmSync(hold, { force: true }),
+	};
+}
 
 // Scenario B1/B2/B3: Given a held idle Claude CLI author X at max_concurrent 1, When a fresh claude job Y is
 // dispatched, Then Y starts at once and X keeps phase, lease, worktree, branch and session (exit stamped); a cp_send to
@@ -158,11 +184,7 @@ test("C4: the continuation's CI repair restores a released native author and a n
 	await f.park();
 	await f.freeY();
 	const head = f.git("rev-parse", "HEAD");
-	f.setGh({ runs: [run(52, head, "completed", "failure")] });
-	for (const deadline = Date.now() + 60_000; !(await f.post.ciTick()).checked.includes(f.ids.x); await new Promise((resolve) => setTimeout(resolve, 200))) {
-		if (Date.now() > deadline) assert.fail("the CI watch never checked X");
-	}
-	await f.drained();
+	await f.tickRed(52, head);
 	await f.assertRestored("repair");
 	assert.notEqual(f.git("rev-parse", "HEAD"), head, "the repair pushed a new head");
 	assert.equal(f.post.integrator.get(f.ids.x)?.resolve_attempts, 1);
@@ -252,10 +274,10 @@ test("B5: after a restart the recovery notice marks a released native author as 
 	assert.match(notice, new RegExp(`${f.ids.x} revivable \\(resumable\\): released to free a slot; cp_send restores it on its session`), notice);
 });
 
-// Scenario B4: Given a held native author that is busy, lending its slot to its own reviewer, or whose session record
-// is unreadable, When a fresh claude job is dispatched on the full CLI, Then that job is refused occupied (the tool
+// Scenario B4: Given a held native author that is busy, lending its slot to its reviewer, unreadable, mid-send or under
+// a resolve newer than its report, When a fresh claude job is dispatched on the full CLI, Then that job is refused occupied (the tool
 // queues it) and the author is never released.
-test("B4: a busy, slot-lending or unreadable-session author is never released", { skip, timeout: 600_000 }, async (t) => {
+test("B4: a busy, slot-lending, unreadable-session, mid-send or resolve-pending author is never released", { skip, timeout: 900_000 }, async (t) => {
 	const refusedOccupied = async (f: Awaited<ReturnType<typeof parkHome>>) => {
 		await assert.rejects(f.dispatchY(), (error: Error & { category?: string }) => error.category === "occupied" && /concurrency is 1/.test(error.message));
 		assert.equal(f.count(f.ids.x, "held_released"), 0, "the author kept its slot");
@@ -300,4 +322,72 @@ test("B4: a busy, slot-lending or unreadable-session author is never released", 
 		writeFileSync(f.post.fleet.require(f.ids.x).worker.session_file, "{ not a session record");
 		await refusedOccupied(f);
 	});
+	// Mid-send: the operator's send to idle X is held at its own native admission (after Sender.sending is set).
+	await t.test("mid-send", async (t) => {
+		const f = await parkHome(t, 61, (s) => [...s.author(), { kind: "text", text: "Followed up." }]);
+		await f.dispatchX();
+		await f.waitCount(f.ids.x, "agent_settled", 1, "X's reported turn settles");
+		const gate = versionGate(t, f);
+		gate.hold();
+		const sending = f.post.send({ jobId: f.ids.x, message: "Follow-up: note the license." });
+		await gate.entered();
+		assert.equal(f.post.manager.get(f.ids.x)?.worker.busy, false, "the author itself is idle mid-send");
+		await refusedOccupied(f);
+		gate.release();
+		assert.equal((await sending).receipt, "delivered");
+	});
+	// Resolve newer than report: the repair queued behind X's borrowing reviewer leaves integration next resolve on held
+	// X; with the native wait queue not replaying (this post no longer owns the home), the reviewer exits and X is idle.
+	await t.test("resolve newer than its report", async (t) => {
+		const gate = { file: "" };
+		const hold = () => waitFor(() => existsSync(gate.file), Boolean, { timeoutMs: 120_000, what: "the verdict gate" }).then(() => undefined);
+		const ids = { x: "" };
+		const verdict = () => ({ job_id: ids.x, verdict: "pass", flags, reasons: ["reviewed the packet"] });
+		const owns = { value: true };
+		const f = await parkHome(t, 62, (s) => [...s.author(), { kind: "tool_use", calls: [{ name: VERDICT_TOOL, input: verdict }] as never, beforeAnswer: hold }, { kind: "text", text: "Reviewed." }], { continuation: true, owns });
+		ids.x = f.ids.x;
+		gate.file = join(f.h.fakeHome, "verdict-release");
+		writeFileSync(join(f.h.b.home, LAYOUT.data, "native.json"), JSON.stringify({ claude_research: true, claude_ship: true, claude_review: true }));
+		routeDriver(f.h.b.home, "claude", FAKE_NATIVE_MODEL, { roles: ["planner", "implementer", "gate-reviewer"] });
+		await f.dispatchX();
+		await f.waitCount(f.ids.x, "agent_settled", 1, "X's reported turn settles");
+		await f.drained();
+		const started = await f.post.diffReview({ jobId: f.ids.x });
+		assert.ok(isDiffReviewWait(started), JSON.stringify(started));
+		f.post.reviewRuns.handBack(started.key);
+		await waitFor(() => f.h.claude.requests.some((request) => JSON.stringify(request.body).includes(VERDICT_TOOL)), Boolean, { timeoutMs: 120_000, what: "the reviewer's turn" });
+		await f.tickRed(62, f.git("rev-parse", "HEAD"));
+		const resolve = f.post.integrator.get(f.ids.x);
+		const record = f.post.fleet.require(f.ids.x);
+		assert.equal(resolve?.next, "resolve", JSON.stringify(resolve));
+		assert.ok(record.phase === "held" && record.reported_at !== undefined && resolve!.updated_at > record.reported_at, JSON.stringify({ resolve, record }));
+		owns.value = false;
+		writeFileSync(gate.file, "release");
+		await f.post.reviewRuns.settled(started.key);
+		await waitFor(() => f.post.manager.active.length, (live) => live === 1, { timeoutMs: 60_000, what: "the reviewer's exit" });
+		assert.equal(f.payloads(f.ids.x, "prompt_sent").concat(f.payloads(f.ids.x, "follow_up_sent")).filter((p) => p.purpose === "repair").length, 0, "the queued repair is still waiting");
+		await refusedOccupied(f);
+	});
+});
+
+// Scenario (amendment 1, CI repair): Given X released and its mandate paused at its spend cap, When CI turns red on X's
+// head, Then the continuation's repair is refused before any relaunch, its HELD PR stop names X as held and released,
+// and X stays held, released and unrevived. Operator sends and review revises take the same Sender gate.
+test("B3-budget-ci: a CI repair of a released native author under a spent mandate stops, naming it held and released", { skip, timeout: 420_000 }, async (t) => {
+	const f = await parkHome(t, 63, (s) => [...s.author(), ...s.planner(), ...s.restored()], { continuation: true });
+	await f.park();
+	await f.freeY();
+	const past = (ms: number) => isoTimestamp(new Date(Date.now() - ms));
+	const grant = f.post.mandates.issue({ projects: ["demo"], objective: "ship it", spend_cap: { usd: 10, tokens: 100_000 }, job_cap: 10, expiry: isoTimestamp(new Date(Date.now() + 86_400_000)), at: past(60_000) });
+	f.post.mandates.save({ ...f.post.mandates.require(grant.id), status: "paused", paused_at: past(30_000), pause_reason: "spend_cap", expiry: past(1_000) });
+	await f.tickRed(63, f.git("rev-parse", "HEAD"));
+	const stopped = f.post.integrator.get(f.ids.x);
+	const text = [...(stopped?.facts ?? []), stopped?.reason ?? ""].join("\n");
+	assert.equal(stopped?.next, "surface", text);
+	assert.match(text, new RegExp(`promote not delivered: ${f.ids.x} stays held and released .*mandate ${grant.id} is paused \\(spend_cap\\)`));
+	const notices = f.post.durableWakeups.pending().map((entry) => entry.content).filter((content) => content.includes("HELD PR STOPPED"));
+	assert.ok(notices.some((content) => content.includes(f.ids.x) && content.includes("stays held and released")), JSON.stringify(notices));
+	assert.equal(f.post.fleet.require(f.ids.x).phase, "held");
+	assert.equal(f.post.heldRelease.wasReleased(f.ids.x), true);
+	assert.equal(f.count(f.ids.x, "worker_revived"), 0);
 });
