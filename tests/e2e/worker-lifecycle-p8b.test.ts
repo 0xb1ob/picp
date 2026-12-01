@@ -176,6 +176,8 @@ test("P8b bounds: dispatch freezes the resolved hard bounds, and a bad worker-bo
 	assert.deepEqual(await dispatched("enforced-equal", { wallClockSeconds: 1800, toolCallCap: 40 }), { wall_clock_seconds: 1800, tool_call_cap: 40 });
 	await refused("enforced-wall", { wallClockSeconds: 8 }, /wall_clock_seconds override 8 conflicts with enforced machine value 1800 \(\.pi-command-post\/data\/worker-bounds\.json allow_dispatch_override=false\)/);
 	await refused("enforced-cap", { toolCallCap: 3 }, /tool_call_cap override 3 conflicts with enforced machine value 40/);
+	writeFileSync(file, JSON.stringify({ wall_clock_seconds: 1800, tool_call_cap: 250, allow_dispatch_override: false }));
+	await refused("enforced-file-cap", { toolCallCap: 3 }, /tool_call_cap override 3 conflicts with enforced machine value 250/);
 	writeFileSync(file, JSON.stringify({ allow_dispatch_override: false }));
 	await refused("flag-only", { wallClockSeconds: 98 }, /conflicts with enforced machine value 99/);
 	setEnv(undefined, undefined);

@@ -9738,9 +9738,8 @@ silently ignored: rows become `{ id, role, project?, scope?, risk?, model }`.
 dispatch names may be used, subject to role deny, availability and effort. Unlike `pins`, an old file that still
 carries `allow` is **never refused**: `loadRoutingConfig` ignores the key on read, and the next Settings write of
 `data/routing.json` drops it. A **missing** `data/routing.json` means "no policy configured yet" and
-falls back to `DEFAULT_ROUTING_CONFIG` (no rubric rows): every route is refused until a row exists. `DEFAULT_ROUTING_CONFIG` itself never changed for this: the
-in-code fallback still means exactly that, whether or not a file ever gets
-copied in.
+falls back to `DEFAULT_ROUTING_CONFIG` (no rubric rows): every route is refused until a row exists. cp-2p0t dropped `allow` from `DEFAULT_ROUTING_CONFIG` too; the
+in-code fallback still means "no policy configured yet", whether or not a file ever gets copied in.
 
 **The rubric below is shipped, not merely illustrated (cp-default-rubric).**
 It lives as a tracked template, [`defaults/routing.default.json`](../defaults/routing.default.json),
