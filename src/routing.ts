@@ -1,6 +1,6 @@
 /**
  * Model routing: explicit override, else the first matching rubric row; no row is a refusal.
- * Each source confines its own candidate list; allowlist, pi auth and effective
+ * Each source confines its own candidate list; role deny, pi auth and effective
  * effort gate every candidate before any lease. Explicit overrides never fall
  * back or change effort. Unknown model metadata is not a refusal.
  *
@@ -45,7 +45,7 @@ import { isVerifiedPick, type VerifiedPick } from "./operator-model-pick.ts";
 /**
  * Why routing refused. The message says it in words; this says it in something
  * a caller can branch on, which is what a *diagnosis* needs: doctor prints a
- * different fix for "the allowlist refuses this model" than for "this provider
+ * different fix for "role deny refuses this model" than for "this provider
  * has no credentials", and guessing between them from prose would be the drift
  * this package refuses everywhere else.
  */
@@ -62,7 +62,7 @@ export class RoutingError extends Error {
 	 *
 	 * It exists because a refused row is still an **exercised** row: without it,
 	 * `doctor` could see only that `pickModel` threw, and reported a row whose
-	 * model the allowlist rejects as "not exercised — register the project", which
+	 * model role deny rejects as "not exercised — register the project", which
 	 * is advice about a problem that is not there.
 	 */
 	readonly rule?: string;
@@ -75,14 +75,19 @@ export class RoutingError extends Error {
 
 /**
  * No `data/routing.json` means "no routing policy configured yet": no rubric rows, so every route is refused
- * until one exists (the scaffold copies the shipped template). An `allow: []` **in the file** still means
- * nothing is allowed — that is an operator statement, and it fails closed.
+ * until one exists (the scaffold copies the shipped template).
  */
 export const DEFAULT_ROUTING_CONFIG: RoutingConfig = {
 	schema_version: SCHEMA_VERSION,
-	allow: ["*/*"],
 	rubric: [],
 };
+
+/** Drops the retired `allow` fence (cp-2p0t) from a raw routing doc: an old file keeps loading, never refused. */
+export function withoutRetiredAllow(doc: unknown): unknown {
+	if (!doc || typeof doc !== "object" || Array.isArray(doc) || !("allow" in doc)) return doc;
+	const { allow: _retired, ...rest } = doc as Record<string, unknown>;
+	return rest;
+}
 
 export function loadRoutingConfig(home: string): RoutingConfig {
 	const file = join(home, LAYOUT.routingFile);
@@ -105,7 +110,7 @@ export function loadRoutingConfig(home: string): RoutingConfig {
 	}
 	// A rubric row written against the old role name still routes: the legacy
 	// word is mapped forward on read, exactly once, and never written back.
-	const result = validate<RoutingConfig>(RoutingConfigSchema, normalizeLegacyRoles(parsed));
+	const result = validate<RoutingConfig>(RoutingConfigSchema, normalizeLegacyRoles(withoutRetiredAllow(parsed)));
 	if (!result.ok) {
 		throw new RoutingError(`${file} violates the routing contract:\n  ${result.errors.join("\n  ")}`);
 	}
@@ -354,7 +359,7 @@ export function computeRoutingNudge(options: RoutingNudgeOptions): string | unde
 }
 
 // ---------------------------------------------------------------------------
-// Allowlist
+// Role deny
 // ---------------------------------------------------------------------------
 
 /**
@@ -363,7 +368,7 @@ export function computeRoutingNudge(options: RoutingNudgeOptions): string | unde
  * T13 amendment: contracts said "minimatch"; this is a deliberate subset with
  * no dependency — `*` matches within one path segment, `**` matches across
  * segments, everything else is literal. That covers every pattern shape the
- * allowlist actually uses (`anthropic/*`, `*​/*`, `**`, exact refs) and cannot
+ * deny lists actually use (`anthropic/*`, `*​/*`, `**`, exact refs) and cannot
  * surprise anyone with brace/negation semantics.
  */
 export function matchesPattern(pattern: string, value: string): boolean {
@@ -378,10 +383,6 @@ export function matchesPattern(pattern: string, value: string): boolean {
 		.replace(/\u0000/g, "[^/]*")
 		.replace(/\u0001/g, ".*");
 	return new RegExp(`^${escaped}$`).test(value);
-}
-
-export function isAllowed(config: RoutingConfig, model: string): boolean {
-	return config.allow.some((pattern) => matchesPattern(pattern, model));
 }
 
 /** The first `deny_by_role.<role>` pattern matching `model` (cp-7re9), or undefined when the role may use it. */
@@ -496,7 +497,7 @@ export interface RouteRequest {
 	/** Rubric inputs; ported defaults are S / low. */
 	scope?: Scope;
 	risk?: Risk;
-	/** Caller-named model (rule 0). Authorization, but still allowlisted. */
+	/** Caller-named model (rule 0). Authorization, but still subject to role deny. */
 	override?: string;
 	/**
 	 * Caller-named effort (cp-ot3b). Part of the same explicit override as
@@ -545,9 +546,9 @@ export function pickModel(request: RouteRequest, config: RoutingConfig): Candida
 	if (request.override) {
 		// An override is one candidate, always: the caller named this model, so an
 		// unusable one is their decision to revisit, not routing's to route around.
-		// R1 D2: a verified operator pick waives only routing.json membership; allowlist, deny, availability, effort stay.
+		// R1 D2: a verified operator pick waives only routing.json membership; deny, availability, effort stay.
 		if (!isVerifiedPick(request.pick, request.override)) requireRouted(config, request.override, "override");
-		requireAllowed(config, request.override, "override", role);
+		requireNotDenied(config, request.override, "override", role);
 		// An override that names an effort keeps it; one that does not keeps today's
 		// behaviour exactly (the profile's level), which is the backwards-compatible
 		// half of cp-ot3b.
@@ -569,12 +570,9 @@ export function pickModel(request: RouteRequest, config: RoutingConfig): Candida
 		if (rule.scope && !rule.scope.includes(scope)) continue;
 		if (rule.risk !== undefined && rule.risk !== risk) continue;
 		const candidates = [rule.model, ...(rule.fallbacks ?? [])];
-		// The row matched — it is exercised, whatever the allowlist then says about
-		// its model, which is why the refusal carries the row's id.
-		// A single-candidate row keeps the hard allowlist error it always had; a row
-		// with fallbacks defers to the walk, where a disallowed candidate is skipped
-		// with provenance (see `resolveModel`).
-		if (candidates.length === 1) requireAllowed(config, rule.model, `rubric ${rule.id}`, role, rule.id);
+		// The row matched, so it is exercised even when role deny refuses it: the refusal carries the row's id.
+		// A single-candidate row errors hard; a row with fallbacks skips a denied candidate in `resolveModel`.
+		if (candidates.length === 1) requireNotDenied(config, rule.model, `rubric ${rule.id}`, role, rule.id);
 		// A row that names no level leaves the profile's in force: routing narrows
 		// policy, it does not silently reset the parts it did not mention.
 		// A caller-named effort outranks the row's, the same way a caller-named
@@ -597,13 +595,7 @@ export function pickModel(request: RouteRequest, config: RoutingConfig): Candida
 	);
 }
 
-function requireAllowed(config: RoutingConfig, model: string, where: string, role: Role, rule?: string): void {
-	if (!isAllowed(config, model)) {
-		throw new RoutingError(
-			`${where} names ${model}, which the allowlist refuses (allow: ${config.allow.join(", ") || "(empty — nothing is allowed)"})`,
-			{ refusal: "allowlist", ...(rule ? { rule } : {}) },
-		);
-	}
+function requireNotDenied(config: RoutingConfig, model: string, where: string, role: Role, rule?: string): void {
 	const pattern = deniedFor(config, role, model);
 	if (pattern === undefined) return;
 	throw new RoutingError(
@@ -614,7 +606,7 @@ function requireAllowed(config: RoutingConfig, model: string, where: string, rol
 
 /**
  * Full resolution: the picked source's candidates, walked in order through the
- * allowlist, the availability probe and the effort check, first one through
+ * role deny, the availability probe and the effort check, first one through
  * wins (pi-command-post-0a9).
  *
  * A **single**-candidate source — an override, or a row/profile with no
@@ -653,7 +645,7 @@ export async function resolveWithCapacity(
 }
 
 function candidateRefusal(model: string, request: RouteRequest, picked: Candidate, config: RoutingConfig, probe: ModelProbe): CandidateRefusal | undefined {
-	if (!isAllowed(config, model) || deniedFor(config, request.profile.frontmatter.role, model)) return "allowlist";
+	if (deniedFor(config, request.profile.frontmatter.role, model)) return "allowlist";
 	if (!probe.isAvailable(model)) {
 		if (picked.candidates.length === 1) throw unavailable(request, picked, model, probe);
 		return "availability";
@@ -752,7 +744,7 @@ function unavailable(request: RouteRequest, picked: Candidate, model: string, pr
 /**
  * Every candidate refused, each named with the gate that refused it. The list is
  * the diagnosis: "authenticate a provider" is the wrong advice for a candidate
- * the operator's own allowlist rejects, and both can appear in one route.
+ * the operator's own role deny rejects, and both can appear in one route.
  */
 function exhausted(
 	request: RouteRequest,
@@ -767,7 +759,7 @@ function exhausted(
 	const where = picked.source === "rubric" ? `rubric row ${picked.rule}` : picked.rule;
 	return new RoutingError(
 		`no usable model for ${request.profile.frontmatter.role} job ${request.jobId}: every candidate for ${where} ` +
-			`was refused — ${reasons}. Authenticate one of those providers (\`pi auth\`), widen \`allow\`, or edit the candidates ` +
+			`was refused — ${reasons}. Authenticate one of those providers (\`pi auth\`) or edit the candidates ` +
 			`in data/routing.json.${availableNote(probe)}`,
 		{ refusal: "exhausted", ...(picked.source === "rubric" ? { rule: picked.rule } : {}) },
 	);
@@ -781,7 +773,7 @@ function availableNote(probe: ModelProbe): string {
  * An effort is honoured or refused, never quietly mapped to something the model
  * does serve (cp-ot3b, widened to every source by cp-reviewer-routing). The
  * refusal names what asked for the level, what was asked and what is available,
- * the way the allowlist's does — that shape is what let an operator find the
+ * the way role deny's does — that shape is what let an operator find the
  * real model id after a bad one was refused.
  *
  * Two things it deliberately does not refuse:

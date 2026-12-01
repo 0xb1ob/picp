@@ -152,11 +152,11 @@ export const MAX_LINT_DETAIL = 10;
  *
  * Read from `RoutingError.refusal`, never sniffed out of the message: doctor's
  * whole contract is that a finding names **its** fix, and "authenticate the
- * provider" is the wrong instruction for a model the operator's own allowlist
+ * provider" is the wrong instruction for a model the operator's own role deny
  * rejects or an effort level the model does not serve.
  */
 const REFUSAL_SUMMARY: Readonly<Record<RoutingRefusal, string>> = Object.freeze({
-	allowlist: "model refused by the allowlist",
+	allowlist: "model denied for this role (deny_by_role)",
 	availability: "no usable model",
 	effort: "effort the model cannot serve",
 	exhausted: "every candidate refused",
@@ -168,13 +168,13 @@ function refusalFix(refusal: RoutingRefusal | undefined, who: string): string {
 		return `an explicit model must be one a rubric row in ${LAYOUT.routingFile} already names: omit the model to let routing decide, or add it to a row's \`model\` or \`fallbacks\`; a role no row routes needs a row for that role (defaults/routing.role-defaults.json has one)`;
 	}
 	if (refusal === "allowlist") {
-		return `the row fired and its model is not in \`allow\`, or \`deny_by_role.<role>\` matches it: add a pattern that covers it in ${LAYOUT.routingFile} (or narrow the deny pattern), or point that row at an allowed model (nothing here is unauthenticated — the model was never tried)`;
+		return `the row fired and \`deny_by_role.<role>\` in ${LAYOUT.routingFile} matches its model: narrow that pattern, or point the row at a model this role may use (nothing here is unauthenticated — the model was never tried)`;
 	}
 	if (refusal === "effort") {
 		return `name an effort level this model serves (the row's \`thinking\`, or ${who}'s own in its profile), or route to a model that serves it; routing never substitutes a level`;
 	}
 	if (refusal === "exhausted") {
-		return `no candidate for this route is usable — the detail names each one and the gate that refused it: authenticate one of those providers (\`pi auth\`), widen \`allow\`, or edit the \`fallbacks\` of that row in ${LAYOUT.routingFile}`;
+		return `no candidate for this route is usable — the detail names each one and the gate that refused it: authenticate one of those providers (\`pi auth\`) or edit the \`fallbacks\` of that row in ${LAYOUT.routingFile}`;
 	}
 	return `authenticate the provider (\`pi auth\`) or set a reachable model for ${who} in ${LAYOUT.routingFile}`;
 }
@@ -753,16 +753,7 @@ export class Doctor {
 					check: "config.routing",
 					severity: "ok",
 					what: `routing config: ${config.rubric.length} rubric row(s)`,
-					detail: `allow: ${config.allow.join(", ") || "(nothing)"}`,
 				});
-				if (config.allow.length === 0) {
-					findings.push({
-						check: "config.routing.allow",
-						severity: "warn",
-						what: "routing allowlist is empty: no model may be used",
-						fix: `add at least one pattern to allow in ${routingFile} (an empty allow list is honoured as written)`,
-					});
-				}
 				const { home, packageRoot } = this.#options;
 				findings.push(...this.#routingLint(config, routingFile), ...routingCoverageFindings(home, config),
 					...routingTemplateFindings(home, packageRoot, roleDefaultsAppended(home)));
@@ -1191,7 +1182,7 @@ export class Doctor {
 		// Which row *matched* is a fact even when the model it names is refused:
 		// `pickModel` is the same first-match walk `resolveModel` runs, minus the
 		// probe, so an exercised-but-broken row is never reported as unexercised.
-		// A row whose model the allowlist rejects makes `pickModel` throw, and the
+		// A row whose model role deny rejects makes `pickModel` throw, and the
 		// refusal carries the row's id for exactly this reason (`RoutingError.rule`)
 		// — without it, doctor advised "register the project" about a row that fired
 		// perfectly well and was refused for an entirely different reason.

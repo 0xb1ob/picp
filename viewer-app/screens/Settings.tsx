@@ -29,6 +29,11 @@ const COMPACTION: SettingKey[] = ["sessions.parent_compact_at_tokens", "sessions
 const VIEWER: SettingKey[] = ["viewer.public_url", "viewer.strict_host"];
 const WORKERS: SettingKey[] = ["workers.native_claude_research", "workers.native_codex_research", "workers.native_codex_ship", "workers.native_codex_review"];
 const BOARDS: SettingKey[] = ["boards.port", "boards.host", "boards.index", "boards.public_url"];
+const LIMITS: SettingKey[] = ["budgets.per_job_cost_usd", "budgets.per_job_tokens", "budgets.warn_ratio", "budgets.spawn_cap", "budgets.claude_max_concurrent"];
+const BOUNDS: SettingKey[] = ["sessions.wall_clock_seconds", "sessions.tool_call_cap"];
+const REVIEWS: SettingKey[] = ["review.timeout_ms", "review.quality_verify", "review.quality_completeness", "review.quality_voters", "review.quality_threshold"];
+const QUOTA: SettingKey[] = ["capacity.five_hour", "capacity.seven_day", "capacity.balance_margin"];
+const UPDATES: SettingKey[] = ["maintenance.update_enabled", "maintenance.update_interval_min"];
 const BOARDS_WARNING = "Anyone who can reach the boards port can read every published board, with no login:"
  + " response reports and schedule results included, and job-id slugs are guessable. Opening a firewall or router is"
  + " your own step. A save moves the listener in this dashboard at once; nothing restarts.";
@@ -254,7 +259,7 @@ function Field({field, value, source, error, set, disabled, models, choices}: {f
    : <input id={id} type="number" value={typeof value === "number" ? String(value) : ""}
     min={field.minimum ?? field.exclusive_minimum} max={field.maximum}
     step={field.type === "integer" || field.type === "port" ? 1 : "any"}
-    placeholder={field.type === "port" ? "off" : undefined} aria-invalid={error ? true : undefined} disabled={disabled}
+    placeholder={field.type === "port" || field.type === "nullable_number" ? "off" : undefined} aria-invalid={error ? true : undefined} disabled={disabled}
     onInput={event => set(event.currentTarget.value === "" ? null : Number(event.currentTarget.value))}/>;
  return <div class="settings-field"><label for={id}>{field.label} {meta}</label><p class="settings-help">{field.help}</p>{input}{error && <small class="settings-warn" role="alert">{error}</small>}{field.type === "model_ref" && typeof value === "string" && <ModelNote models={models} values={[value]}/>}</div>;
 }
@@ -329,6 +334,7 @@ export function Settings({view, children}: {view: SettingsView; children?: Compo
  };
  const invalid = (keys: SettingKey[]) => keys.some(key => { const spec = fieldOf(data, key); return !!cliErrors[key] || (!!spec && key in drafts && fieldError(spec, drafts[key]) !== null); });
  const daemonAbsent = status.snapshot.owners.find(owner => owner.owner === "daemon")?.state === "absent";
+ const capacityAbsent = status.snapshot.owners.find(owner => owner.owner === "capacity")?.state === "absent";
  const boardsKeys: SettingKey[] = daemonAbsent ? ["boards.public_url"] : BOARDS;
  const savedPort = view_("boards.port")?.value, savedHost = String(view_("boards.host")?.value ?? "127.0.0.1");
  const savedBind = `${savedHost.includes(":") ? `[${savedHost}]` : savedHost}:${String(savedPort)}`;
@@ -374,8 +380,25 @@ export function Settings({view, children}: {view: SettingsView; children?: Compo
   <Section title="Grant defaults" help="What a new grant starts with (data/mandate-defaults.json); grants already issued keep theirs." keys={GRANTS} drafts={drafts} setDrafts={setDrafts} view={view} restore={{section: "grants"}} restoreText="Restore every grant default?" disabled={disabled} invalid={invalid(GRANTS)}>
    {GRANTS.map(field)}
   </Section>
+  <Section title="Job limits" help="What each new job may spend and how many workers run at once (data/budgets.json; the Claude CLI limit is data/native.json). A job past its budget asks you before it goes on. Changes apply from the next dispatch." keys={LIMITS} drafts={drafts} setDrafts={setDrafts} view={view} restore={{section: "budgets"}} restoreText="Restore the per-job budgets, the spawn cap and the Claude CLI limit (1) to their defaults?" disabled={disabled} invalid={invalid(LIMITS)}>
+   {LIMITS.map(field)}
+  </Section>
+  <Section title="Job bounds" help="Hard limits per job, fixed when the job is dispatched (data/worker-bounds.json); a job that crosses one is stopped. A value here beats CP_JOB_WALL_CLOCK_SECONDS and CP_JOB_TOOL_CALL_CAP." keys={BOUNDS} drafts={drafts} setDrafts={setDrafts} view={view} restore={{keys: BOUNDS}} restoreText="Restore the job wall clock (5400 s) and tool-call cap (900)?" disabled={disabled} invalid={invalid(BOUNDS)}>
+   {BOUNDS.map(field)}
+  </Section>
   <Section title="Auto-compaction" help="A session compacts once its context reaches this many tokens; a change takes effect at the next compaction check. A whole number of at least 1: an invalid parent value turns parent auto-compaction off." keys={COMPACTION} drafts={drafts} setDrafts={setDrafts} view={view} restore={{keys: COMPACTION}} restoreText="Restore the parent and operator compaction thresholds to their defaults?" disabled={disabled} invalid={invalid(COMPACTION)}>
    {COMPACTION.flatMap(key => [field(key), <Effective key={`${key}-effective`} field={view_(key)}/>])}
+  </Section>
+  <Section title="Reviews" help="How long one review attempt may run (data/gate.json), and the optional cheap-voter checks run on a research report before its gate (data/quality.json). Applies from the next review or pipeline." keys={REVIEWS} drafts={drafts} setDrafts={setDrafts} view={view} restore={{section: "review"}} restoreText="Restore the review timeout and quality checks to their defaults?" disabled={disabled} invalid={invalid(REVIEWS)}>
+   {REVIEWS.map(field)}
+  </Section>
+  <Section title="Provider quota" help="When a provider counts as nearly out of quota (data/capacity.json). Read at the next quota check." keys={QUOTA} drafts={drafts} setDrafts={setDrafts} view={view} restore={capacityAbsent ? null : {section: "capacity"}} restoreText="Restore the quota thresholds to their defaults?" disabled={disabled} invalid={invalid(QUOTA)}>
+   {capacityAbsent
+    ? <p class="settings-readonly">No data/capacity.json: quota reads are off. Configure the gateway first (cp-install --gateway-url).</p>
+    : QUOTA.map(field)}
+  </Section>
+  <Section title="Automatic updates" help="Whether the daemon updates this home by itself, and how often it checks (data/update.json)." keys={UPDATES} drafts={drafts} setDrafts={setDrafts} view={view} restore={{section: "maintenance"}} restoreText="Restore automatic updates (on every 15 minutes on a cp-install home, otherwise off)?" disabled={disabled} invalid={invalid(UPDATES)}>
+   {UPDATES.map(field)}
   </Section>
   <Section title="Dashboard address" help="Public URL applies to the next board or report link; the Host pin applies to the next dashboard request. Neither restarts anything." keys={VIEWER} drafts={drafts} setDrafts={setDrafts} view={view} restore={{keys: VIEWER}} restoreText="Unset the public URL and turn the Host pin off?" disabled={disabled}>
    {VIEWER.map(field)}

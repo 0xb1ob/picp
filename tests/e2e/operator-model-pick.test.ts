@@ -89,9 +89,9 @@ test("D2-pick: the bridge issues a pick only from the human's own words; the par
 	assert.match(await refusal({ jobId: ship, task: "tidy", model: picked, operatorQuote: { ...bound, version: 2 as 1 } }), /operator_pick_bridge_unsupported/);
 	assert.match(await refusal({ jobId: ship, task: "tidy", model: prefix, operatorQuote: bound }), new RegExp(`operator_pick_fabricated: proof \\S+ picks ${esc(picked)}, not ${esc(prefix)};`));
 	assert.match(await refusal({ jobId: other, task: "tidy", model: picked, operatorQuote: bound }), /operator_pick_fabricated: proof \S+ is bound to /);
-	// The allowlist still gates a pick.
-	writeFileSync(join(b.home, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, allow: [routed], rubric: [{ id: "small-ship", role: "implementer", model: routed }] }));
-	assert.match(await refusal({ jobId: ship, task: "tidy", model: picked, operatorQuote: bound }), /allowlist refuses/);
+	// Role deny still gates a pick.
+	writeFileSync(join(b.home, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, deny_by_role: { implementer: [picked] }, rubric: [{ id: "small-ship", role: "implementer", model: routed }] }));
+	assert.match(await refusal({ jobId: ship, task: "tidy", model: picked, operatorQuote: bound }), /not allowed for role implementer/);
 	writeFileSync(join(b.home, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, allow: ["mock/*"], rubric: [{ id: "small-ship", role: "implementer", model: routed }] }));
 	// Availability and effort still gate a pick: pi's registry, stubbed at its edge, lacks auth, then serves low only.
 	const thinkingLevelMap = Object.fromEntries(THINKING_LEVELS.map((level) => [level, level === "low" ? "low" : null]));

@@ -152,7 +152,7 @@ test("S1 refusal: switch off, CLI missing or too old, and a denied primary refus
 	const runAlone = async (steps: Parameters<typeof h.b.run>[0], env: NodeJS.ProcessEnv) => { await h.b.closeParents(); return (await h.b.run(steps, env)) as Tool[]; };
 	const absentEnds = await runAlone([{ kind: "tool_calls", calls: [dispatch(absent.id)] }], { ...h.env, PATH: [shim, ...kept].join(delimiter) });
 	const oldEnds = await runAlone([{ kind: "tool_calls", calls: [dispatch(old.id)] }], { ...h.env, PATH: [oldDir, process.env.PATH].join(delimiter) });
-	// A row with fallbacks skips pickModel's allowlist check; a primary denied for the role still never runs native.
+	// A row with fallbacks skips pickModel's role-deny check; a primary denied for the role still never runs native.
 	const denyRole = { ...JSON.parse(h.routing()) as object, deny_by_role: { planner: [FAKE_NATIVE_MODEL] } };
 	writeFileSync(join(h.b.home, LAYOUT.routingFile), JSON.stringify(denyRole));
 	const deniedEnds = await runAlone([dispatch(denied.id), dispatch(deniedExplicit.id, { driver: "claude" })].map((call) => ({ kind: "tool_calls" as const, calls: [call] })), h.env);
@@ -262,19 +262,19 @@ test("S1 config: an unknown driver or a non-anthropic claude model refuses with 
 	assert.equal(h.claude.requests.length, requests);
 });
 
-test("S1 carry: a native primary missing from a plain allowlist refuses with denied (never pi), and so does an explicit driver", { skip, timeout: 300_000 }, async (t) => {
+test("S1 carry: a native primary denied by deny_by_role refuses with denied (never pi), and so does an explicit driver", { skip, timeout: 300_000 }, async (t) => {
 	const h = await routedHome(t, []);
 	h.toggle(true);
 	const [fallback, explicit] = await Promise.all([h.job(), h.job()]);
-	writeFileSync(join(h.b.home, LAYOUT.routingFile), JSON.stringify({ ...JSON.parse(h.routing()) as object, allow: ["mock/*"] }));
+	writeFileSync(join(h.b.home, LAYOUT.routingFile), JSON.stringify({ ...JSON.parse(h.routing()) as object, deny_by_role: { planner: [FAKE_NATIVE_MODEL] } }));
 	const ends = (await h.b.run([dispatch(fallback.id), dispatch(explicit.id, { driver: "claude", model: FAKE_NATIVE_MODEL })].map((call) => ({ kind: "tool_calls" as const, calls: [call] })), h.env)) as Tool[];
 	const [first, second] = ends.filter((end) => end.toolName === "cp_dispatch");
 	assert.equal(first?.isError, true, text(first));
-	assert.match(text(first), new RegExp(`cannot run on the Claude CLI driver: the allowlist refuses ${FAKE_NATIVE_MODEL}`));
+	assert.match(text(first), new RegExp(`cannot run on the Claude CLI driver: deny_by_role\\.planner matches`));
 	assert.equal(h.fleet(fallback.id), undefined, "the row's job ran on pi");
 	h.noLease(fallback.id);
 	assert.equal(second?.isError, true, text(second));
-	assert.match(text(second), /allowlist/);
+	assert.match(text(second), /deny_by_role\.planner|not allowed for role planner/);
 	h.noLease(explicit.id);
 	assert.equal(h.claude.requests.length, 0);
 });

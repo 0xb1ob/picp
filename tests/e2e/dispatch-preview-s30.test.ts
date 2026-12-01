@@ -101,7 +101,7 @@ test("preview: a routing refusal is reported, not thrown, and an open blocker is
 	await b.ledger.addDep(job.id, blocker.id);
 	const model = b.provider.addScript("shallow", [{ kind: "text", text: "unused" }]);
 	b.agent.writeModels(b.provider);
-	writeFileSync(join(b.home, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, allow: ["mock/*"], rubric: [{ id: "ship", role: "implementer", model: "mock/unavailable" }] }));
+	writeFileSync(join(b.home, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, deny_by_role: { implementer: ["forbidden/*"] }, rubric: [{ id: "ship", role: "implementer", model: "mock/unavailable" }] }));
 	const post = b.ownPost(new CommandPost({ home: b.home, packageRoot: REPO_ROOT, parentEnv: { ...process.env, ...b.agent.env } }));
 	routeNamed(b.home, ["forbidden/model"]);
 	const ends = await b.run([
@@ -126,7 +126,7 @@ test("preview: a routing refusal is reported, not thrown, and an open blocker is
 	assert.equal(preview.routing.scope, "S");
 	const disallowed = ends[1]!.result.details as unknown as import("../../src/dispatch.ts").DispatchPreview;
 	assert.equal(disallowed.decision, undefined);
-	assert.match(disallowed.error ?? "", /the allowlist refuses/);
+	assert.match(disallowed.error ?? "", /not allowed for role implementer/);
 	assert.equal(disallowed.profile, "implementer");
 	const tooMuch = ends[2]!.result.details as unknown as import("../../src/dispatch.ts").DispatchPreview;
 	assert.equal(tooMuch.decision, undefined);

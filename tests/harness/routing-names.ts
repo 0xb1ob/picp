@@ -44,6 +44,5 @@ export function routeDriver(home: string, driver: "claude" | "codex", model: str
 	const project = options.project ?? "demo";
 	const rows = (options.roles ?? ["planner", "implementer"]).map((role) => ({ id: `harness-${driver}-${role}`, role, project, model, driver }));
 	config.rubric = [...rows, ...(config.rubric as Row[]).filter((row) => !row.id.startsWith("harness-"))];
-	config.allow = [...new Set([...(config.allow ?? []), model])];
 	atomicWriteJson(file, config);
 }

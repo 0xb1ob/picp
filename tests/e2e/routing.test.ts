@@ -143,7 +143,7 @@ test("P16-route-default: the scaffolded template routes every role and size as d
 	}
 	assert.deepEqual(routes.slice(0, 4).map((p) => p.profile), ["implementer", "planner", "gate-reviewer", "qa"]);
 	assert.equal(said(routes.at(-1)!), `source=override model=${OPUS} rule=explicit override (model+effort) thinking=xhigh effort=override`);
-	assert.deepEqual(findings(anthropic.doctor, "config.routing").map((f) => [f.severity, f.what, f.detail]), [["ok", "routing config: 4 rubric row(s)", "allow: */*"]]);
+	assert.deepEqual(findings(anthropic.doctor, "config.routing").map((f) => [f.severity, f.what, f.detail]), [["ok", "routing config: 4 rubric row(s)", undefined]]);
 	assert.deepEqual(findings(anthropic.doctor, "config.routing.effort").map((f) => f.severity), ["ok"]);
 	assert.deepEqual(findings(anthropic.doctor, "config.routing.shadowed"), [], "the shipped template has no dead row");
 	assert.ok(!anthropic.notes.some((note) => note.startsWith("routing:")), "a clean shipped home gets no routing nudge");
@@ -436,7 +436,9 @@ test("P16-route-template: an earlier shipped rubric shape becomes the shipped ro
 	await t.test("every earlier shipped file", async () => {
 		const log = execFileSync("git", ["-C", REPO_ROOT, "log", "--format=%H", "--", "defaults/routing.default.json"],
 			{ encoding: "utf8" });
-		const shas = log.trim().split("\n").slice(1);
+		// cp-2p0t dropped only `allow` from the template: a commit whose rubric is the current one is not "earlier".
+		const current = JSON.stringify(template.rubric);
+		const shas = log.trim().split("\n").filter((commit) => JSON.stringify(parse(gitShow(commit)).rubric) !== current);
 		assert.ok(shas.length >= 2, shas.join(","));
 		for (const commit of shas) {
 			const seeded = gitShow(commit);
@@ -528,23 +530,23 @@ test("P16-route-rubric: rubric order, override and project rows, the allowlist, 
 	routing(b.home, { allow: ["*/*"], rubric: [] });
 	assert.match(said(await route(blind, plan)), /no rubric row in data\/routing\.json routes planner job/);
 
-	// The allowlist gates every source; an empty one allows nothing; the globs are the shapes operators write.
+	// cp-2p0t: a retired `allow` still in the file is ignored, never a refusal: an override and a row both route.
 	routing(b.home, { allow: ["mock/allowed*"], rubric: [] });
-	routeNamed(b.home, ["mock/forbidden", "mock/allowed-1"]);
-	assert.match(said(await route(blind, plan, { model: "mock/forbidden" })), /allowlist refuses/);
+	routeNamed(b.home, ["mock/forbidden"]);
+	assert.equal((await route(blind, plan, { model: "mock/forbidden" })).decision?.model, "mock/forbidden");
 	assert.match(said(await route(blind, plan)), /no rubric row in data\/routing\.json routes planner job/);
-	assert.equal((await route(blind, plan, { model: "mock/allowed-1" })).decision?.model, "mock/allowed-1");
 	routing(b.home, { allow: ["mock/allowed*"], rubric: [{ id: "r", role: "planner", model: "mock/forbidden" }] });
-	assert.match(said(await route(blind, plan)), /rubric r names/);
+	assert.deepEqual([(await route(blind, plan)).decision?.model, (await route(blind, plan)).decision?.rule], ["mock/forbidden", "r"]);
 	routing(b.home, { allow: [], rubric: [] });
 	routeNamed(b.home, ["mock/anything"]);
-	assert.match(said(await route(blind, plan, { model: "mock/anything" })), /nothing is allowed/);
-	for (const [allow, model, admitted] of [["anthropic/*", "anthropic/claude-sonnet-5", true], ["anthropic/*", "openai/gpt-5", false],
+	assert.equal((await route(blind, plan, { model: "mock/anything" })).decision?.model, "mock/anything");
+	// The globs are the shapes operators write, now in role deny.
+	for (const [pattern, model, denied] of [["anthropic/*", "anthropic/claude-sonnet-5", true], ["anthropic/*", "openai/gpt-5", false],
 		["**", "anything/at/all", true], ["mock/exact-model", "mock/exact-model", true], ["mock/exact-model", "mock/exact-model-2", false]] as const) {
-		routing(b.home, { allow: [allow], rubric: [] });
+		routing(b.home, { deny_by_role: { planner: [pattern] }, rubric: [] });
 		routeNamed(b.home, [model]);
 		const got = await route(blind, plan, { model });
-		assert.equal(got.decision?.model === model, admitted, `${allow} vs ${model}: ${said(got)}`);
+		assert.equal(got.decision?.model !== model, denied, `${pattern} vs ${model}: ${said(got)}`);
 	}
 	routing(b.home, null);
 	assert.match(said(await route(blind, plan, { model: "anthropic/claude-sonnet-5" })), /does not route.*Routed: \(none\)/s, "no file routes no model");
@@ -610,10 +612,6 @@ test("P16-route-rubric: rubric order, override and project rows, the allowlist, 
 	assert.deepEqual([second?.model, second?.rule, second?.thinking, second?.attempted], ["mock/second", "big-ship", "high", [{ model: "mock/preferred", refusal: "availability" }]]);
 	models.set("mock/second", "down");
 	assert.equal(said(await route(probed, ship)), "source=rubric model=mock/third rule=big-ship thinking=high quota=off:no admin key attempted=mock/preferred(availability),mock/second(availability)");
-	routing(b.home, { allow: ["mock/third"], rubric: [ladder] });
-	assert.deepEqual((await route(blind, ship)).decision?.attempted, [{ model: "mock/preferred", refusal: "allowlist" }, { model: "mock/second", refusal: "allowlist" }]);
-	routing(b.home, { allow: ["mock/third"], rubric: [{ ...ladder, fallbacks: undefined }] });
-	assert.match(said(await route(blind, ship)), /rubric big-ship names mock\/preferred, which the allowlist refuses/);
 	models.set("mock/second", ["low"]).set("mock/third", ["low"]);
 	routing(b.home, { rubric: [ladder] });
 	const exhausted = said(await route(probed, ship));
@@ -635,8 +633,6 @@ test("P16-route-rubric: rubric order, override and project rows, the allowlist, 
 	assert.ok(!/[=][^ ]*key/i.test(suffix), "model refs and enum words only");
 
 	// Each refusal names the row that chose the model; with no row, it names the role.
-	routing(b.home, { allow: ["mock/*"], rubric: [{ id: "web-ship", role: "implementer", model: "forbidden/model" }] });
-	assert.match(said(await route(probed, ship)), /rubric web-ship names forbidden\/model/);
 	models.set("mock/unreachable", "down").set("mock/shallow", ["low", "medium"]);
 	routing(b.home, { rubric: [{ id: "web-ship", role: "implementer", model: "mock/unreachable" }] });
 	assert.match(said(await route(probed, ship)), /mock\/unreachable \(rubric, web-ship\) is not usable/);
@@ -676,14 +672,14 @@ test("P16-route-unrouted: an explicit model no rubric row names is refused in th
 	assert.equal(existsSync(join(b.home, LAYOUT.fleetFile)) && readFleet(b.home).jobs.some((each) => each.job_id === ship), false, "a refused override took a fleet record");
 	const dry = (await parent(b, { phases: [{ calls: [{ job_id: ship, task: "tidy up", model: "mock/unrouted" }] }] })).previews[0]![0]!;
 	assert.match(said(dry), refused);
-	// The allowlist still gates a routed name: routing names it, the operator's allow refuses it.
+	// cp-2p0t: a retired `allow` naming only mock/routed no longer refuses the routed fallback.
 	routing(b.home, { allow: ["mock/routed"], rubric: [{ id: "small-ship", role: "implementer", model: "mock/routed", fallbacks: ["mock/spare"] }] });
-	assert.match(said(await preview(blind, { jobId: ship, task: "tidy up", model: "mock/spare" })), /override names mock\/spare, which the allowlist refuses/);
+	assert.equal((await preview(blind, { jobId: ship, task: "tidy up", model: "mock/spare" })).decision?.source, "override");
 });
 
 // R1 D2: a quote picks a model only by its exact, case-sensitive provider/model token; every other gate still holds.
-// Negative controls: case folding or substring matching issues the bad proofs; waiving requireAllowed passes allow/deny.
-test("D2-route-match: an exact token picks an unrouted model; partial, case and provider mismatches refuse; allowlist and role deny still gate", { timeout: 300_000 }, async (t) => {
+// Negative controls: case folding or substring matching issues the bad proofs; waiving requireNotDenied passes deny.
+test("D2-route-match: an exact token picks an unrouted model; partial, case and provider mismatches refuse; role deny still gates", { timeout: 300_000 }, async (t) => {
 	const b = await dispatchS29(t);
 	const ship = await job(b, "ship");
 	const blind = post(b);
@@ -703,7 +699,8 @@ test("D2-route-match: an exact token picks an unrouted model; partial, case and 
 	assert.match(said(await preview(blind, { jobId: ship, task: "tidy up", model: "mock/unrouted", operatorQuote: forged })), /operator_pick_fabricated: the quote does not name mock\/unrouted/);
 	assert.match(said(await preview(blind, { jobId: ship, task: "tidy up", model: "mock/routed", operatorQuote: exact })), /operator_pick_fabricated: proof \S+ picks mock\/unrouted, not mock\/routed/);
 	routing(b.home, { allow: ["mock/routed"], rubric });
-	assert.match(said(await preview(blind, { jobId: ship, task: "tidy up", model: "mock/unrouted", operatorQuote: exact })), /allowlist refuses/);
+	assert.equal((await preview(blind, { jobId: ship, task: "tidy up", model: "mock/unrouted", operatorQuote: exact })).decision?.model, "mock/unrouted",
+		"a retired allow never gates a verified pick");
 	routing(b.home, { deny_by_role: { implementer: ["mock/unrouted*"] }, rubric });
 	assert.match(said(await preview(blind, { jobId: ship, task: "tidy up", model: "mock/unrouted", operatorQuote: exact })), /mock\/unrouted is not allowed for role implementer/);
 	// Without a quote nothing changed: the unrouted model is still refused, never substituted.
@@ -871,11 +868,11 @@ test("P16-route-capacity: quota and capacity order a row's candidates, overrides
 	assert.equal((await ranked([1, 4], [1, 2])).decision?.model, B, "nobody free: the least oversubscribed");
 	gateway.capacity = { anthropic: [2, 2] };
 	assert.deepEqual((await preview(post(b, { env: KEY }), { jobId: ship, task: "tidy up" })).decision?.capacity?.reason, "capacity response unreadable");
-	// Capacity never crosses the allowlist, effort or availability gates.
+	// Capacity never crosses role deny, effort or availability gates.
 	ladder({ risk: "high", thinking: "high" });
 	gateway.capacity = { anthropic: [1, 7], openai: [1, 3] };
 	assert.equal((await preview(post(b, { env: KEY }), { jobId: ship, task: "t", risk: "high" })).decision?.model, B);
-	routing(b.home, { allow: ["anthropic/*"], rubric: [{ id: "quota", role: "implementer", risk: "high", model: A, fallbacks: [B], thinking: "high" }] });
+	routing(b.home, { deny_by_role: { implementer: ["openai/*"] }, rubric: [{ id: "quota", role: "implementer", risk: "high", model: A, fallbacks: [B], thinking: "high" }] });
 	assert.equal((await preview(post(b, { env: KEY }), { jobId: ship, task: "t", risk: "high" })).decision?.model, A);
 	ladder({ risk: "high", thinking: "high" });
 	assert.equal((await preview(post(b, { env: KEY, models: new Map([[B, ["low"]]]) }), { jobId: ship, task: "t", risk: "high" })).decision?.model, A);

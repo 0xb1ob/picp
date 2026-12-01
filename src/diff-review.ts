@@ -424,7 +424,7 @@ export interface DiffReviewOptions {
 
 export interface DiffReviewRequest {
 	jobId: string;
-	/** Caller-named reviewer model (authorization; still allowlisted). */
+	/** Caller-named reviewer model (authorization; still subject to role deny). */
 	model?: string;
 	/** Deliver a `revise` to the live implementer. Default true when a sender exists. */
 	deliverRevise?: boolean;

@@ -487,7 +487,7 @@ file: after a downgrade, re-issue what was waiting. Nothing here ever switches t
 | row without `driver` (legacy) or `pi` | pi | — |
 | a job whose fleet record already started (D1) | the recorded driver | a native job refuses rather than move to pi |
 
-**Fallback reasons** (`driver_reason` is `<code>: <why>`): `denied` (the native primary is outside `allow` or hit by
+**Fallback reasons** (`driver_reason` is `<code>: <why>`): `denied` (the native primary is hit by
 `deny_by_role`), `switch`, `ineligible`, `occupied`, `cli_missing`, `cli_version`, and from S2 `window`,
 `auth`, `lockdown` (below). The pi lane is the row's `[model, ...fallbacks]` through `resolveWithCapacity`, unchanged.
 
@@ -496,7 +496,7 @@ file: after a downgrade, re-issue what was waiting. Nothing here ever switches t
 disables thinking, `low`/`medium`/`high`/`xhigh`/`max` set `effort`, `minimal` refuses, absent leaves the CLI default and
 the reason records `effort CLI default`. The worker gets it as `CP_NATIVE_THINKING`; revive passes the same level.
 When the native primary is `denied` or blocked by `window`/`auth`/`lockdown`, the row's `anthropic/claude-…`
-fallbacks are tried in order (allowlist, then availability); the first unblocked one runs native and `driver_reason`
+fallbacks are tried in order (role deny, then availability); the first unblocked one runs native and `driver_reason`
 appends `<code>: <why>; native fallback <model>`. Switch, eligibility, CLI and slot refusals still go to pi.
 
 **Eligibility (D2).** Research (role `planner`) with delivery `local`, `answer`, `board` or `pipeline` routes native,
@@ -625,7 +625,8 @@ the job is `kind:ship` with delivery `pr` or `local`, and `claude_ship` is on. O
 name (`the switch workers.native_claude_ship is off …`, never pi); an explicit `driver: "claude"` is refused
 with no lease. The other keys: `claude_research` (unchanged), `claude_review` (the native reviewer, N4h, below) and
 `max_concurrent` (integer 1–4, default 1; applied since
-[N4i](#native-concurrency-and-the-flip-n4i)). Any other key, a non-boolean switch or an out-of-range count is refused by name, by every reader.
+[N4i](#native-concurrency-and-the-flip-n4i); Settings → Job limits → Claude CLI workers at once,
+`budgets.claude_max_concurrent`, since cp-2p0t). Any other key, a non-boolean switch or an out-of-range count is refused by name, by every reader.
 
 **What runs.** The native implementer gets the profile body plus a ship addendum (forge tools, commit in Bash, push only
 with `git_push`, `pr_create` for the draft, then `report_result` with `head_sha`); a delivery `local` job's addendum
@@ -649,7 +650,8 @@ Rows stay pi until the routing flip: this slice leaves the home's `data/native.j
 
 ## Native concurrency and the flip (N4i)
 
-**Concurrency.** `data/native.json` `max_concurrent` (1–4, default 1) is the home's native slot count. Three places
+**Concurrency.** `data/native.json` `max_concurrent` (1–4, default 1) is the home's native slot count, set by hand or
+in Settings → Job limits → Claude CLI workers at once (`budgets.claude_max_concurrent`). Three places
 apply it: selection (`nativeSelectionRefusal`, live fleet records), dispatch admission (`src/dispatch-driver.ts`, a
 per-home set of jobs being admitted, checked with the live records after the last await) and `WorkerManager.spawn`. A
 live native process counts whether it is working or held, because a held PR keeps its idle worker for repairs. A job
@@ -664,7 +666,7 @@ refusal) and never runs pi. An explicit or locked native job is refused by name 
 2. In `data/routing.json`, set `driver: "claude"` on the `implementer-small`, `implementer-default` and `reviews` rows
    (before cp-4iyy: `risky-ship`, `big-ship`, `small-ship`; each keeps its explicit `anthropic/claude-…` model).
 3. In `data/native.json`, set `claude_ship` and `claude_review` to `true`. Leave `max_concurrent` at 1 at first.
-4. Raise `max_concurrent` only after 5 native ship jobs show no `allowed_warning` in the availability snapshot (S2).
+4. Raise `max_concurrent` (by hand, or Settings → Job limits) only after 5 native ship jobs show no `allowed_warning` in the availability snapshot (S2).
 
 **Rollback** means restoring both `.bak` files. New dispatches follow the restored files at once. Jobs that already
 started keep their driver.
@@ -672,7 +674,7 @@ started keep their driver.
 **The flip from Settings.** Dashboard Settings → *Model routing* → **Workers CLI** (`workers.driver`) does the flip for
 every worker type at once, through the audited settings path. Claude CLI sets `driver: "claude"` on every rubric row
 and turns `claude_research`, `claude_ship` and `claude_review` on; pi deletes every row's `driver` (absent is pi) and
-deletes those three switches (absent is off). Since C8b a set leaves a row on the Codex CLI alone; restore still clears it. `max_concurrent` is never touched. The router reads the same files as
+deletes those three switches (absent is off). Since C8b a set leaves a row on the Codex CLI alone; restore still clears it. `max_concurrent` is never touched by the Workers CLI (Job limits sets it). The router reads the same files as
 before, so no routing code changed. Every rubric role has a native class (`nativeClassOf`), so no row stays pinned.
 Under native, each row's model picker lists only Anthropic Claude models and its thinking picker only the Claude
 effort levels. The page names each row that needs a new model or effort and keeps Save off until all are valid. A
@@ -1207,8 +1209,8 @@ Every other role, kind and delivery stays on pi. No `data/*.json` or `defaults/r
 An explicit `driver: "codex"` is strict and refuses by name; a row's `codex` binds too (cp-qmry): a full codex queues
 the job `waiting for Codex CLI capacity`, any other refusal names its reason, and nothing runs on pi (CX-off-2). A started job keeps its driver: `pi` or `claude` on a codex job
 refuses naming the lock. A codex row's model must match `openai/gpt-…` (checked in the resolver and in a Settings rubric
-write; programme D1: never a vendor check); its effort is `low`…`max` (`off` and `minimal` refuse). The home's `allow`
-and `deny_by_role` still apply. Per-driver specs live in `src/drivers/registry.ts`.
+write; programme D1: never a vendor check); its effort is `low`…`max` (`off` and `minimal` refuse). The home's
+`deny_by_role` still applies. Per-driver specs live in `src/drivers/registry.ts`.
 
 **Lifecycle.**
 

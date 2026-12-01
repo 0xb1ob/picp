@@ -345,9 +345,9 @@ test("SD-codex-switches: Settings shows the three Codex switches off; on writes 
 });
 
 // Scenario (SD-codex-rule): Given the shipped rubric and only codex_review on, When a rule's CLI is set to Codex, saved,
-//   refused (switch off, off-model, off-allow, stale page), left by the Workers CLI and put back on pi, Then Codex shows
-//   only under its class switch, writes driver codex on that row alone with native.json untouched, refusals write nothing
-//   and pi deletes the key. Without the driver-move allow check (`toCodex`) the off-allow save would land.
+//   refused (switch off, off-model, role deny, stale page), left by the Workers CLI and put back on pi, Then Codex
+//   shows only under its class switch, writes driver codex on that row alone with native.json untouched, refusals
+//   write nothing and pi deletes the key. Without the driver-move deny check (`toCodex`) the denied save would land.
 test("SD-codex-rule: a rule's CLI offers Codex under its class switch, saves driver codex, refuses what its guards refuse and reverts to pi", { timeout: 180_000 }, async (t) => {
 	const nativeFile = join(LAYOUT.data, "native.json");
 	const h = await home(t, (root) => put(join(root, LAYOUT.data, "native.json"), JSON.stringify({ codex_review: true, codex_max_concurrent: 1 })));
@@ -436,8 +436,8 @@ test("SD-codex-rule: a rule's CLI offers Codex under its class switch, saves dri
 	assert.ok(save().hasAttribute("disabled"), "nothing to save");
 
 	const routing = h.json(LAYOUT.routingFile);
-	put(join(h.root, LAYOUT.routingFile), JSON.stringify({ ...routing, allow: ["anthropic/*"] }));
-	await refused({ reviews: { driver: "codex" } }, /row reviews: models\.allow does not permit openai\/gpt-5/);
+	put(join(h.root, LAYOUT.routingFile), JSON.stringify({ ...routing, deny_by_role: { "gate-reviewer": ["openai/*"] } }));
+	await refused({ reviews: { driver: "codex" } }, /row reviews: deny_by_role\.gate-reviewer matches openai\/\* for openai\/gpt-5/);
 });
 
 // Scenario: restore works

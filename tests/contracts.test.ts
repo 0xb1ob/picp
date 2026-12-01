@@ -878,7 +878,6 @@ test("gate verdict schema carries a cause on escalate and drops revisions elsewh
 test("routing config is closed and fail-closed on allow", () => {
 	const ok = validate(RoutingConfigSchema, {
 		schema_version: 1,
-		allow: ["anthropic/*"],
 		rubric: [
 			{ id: "scoped", role: "implementer", project: "demo", scope: ["L"], risk: "high", model: "anthropic/claude-opus-5" },
 			{ id: "r4", role: "planner", scope: ["S", "M"], model: "anthropic/claude-sonnet-5" },
@@ -886,12 +885,12 @@ test("routing config is closed and fail-closed on allow", () => {
 	});
 	assert.ok(ok.ok, ok.ok ? "" : ok.errors.join("; "));
 
-	const emptyAllow = validate(RoutingConfigSchema, { schema_version: 1, allow: [], rubric: [] });
-	assert.ok(emptyAllow.ok, "an empty allowlist is representable (and means: allow nothing)");
+	// cp-2p0t retired `allow`: the closed schema refuses it; loadRoutingConfig strips it before validating.
+	const retiredAllow = validate(RoutingConfigSchema, { schema_version: 1, allow: [], rubric: [] });
+	assert.ok(!retiredAllow.ok, "a doc with allow is refused by the bare schema");
 
 	const badRole = validate(RoutingConfigSchema, {
 		schema_version: 1,
-		allow: ["*"],
 		rubric: [{ id: "r", role: "reviewer", model: "m" }],
 	});
 	assert.ok(!badRole.ok);
@@ -900,7 +899,6 @@ test("routing config is closed and fail-closed on allow", () => {
 	// written for the old two-mechanism model cannot pass as valid.
 	const withPins = validate(RoutingConfigSchema, {
 		schema_version: 1,
-		allow: ["*"],
 		rubric: [],
 		pins: [{ match: { role: "planner" }, model: "m" }],
 	});
@@ -910,7 +908,6 @@ test("routing config is closed and fail-closed on allow", () => {
 test("routing: candidate lists and their provenance are optional and bounded", () => {
 	const rule = (fallbacks: unknown) => ({
 		schema_version: 1,
-		allow: ["*/*"],
 		rubric: [{ id: "r", role: "implementer", model: "anthropic/claude-opus-5", fallbacks }],
 	});
 	assert.ok(validate(RoutingConfigSchema, rule(["openai/gpt-5.5", "xai/grok-4.6"])).ok);

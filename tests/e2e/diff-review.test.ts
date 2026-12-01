@@ -320,11 +320,11 @@ test("S04: configured reviewer denials never fall back, while an unconfigured ro
 	const save = (value: unknown) => writeFileSync(join(s.home, LAYOUT.data, "routing.json"), JSON.stringify(value));
 	routeNamed(s.home, [chosen]);
 	await s.post.registry.setReviewerModel("demo", chosen);
-	for (const mode of ["allowlist", "availability", "effort", "role"] as const) {
+	for (const mode of ["availability", "effort", "role"] as const) {
 		blocked = mode === "availability" ? chosen : "";
 		effort = mode === "effort";
-		save({ ...config, ...(mode === "allowlist" ? { allow: [spare] } : {}), ...(mode === "role" ? { deny_by_role: { "gate-reviewer": [chosen] } } : {}) });
-		const refusal = { allowlist: /allowlist refuses/, availability: /no available model.*is not usable/, effort: /thinking=high.*cannot serve/, role: /not allowed for role gate-reviewer/ };
+		save({ ...config, ...(mode === "role" ? { deny_by_role: { "gate-reviewer": [chosen] } } : {}) });
+		const refusal = { availability: /no available model.*is not usable/, effort: /thinking=high.*cannot serve/, role: /not allowed for role gate-reviewer/ };
 		await assert.rejects(() => s.post.diffReview({ jobId: job }), refusal[mode]);
 		routeNamed(s.home, [chosen]);
 		if (mode === "role") await assert.rejects(() => s.post.diffReview({ jobId: job, model: chosen }), /not allowed for role/);

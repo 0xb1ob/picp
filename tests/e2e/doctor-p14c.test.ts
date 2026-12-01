@@ -115,7 +115,7 @@ const jobs = (home: string, list: unknown[], prefix = "cp") => put(home, LAYOUT.
 const ROW = { id: "cp-a", title: "t", status: "open", labels: ["project:demo", "delivery:pr"], blocked_by: [], comments: [], created_at: "2026-08-27T11:00:00Z", updated_at: "2026-08-27T11:00:00Z" };
 const projects = (home: string, names: string[]) => put(home, LAYOUT.projectsFile, JSON.stringify({ schema_version: SCHEMA_VERSION, updated_at: "2026-08-27T12:00:00Z",
 	projects: names.map((name) => ({ name, clone_url: `git@example.com:acme/${name}.git`, delivery: "pr", registered_at: "2026-08-27T12:00:00Z" })) }));
-const routing = (home: string, rubric: unknown[], allow = ["*/*"]) => put(home, LAYOUT.routingFile, JSON.stringify({ schema_version: SCHEMA_VERSION, allow, rubric }));
+const routing = (home: string, rubric: unknown[], extra: object = {}) => put(home, LAYOUT.routingFile, JSON.stringify({ schema_version: SCHEMA_VERSION, ...extra, rubric }));
 const deadPid = () => spawnSync(process.execPath, ["-e", ""]).pid;
 const gitInit = (dir: string) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-C", dir, "commit", "--allow-empty", "-qm", "x"], { env: { ...process.env, GIT_DIR: join(dir, ".git") }, stdio: "ignore" });
 const repo = (dir: string) => {
@@ -214,7 +214,7 @@ test("P14-doctor-home: a healthy bridge-launched home is green with a fix on eve
 		rmSync(join(h, rel));
 	}
 
-	// Config files: invalid routing and budgets, the gate timeout, an empty allowlist and the per-job budget clamp.
+	// Config files: invalid routing and budgets, the gate timeout, a retired empty `allow` and the per-job budget clamp.
 	assert.equal(one(sound, "config.routing")?.severity, "ok");
 	const scaffolded = readFileSync(join(h, LAYOUT.routingFile), "utf8");
 	put(h, LAYOUT.routingFile, JSON.stringify({ schema_version: 1, allow: "everything" }));
@@ -224,9 +224,10 @@ test("P14-doctor-home: a healthy bridge-launched home is green with a fix on eve
 	assert.deepEqual([one(badConfig, "config.budgets")?.severity, badConfig.ok], ["error", false]);
 	rmSync(join(h, LAYOUT.budgetsFile));
 	rmSync(join(h, LAYOUT.gateConfigFile), { force: true });
-	routing(h, [], []);
+	routing(h, [], { allow: [] });
 	const gateless = await p.doctor();
-	assert.match(JSON.stringify(one(gateless, "config.routing.allow")), /"warn".*no model may be used/);
+	assert.equal(one(gateless, "config.routing.allow"), undefined, "a retired `allow` is ignored, never a finding");
+	assert.equal(one(gateless, "config.routing")?.severity, "ok");
 	assert.match(JSON.stringify(one(gateless, "config.gate")), /"ok".*no \.pi-command-post\/data\/gate\.json/);
 	assert.match(one(gateless, "config.gate.review_timeout_ms")?.what ?? "", /300000ms \(default\)/);
 	// No routing.json now refuses every route (R1 PR4), so the scaffolded rows come back rather than the file going.
@@ -592,14 +593,14 @@ test("P14-doctor-models: pi's registry decides each route — no auth fails loud
 	assert.deepEqual([one_.length, one_[0]?.severity, /implementer in web, mobile: mock\/shared/.test(one_[0]?.what ?? ""), /scope\/risk: S\/low/.test(one_[0]?.detail ?? "")], [1, "ok", true, true]);
 	assert.deepEqual([all(joined, "models.implementer.api"), all(joined, "models.rubric")], [[], []]);
 
-	// The allowlist and the effort gates name their own fix, never `pi auth`; a duplicate id is a load refusal.
+	// Role deny and the effort gates name their own fix, never `pi auth`; a duplicate id is a load refusal.
 	projects(h, ["web"]);
-	routing(h, [{ id: "web-ship", role: "implementer", project: "web", model: "forbidden/model" }], ["anthropic/*", "openai/*"]);
+	routing(h, [{ id: "web-ship", role: "implementer", project: "web", model: "forbidden/model" }], { deny_by_role: { implementer: ["forbidden/*"] } });
 	const allowed = await p.doctor();
 	const refused = one(allowed, "models.implementer.web");
-	assert.match(refused?.what ?? "", /implementer in web: model refused by the allowlist/);
-	assert.match(refused?.detail ?? "", /rubric web-ship names forbidden\/model, which the allowlist refuses/);
-	assert.deepEqual([refused?.severity, /add a pattern that covers it/.test(refused?.fix ?? ""), /pi auth/.test(refused?.fix ?? ""), all(allowed, "models.rubric")], ["error", true, false, []]);
+	assert.match(refused?.what ?? "", /implementer in web: model denied for this role/);
+	assert.match(refused?.detail ?? "", /not allowed for role implementer/);
+	assert.deepEqual([refused?.severity, /narrow that pattern/.test(refused?.fix ?? ""), /pi auth/.test(refused?.fix ?? ""), all(allowed, "models.rubric")], ["error", true, false, []]);
 	routing(h, [{ id: "ship", role: "implementer", model: "mock/capped", thinking: "xhigh" }]);
 	const effort = await p.doctor();
 	const unserved = one(effort, "models.implementer");

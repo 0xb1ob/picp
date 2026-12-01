@@ -148,10 +148,12 @@ test("P8b bounds: dispatch freezes the resolved hard bounds, and a bad worker-bo
 	assert.deepEqual(await dispatched("env-typo"), { wall_clock_seconds: DEFAULT_JOB_WALL_CLOCK_SECONDS, tool_call_cap: DEFAULT_JOB_TOOL_CALL_CAP });
 	setEnv("99", "99");
 	assert.deepEqual(await dispatched("override", { wallClockSeconds: 8, toolCallCap: 3 }), { wall_clock_seconds: 8, tool_call_cap: 3 });
-	// Wall clock: explicit override > home file > env > default; the tool cap never reads the file.
-	writeFileSync(file, JSON.stringify({ wall_clock_seconds: 1800 }));
-	assert.deepEqual(await dispatched("home-file"), { wall_clock_seconds: 1800, tool_call_cap: 99 });
-	assert.equal((await dispatched("home-override", { wallClockSeconds: 8 }))?.wall_clock_seconds, 8);
+	// Both bounds: explicit override > home file > env > default (cp-2p0t moved the tool cap into the file too).
+	writeFileSync(file, JSON.stringify({ wall_clock_seconds: 1800, tool_call_cap: 250 }));
+	assert.deepEqual(await dispatched("home-file"), { wall_clock_seconds: 1800, tool_call_cap: 250 });
+	assert.deepEqual(await dispatched("home-override", { wallClockSeconds: 8, toolCallCap: 3 }), { wall_clock_seconds: 8, tool_call_cap: 3 });
+	writeFileSync(file, JSON.stringify({ tool_call_cap: 250 }));
+	assert.deepEqual(await dispatched("home-tool-cap"), { wall_clock_seconds: 99, tool_call_cap: 250 });
 
 	// A present file that is wrong refuses, naming the file and the field, even beside an override.
 	const bodies: unknown[] = [{}, { wall_clok_seconds: 1800 }, ...[0, -5, 1.5, "1800", null].map((value) => ({ wall_clock_seconds: value }))];
@@ -159,6 +161,8 @@ test("P8b bounds: dispatch freezes the resolved hard bounds, and a bad worker-bo
 		writeFileSync(file, JSON.stringify(body));
 		await refused(`bad-${i}`, {}, new RegExp(`${file.replaceAll("/", "\\/").replaceAll(".", "\\.")} wall_clock_seconds must be a positive integer`));
 	}
+	writeFileSync(file, JSON.stringify({ tool_call_cap: 0 }));
+	await refused("bad-tool-cap", {}, /tool_call_cap must be a positive integer/);
 	writeFileSync(file, "{nope");
 	await refused("bad-json", {}, /worker-bounds\.json is not valid JSON/);
 	writeFileSync(file, "[1800]");
@@ -176,7 +180,7 @@ test("P8b bounds: dispatch freezes the resolved hard bounds, and a bad worker-bo
 	await refused("flag-only", { wallClockSeconds: 98 }, /conflicts with enforced machine value 99/);
 	setEnv(undefined, undefined);
 	await refused("flag-only-default", { wallClockSeconds: 98 }, /conflicts with enforced machine value 5400/);
-	assert.equal(readFleet(f.home).jobs.length, 7, "only the seven accepted dispatches hold a record");
+	assert.equal(readFleet(f.home).jobs.length, 8, "only the eight accepted dispatches hold a record");
 });
 
 test("P8b bounds: a delivered send starts a fresh wall-clock round, and tool starts carry across it", { skip: SKIP, timeout: 180_000 }, async (t) => {

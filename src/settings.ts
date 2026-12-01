@@ -10,7 +10,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { homeWallClockSeconds, parsePositiveInt, resolveJobHardBounds } from "./bounds.ts";
+import { homeWorkerBounds, parsePositiveInt, resolveJobHardBounds } from "./bounds.ts";
 import { loadBudgetConfig } from "./budget-config.ts";
 import {
 	DEFAULT_QUALITY_THRESHOLD,
@@ -268,10 +268,19 @@ const OWNERS: Record<SettingFileOwner, Owner> = {
 	"worker-bounds": {
 		file: (home) => join(home, LAYOUT.workerBoundsFile),
 		read: (home, env, file) => {
-			const read = readOwnerConsistently(file, () => ({ wall: resolveJobHardBounds(undefined, env, home).wall_clock_seconds, home: homeWallClockSeconds(home) }));
-			const out = settle("worker-bounds", read, (r: { wall: number }) => ({ "sessions.wall_clock_seconds": r.wall }));
-			const view = out.views["sessions.wall_clock_seconds"];
-			if (view?.status === "ok" && read.result?.home === undefined) Object.assign(view, envView("CP_JOB_WALL_CLOCK_SECONDS", env));
+			const read = readOwnerConsistently(file, () => ({ bounds: resolveJobHardBounds(undefined, env, home), home: homeWorkerBounds(home) }));
+			const out = settle("worker-bounds", read, (r: { bounds: { wall_clock_seconds: number; tool_call_cap: number } }) => ({
+				"sessions.wall_clock_seconds": r.bounds.wall_clock_seconds,
+				"sessions.tool_call_cap": r.bounds.tool_call_cap,
+			}));
+			const fromEnv = [
+				["sessions.wall_clock_seconds", "CP_JOB_WALL_CLOCK_SECONDS", read.result?.home?.wall_clock_seconds],
+				["sessions.tool_call_cap", "CP_JOB_TOOL_CALL_CAP", read.result?.home?.tool_call_cap],
+			] as const;
+			for (const [key, name, filed] of fromEnv) {
+				const view = out.views[key];
+				if (view?.status === "ok" && filed === undefined) Object.assign(view, envView(name, env));
+			}
 			return out;
 		},
 	},
@@ -356,7 +365,7 @@ const OWNERS: Record<SettingFileOwner, Owner> = {
 	routing: {
 		file: (home) => join(home, LAYOUT.routingFile),
 		read: (home, _env, file) =>
-			settle("routing", readOwnerConsistently(file, () => loadRoutingConfig(home)), (config: RoutingConfig) => ({ "models.allow": [...config.allow], "models.rubric": [...config.rubric] })),
+			settle("routing", readOwnerConsistently(file, () => loadRoutingConfig(home)), (config: RoutingConfig) => ({ "models.rubric": [...config.rubric] })),
 	},
 	viewer: {
 		file: dataFile("viewer.json"),
@@ -375,6 +384,7 @@ const OWNERS: Record<SettingFileOwner, Owner> = {
 				"workers.native_codex_research": n.codex_research,
 				"workers.native_codex_ship": n.codex_ship,
 				"workers.native_codex_review": n.codex_review,
+				"budgets.claude_max_concurrent": n.max_concurrent,
 			})),
 	},
 	daemon: {
@@ -403,8 +413,6 @@ export function readSettings(home: string, env: NodeJS.ProcessEnv = process.env)
 		Object.assign(views, settled);
 	}
 	views["workers.driver"] = workersDriverView(views["models.rubric"], native);
-	const toolCap = resolveJobHardBounds(undefined, env).tool_call_cap;
-	views["sessions.tool_call_cap"] = { value: toolCap, status: "ok", ...envView("CP_JOB_TOOL_CALL_CAP", env) };
 	const fields = SETTING_FIELDS.map((field): SettingFieldView => {
 		const view = views[field.key] ?? { value: null, source: "none", status: "disabled", diagnostic: "no reader for this field" };
 		return { key: field.key, ...view, ...(view.diagnostic === undefined ? {} : { diagnostic: redact(view.diagnostic, home) }) };

@@ -96,11 +96,11 @@ export const SETTING_KEYS = [
 	"budgets.per_job_cost_usd",
 	"budgets.warn_ratio",
 	"budgets.spawn_cap",
+	"budgets.claude_max_concurrent",
 	"sessions.wall_clock_seconds",
 	"sessions.tool_call_cap",
 	"sessions.parent_compact_at_tokens",
 	"sessions.operator_compact_at_tokens",
-	"models.allow",
 	"models.rubric",
 	"models.parent",
 	"models.operator",
@@ -153,7 +153,10 @@ export interface SettingField {
 	default: SettingValue;
 	applies: SettingApplies;
 	on_invalid: SettingOnInvalid;
-	/** What the Settings write API may write. Routing (`models.allow`) and the env-only tool-call cap stay false (cp-7re9); the PR3 policy keys are owner-file keys outside the catalog, preserved by every write. */
+	/**
+	 * What the Settings write API may write; every field is editable today, the 403 stays for a read-only one.
+	 * The PR3 policy keys are owner-file keys outside the catalog, preserved by every write.
+	 */
 	editable: boolean;
 	label: string;
 	help: string;
@@ -192,16 +195,17 @@ export const SETTING_FIELDS: readonly SettingField[] = deepFreeze([
 		exclude_paths: { file_key: "exclude_paths", type: "string_list", max_items: 32, max_length: 200, default: ["secrets/", "**/.env*"], label: "Excluded paths", help: "Paths no grant may auto-touch." },
 	}),
 	...group("budgets", "budgets", { applies: "next_dispatch", on_invalid: "refuse" }, {
-		per_job_tokens: { file_key: "per_job_tokens", type: "integer", minimum: 1, default: DEFAULT_BUDGET_CONFIG.per_job_tokens, label: "Per-job token budget", help: "Token budget a dispatched job starts with." },
-		per_job_cost_usd: { file_key: "per_job_cost_usd", type: "number", minimum: 0, default: DEFAULT_BUDGET_CONFIG.per_job_cost_usd, label: "Per-job cost budget (USD)", help: "USD budget a dispatched job starts with." },
-		warn_ratio: { file_key: "warn_ratio", type: "number", minimum: 0, maximum: 1, default: DEFAULT_BUDGET_CONFIG.warn_ratio, label: "Budget warn ratio", help: "Fraction of a budget at which a warning fires." },
-		spawn_cap: { file_key: "spawn_cap", type: "integer", minimum: 1, maximum: 32, default: DEFAULT_BUDGET_CONFIG.spawn_cap, applies: "next_spawn", label: "Spawn cap", help: "Most workers alive at once." },
+		per_job_tokens: { file_key: "per_job_tokens", type: "integer", minimum: 1, default: DEFAULT_BUDGET_CONFIG.per_job_tokens, label: "Per-job token budget", help: "The most non-cached tokens one job may use before you are asked whether it goes on. A profile's own budget can only be lower." },
+		per_job_cost_usd: { file_key: "per_job_cost_usd", type: "number", minimum: 0, default: DEFAULT_BUDGET_CONFIG.per_job_cost_usd, label: "Per-job cost budget (USD)", help: "The most one job may spend, in USD, before you are asked whether it goes on. A profile's own budget can only be lower. Jobs already running keep theirs." },
+		warn_ratio: { file_key: "warn_ratio", type: "number", minimum: 0, maximum: 1, default: DEFAULT_BUDGET_CONFIG.warn_ratio, label: "Budget warn ratio", help: "Share of a job's budget at which you get one warning (0.8 = at 80%)." },
+		spawn_cap: { file_key: "spawn_cap", type: "integer", minimum: 1, maximum: 32, default: DEFAULT_BUDGET_CONFIG.spawn_cap, applies: "next_spawn", label: "Spawn cap", help: "The most workers alive at once on any CLI (pi, Claude CLI, Codex CLI); reviews get 3 extra slots. A job over the cap waits in the queue." },
+	}),
+	...group("budgets", "native", { applies: "next_dispatch", on_invalid: "refuse" }, {
+		claude_max_concurrent: { file_key: "max_concurrent", type: "integer", minimum: 1, maximum: 4, default: 1, label: "Claude CLI workers at once", help: "How many of those workers may run on the Claude CLI at the same time, to protect your Claude subscription limits. Reviews on the Claude CLI count too. The spawn cap is the total on every CLI; this is the Claude CLI's share. With every worker on the Claude CLI, the lower of the two is the real limit, and extra jobs queue until a Claude slot frees (they never move to another CLI)." },
 	}),
 	...group("sessions", "worker-bounds", { applies: "next_dispatch", on_invalid: "refuse" }, {
 		wall_clock_seconds: { file_key: "wall_clock_seconds", env: "CP_JOB_WALL_CLOCK_SECONDS", type: "integer", minimum: 1, default: DEFAULT_JOB_WALL_CLOCK_SECONDS, label: "Job wall clock (seconds)", help: "Hard wall-clock bound per job, frozen at dispatch; the home file beats the env." },
-	}),
-	...group("sessions", "env", { applies: "next_dispatch", on_invalid: "default" }, {
-		tool_call_cap: { env: "CP_JOB_TOOL_CALL_CAP", type: "integer", minimum: 1, default: DEFAULT_JOB_TOOL_CALL_CAP, editable: false, label: "Job tool-call cap", help: "Hard tool-call bound per job, from the env as observed by the reading process." },
+		tool_call_cap: { file_key: "tool_call_cap", env: "CP_JOB_TOOL_CALL_CAP", type: "integer", minimum: 1, default: DEFAULT_JOB_TOOL_CALL_CAP, label: "Job tool-call cap", help: "Hard limit on tool calls per job, frozen at dispatch; a job that reaches it is stopped. The home file beats the env (CP_JOB_TOOL_CALL_CAP)." },
 	}),
 	...group("sessions", "parent", { applies: "next_compaction_check", on_invalid: "disable" }, {
 		parent_compact_at_tokens: { file_key: "compact_at_tokens", type: "integer", minimum: 1, maximum: SAFE_MAX, default: 150000, label: "Parent compaction threshold (tokens)", help: "Context size at which the parent compacts; an invalid file disables it." },
@@ -210,7 +214,6 @@ export const SETTING_FIELDS: readonly SettingField[] = deepFreeze([
 		operator_compact_at_tokens: { file_key: "compact_at_tokens", type: "integer", minimum: 1, maximum: SAFE_MAX, default: 200000, label: "Operator compaction threshold (tokens)", help: "Context size at which the operator session compacts; an invalid value keeps the default, 150000 when the Operator CLI is the Claude CLI." },
 	}),
 	...group("models", "routing", { applies: "next_dispatch", on_invalid: "refuse" }, {
-		allow: { file_key: "allow", type: "string_list", max_items: 64, default: ["*/*"], editable: false, label: "Allowed models", help: "Model patterns routing may pick; absent routing.json allows every model." },
 		rubric: { file_key: "rubric", type: "rubric", max_items: 64, default: [], label: "Worker models", help: "Model, fallbacks, thinking and CLI per rubric row (Codex only while its class switch is on); restore puts back the shipped rows." },
 	}),
 	...group("models", "parent", { applies: "next_parent_start", on_invalid: "default" }, {
