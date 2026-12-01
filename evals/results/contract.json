@@ -16,8 +16,8 @@
       "prompts/briefs/brief-qa.md": "sha256:bdeb191091274f5f218b4e9c1b5cf3b368fab137ce3757af2a3eca5e115e5d82",
       "prompts/briefs/brief-research.md": "sha256:932114ce0485bec6f3f9af71d387410ffd3413caad17c45bb2f438bd4c2466f7",
       "prompts/briefs/brief-ship.md": "sha256:7e851ad7660d98e209c872a110ab4340452f207f1d9c990882bf63b93f0f5ff7",
-      "prompts/briefs/diff-review-rubric.md": "sha256:c1716628029cdadbf0b211de87ab62a0aa92bdfcf2b353ce38c91849c0d9653d",
-      "prompts/briefs/gate-rubric.md": "sha256:a6ee94bf84e7ae13a88cc1e24269ee85058bcc1cf82398221a69e1e4d12c8bd7",
+      "prompts/briefs/diff-review-rubric.md": "sha256:119b319fb75f4df98533d116c5f363f364f35018487704de9ff46ee891bf178a",
+      "prompts/briefs/gate-rubric.md": "sha256:126d117ef880495ba1c99120746cbd34b6697d36c03848ae497869a1e526e14e",
       "prompts/briefs/quality-completeness.md": "sha256:ab88d30ce35a3e261d0171307a5b91734fbb0bc3f43324b6e48a408782fd79c8",
       "prompts/briefs/quality-verify.md": "sha256:b77bc3e5a72e083be1af72c3284dec2c83c8e4ddcd17085aa312196b593591da"
     }

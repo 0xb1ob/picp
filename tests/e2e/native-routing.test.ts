@@ -618,7 +618,8 @@ async function waitFailed(fleet: (id: string) => ReturnType<typeof readFleet>["j
 }
 
 // N4h: with the reviews row on `driver: "claude"` and claude_review on, cp_review runs a native reviewer (Bash refused,
-// lockdown ok, usage measured) that files the verdict pi would; with the switch off it refuses by name, never pi.
+// lockdown ok, usage measured, Ponytail at full in its turn) that files the verdict pi would; with the switch off it
+// refuses by name, never pi.
 test("N4h native reviewer: cp_review on a claude row files pi's verdict natively; claude_review off refuses, never pi", { skip, timeout: 300_000 }, async (t) => {
 	const home = createScratchHome();
 	const repo = createScratchRepo({ name: "demo" });
@@ -680,6 +681,9 @@ test("N4h native reviewer: cp_review on a claude row files pi's verdict natively
 	assert.match(String(native.routed?.line), new RegExp(`model=${FAKE_NATIVE_MODEL} .*driver=claude`), JSON.stringify(native.routed));
 	assert.deepEqual((JSON.parse(readFileSync(native.verdictFile, "utf8")) as { review: unknown }).review, verdict(nativeJob), "the native verdict file is pi's shape");
 	assert.match(toolResults(claude.requests)[0] ?? "", /^\[error\]/, "the reviewer's Bash call is refused");
+	// cp_review's diff reviewer runs Ponytail at full too, not only cp_gate's (#902 NP-8a covered the gate voter).
+	const reviewerFirst = claude.requests.find((request) => request.path.split("?")[0] === "/v1/messages" && Array.isArray(request.body.tools));
+	assert.ok(JSON.stringify(reviewerFirst?.body.system ?? "").includes("PONYTAIL MODE ACTIVE — level: full"), "diff reviewer: no Ponytail header at full");
 	const run = native.events.find((event) => event.type === "native_run")?.payload;
 	assert.deepEqual([run?.lockdown, run?.report, run?.usage], ["ok", true, "measured"], JSON.stringify(run));
 	assert.ok((JSON.parse(readFileSync(join(native.run, "status.json"), "utf8")) as { usage: { total_tokens: number } }).usage.total_tokens > 0, "native usage is measured");

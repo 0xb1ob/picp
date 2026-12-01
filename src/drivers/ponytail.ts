@@ -1,4 +1,6 @@
-/** Ponytail (vendor/ponytail, pinned in its pin.json) at level full for every Claude CLI worker; docs/native-drivers.md. */
+/**
+ * Ponytail (vendor/ponytail, pinned in its pin.json) at level full for every Claude CLI worker; docs/native-drivers.md.
+ */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
