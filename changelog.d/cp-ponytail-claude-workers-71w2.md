@@ -1,0 +1,1 @@
+- Every Claude CLI worker (planner, implementer, gate reviewer) now runs with the Ponytail skill at level full, vendored and pinned at DietrichGebert/ponytail@ebd8654 (`vendor/ponytail/`); pi and Codex workers are unchanged.
