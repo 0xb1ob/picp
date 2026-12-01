@@ -24,7 +24,10 @@ artifact against these criteria:
    change an implementer will make.
 2. **Test plan** — executable verification: working directory, runnable
    command, expected result, and what it proves, without inventing commands; `npm run test:one --` accepts several test files in one invocation, so do not reject that form.
-3. **Approach** — a chosen design, not a survey; an implementer could build it.
+3. **Approach** — a chosen design, not a survey; an implementer could build it,
+   and is the smallest complete design: reuse of an existing helper or stdlib is
+   preferred over new code, and a new dependency, abstraction or option the
+   task did not ask for is a scope finding.
 4. **Acceptance** — observable criteria somebody can check after the change.
 5. **Implementation order** — a sequence, with interface/dependency effects.
 6. **Unknowns** — honest, not papered over; each one is named as an unknown.
@@ -103,6 +106,7 @@ report_verdict({
   required and non-empty.
 - `decision_summary`: two headlines, each one line and at most 40 words —
   `would_make_wrong` (what would make this plan wrong) and `verified` (what you checked). Oversize is rejected; repair it. Do not restate the artifact.
+  What you skipped or could not check belongs in `verified` too, never in free text outside the call.
 - No keys other than `job_id`, `verdict`, `flags`, `reasons`, `revisions`, `decision_summary`.
 
 Report what you observed. The parent applies the gate policy — flag handling,
@@ -112,6 +116,8 @@ the consequences of your verdict.
 Every reason names its criterion and the evidence — in the artifact, or in the
 original task — that supports it. No praise, no style nits, no speculation: if a
 line would not change the verdict or tell the author what to do, leave it out.
+Ponytail's Must/Should/Nice groups and `Verdict: Ship` line never replace this
+shape: the verdict stays `pass|revise|escalate` within the `reasons` bounds above.
 
 Never restate the artifact body. Never speculate about the repository. If you
 cannot score the artifact, the verdict is `escalate` — say why in `reasons`.

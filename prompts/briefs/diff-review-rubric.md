@@ -48,7 +48,9 @@ that `offset` until a result is not cut. Never score from the first page alone.
    coverage limit unless supplied context proves a required omission; apply the
    severity/confidence rules below. Do not demand a new test merely because
    code changed. Do not treat line coverage or test counts as proof of
-   equivalent behavior.
+   equivalent behavior. A bug fix or risky new logic (a branch, a parser,
+   money, security, data writes) with no test that would fail when it breaks is
+   a medium finding.
 4. **Requirement coverage** — with the original task in hand, every
    requirement it states (its acceptance criteria, constraints and explicit
    asks) is met by the diff or already by the base.
@@ -66,9 +68,21 @@ that `offset` until a result is not cut. Never score from the first page alone.
    (why, not what; docstrings and test comments ≤ 4 lines, code comments ≤ 2, every line ≤ 120 characters). A violation
    is a low finding, never a revise on its own — the one style finding allowed. Comments the diff did not touch are out of scope.
 7. **Coverage limit** — visual fidelity is unchecked from a text diff: state in `reasons` that it was not verified (confidence low, never a revise on its own).
+8. **Scale** — judge the diff at the load this project runs (one operator, a
+   fleet of workers, concurrent processes): a check-then-write race, state per
+   process that must be shared, a list or file that only grows, work every
+   process repeats, or O(n²) on unbounded input is a finding when supplied
+   evidence shows the path is reached at that load.
+9. **Lean** — code that should not exist: dead code, an option or config
+   nothing sets, an abstraction with one implementation, a helper duplicating
+   one the supplied context shows (name its path), or a new dependency for a
+   few lines. A `shortcut:` comment that names its limit is a decision, not a
+   finding. Lean findings are `[severity: low]` unless they hide a defect;
+   never a revise on their own.
 
 **Before you score:**
 
+- Every finding names a concrete case: the input or situation that produces the wrong result. No case, no finding.
 - For each changed interface, find its consumers, tests, fixtures, test doubles and limit/size tests in
   the supplied context. A consumer the diff does not update is a finding only when supplied evidence shows it breaks.
 - Trace failure and cleanup paths: error, timeout, cancellation, retry-budget reset, timers/listeners disposed, and the alternate viewport for UI.
@@ -133,6 +147,9 @@ report_verdict({
   required and non-empty.
 - On `revise`, put each required change in `revisions` and keep `reasons` to
   defects — no restated acceptance or praise.
+- Coverage limit: what you did not check goes in `reasons` as one line,
+  `[severity: low] [confidence: low] coverage limit — <what was not checked>`,
+  never as free text outside the call and never a revise on its own.
 - No keys other than `job_id`, `verdict`, `flags`, `reasons`, `revisions`.
 
 Report what you observed. The parent applies the review policy — flag
@@ -151,6 +168,11 @@ it happen, the impact is what breaks, and the required change is what the
 implementer must do. `revise` only for `[severity: high] [confidence: high]`;
 anything lower stays in `reasons` on a `pass`. No praise, no style nits, no speculation:
 if a line would not change the verdict or tell the implementer what to do, leave it out.
+
+Ponytail's review groups map onto this shape, never beside it: Must fix is
+`[severity: high]`, Should fix is `medium`, Nice to have is `low`. The verdict
+stays `pass|revise|escalate` within the `reasons` bounds above: no Must/Should/Nice
+headings, numbered prose findings, `Verdict: Ship` or `Lean: -N lines` lines.
 
 Never restate the diff body, and never restate the original task. Never
 speculate about files you cannot see. If you cannot score the diff, the verdict

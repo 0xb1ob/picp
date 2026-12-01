@@ -652,6 +652,17 @@ test("reviewer fixtures define pass/revise/escalate by quality, and demand actio
 	assert.match(diff, /refute/i);
 	assert.match(diff, /never invent/i);
 	assert.match(diff, /`pass` means no blocking/);
+
+	// Ponytail Part 2 (items 1-6): adopted inside the verdict shape, with Must/Should/Nice mapped onto severity.
+	assert.match(diff, /\*\*Scale\*\* — judge the diff at the load this project runs/);
+	assert.match(diff, /Lean findings are `\[severity: low\]` unless they hide a defect;\s+never a revise on their own/);
+	assert.match(diff, /No case, no finding\./);
+	assert.match(diff, /no test that would fail when it breaks is\s+a medium finding/);
+	assert.match(diff, /coverage limit — <what was not checked>/);
+	assert.match(diff, /Must fix is\s+`\[severity: high\]`, Should fix is `medium`, Nice to have is `low`/);
+	assert.match(gate, /smallest complete design: reuse of an existing helper or stdlib/);
+	assert.match(gate, /What you skipped or could not check belongs in `verified`/);
+	for (const text of [gate, diff]) assert.match(text, /verdict\s+stays `pass\|revise\|escalate`/);
 });
 
 // The reviewer's packet is untrusted input (do8.3, do8.4): a plan artifact was
