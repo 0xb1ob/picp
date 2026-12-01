@@ -73,7 +73,9 @@ export const RESTORE_ACTIONS: Readonly<Partial<Record<SettingKey, "delete" | "de
 	"budgets.per_job_cost_usd": "default",
 	"budgets.warn_ratio": "default",
 	"budgets.spawn_cap": "default",
+	"budgets.claude_max_concurrent": "delete",
 	"sessions.wall_clock_seconds": "default",
+	"sessions.tool_call_cap": "default",
 	"sessions.parent_compact_at_tokens": "default",
 	"sessions.operator_compact_at_tokens": "delete",
 	"models.rubric": "shipped_rubric",
@@ -377,7 +379,7 @@ function refuseRoutingRows(home: string, config: RoutingConfig, prior: Record<st
 	const rows = new Map(priorRows.map((row) => [row.id, row]));
 	const errors = config.rubric
 		.flatMap((row) => routingRowRefusals(home, config, row, rows.get(row.id)).map((each) => each.message));
-	if (errors.length) throw new Refusal(400, "data/routing.json would name a model its driver or allowlist refuses", errors);
+	if (errors.length) throw new Refusal(400, "data/routing.json would name a model its driver or role deny refuses", errors);
 }
 
 /** The `NativeDriverError` rule before the write: a claude parent or operator runs a Claude model and effort. */
@@ -479,6 +481,8 @@ function planWrites(home: string, snapshot: SettingsSnapshot, request: SettingsW
 			if (!isObject(parsed)) throw new Refusal(409, `${status.path} is not a JSON object; fix ${status.path} by hand first`);
 			doc = parsed;
 		}
+		// The retired `allow` fence (cp-2p0t) leaves the file with the next routing write.
+		if (owner === "routing") delete doc.allow;
 		const before = JSON.stringify(doc);
 		const changes: Change[] = [];
 		for (const field of fields) {

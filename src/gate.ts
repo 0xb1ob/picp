@@ -193,7 +193,7 @@ export interface GateRequest {
 	jobId: string;
 	recoveryAttemptId?: string;
 	revalidateRecovery?: (attempt: import("./contracts.ts").RecoveryAttempt) => void;
-	/** Caller-named reviewer model (authorization; still allowlisted). */
+	/** Caller-named reviewer model (authorization; still subject to role deny). */
 	model?: string;
 	/** Deliver a `revise` to the live planner. Default true when a sender exists. */
 	deliverRevise?: boolean;

@@ -394,18 +394,18 @@ test("P11c-gate-routing: preferences, refusals, subject axes, fallbacks and capa
 	}
 
 	// A configured or explicit preference that is refused never falls back to the row's spare (cp-7re9 for role deny).
-	for (const refusal of ["allowlist", "availability", "effort", "deny"] as const) {
+	for (const refusal of ["availability", "effort", "deny"] as const) {
 		const jobId = `cp-pref-${refusal}`;
 		const chosen = b.script(`gate-refuse-${refusal}`, [verdict(jobId)]);
 		const spare = b.script(`gate-spare-${refusal}`, [verdict(jobId)]);
 		if (refusal === "availability") b.down.add(chosen);
 		if (refusal === "effort") b.lowOnly.add(chosen);
 		b.routing([{ id: "available-spare", role: "gate-reviewer", model: spare, fallbacks: [spare] }],
-			refusal === "allowlist" ? { allow: [spare] } : refusal === "deny" ? { deny_by_role: { "gate-reviewer": [chosen] } } : {});
+			refusal === "deny" ? { deny_by_role: { "gate-reviewer": [chosen] } } : {});
 		await b.subject(jobId);
 		routeNamed(b.home, [chosen]);
 		await b.post.registry.setReviewerModel("demo", chosen);
-		await assert.rejects(b.post.gate({ jobId }), { allowlist: /which the allowlist refuses/, availability: /no available model for gate-reviewer/,
+		await assert.rejects(b.post.gate({ jobId }), { availability: /no available model for gate-reviewer/,
 			effort: /cannot serve.*never substitutes an effort level/, deny: /not allowed for role gate-reviewer/ }[refusal]);
 		routeNamed(b.home, [chosen]);
 		if (refusal === "deny") await assert.rejects(b.post.gate({ jobId, model: chosen }), /not allowed for role gate-reviewer/);

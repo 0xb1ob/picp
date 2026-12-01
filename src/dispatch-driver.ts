@@ -6,7 +6,7 @@
 import { type Delivery, type FleetRecord, isScriptFleetRecord, type JobKind, type Role, type RoutingConfig, type RoutingDecision, type RoutingDriver } from "./contracts.ts";
 import { liveNativeJobs, nativeBaseEnv, NativeDriverError, type NativeRefusal, nativeSlotRefusal, nativeThinkingEnv } from "./drivers/claude.ts";
 import { nativeDriverSpec, type NativeDriverSpec } from "./drivers/registry.ts";
-import { deniedFor, isAllowed, type ModelProbe, pickModel, resolveWithCapacity, type RouteRequest, RoutingError } from "./routing.ts";
+import { deniedFor, type ModelProbe, pickModel, resolveWithCapacity, type RouteRequest, RoutingError } from "./routing.ts";
 export { observeNative } from "./native-availability-observer.ts";
 export { NativeDriverError };
 import { NATIVE_DRIVERS, type NativeDriver } from "./worker-driver.ts";
@@ -116,11 +116,11 @@ export async function resolveDriverRoute(
 		let note: string | undefined;
 		let model: string | undefined;
 		let skipped: { category: NativeRefusal; why: string } | undefined;
-		// J5: the row's native candidates in order; the first allowed one S2's subscription evidence does not block wins.
+		// J5: the row's native candidates in order; the first undenied one S2's subscription evidence does not block wins.
 		// An explicit model is never substituted: a blocked override refuses.
 		const candidates = route.override ? [picked.model] : [picked.model, ...(rule?.fallbacks ?? [])];
 		for (const candidate of candidates.filter(spec.isModel)) {
-			const blocked = allowRefusal(config, at.role, candidate)
+			const blocked = denyRefusal(config, at.role, candidate)
 				?? await (selected ??= spec.selectionRefusal(selection))
 				?? (spec.availability ? await spec.availability(at.home, candidate).then((seen) => ((note = seen.note), seen.blocked)) : undefined);
 			if (!blocked) { model = candidate; break; }
@@ -170,9 +170,8 @@ function overrideRow(route: RouteRequest, config: RoutingConfig): RoutingConfig[
 	}
 }
 
-/** `pickModel` skips the allowlist for a row with fallbacks (the pi walk filters there): check the native primary. */
-function allowRefusal(config: RoutingConfig, role: Role, model: string): { category: NativeRefusal; why: string } | undefined {
-	if (!isAllowed(config, model)) return { category: "denied", why: `the allowlist refuses ${model}` };
+/** `pickModel` skips role deny for a row with fallbacks (the pi walk filters there): check the native primary. */
+function denyRefusal(config: RoutingConfig, role: Role, model: string): { category: NativeRefusal; why: string } | undefined {
 	const pattern = deniedFor(config, role, model);
 	return pattern === undefined ? undefined : { category: "denied", why: `deny_by_role.${role} matches ${pattern} for ${model}` };
 }

@@ -23,7 +23,7 @@ export const DEFAULT_BUDGET_WARN_RATIO = 0.8;
 /**
  * Hard per-job caps (not the T18 soft budget). Wall-clock since spawn, and
  * a count of `tool_execution_start` events. Overridable per home with
- * `data/worker-bounds.json` (wall clock), `CP_JOB_WALL_CLOCK_SECONDS` /
+ * `data/worker-bounds.json` (wall clock and tool-call cap), `CP_JOB_WALL_CLOCK_SECONDS` /
  * `CP_JOB_TOOL_CALL_CAP` (same env path as `CP_WEDGED_TOOL_CALL_SECONDS`) and
  * per dispatch (`resolveJobHardBounds`). A breach records `failed`
  * and stops the worker; the worktree is left alone.

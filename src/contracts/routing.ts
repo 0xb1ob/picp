@@ -201,7 +201,7 @@ export const RoutingRuleSchema = Type.Object(
 		/**
 		 * Ordered candidates tried after `model`, in file order
 		 * (pi-command-post-0a9). Resolution walks `[model, ...fallbacks]` and takes
-		 * the first candidate that passes the allowlist, the availability probe and
+		 * the first candidate that passes role deny, the availability probe and
 		 * the effort check. The effort is the row's either way: a fallback never
 		 * substitutes a level, it is skipped when it cannot serve the one in force.
 		 */
@@ -225,10 +225,8 @@ const DENY_LIST = Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { ma
 export const RoutingConfigSchema = Type.Object(
 	{
 		schema_version: Type.Integer({ minimum: 1 }),
-		/** minimatch patterns on `provider/model-id`; empty = allow nothing. */
-		allow: Type.Array(Type.String({ minLength: 1 }), { maxItems: 64 }),
 		/**
-		 * Per-role deny patterns, checked after `allow` on every candidate,
+		 * Per-role deny patterns, checked on every candidate,
 		 * overrides and reviewer preferences included; absent denies nothing (cp-7re9).
 		 */
 		deny_by_role: Type.Optional(

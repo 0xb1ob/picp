@@ -67,7 +67,7 @@ incident on record (cur-20260901-5, PR #35) where the suite passed and the UI
 failed differently.
 
 What *is* covered headlessly, and is all that is claimed: `tests/e2e/doctor-p14c.test.ts` (P14-doctor-models)
-over the routing findings (shadowed rows, effort drift, allowlist and
+over the routing findings (shadowed rows, effort drift, role-deny and
 availability refusals) and `tests/e2e/dispatch-preview-s28.test.ts` over the
 `cp_dispatch dry_run` payload. The visual pass stays open work for an operator at
 a console; it is not a blocker for the deterministic changes above, and it must
@@ -131,7 +131,7 @@ reviewed independently of that.
   another model, and never by restarting the parent while workers are live
   (cur-20260901-4).
 - **Before any later authorized config change**: keep the exact prior file, and
-  validate the proposed one with `/doctor` (allowlist, availability, duplicate
+  validate the proposed one with `/doctor` (role deny, availability, duplicate
   ids, shadowed rows, effort drift — all read-only) plus `cp_dispatch
   dry_run: true`, which resolves the real route and takes nothing. Roll back by
   restoring that one file; nothing else in this epic is stateful.

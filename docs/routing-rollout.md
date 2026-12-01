@@ -123,11 +123,9 @@ below are for a rubric that `/doctor` names under `config.routing.template` as e
 
 3. **Replace it.** Either delete `data/routing.json` and start a session (or run
    `cmdp scaffold`) so copy-once installs the new template verbatim, or write the
-   template's content in by hand. Then re-narrow `allow` if you want it narrowed
-   — the backup still holds the previous allowlist to consult. Note that
-   narrowing `allow` now *skips* disallowed candidates rather than failing the
-   route, so an `allow` that covers only the providers you authenticate is a
-   supported way to express the policy.
+   template's content in by hand. An `allow` list in the backup is retired
+   (cp-2p0t): routing ignores it, so there is nothing to carry over; use
+   `deny_by_role` to keep a role off a model.
 
 4. **Validate before the first dispatch.**
    - `/doctor` — `config.routing*` and `models.*` green. This is the live
@@ -186,7 +184,7 @@ the switch stays OFF. The mechanism is in [`docs/native-drivers.md`](native-driv
 1. **A claude row of its own.** A `driver: "claude"` row must name an explicit `anthropic/claude-…` model; any other
    model refuses the dispatch with no lease. The shipped research rows name pi models, so adding `driver` to one of
    them is a configuration error. Add a separate planner row above the research row it should shadow, keep pi models
-   as its `fallbacks`, and add the claude model to `allow`:
+   as its `fallbacks`:
 
    ```json
    { "id": "native-research", "role": "planner", "scope": ["S"], "model": "anthropic/claude-<model>",
@@ -221,11 +219,11 @@ The operator does this by hand. picp never flips drivers or switches for you. Th
    `cp data/native.json data/native.json.<date>.bak`.
 2. **Rows.** In `data/routing.json`, set `"driver": "claude"` on `implementer-small`, `implementer-default` and
    `reviews` (a home scaffolded before cp-4iyy: `risky-ship`, `big-ship`, `small-ship` and `reviews`).
-   Each row keeps its explicit `anthropic/claude-…` model, and that model stays in `allow`.
+   Each row keeps its explicit `anthropic/claude-…` model.
 3. **Switches.** In `data/native.json`, set `"claude_ship": true` and `"claude_review": true`, and keep
    `"max_concurrent": 1`. When every slot is taken, a new row-preferred job runs on pi with `driver_reason`
    `occupied: …`.
-4. **Raise `max_concurrent`** (up to 4) only after 5 native ship jobs show no `allowed_warning` in the availability
+4. **Raise `max_concurrent`** (up to 4; Settings → Job limits → Claude CLI workers at once) only after 5 native ship jobs show no `allowed_warning` in the availability
    snapshot.
 5. **Rollback** means restoring both `.bak` files. New dispatches follow them at once, and a started job keeps its
    driver.
@@ -244,7 +242,7 @@ every codex switch stays OFF. The mechanism is in [native-drivers.md](native-dri
    `codex_max_concurrent` at 1 (it is set in `data/native.json` by hand and is not in Settings). The switch comes
    first: Model routing offers the Codex CLI on a rule only while its class switch is on.
 4. **A codex rule.** In Settings → Model routing, set the rule's CLI to Codex CLI, pick an `openai/gpt-…` model
-   (it must be in `allow`) and a thinking from `low` to `max` (`off` and `minimal` have no Codex effort), keep pi
+   (not denied for the role by `deny_by_role`) and a thinking from `low` to `max` (`off` and `minimal` have no Codex effort), keep pi
    models as its fallbacks, and Save. Or write a row of its own by hand, above the row it should shadow:
 
    ```json

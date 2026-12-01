@@ -292,7 +292,7 @@ export interface DispatchRequest extends PickRequest {
 	recordedRisk?: PipelineRecordedRisk;
 	/** N3b: `claude` runs this research job on the native driver when every selection condition holds, or refuses. */
 	driver?: DriverContext["explicit"];
-	/** Explicit model override (still allowlisted). */
+	/** Explicit model override (still subject to role deny). */
 	model?: string;
 	/**
 	 * Explicit effort override (cp-ot3b). Wins over the rubric row's level and the
@@ -371,7 +371,7 @@ export interface DispatchPreview {
 	availability?: { available: boolean; supported_thinking?: ThinkingLevel[] };
 	/**
 	 * The routing refusal a dispatch would raise right now, verbatim — an
-	 * unavailable model, an allowlist rejection or an unserviceable effort level.
+	 * unavailable model, a role-deny rejection or an unserviceable effort level.
 	 * Present exactly when `decision` is absent.
 	 */
 	error?: string;

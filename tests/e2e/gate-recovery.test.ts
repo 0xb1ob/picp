@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, readdirSync, existsSync, unlinkSync } from
 import { join } from "node:path";
 import { test } from "node:test";
 import { CommandPost } from "../../src/command-post.ts";
-import { EMPTY_USAGE, paths, SCHEMA_VERSION, type GateVerdict } from "../../src/contracts.ts";
+import { EMPTY_USAGE, LAYOUT, paths, SCHEMA_VERSION, type GateVerdict } from "../../src/contracts.ts";
 import { atomicWriteJson } from "../../src/json-store.ts";
 import { recoveryDigest, recoveryFile } from "../../src/gate-recovery.ts";
 import { routeNamed, createScratchHome, createScratchLedger, REPO_ROOT, waitFor } from "../harness/index.ts";
@@ -352,7 +352,11 @@ test("recovery public preparation preserves full input/history and binds an idem
 	assert.deepEqual([1, 2].map((n) => recoveryDigest(readFileSync(join(f.scratch.path, paths.gateFile(f.source, n))))), history);
 	writeFileSync(f.post.artifacts.path(f.target), "corrected plan\n");
 	routeNamed(f.scratch.path, ["invalid/too/many"]);
-	await assert.rejects(f.post.gate({ jobId: f.target, model: "invalid/too/many" }), /allowlist/);
+	// A gate refused before any spawn (role deny; cp-2p0t retired `allow`) must leave no recovery claim.
+	const routingFile = join(f.scratch.path, LAYOUT.routingFile);
+	const routing = JSON.parse(readFileSync(routingFile, "utf8")) as Record<string, unknown>;
+	writeFileSync(routingFile, JSON.stringify({ ...routing, deny_by_role: { "gate-reviewer": ["invalid/too/many"] } }));
+	await assert.rejects(f.post.gate({ jobId: f.target, model: "invalid/too/many" }), /not allowed for role gate-reviewer/);
 	assert.equal(existsSync(recoveryFile(join(f.scratch.path, paths.runDir(f.target)), "claim")), false);
 	await assert.rejects(f.post.gate({ jobId: f.source }), /recovery reserved/);
 	await assert.rejects(f.post.replacePlanner(f.target, f.source, f.authority), /chaining/);

@@ -179,8 +179,8 @@ test("claude override: a dashboard-sourced driver pick runs only that job on pi,
 test("P3: an explicit claude on a pi or codex row refuses; the human's claude pick allows it", { timeout: 300_000 }, async (t) => {
 	const h = await claudeHome(t);
 	const file = join(h.b.home, LAYOUT.routingFile);
-	const config = JSON.parse(readFileSync(file, "utf8")) as { allow: string[]; rubric: Array<Record<string, unknown>> };
-	writeFileSync(file, JSON.stringify({ ...config, allow: [...config.allow, FAKE_CODEX_REF], rubric: [
+	const config = JSON.parse(readFileSync(file, "utf8")) as { rubric: Array<Record<string, unknown>> };
+	writeFileSync(file, JSON.stringify({ ...config, rubric: [
 		{ ...config.rubric.find((row) => row.id === "research"), scope: ["S"] },
 		{ id: "codex-research", role: "planner", scope: ["M"], model: FAKE_CODEX_REF, driver: "codex" },
 		{ id: "pi-research", role: "planner", scope: ["L"], model: h.piModel },

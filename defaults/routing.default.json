@@ -1,6 +1,5 @@
 {
   "schema_version": 1,
-  "allow": ["*/*"],
   "rubric": [
     { "id": "reviews", "role": "gate-reviewer", "model": "anthropic/claude-opus-5-5", "fallbacks": ["openai/gpt-6.1-sol"], "thinking": "high" },
     { "id": "implementer-small", "role": "implementer", "scope": ["S"], "risk": "low", "model": "anthropic/claude-sonnet-5-5", "fallbacks": ["anthropic/claude-opus-5-5", "openai/gpt-6.1-sol"], "thinking": "high" },

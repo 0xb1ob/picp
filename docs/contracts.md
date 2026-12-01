@@ -9190,7 +9190,7 @@ is recorded once in [`docs/routing-verification.md`](routing-verification.md)
 cp-cxt):
 
 1. **explicit override** — caller-passed model and/or effort; the model must
-   match `allow` (`source: "override"`)
+   pass role deny (`source: "override"`)
 2. **rubric** — first matching `rubric[]` row on `role` (required) plus
    optional `project`, `scope` and `risk`; a row may also set `thinking`
    (`source: "rubric"`)
@@ -9207,7 +9207,7 @@ owner-only proof `state/operator/model-picks/<proof_id>.json` (`OperatorModelPic
 only the reference `{version, proof_id, quote}`, which the parent passes as `operator_quote` with the same `model` on
 `cp_dispatch` (direct, preview, queued, armed) or `cp_ask`. The parent re-reads the proof and the session entry
 (sha256 and text); a verified pick is a module-created capability, never a JSON flag, and waives **only** routing.json
-membership: `allow`, `deny_by_role`, availability, effort and every mandate/resource gate still apply, and routing.json
+membership: `deny_by_role`, availability, effort and every mandate/resource gate still apply, and routing.json
 is never written. Preview verifies read-only. Admission, after the spawn cap admitted the request, claims
 `claims/proof-<id>.json` then `claims/job-<id>.json` by exclusive create; a partial claim stays spent. Queued and armed
 requests store the reference only and verify again at admission. The picked attempt records `routing.operator_pick`
@@ -9220,15 +9220,15 @@ attempt: every later execution of a picked job (dispatch retry, revive, `continu
 recover) first freezes the picked record once in `state/runs/<job>/attempts/<attempt_id>.json`, then routes freshly
 from the rubric without override, recording routing without `operator_pick`; an explicit model on that retry must
 still be routed and is then dropped. A spent claim counts only when its proof and proof claim back it; anything else
-fails closed. A fresh route that refuses (availability, allowlist, effort, exhausted) refuses the revive as
+fails closed. A fresh route that refuses (availability, role deny, effort, exhausted) refuses the revive as
 `route_refused`. A job without a spent claim keeps P6: an unrouted recorded model refuses
 `model_unrouted`. Pipelines and quality/review jobs take no quote and never inherit a pick; a schedule policy never
 stores one, and a quote on a schedule run's `cp_dispatch` exempts only its own model after the run's pin is validated.
 
 **Role deny (`deny_by_role`, cp-7re9).** An optional
 `deny_by_role: { planner?, implementer?, "gate-reviewer"? }` lists minimatch
-patterns (≤64 each, 1–128 chars) on `provider/model-id`. It is checked after
-`allow` on **every** candidate: the explicit override (`cp_dispatch model`, a
+patterns (≤64 each, 1–128 chars) on `provider/model-id`. It is checked on
+**every** candidate: the explicit override (`cp_dispatch model`, a
 `cp_gate`/`cp_review` model, a project or mandate `reviewer_model`, a
 `QualityConfig.model`), a single-model rubric row, and each
 member of a fallback walk. A one-candidate source that matches refuses with
@@ -9260,7 +9260,7 @@ Precedence, eligibility and the lock are in [`docs/native-drivers.md`](native-dr
 
 **Fallback is capability-gated and confined to the picked source.** A rubric
 row may carry `fallbacks: […]` (≤4 refs) after `model`. The
-allowlist, availability and effective effort gates filter `[model, ...fallbacks]`
+role-deny, availability and effective effort gates filter `[model, ...fallbacks]`
 first. When capacity is known, the highest free-slot provider wins; otherwise
 the first eligible candidate wins in file order. Ties keep file order. This
 keeps everything cp-eff was protecting:
@@ -9305,7 +9305,7 @@ keeps everything cp-eff was protecting:
   kind, named job and schedule grant; unrelated, excluded, paused and revoked
   grants supply no preference. Schedule-template inheritance is unchanged.
   Selection grants no review permission; the existing spend boundary still binds.
-  Selected models feed the existing single-candidate override: allowlist,
+  Selected models feed the existing single-candidate override: role deny,
   authentication/availability, capacity and profile thinking checks still run,
   with no provider substitution. Scope/risk remains inherited from the subject.
   When selected, `cp:reviewer_model_selected` records surface, attempt, model,
@@ -9320,19 +9320,17 @@ keeps everything cp-eff was protecting:
   metadata says cannot serve it is **skipped**, never downgraded.
 - **Every skipped candidate is recorded.** `RoutingDecision.attempted` is a
   bounded list (≤8) of `{ model, refusal }` with `refusal` ∈
-  `allowlist | availability | effort` — model refs and enum words only, so it can
+  `allowlist | availability | effort` (`allowlist` now means `deny_by_role`) — model refs and enum words only, so it can
   carry no credential. It appears in the printed line as
   `attempted=<model>(<reason>),…`, in `cp:routing_resolved` (dispatch and every
   reviewer surface), and in doctor's summary as `fallback from <preferred>`.
   Capacity-based selection is recorded in `capacity`, never as a refusal;
   a decision with no refusal has no `attempted` field.
-- **The allowlist still gates every candidate, and skips rather than throws when
-  there is a list.** Narrowing `allow` to the providers you authenticate is
-  exactly what this document tells operators to do, so with candidates a
-  disallowed one is skipped *with provenance*; a **single**-candidate source (an
-  override, or a row with no `fallbacks`) keeps the hard `allowlist`
-  configuration error it always had. All candidates gone is `exhausted`, naming
-  each candidate and the gate that refused it.
+- **Role deny gates every candidate, and skips rather than throws when there is
+  a list.** With candidates a denied one is skipped *with provenance*; a
+  **single**-candidate source (an override, or a row with no `fallbacks`) keeps
+  the hard `allowlist`-kind configuration error. All candidates gone is
+  `exhausted`, naming each candidate and the gate that refused it.
 
 The gate's old "retry on a *different* model" rung is still gone and does not
 come back: fallback is resolution-time, walked once before the spawn, never a
@@ -9377,10 +9375,10 @@ every doctor finding point at a name that no longer identifies a row. So:
 **A refusal says what it refused, and about which row.** `RoutingError` carries
 `refusal` (`allowlist` | `availability` | `effort`) and, when a rubric row chose
 the model, `rule`. Both exist for the *diagnosis* side: doctor prints a
-different fix for a model the operator's own allowlist rejects (add a pattern —
+different fix for a model the operator's own role deny rejects (narrow the pattern —
 nothing was ever authenticated) than for a provider with no credentials (`pi
-auth`) or an effort the model does not serve, and a row whose model the
-allowlist refuses is an **exercised** row — it fired — so `models.rubric` must
+auth`) or an effort the model does not serve, and a row whose model role deny
+refuses is an **exercised** row — it fired — so `models.rubric` must
 not report it as "not exercised: register the project", which is advice about a
 problem that is not there. Branch on the field, never on the prose.
 
@@ -9736,14 +9734,12 @@ exception is an `override` at dispatch, where the person making the exception is
 A config that still carries `pins` is **refused with the migration**, not
 silently ignored: rows become `{ id, role, project?, scope?, risk?, model }`.
 
-`allow` is a glob allowlist over `provider/model-id`; an empty `allow` **in the
-file** allows nothing (fail closed — an operator who writes `allow: []` means
-it). A **missing** `data/routing.json` means "no policy configured yet" and
-falls back to `DEFAULT_ROUTING_CONFIG` (`allow: ["*/*"]`, no rubric rows):
-the only reachable models are then the profile's own and one the operator
-explicitly names. `DEFAULT_ROUTING_CONFIG` itself never changed for this: the
-in-code fallback still means exactly that, whether or not a file ever gets
-copied in.
+**`allow` was retired (cp-2p0t).** The "Allowed models" glob fence is gone: any model a rubric row or a
+dispatch names may be used, subject to role deny, availability and effort. Unlike `pins`, an old file that still
+carries `allow` is **never refused**: `loadRoutingConfig` ignores the key on read, and the next Settings write of
+`data/routing.json` drops it. A **missing** `data/routing.json` means "no policy configured yet" and
+falls back to `DEFAULT_ROUTING_CONFIG` (no rubric rows): every route is refused until a row exists. cp-2p0t dropped `allow` from `DEFAULT_ROUTING_CONFIG` too; the
+in-code fallback still means "no policy configured yet", whether or not a file ever gets copied in.
 
 **The rubric below is shipped, not merely illustrated (cp-default-rubric).**
 It lives as a tracked template, [`defaults/routing.default.json`](../defaults/routing.default.json),
@@ -9764,19 +9760,13 @@ A copied default reads as configured policy, not as a surprise: once it lands,
 `loadRoutingConfig`'s side there is no difference — the file exists, and it
 validates.
 
-`allow: ["*/*"]` in the shipped default is deliberate: a template that locked
-an operator into `anthropic/*` would fail closed for anyone on another
-provider. **Narrow it** to the providers you actually authenticate once you
-have copied the file — this is the one line every operator should expect to
-edit.
-
-T13 amendment: the matcher is a dependency-free subset of minimatch — `*`
+T13 amendment: the `deny_by_role` matcher is a dependency-free subset of minimatch — `*`
 within a segment, `**` across segments, everything else literal. That covers
-every shape the allowlist uses (`anthropic/*`, `*/*`, `**`, exact refs) without
+every shape a deny list uses (`anthropic/*`, `*/*`, `**`, exact refs) without
 importing brace/negation semantics nobody wanted.
 
-The allowlist gates **every** source: a rubric row
-that names a refused model is a configuration error, not a silent
+Role deny gates **every** source: a rubric row
+that names a denied model is a configuration error, not a silent
 skip. Availability means the pi model registry knows the model **and**
 its provider auth resolves (`registryProbe`) — known-but-unauthenticated is
 unavailable. It is probed *before* the lease, so an unavailable model never
@@ -9835,7 +9825,7 @@ structure with the current template.
 *Structure.*
 - The rubric ids, in order, are a shipped version's (ea63179 or 8dd7d2c).
 - Each row's `role`, `scope`, `risk` and `project` equal that version's.
-- `schema_version` is 1, `allow` is `["*/*"]`, and there is no other top-level key.
+- `schema_version` is 1, and there is no other top-level key (a retired `allow` is ignored).
 - One `native-research` row in the routing-rollout recipe shape (planner, scope `["S"]`,
   `driver: "claude"`) may sit anywhere, and rows `role-defaults-v1` appended may follow.
 
@@ -10001,6 +9991,16 @@ the key (absent is off), so with every codex switch off the file holds no codex 
 it. No write checks the Codex CLI: selection refuses by name and `/doctor` explains. `workers.driver` never sets them,
 and `codex_max_concurrent` has no catalog field.
 
+**Tool-call cap (cp-2p0t).** `sessions.tool_call_cap` is `data/worker-bounds.json` `tool_call_cap` (integer ≥1, default
+900), editable like `sessions.wall_clock_seconds`: explicit dispatch override > home file > `CP_JOB_TOOL_CALL_CAP` >
+default, frozen on the fleet record at dispatch (`allow_dispatch_override: false` compares an override with that
+machine value). A file holding only `tool_call_cap` is valid; an invalid one refuses dispatch naming the field.
+
+**Claude CLI limit (cp-2p0t).** `budgets.claude_max_concurrent` is `data/native.json` `max_concurrent` (owner `native`,
+integer 1-4, default 1; a restore deletes it). The Settings page shows it under Job limits right after the spawn cap:
+the spawn cap counts every live worker on any CLI, this counts those on the Claude CLI. `nativeSelectionRefusal`,
+dispatch admission and `WorkerManager.spawn` read the same key per call through `loadNativeConfig`.
+
 **Boards keys (cp-7c4n).** `boards.port`, `boards.host` and `boards.index` are `data/daemon.json` `boards_port` (type
 `port`: an integer 1-65535, or null), `boards_host` (type `ip`, default `127.0.0.1`; `ipAddressError` agrees with
 `isIP` and refuses a zone id) and `boards_index` (default `false`), owner `daemon`, applies `boards_listener`;
@@ -10057,8 +10057,8 @@ audit_warning?, restart?}`, where `state` is `planned`, `unchanged`, `applied`, 
 `request_id` and `dry_run?`). A write passes the shared guarded chain, then the body shape
 (400), then `If-Match: "<revision>"` (required unless `dry_run`; missing is 428, malformed is
 400), then a live session (409 `offline`), then the session CSRF token (403). The session's
-status passes through: 200, 400 (shape or range, with per-key `errors`), 403 (a read-only key
-such as `models.allow` or `sessions.tool_call_cap`), 409 (lock busy, invalid owner, absent
+status passes through: 200, 400 (shape or range, with per-key `errors`, or an unknown key such as the retired
+`models.allow`), 403 (a read-only key; no catalog field is read-only today), 409 (lock busy, invalid owner, absent
 `capacity.json`), 412 (stale, with the fresh snapshot), 500 (rolled back) and 503 (audit
 unwritable). An older bridge answers `unknown op`, which becomes 409 unsupported. `dry_run`
 stands in for a separate validate route. A set naming `boards.port` or `boards.host` is checked by the viewer after the
@@ -10069,7 +10069,8 @@ re-reads `data/daemon.json` and starts, stops or moves its boards listener in pl
 (`{state: "off" | "listening" | "failed", host?, port?, index?, error?}`), and `GET /api/settings` carries the live
 `boards_listener`. A failed move never fails the write that landed.
 
-**Restore table** (`RESTORE_ACTIONS`): `grants.*`, `budgets.*`, `sessions.wall_clock_seconds`
+**Restore table** (`RESTORE_ACTIONS`): `grants.*`, `budgets.*` (but `budgets.claude_max_concurrent`, which is deleted:
+absent is 1), `sessions.wall_clock_seconds`, `sessions.tool_call_cap`
 and `sessions.parent_compact_at_tokens` write the catalog default, because their owners
 refuse or disable on a present file without the key. `sessions.operator_compact_at_tokens`,
 `review.*` and `capacity.*` (`quota.*`) delete the key, since absent means default. An emptied
@@ -10092,7 +10093,7 @@ below.
 `fallbacks`, `thinking` and (C8b) `driver` edited; a sent `driver` of `pi` deletes the key, an absent `driver` key keeps
 the stored one. A changed id, role, project, scope, risk or note, or an
 added, removed or reordered row is 400. The rest of `routing.json` (`profiles`,
-`deny_by_role`, …) is kept as stored.
+`deny_by_role`, …) is kept as stored, except a retired `allow`, which any routing write drops (cp-2p0t).
 
 **CLI writes.** A `workers.driver` write touches two owners in one transaction. `claude` sets `driver: "claude"` on
 every rubric row not on `codex` and `claude_research`, `claude_ship` and `claude_review: true` in `data/native.json`
@@ -10103,7 +10104,7 @@ or deletes them. A row's driver is set to `codex` only by a `models.rubric` writ
 write a `models.rubric` edit applies first, so one Save can switch the CLI and pick the new models. Any routing write is
 then refused 400, with one error per row, when a `claude` row's `model` is not an Anthropic Claude model or its
 `thinking` has no Claude effort (`minimal`), when a `codex` row's `model` is not an OpenAI GPT model or its `thinking` is not
-`low`…`max`, and when a new or changed `codex` row is written while its class switch is off. It is also refused when a row's changed `model` (or a row newly moved to `codex`) fails `models.allow` or
+`low`…`max`, and when a new or changed `codex` row is written while its class switch is off. It is also refused when a row's changed `model` (or a row newly moved to `codex`)
 matches its role's `deny_by_role`. Fallbacks are never checked or dropped. `claude` with no rubric rows is 409. A `set`
 naming both `workers.driver` and `workers.native_claude_research` is 400. A parent write touching `models.parent_driver`,
 `models.parent` or `models.parent_thinking` is refused 400 when the result pairs `driver: "claude"` with a model
@@ -10214,7 +10215,7 @@ Failure classes (`FailureClassSchema`) and whether a retry is even permitted
 | `tool_loop` | no | repeated identical tool calls past the cap |
 | `budget_exceeded` | no | soft gate breached |
 | `wall_clock_exceeded` | no | per-job wall-clock per round (`DEFAULT_JOB_WALL_CLOCK_SECONDS`, `data/worker-bounds.json`, `CP_JOB_WALL_CLOCK_SECONDS`) |
-| `tool_call_cap_exceeded` | no | per-job `tool_execution_start` count (`DEFAULT_JOB_TOOL_CALL_CAP`, `CP_JOB_TOOL_CALL_CAP`) |
+| `tool_call_cap_exceeded` | no | per-job `tool_execution_start` count (`data/worker-bounds.json` `tool_call_cap`, `CP_JOB_TOOL_CALL_CAP`, `DEFAULT_JOB_TOOL_CALL_CAP`) |
 | `turn_limit` | no | Stopped at turn limit: the native run's `native_run` event has `stop: "max_turns"` and the worker exited without a report |
 | `envelope_invalid` | yes | repair attempts exhausted |
 | `spawn_failed` | no | child exited without emitting a single event |

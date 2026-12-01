@@ -77,14 +77,16 @@ export class WorkerBoundsConfigError extends Error {}
 
 /**
  * Home-local `data/worker-bounds.json`, or undefined when the file is absent.
- * `wall_clock_seconds`, when present, must be a positive integer;
+ * `wall_clock_seconds` and `tool_call_cap`, when present, must be positive integers;
  * `allow_dispatch_override` (cp-7re9), when present, must be a boolean. A
- * present file with neither, or with an invalid one, refuses naming the file
+ * present file with none of them, or with an invalid one, refuses naming the file
  * and field: a cap the operator wrote must never silently fall back. Unknown
  * keys are ignored. This is the path that survives the parent launch — `CP_*`
  * env is stripped.
  */
-export function homeWorkerBounds(home: string): { wall_clock_seconds?: number; allow_dispatch_override: boolean } | undefined {
+export function homeWorkerBounds(
+	home: string,
+): { wall_clock_seconds?: number; tool_call_cap?: number; allow_dispatch_override: boolean } | undefined {
 	const file = join(home, LAYOUT.workerBoundsFile);
 	if (!existsSync(file)) return undefined;
 	let parsed: unknown;
@@ -103,15 +105,26 @@ export function homeWorkerBounds(home: string): { wall_clock_seconds?: number; a
 			`${file} allow_dispatch_override must be true or false, got ${JSON.stringify(flag)}; fix or remove the field`,
 		);
 	}
+	const isPositiveInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1;
+	const tools = record.tool_call_cap;
+	if (tools !== undefined && !isPositiveInt(tools)) {
+		throw new WorkerBoundsConfigError(
+			`${file} tool_call_cap must be a positive integer (tool calls), got ${JSON.stringify(tools)}; fix or remove the field`,
+		);
+	}
 	const wall = record.wall_clock_seconds;
-	if (flag === undefined || wall !== undefined) {
-		if (typeof wall !== "number" || !Number.isInteger(wall) || wall < 1) {
+	if (wall !== undefined || (flag === undefined && tools === undefined)) {
+		if (!isPositiveInt(wall)) {
 			throw new WorkerBoundsConfigError(
 				`${file} wall_clock_seconds must be a positive integer (seconds), got ${JSON.stringify(wall)}; fix or remove the field`,
 			);
 		}
 	}
-	return { ...(wall !== undefined ? { wall_clock_seconds: wall as number } : {}), allow_dispatch_override: flag ?? true };
+	return {
+		...(wall !== undefined ? { wall_clock_seconds: wall as number } : {}),
+		...(tools !== undefined ? { tool_call_cap: tools } : {}),
+		allow_dispatch_override: flag ?? true,
+	};
 }
 
 /** Home-local `data/worker-bounds.json` `wall_clock_seconds`, or undefined when absent (file or field); refuses as `homeWorkerBounds`. */
@@ -119,9 +132,14 @@ export function homeWallClockSeconds(home: string): number | undefined {
 	return homeWorkerBounds(home)?.wall_clock_seconds;
 }
 
+/** `data/worker-bounds.json` `tool_call_cap`, or undefined when absent; refuses as `homeWorkerBounds`. */
+export function homeToolCallCap(home: string): number | undefined {
+	return homeWorkerBounds(home)?.tool_call_cap;
+}
+
 /**
  * Wall clock: explicit override > home `data/worker-bounds.json` > env > default.
- * Tool-call cap: explicit override > env > default. Resolve once at dispatch and
+ * Tool-call cap: explicit override > home file > env > default. Resolve once at dispatch and
  * freeze the result on the record; revive/redispatch reuse the frozen value.
  * With a home whose file says `allow_dispatch_override: false` (cp-7re9), an
  * explicit override that differs from the machine value (home or env or
@@ -134,7 +152,7 @@ export function resolveJobHardBounds(
 	home?: string,
 ): JobHardBounds {
 	const policy = home !== undefined ? homeWorkerBounds(home) : undefined;
-	const machine = { wall_clock_seconds: policy?.wall_clock_seconds ?? jobWallClockSeconds(env), tool_call_cap: jobToolCallCap(env) };
+	const machine = { wall_clock_seconds: policy?.wall_clock_seconds ?? jobWallClockSeconds(env), tool_call_cap: policy?.tool_call_cap ?? jobToolCallCap(env) };
 	const bound = (name: keyof JobHardBounds): number => {
 		const value = override?.[name];
 		if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return machine[name];

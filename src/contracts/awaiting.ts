@@ -316,7 +316,7 @@ export const SuggestConfigSchema = Type.Object(
 		schema_version: Type.Integer({ minimum: 1 }),
 		/** Off switch. Absent/true means suggestions are attempted. */
 		enabled: Type.Optional(Type.Boolean()),
-		/** Cheap-model override; still allowlisted and still probed. */
+		/** Cheap-model override; still subject to role deny and still probed. */
 		model: Type.Optional(Type.String({ minLength: 1 })),
 		/** Per-item generation deadline, bounded so a slow provider never blocks the dialog. */
 		deadline_ms: Type.Optional(Type.Integer({ minimum: SUGGEST_DEADLINE_MIN_MS, maximum: SUGGEST_DEADLINE_MAX_MS })),

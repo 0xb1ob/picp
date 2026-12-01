@@ -328,8 +328,8 @@ test("P20-settings-relay: the session's outcomes pass through with no viewer lin
 	assert.deepEqual(JSON.parse(readFileSync(gate, "utf8")), { schema_version: 1, review_timeout_ms: 60_000 });
 	const stale = await pass(RESTORE, { keys: ["review.timeout_ms"], request_id: REQUEST_ID }, revision, 412);
 	assert.equal(stale.revision, applied.revision);
-	await pass(APPLY, { changes: { "models.allow": [] }, request_id: REQUEST_ID }, applied.revision as string, 403);
-	await pass(APPLY, { changes: { "sessions.tool_call_cap": 5 }, request_id: REQUEST_ID }, applied.revision as string, 403);
+	await pass(APPLY, { changes: { "models.allow": [] }, request_id: REQUEST_ID }, applied.revision as string, 400);
+	await pass(APPLY, { changes: { "sessions.tool_call_cap": 0 }, request_id: REQUEST_ID }, applied.revision as string, 400);
 	await pass(APPLY, { changes: { "review.timeout_ms": 1 }, request_id: REQUEST_ID }, applied.revision as string, 400);
 	const restored = await pass(RESTORE, { section: "review", request_id: REQUEST_ID }, applied.revision as string, 200);
 	assert.equal(restored.state, "applied");
@@ -461,9 +461,10 @@ async function settingsTab(t: TestContext, options: TabOptions = {}) {
 test("P20-settings-page: four sections; Save posts If-Match, the control token and only the drafted keys; a 412 keeps the draft", { timeout: 120_000 }, async (t) => {
 	const ui = await settingsTab(t);
 	assert.deepEqual(ui.tab.$$("section.settings-section > h2").map((h) => h.textContent), [
-		"Model routing", "Parent and operator models", "Grant defaults", "Auto-compaction", "Dashboard address", "Boards",
-		"Native workers", "Devices",
-	], "the seven settings sections, then the served page's Devices");
+		"Model routing", "Parent and operator models", "Grant defaults", "Job limits", "Job bounds", "Auto-compaction", "Reviews",
+		"Provider quota", "Automatic updates", "Dashboard address", "Boards", "Native workers", "Devices",
+	], "the twelve settings sections, then the served page's Devices");
+	assert.doesNotMatch(ui.tab.text(), /Allowed models/, "the retired fence is gone from the page");
 	assert.equal(ui.section("Model routing").querySelectorAll("li.settings-rule").length, 4, "one row per shipped rubric entry");
 	const people = ui.section("Parent and operator models");
 	const parent = people.querySelector("#setting-models-parent")!;
@@ -690,6 +691,107 @@ test("P20-settings-boards-absent: with no daemon.json, Boards restores only boar
 	assert.deepEqual([ui.posts()[0]?.path, ui.posts()[0]?.status, ui.posts()[0]?.json.keys], [
 		"/api/settings/restore", 200, ["boards.public_url"],
 	]);
+});
+
+// cp-2p0t: every per-home knob is on the page. Job limits lists the cost budget first and the Claude CLI limit right
+// after the spawn cap, saving to budgets.json and native.json; Job bounds writes the tool-call cap to the home file.
+test("P20-settings-limits: Job limits and Job bounds render in order, save to their owner files and restore", { timeout: 120_000 }, async (t) => {
+	const ui = await settingsTab(t);
+	const home = ui.view.home;
+	const limits = ui.section("Job limits");
+	assert.deepEqual([...limits.querySelectorAll("input")].map((input) => input.id), [
+		"setting-budgets-per_job_cost_usd", "setting-budgets-per_job_tokens", "setting-budgets-warn_ratio", "setting-budgets-spawn_cap",
+		"setting-budgets-claude_max_concurrent",
+	]);
+	const claude = limits.querySelector("#setting-budgets-claude_max_concurrent")!.closest(".settings-field")!;
+	const help = claude.querySelector(".settings-help")?.textContent ?? "";
+	assert.match(help, /total .* every CLI/);
+	assert.match(help, /lower of the two/);
+	await ui.enter(limits.querySelector("#setting-budgets-per_job_cost_usd")!, "20");
+	await ui.enter(limits.querySelector("#setting-budgets-claude_max_concurrent")!, "3");
+	await ui.press(limits, "Save");
+	await ui.tab.find(".settings-ok");
+	assert.deepEqual([ui.posts()[0]?.status, ui.posts()[0]?.json.changes], [200, { "budgets.per_job_cost_usd": 20, "budgets.claude_max_concurrent": 3 }]);
+	const owner = (name: string) => JSON.parse(readFileSync(join(home, LAYOUT.data, name), "utf8")) as Line;
+	assert.equal(owner("budgets.json").per_job_cost_usd, 20);
+	assert.deepEqual(owner("native.json"), { max_concurrent: 3 });
+	await ui.press(limits, "Restore defaults");
+	await until(() => ui.posts().length, (n) => n === 2, "the Job limits restore");
+	assert.deepEqual([ui.posts()[1]?.status, ui.posts()[1]?.json.section], [200, "budgets"]);
+	assert.equal(owner("budgets.json").per_job_cost_usd, 50);
+	assert.deepEqual(owner("native.json"), {});
+
+	const bounds = ui.section("Job bounds");
+	assert.deepEqual([...bounds.querySelectorAll("input")].map((input) => input.id), ["setting-sessions-wall_clock_seconds", "setting-sessions-tool_call_cap"]);
+	await ui.enter(bounds.querySelector("#setting-sessions-tool_call_cap")!, "250");
+	await ui.press(bounds, "Save");
+	await until(() => ui.posts().length, (n) => n === 3, "the Job bounds save");
+	assert.deepEqual([ui.posts()[2]?.status, ui.posts()[2]?.json.changes], [200, { "sessions.tool_call_cap": 250 }]);
+	assert.deepEqual(owner("worker-bounds.json"), { tool_call_cap: 250 });
+	const cap = (await ui.view.get("/api/settings")).body.snapshot as { fields: Array<{ key: string; value: unknown; source: string }> };
+	assert.deepEqual(cap.fields.filter((f) => f.key === "sessions.tool_call_cap").map((f) => [f.value, f.source]), [[250, "file"]]);
+	await ui.press(bounds, "Restore defaults");
+	await until(() => ui.posts().length, (n) => n === 4, "the Job bounds restore");
+	assert.deepEqual([ui.posts()[3]?.status, ui.posts()[3]?.json.keys], [200, ["sessions.wall_clock_seconds", "sessions.tool_call_cap"]]);
+	assert.deepEqual(owner("worker-bounds.json"), { tool_call_cap: 900, wall_clock_seconds: 5400 });
+});
+
+test("P20-settings-review-quota-updates: Reviews, Provider quota and Automatic updates render, restore by section; no capacity.json is read only", { timeout: 120_000 }, async (t) => {
+	const ui = await settingsTab(t);
+	const ids = (title: string) => [...ui.section(title).querySelectorAll("input")].map((input) => input.id);
+	assert.deepEqual(ids("Reviews"), [
+		"setting-review-timeout_ms", "setting-review-quality_verify", "setting-review-quality_completeness", "setting-review-quality_voters",
+		"setting-review-quality_threshold",
+	]);
+	assert.deepEqual(ids("Automatic updates"), ["setting-maintenance-update_enabled", "setting-maintenance-update_interval_min"]);
+	const quota = ui.section("Provider quota");
+	assert.match(quota.querySelector(".settings-readonly")?.textContent ?? "", /^No data\/capacity\.json: quota reads are off/);
+	assert.equal(quota.querySelectorAll("input, button").length, 0, "no fields, Save or Restore without capacity.json");
+	await ui.press(ui.section("Reviews"), "Restore defaults");
+	await ui.press(ui.section("Automatic updates"), "Restore defaults");
+	await until(() => ui.posts().length, (n) => n === 2, "two restores");
+	assert.deepEqual(ui.posts().map((p) => [p.path, p.status, p.json.section]), [
+		["/api/settings/restore", 200, "review"], ["/api/settings/restore", 200, "maintenance"],
+	]);
+
+	const seeded = await settingsTab(t, {
+		seed: (home) => writeFileSync(join(home, LAYOUT.data, "capacity.json"), JSON.stringify({ url: "https://gateway.example/", path: "/v1/x" })),
+	});
+	const configured = seeded.section("Provider quota");
+	assert.deepEqual([...configured.querySelectorAll("input")].map((input) => input.id), [
+		"setting-capacity-five_hour", "setting-capacity-seven_day", "setting-capacity-balance_margin",
+	]);
+	await seeded.enter(configured.querySelector("#setting-capacity-five_hour")!, "70");
+	await seeded.press(configured, "Save");
+	await seeded.tab.find(".settings-ok");
+	assert.equal(seeded.posts()[0]?.status, 200);
+	const capacity = JSON.parse(readFileSync(join(seeded.view.home, LAYOUT.data, "capacity.json"), "utf8")) as { quota: Line };
+	assert.equal(capacity.quota.five_hour, 70);
+	await seeded.press(configured, "Restore defaults");
+	await until(() => seeded.posts().length, (n) => n === 2, "the quota restore");
+	assert.deepEqual([seeded.posts()[1]?.status, seeded.posts()[1]?.json.section], [200, "capacity"]);
+});
+
+// cp-2p0t: an old routing.json still naming the retired `allow` fence loads on the page, and the next rubric save
+// writes it back without `allow` (deny_by_role kept); the fence never narrows or refuses anything any more.
+test("P20-settings-old-allow: a routing.json with allow loads, saves and loses allow", { timeout: 120_000 }, async (t) => {
+	const ui = await settingsTab(t, {
+		seed: (home) => {
+			const file = join(home, LAYOUT.routingFile);
+			const shipped = JSON.parse(readFileSync(file, "utf8")) as Line;
+			writeFileSync(file, JSON.stringify({ ...shipped, allow: ["anthropic/*"], deny_by_role: { planner: ["mock/denied*"] } }));
+		},
+	});
+	const routing = ui.section("Model routing");
+	assert.equal(routing.querySelectorAll("li.settings-rule").length, 4);
+	await ui.choose(routing.querySelector("li.settings-rule select")!, "openai/gpt-5");
+	await ui.press(routing, "Save");
+	await ui.tab.find(".settings-ok");
+	assert.equal(ui.posts()[0]?.status, 200, JSON.stringify(ui.posts()[0]?.json));
+	const written = JSON.parse(readFileSync(join(ui.view.home, LAYOUT.routingFile), "utf8")) as Line;
+	assert.equal("allow" in written, false, "the retired key leaves the file");
+	assert.deepEqual(written.deny_by_role, { planner: ["mock/denied*"] });
+	assert.equal((written.rubric as Line[])[0]?.model, "openai/gpt-5");
 });
 
 test("P20-settings-readonly: no control token is read only with every control disabled; an absent routing.json is one line, no rubric controls", { timeout: 120_000 }, async (t) => {

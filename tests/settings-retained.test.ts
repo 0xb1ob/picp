@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
-import { homeWallClockSeconds } from "../src/bounds.ts";
+import { homeToolCallCap, homeWallClockSeconds } from "../src/bounds.ts";
 import { loadBudgetConfig } from "../src/budget-config.ts";
 import {
 	BudgetConfigSchema,
@@ -88,10 +88,11 @@ test("(a) catalog: 46 unique keys in SETTING_KEYS order, every default valid, ev
 		assert.ok(checked.ok, `${field.key} default ${JSON.stringify(field.default)} fails its own schema`);
 	}
 	assert.deepEqual(validateSettingValue("nope.nothing", 1), { ok: false, errors: ["unknown setting nope.nothing"] });
-	assert.equal(fieldOf("sessions.tool_call_cap").editable, false);
-	assert.equal(fieldOf("models.allow").editable, false);
+	assert.equal(fieldOf("sessions.tool_call_cap").editable, true);
+	assert.ok(!(SETTING_KEYS as readonly string[]).includes("models.allow"), "the retired Allowed models fence is not a setting");
 	for (const key of ["models.rubric", "models.parent", "models.operator"] as const) assert.equal(fieldOf(key).editable, true, key);
-	assert.deepEqual(SETTING_KEYS.slice(SETTING_KEYS.indexOf("models.allow"), SETTING_KEYS.indexOf("models.allow") + 4), ["models.allow", "models.rubric", "models.parent", "models.operator"]);
+	const spawn = SETTING_KEYS.indexOf("budgets.spawn_cap");
+	assert.deepEqual(SETTING_KEYS.slice(spawn, spawn + 2), ["budgets.spawn_cap", "budgets.claude_max_concurrent"]);
 });
 
 
@@ -157,7 +158,10 @@ test("(c) range agreement: validateSettingValue accepts exactly what the owner s
 		}
 	};
 	const loaders: Partial<Record<SettingFileOwner, (field: SettingField, value: unknown) => boolean>> = {
-		"worker-bounds": (_field, value) => (write(home, "worker-bounds", { wall_clock_seconds: value }), accepts(() => homeWallClockSeconds(home), value)),
+		"worker-bounds": (field, value) =>
+			field.file_key === "tool_call_cap"
+				? (write(home, "worker-bounds", { tool_call_cap: value }), accepts(() => homeToolCallCap(home), value))
+				: (write(home, "worker-bounds", { wall_clock_seconds: value }), accepts(() => homeWallClockSeconds(home), value)),
 		parent: (field, value) =>
 			field.file_key === "driver"
 				? (write(home, "parent", { compact_at_tokens: 200000, driver: value }), accepts(() => parentDriverSetting(home), value))

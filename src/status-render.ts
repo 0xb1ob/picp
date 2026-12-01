@@ -146,7 +146,7 @@ export function formatThinking(job: StatusJob): string {
 
 /**
  * `provider/model-id` -> `model-id`. The provider is implied by context (the
- * routing rule, the allowlist) and the line is width-constrained; the short id
+ * routing rule, role deny) and the line is width-constrained; the short id
  * is still enough to tell an override apart from the default. A missing or
  * empty model (never expected once dispatched, but a run record predating
  * this field is not impossible) renders as `-`, never the string `undefined`.

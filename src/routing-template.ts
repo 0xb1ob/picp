@@ -106,7 +106,6 @@ function classify(doc: Row, template: readonly Row[], appended: readonly string[
 		...Object.keys(doc).filter((name) => !["schema_version", "allow", "rubric"].includes(name))
 			.map((name) => `${name} (not in a shipped file)`),
 		...(doc.schema_version === 1 ? [] : [`schema_version ${shown(doc.schema_version)} (shipped 1)`]),
-		...(isDeepStrictEqual(doc.allow, ["*/*"]) ? [] : [`allow ${JSON.stringify(doc.allow)} (shipped ["*/*"])`]),
 	];
 	const rubric = doc.rubric as Row[];
 	const body = rubric.filter(isRecipe).length === 1 ? rubric.filter((row) => !isRecipe(row)) : rubric;
@@ -171,7 +170,7 @@ function plan(
 		blocked.push(...refusals(row).map((each) => each.message));
 		return row;
 	});
-	const doc = { schema_version: template.schema_version, allow: structuredClone(template.allow), rubric: rows };
+	const doc = { schema_version: template.schema_version, rubric: rows };
 	const valid = validate(RoutingConfigSchema, doc);
 	if (!valid.ok) blocked.push(...valid.errors);
 	const dropped = rubric.filter((row) => !used.has(String(row.id)))

@@ -18,7 +18,7 @@ test("S28: cp_dispatch previews permitted and refused routes without claiming re
 		{ kind: "text", text: "previewed" },
 	]);
 	mkdirSync(join(home.path, LAYOUT.data), { recursive: true });
-	writeFileSync(join(home.path, LAYOUT.routingFile), JSON.stringify({ schema_version: SCHEMA_VERSION, allow: [`${MOCK_PROVIDER_ID}/*`], rubric: [] }));
+	writeFileSync(join(home.path, LAYOUT.routingFile), JSON.stringify({ schema_version: SCHEMA_VERSION, deny_by_role: { implementer: ["forbidden/*"] }, rubric: [] }));
 	const agent = createAgentDir({ provider });
 	routeNamed(home.path, [model, "forbidden/model"], { seed: "template" });
 	const child = startPiChild({ cwd: home.path, model, env: { ...agent.env, CP_HOME: home.path }, extensions: [COMMAND_POST_EXTENSION] });
@@ -36,7 +36,7 @@ test("S28: cp_dispatch previews permitted and refused routes without claiming re
 	for (const fragment of ['"preview":true', `"job_id":"${job.id}"`, '"profile":"implementer"', '"source":"override"', '"provenance"', '"availability"']) assert.ok(permitted.includes(fragment), fragment);
 	const refused = JSON.stringify(ends[1]!.result);
 	assert.match(refused, /"preview":true/);
-	assert.match(refused, /the allowlist refuses/);
+	assert.match(refused, /not allowed for role implementer/);
 	assert.doesNotMatch(refused, /"decision"/);
 	assert.match(refused, /"routing"/);
 	for (const path of [LAYOUT.fleetFile, paths.runDir(job.id), paths.briefFile(job.id), LAYOUT.sessions]) assert.equal(existsSync(join(home.path, path)), false, `preview wrote ${path}`);

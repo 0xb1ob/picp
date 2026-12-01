@@ -1,8 +1,8 @@
-/** The per-row driver, effort and allowlist checks a Settings rubric write is refused on, each tagged by field. */
+/** The per-row driver, effort and role-deny checks a Settings rubric write is refused on, each tagged by field. */
 import type { RoutingConfig, RoutingRule } from "./contracts.ts";
 import { isNativeModel, NATIVE_EFFORTS } from "./drivers/claude.ts";
 import { CODEX_EFFORTS, codexPersistRefusal, codexRowClass, isCodexModel } from "./drivers/codex.ts";
-import { deniedFor, isAllowed } from "./routing.ts";
+import { deniedFor } from "./routing.ts";
 
 /** What a claude parent or row may run: off, plus the levels the SDK serves as `effort` (`assertNativeEffort`). */
 export const claudeEfforts = (): readonly string[] => ["off", ...NATIVE_EFFORTS];
@@ -39,9 +39,6 @@ export function routingRowRefusals(
 	}
 	const toCodex = driver === "codex" && prior?.driver !== "codex";
 	if (prior?.model === model && !toCodex) return out;
-	if (!isAllowed(config, model)) {
-		add("model", `row ${id}: models.allow does not permit ${model}, so routing would refuse it`);
-	}
 	const pattern = deniedFor(config, row.role, model);
 	if (pattern !== undefined) add("model", `row ${id}: deny_by_role.${row.role} matches ${pattern} for ${model}`);
 	return out;
