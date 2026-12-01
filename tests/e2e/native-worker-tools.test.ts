@@ -1,7 +1,7 @@
 /**
  * Claude/pi worker parity (WP4+) through the real `cp_dispatch` of a pi parent (mock model), fake-claude as the CLI on
  * CI, only boundary services faked. NP-4*: the planner role's web tools; NP-5*: user MCP servers and the lockdown;
- * NP-6a: per-job skills; NP-7a: the ops profile's audited ssh.
+ * NP-6a: per-job skills; NP-7a: the ops profile's audited ssh; NP-8a: Ponytail at full in every role.
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -117,6 +117,41 @@ test("NP-4c: web stays planner-role only: implementer and reviewer get none, a q
 	}
 	assert.deepEqual(offered(qaFirst).filter((name) => WEB.includes(name)).sort(), WEB, offered(qaFirst).join(", "));
 	assert.ok(offered(shipFirst).includes("Edit") && offered(reviewer).includes("Read"), "the built-ins are listed beside the MCP tools");
+	assert.equal(h.claude.overrun(), 0);
+});
+
+// Scenario: Given an implementer, a planner and a gate reviewer on the Claude CLI, When each first calls the model,
+//   Then its system prompt carries the pinned Ponytail ruleset at level full (no lite or ultra row), and each worker's
+//   CLI child is spawned with PONYTAIL_DEFAULT_MODE. Catches a Claude worker that starts without Ponytail at full.
+test("NP-8a: every native role starts with Ponytail loaded at level full", { skip: NATIVE, timeout: 420_000 }, async (t) => {
+	const ids = { ship: "", planner: "" };
+	const verdict = () => ({ job_id: ids.planner, verdict: "pass", reasons: ["checked"], flags: { destructive_scope: false, scope_growth: false, blocking_unknowns: false } });
+	const h = await nativeWorkerHome(t, [
+		calls({ name: REPORT_TOOL, input: () => blocked(ids.ship) }),
+		done,
+		calls({ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(ids.planner)), content: "# native\n" }) }),
+		calls({ name: REPORT_TOOL, input: () => researchReport(ids.planner, h.b.home) }),
+		done,
+		calls({ name: VERDICT_TOOL, input: verdict }),
+		{ kind: "text", text: "Reviewed." },
+	]);
+	const ship = await h.job("ship");
+	const planner = await h.job("research");
+	[ids.ship, ids.planner] = [ship.id, planner.id];
+	const firsts = await shipPlannerReviewer(t, h, ship, planner);
+	const pin = JSON.parse(readFileSync(join(REPO_ROOT, "vendor/ponytail/pin.json"), "utf8")) as { commit: string };
+	for (const [who, request] of Object.entries(firsts)) {
+		const prompt = system(request);
+		assert.ok(prompt.includes("PONYTAIL MODE ACTIVE — level: full"), `${who}: no Ponytail header at full`);
+		assert.ok(prompt.includes(`DietrichGebert/ponytail@${pin.commit}`), `${who}: not the pinned commit`);
+		assert.match(prompt, /\| \*\*full\*\* \| The rules above\. Default\. \|/, who);
+		assert.match(prompt, /Never cut: validation at trust boundaries/, who);
+		assert.doesNotMatch(prompt, /\*\*(lite|ultra)\*\*/, `${who}: another level's row`);
+	}
+	for (const id of [ship.id, planner.id]) {
+		const keys = h.spawnedEnvKeys(id);
+		assert.ok(keys === undefined ? REAL_CLAUDE : keys.includes("PONYTAIL_DEFAULT_MODE"), JSON.stringify(keys));
+	}
 	assert.equal(h.claude.overrun(), 0);
 });
 

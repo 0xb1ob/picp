@@ -17,6 +17,7 @@ import { checkpointCommit, commitIdentityEnv } from "./native-forge.ts";
 import { workerSigning } from "./worker-signing.ts";
 import { implementerArtifactPath, implementerExclusions, nativeRole, nativeWorkerChildEnv, plannerReadOwners } from "./claude-roles.ts";
 import { REPORT_TOOL, resolveClaude, runClaudeSpike } from "./claude-spike.ts";
+import { PONYTAIL_ENV, ponytailRuleset } from "./ponytail.ts";
 import { VERDICT_TOOL } from "./claude-verdict.ts";
 import { agentDirOf, type ClaudeMcpServers, claudeMcpSection, claudeMcpServers, readUserMcpServers } from "../worker-mcp.ts";
 import { type NativeTranscript, nativeTranscript, nativeTranscriptFile } from "./claude-transcript.ts";
@@ -188,7 +189,7 @@ async function turn(prompt: string): Promise<Turn> {
 	let artifactPath = env.CP_ARTIFACT_PATH;
 	if (!jobId || !runDir || !worktree || (role === "planner" && !artifactPath)) throw new Error("Claude CLI worker started without its job identity");
 	const user = loadUserMcp();
-	const contract = readSystemPrompt();
+	const contract = `${readSystemPrompt().trimEnd()}\n\n${ponytailRuleset()}\n`;
 	const systemPrompt = user.section === "" ? contract : `${contract.trimEnd()}${user.section}\n`;
 	let current = resuming ? readNativeSession(sessionFile) : freshSession(worktree);
 	const moved = resuming ? nativeSessionMoved(current, worktree) : undefined;
@@ -225,7 +226,7 @@ async function turn(prompt: string): Promise<Turn> {
 			...(implementer ? { excludePaths: implementerExclusions(env.CP_HOME ?? "") } : {}),
 			...(role === "planner" ? { ghReadOwners: plannerReadOwners(env.CP_HOME ?? "") } : {}),
 		},
-		childEnv: { ...workerChildEnv(), ...(implementer ? { ...commitIdentityEnv(worktree), ...signing.env } : {}) },
+		childEnv: { ...workerChildEnv(), ...PONYTAIL_ENV, ...(implementer ? { ...commitIdentityEnv(worktree), ...signing.env } : {}) },
 		secretFiles: signing.secrets,
 		systemPrompt,
 		prompt,

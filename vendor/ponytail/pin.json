@@ -1,0 +1,20 @@
+{
+	"repo": "https://github.com/DietrichGebert/ponytail",
+	"license": "MIT",
+	"version": "5.3.3",
+	"commit": "ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10",
+	"files": [
+		{
+			"upstream": "skills/ponytail/SKILL.md",
+			"local": "vendor/ponytail/SKILL.md",
+			"git_blob": "d64edd32265ba21cbf5270158f04e97d96925f27",
+			"sha256": "9badd22a32e19cb884e46dfa8d3aae82bb81dfa5484105b8b4f0262df823a509"
+		},
+		{
+			"upstream": "LICENSE",
+			"local": "vendor/ponytail/LICENSE",
+			"git_blob": "715d483338cea4365f0d91a27799cf61226d6bcf",
+			"sha256": "fb1bc6909ac3ef82d5c22106e32ef682b0cff66788fa915fb9b53b15c9d2f3ab"
+		}
+	]
+}
