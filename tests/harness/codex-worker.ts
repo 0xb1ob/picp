@@ -128,9 +128,8 @@ export async function codexWorkerHome(
 	/** C6: the `reviews` row on codex with a pi `fallback`, replacing any earlier one. */
 	function reviewsRow(fallback: string): void {
 		const file = join(b.home, LAYOUT.routingFile);
-		const config = JSON.parse(readFileSync(file, "utf8")) as { allow: string[]; rubric: Array<{ id: string }> };
+		const config = JSON.parse(readFileSync(file, "utf8")) as { rubric: Array<{ id: string }> };
 		config.rubric = [...config.rubric.filter((row) => row.id !== "reviews"), { id: "reviews", role: "gate-reviewer", model: FAKE_CODEX_REF, fallbacks: [fallback], driver: "codex" } as { id: string }];
-		config.allow = [...new Set([...config.allow, "mock/*", FAKE_CODEX_REF])];
 		writeFileSync(file, JSON.stringify(config));
 	}
 	const review = (id: string): ScriptStep => ({ kind: "tool_calls", calls: [{ name: "cp_review", args: { job_id: id } }] });
