@@ -110,6 +110,8 @@ export async function resolveDriverRoute(
 	}
 	// `explicit` is not `pi` here, and `locked` is a fleet `worker.driver` (a native name) or `pi`.
 	const wanted = (ctx.explicit ?? (locked !== undefined && locked !== "pi" ? locked : undefined) ?? (fresh ? rowDriver : undefined)) as NativeDriver | undefined;
+	// Only a fresh route no rubric rule names reaches pi here unchecked: Auto rows never resolve to it then.
+	if (wanted === undefined && fresh && !enabled.includes("pi")) throw piUnchecked(ctx.jobId, "routes to pi (no rubric rule)");
 	if (wanted === undefined) return resolveWithCapacity(route, config, probe, capacity);
 	const spec = nativeDriverSpec(wanted);
 	const why = override ? override.reason : ctx.explicit ? `explicit: cp_dispatch driver ${wanted}` : locked ? `lock: the job started on ${wanted}`

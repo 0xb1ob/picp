@@ -87,6 +87,37 @@ test("T1-auto: an Auto row falls to pi when the codex slot is full and pi is che
 	assert.deepEqual([h.record(third.id)?.worker.driver, h.record(third.id)?.routing?.driver], ["codex", "codex"]);
 });
 
+// Rulings (a) and (c): an Auto row whose native primary a role deny refuses stays refused (`denied`, never pi) while pi
+// is checked; with pi unchecked (pi_workers false) a pinned-pi row and the human's own per-job pi pick each refuse by
+// name, before any lease. Dropping the `denied` exclusion would run the first job on the row's pi fallback model.
+test("T1-auto refusals: a denied Auto row never runs pi; with pi unchecked a pi pin and a human pi pick refuse by name", { skip, timeout: 300_000 }, async (t) => {
+	const h = await codexWorkerHome(t);
+	const piModel = h.b.provider.addScript(`deny-pi-${Math.random().toString(36).slice(2, 8)}`, [{ kind: "text", text: "idle" }]);
+	writeFileSync(join(h.b.home, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, allow: ["mock/*", FAKE_CODEX_REF],
+		deny_by_role: { planner: [FAKE_CODEX_REF] }, rubric: [
+			{ id: "codex-auto", role: "planner", scope: ["S"], model: FAKE_CODEX_REF, fallbacks: [piModel] },
+			{ id: "pi-pinned", role: "planner", scope: ["L"], model: piModel, driver: "pi" },
+		] }));
+	mkdirSync(join(h.b.home, LAYOUT.state), { recursive: true });
+	writeFileSync(join(h.b.home, LAYOUT.routingMigrationsFile), `${JSON.stringify({ migration: "worker-clis-v1", at: isoTimestamp(), outcome: "covered" })}\n`);
+	const [denied, pinned, picked] = await Promise.all([h.job(), h.job(), h.job()]);
+	const quote = seedOperatorPick(h.b.home, piModel, { jobId: picked.id, driver: "pi" });
+	const call = (id: string, args: Record<string, unknown> = {}) => step("cp_dispatch", { job_id: id, task: "Report.", queue: false, when_ready: false, ...args });
+	const ends = (await h.run([
+		call(denied.id, { scope: "S" }),
+		step("bash", { command: `printf '%s' '{"codex_research":true,"pi_workers":false}' > ${h.nativeFile}` }),
+		call(pinned.id, { scope: "L" }), call(picked.id, { scope: "S", driver: "pi", model: piModel, operator_quote: quote }),
+	])).filter((end) => end.toolName === "cp_dispatch");
+	const refusals = [[denied, /cannot run on the Codex CLI driver: deny_by_role\.planner matches/],
+		[pinned, /is pinned to pi \(rule pi-pinned\), and pi is unchecked as a worker CLI \(data\/native\.json pi_workers is false\)/],
+		[picked, /asks for pi, and pi is unchecked as a worker CLI \(data\/native\.json pi_workers is false\)/]] as const;
+	for (const [[job, pattern], end] of refusals.map((each, at) => [each, ends[at]] as const)) {
+		assert.equal(end?.isError, true, text(end));
+		assert.match(text(end), pattern);
+		assert.equal(existsSync(join(h.b.home, paths.runDir(job.id))), false, `${job.id} has a run`);
+	}
+});
+
 // T4: on a codex row only the human's own per-job request moves a job to pi, recorded on it with its source; a parent's
 // driver, a model-only pick and a model the configured CLI cannot run are refused before any lease.
 test("T4: on a codex row a parent's driver pi, a model-only pick and a pi model refuse; the human's driver pick runs pi, recorded", { skip, timeout: 300_000 }, async (t) => {

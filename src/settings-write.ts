@@ -370,6 +370,11 @@ function setNativeSwitches(doc: Record<string, unknown>, driver: string): boolea
 		else delete doc[name];
 		changed = true;
 	}
+	// pi (a set or a restore) re-checks pi: worker-clis-v1 may have unchecked it on an all-claude home.
+	if (driver !== "claude" && "pi_workers" in doc) {
+		delete doc.pi_workers;
+		changed = true;
+	}
 	return changed;
 }
 

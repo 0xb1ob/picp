@@ -564,3 +564,27 @@ test("Operator CLI: with compact_at_tokens absent the operator threshold in forc
 	assert.deepEqual(h.json(`${LAYOUT.data}/operator.json`), { driver: "pi", model });
 	assert.equal(await inForce(), "In force: 200000 tokens, from code");
 });
+
+// Scenario (review 1): Given a home worker-clis-v1 left all-claude with pi unchecked (pi_workers false), When the
+//   Workers CLI is saved as pi, or Model routing is restored, Then pi_workers goes with the claude switches, so pi is
+//   checked again; leaving it would strand every pinned-pi or Auto row with no checked worker CLI.
+test("Workers CLI pi and restore re-check pi on a home migrated to pi_workers false", { timeout: 120_000 }, async (t) => {
+	const switches = { claude_research: true, claude_ship: true, claude_review: true };
+	const allClaude = (root: string) => {
+		const routing = JSON.parse(readFileSync(join(REPO_ROOT, "defaults/routing.default.json"), "utf8")) as Json;
+		for (const row of routing.rubric as Json[]) row.driver = "claude";
+		put(join(root, LAYOUT.routingFile), JSON.stringify(routing));
+		put(join(root, LAYOUT.data, "native.json"), JSON.stringify({ ...switches, pi_workers: false, max_concurrent: 2 }));
+	};
+	const h = await home(t, allClaude);
+	const saved = await h.post("/api/settings/apply", { changes: { "workers.driver": "pi" } });
+	assert.deepEqual([saved.status, saved.body.state], [200, "applied"], JSON.stringify(saved.body).slice(0, 400));
+	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), { max_concurrent: 2 }, "pi_workers goes with the claude switches");
+	assert.ok((h.json(LAYOUT.routingFile).rubric as Json[]).every((row) => row.driver === "pi"), "every row pinned to pi");
+
+	allClaude(h.root);
+	const restored = await h.post("/api/settings/restore", { keys: ["models.rubric", "workers.driver"] });
+	assert.deepEqual([restored.status, restored.body.state], [200, "applied"], JSON.stringify(restored.body).slice(0, 400));
+	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), { max_concurrent: 2 }, "a restore re-checks pi too");
+	assert.ok((h.json(LAYOUT.routingFile).rubric as Json[]).every((row) => !("driver" in row)), "every row back to Auto");
+});
