@@ -169,7 +169,7 @@ export async function resolveDriverRoute(
 	return { ...native, requested_driver: wanted, driver: wanted, driver_reason: bounded(`${borrowed}${why}; effort ${picked.thinking ?? "CLI default"}${fellBack}${note ? `; ${note}` : ""}${freed}`) };
 }
 
-/** The home's checked worker CLIs; an unreadable data/native.json resolves Auto as pi (pinned native rows refuse by name). */
+/** The checked worker CLIs; an unreadable data/native.json resolves Auto as pi (native pins refuse by name). */
 function checkedClis(home: string): RoutingDriver[] {
 	try {
 		return enabledClis(loadNativeConfig(nativeConfigFile(home)));

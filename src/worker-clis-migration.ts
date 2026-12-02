@@ -49,7 +49,7 @@ function plan(rows: readonly Row[], native: NativeConfig): Pick<WorkerClisJourna
 	return { ...(pinned.length ? { pinned } : {}), ...(claudeOnly ? { pi_workers: false as const } : {}) };
 }
 
-/** Scaffold step `routing.worker_clis`: intent → backup → atomic writes → done; an unreadable owner skips, unjournaled. */
+/** Step `routing.worker_clis`: intent → backup → atomic writes → done; an unreadable owner skips unjournaled. */
 export function workerClisStep(home: string): ScaffoldStep {
 	const journal = readWorkerClisJournal(home);
 	if (journal.some((line) => line.outcome === "done" || line.outcome === "covered")) return { step: STEP, action: "present" };

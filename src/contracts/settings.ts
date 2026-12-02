@@ -179,6 +179,7 @@ function deepFreeze<T>(value: T): T {
 const SAFE_MAX = Number.MAX_SAFE_INTEGER;
 const CODEX_HELP =
 	" run on the installed Codex CLI only when a routing rule (or the dispatch) says driver \"codex\" with an OpenAI GPT model (provider openai, id gpt-…) and this switch is on." +
+	" An Auto rule (no driver) on such a model runs there too, and on pi when the Codex CLI refuses it." +
 	" Tokens only: cost reads unknown, so token caps are the bound. Off stops new jobs and refuses resumes and revives; they never move to pi.";
 
 /** The 46 fields, in `SETTING_KEYS` order. */
@@ -257,7 +258,7 @@ export const SETTING_FIELDS: readonly SettingField[] = deepFreeze([
 		public_url: { file_key: "public_url", type: "url", default: null, applies: "next_board_link", label: "Public URL", help: "Where people reach this dashboard, e.g. a reverse proxy's https URL; board and report links use it. Links only: the bind address and the Host and Origin guards stay as they are. Empty clears it." },
 	}),
 	...group("workers", "native", { applies: "next_dispatch", on_invalid: "refuse" }, {
-		native_claude_research: { file_key: "claude_research", type: "boolean", default: false, label: "Claude CLI research workers", help: "A job runs on the installed Claude CLI only when a routing rule (or the dispatch) says driver \"claude\" and this switch is on. Off stops new native jobs and refuses resumes and revives of native ones; they never move to pi. Turning it off then on clears a remembered sign-in, lockdown or no-reset limit block." },
+		native_claude_research: { file_key: "claude_research", type: "boolean", default: false, label: "Claude CLI research workers", help: "A job runs on the installed Claude CLI only when a routing rule (or the dispatch) says driver \"claude\" and this switch is on. An Auto rule (no driver) on an Anthropic Claude model runs there too, and on pi when the Claude CLI refuses it. Off stops new native jobs and refuses resumes and revives of native ones; they never move to pi. Turning it off then on clears a remembered sign-in, lockdown or no-reset limit block." },
 		native_codex_research: { file_key: "codex_research", type: "boolean", default: false, label: "Codex CLI research workers", help: `Planner research (delivery local or answer)${CODEX_HELP}` },
 		native_codex_ship: { file_key: "codex_ship", type: "boolean", default: false, label: "Codex CLI ship workers", help: `Implementer ship jobs (delivery pr or local)${CODEX_HELP}` },
 		native_codex_review: { file_key: "codex_review", type: "boolean", default: false, label: "Codex CLI reviewers", help: `Gate reviews${CODEX_HELP}` },

@@ -307,7 +307,7 @@ test("SD-codex-switches: Settings shows the three Codex switches off; on writes 
 	const native = `${LAYOUT.data}/native.json`;
 	const catalog = ((await h.read()).catalog as Json[]).filter((field) => keys.includes(field.key as string));
 	assert.deepEqual(catalog.map((field) => [field.key, field.type, field.default, field.section]), keys.map((key) => [key, "boolean", false, "workers"]));
-	for (const field of catalog) assert.match(field.help as string, /driver "codex" with an OpenAI GPT model \(provider openai, id gpt-…\) and this switch is on\. Tokens only: cost reads unknown.*never move to pi/);
+	for (const field of catalog) assert.match(field.help as string, /driver "codex" with an OpenAI GPT model \(provider openai, id gpt-…\) and this switch is on\. An Auto rule \(no driver\) on such a model runs there too, and on pi when the Codex CLI refuses it\. Tokens only: cost reads unknown.*never move to pi/);
 	for (const key of keys) assert.deepEqual(await h.field(key), { key, value: false, source: "code", status: "ok" });
 
 	const ui = await settingsTab(h);

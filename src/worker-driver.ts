@@ -56,7 +56,7 @@ export function loadNativeConfig(file: string): NativeConfig {
 	return { ...on, ...counts, pi_workers: values.pi_workers !== false };
 }
 
-/** The checked worker CLIs, derived: pi unless `pi_workers` is false, a native CLI when any of its class switches is on. */
+/** The checked worker CLIs: pi unless `pi_workers` is false, a native CLI when any of its class switches is on. */
 export function enabledClis(config: NativeConfig): RoutingDriver[] {
 	return [
 		...(config.pi_workers ? ["pi" as const] : []),
