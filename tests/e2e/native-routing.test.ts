@@ -114,6 +114,28 @@ test("S1 native: a claude row runs native with its model and effort; peers and o
 	assert.deepEqual([record.worker.driver, record.worker.model, record.routing?.driver, record.routing?.requested_driver], [undefined, h.piModel, undefined, undefined]);
 });
 
+// T-D1 (A3): an Auto row (no driver) resolves from its model: with the Claude CLI checked the anthropic row runs
+// native; with every claude switch off the same row runs pi. The journal line stands in for a home that already ran
+// worker-clis-v1, which would otherwise pin this row to pi at the parent's start.
+test("Auto: an anthropic row with Claude CLI checked runs native; with it unchecked runs pi", { skip, timeout: 300_000 }, async (t) => {
+	const h = await routedHome(t, []);
+	writeFileSync(join(h.b.home, LAYOUT.routingFile), h.routing({}));
+	mkdirSync(join(h.b.home, LAYOUT.state), { recursive: true });
+	writeFileSync(join(h.b.home, LAYOUT.routingMigrationsFile), `${JSON.stringify({ migration: "worker-clis-v1", at: isoTimestamp(), outcome: "covered" })}\n`);
+	h.toggle(true);
+	const [native, plain] = await Promise.all([h.job(), h.job()]);
+	const ends = (await h.b.run([
+		{ kind: "tool_calls", calls: [dispatch(native.id)] },
+		{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: () => (h.toggle(false), dispatch(plain.id).args) }] },
+	], h.env)) as Tool[];
+	for (const end of ends.filter((e) => e.toolName === "cp_dispatch")) assert.notEqual(end.isError, true, text(end));
+	const record = h.fleet(native.id);
+	assert.deepEqual([record?.worker.driver, record?.worker.model, record?.routing?.driver], ["claude", FAKE_NATIVE_MODEL, "claude"]);
+	assert.match(record?.routing?.driver_reason ?? "", /^auto: native-research resolves to claude; effort high$/);
+	const pi = h.fleet(plain.id);
+	assert.deepEqual([pi?.worker.driver, pi?.routing?.driver, pi?.routing?.requested_driver], [undefined, undefined, undefined], JSON.stringify(pi?.routing));
+});
+
 test("N4i concurrency: with max_concurrent 2 two row-preferred jobs run native and the third refuses occupied, never pi", { skip, timeout: 300_000 }, async (t) => {
 	const h = await routedHome(t, []);
 	writeFileSync(join(h.b.home, LAYOUT.data, "native.json"), JSON.stringify({ claude_research: true, max_concurrent: 2 }));

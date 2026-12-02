@@ -286,7 +286,7 @@ test("N4f native.json: absent is every class off at concurrency 1; switches are 
 	t.after(() => rmSync(home, { recursive: true, force: true }));
 	const file = nativeConfigFile(home);
 	mkdirSync(dirname(file), { recursive: true });
-	const codexOff = { codex_research: false, codex_ship: false, codex_review: false, codex_max_concurrent: 1 };
+	const codexOff = { codex_research: false, codex_ship: false, codex_review: false, codex_max_concurrent: 1, pi_workers: true };
 	assert.deepEqual(loadNativeConfig(file), { claude_research: false, claude_ship: false, claude_review: false, max_concurrent: 1, ...codexOff });
 	const load = (value: unknown) => (writeFileSync(file, JSON.stringify(value)), loadNativeConfig(file));
 	assert.deepEqual(load({ claude_ship: true, max_concurrent: 4 }), { claude_research: false, claude_ship: true, claude_review: false, max_concurrent: 4, ...codexOff });
@@ -296,6 +296,8 @@ test("N4f native.json: absent is every class off at concurrency 1; switches are 
 	assert.equal(load({ claude_review: true }).claude_review, true);
 	for (const bad of [0, 5, 1.5, "2", null]) assert.throws(() => load({ max_concurrent: bad }), /max_concurrent must be an integer from 1 to 4/, String(bad));
 	assert.throws(() => load({ claude_ship: "yes" }), /claude_ship must be true or false/);
+	assert.throws(() => load({ pi_workers: "no" }), /pi_workers must be true or false/);
+	assert.equal(load({ pi_workers: false }).pi_workers, false);
 	assert.throws(() => load({ claude_research: true, claude_deploy: true }), /unknown key claude_deploy/);
 	// The dashboard's Claude item read the file with only claude_research allowed; the new keys keep it visible.
 	const state = join(dirname(dirname(file)), "state");
@@ -482,7 +484,8 @@ test("N4h reviewer route: off refuses, on is claude, a pi row is pi, a full CLI 
 	await refused(route({ driver: "claude" }), /cannot run on the Claude CLI driver: the switch workers\.native_claude_review is off/, "switch");
 	writeFileSync(nativeConfigFile(home), JSON.stringify({ claude_review: true }));
 	assert.equal((await route({ driver: "claude" })).driver, "claude");
-	assert.equal((await route({})).driver, undefined, "a row on pi never asks for claude");
+	assert.equal((await route({ driver: "pi" })).driver, undefined, "a row pinned to pi never asks for claude");
+	assert.equal((await route({})).driver, "claude", "an Auto anthropic row resolves to the checked Claude CLI");
 	await refused(route({ driver: "claude" }, ["cp-other"]), /native concurrency is 1 and cp-other is live or being admitted/, "occupied");
 	await refused(route({ driver: "claude" }, ["cp-subj"]), /cp-subj is live/, "occupied");
 	// The ruling's borrow: only the subject's own idle held author on the same CLI, once; anything else stays occupied.

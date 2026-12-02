@@ -134,7 +134,7 @@ test("Workers CLI: native filters every row's model and effort list, names the r
 	await ui.press(ui.section("Model routing"), "Save");
 	await until(() => ui.posts().length, (n) => n === 2, "the pi save");
 	assert.deepEqual(ui.posts()[1]?.json.changes, { "workers.driver": "pi" });
-	await until(() => h.json(LAYOUT.routingFile), (doc) => (doc.rubric as Json[]).every((row) => !("driver" in row)), "rows back on pi");
+	await until(() => h.json(LAYOUT.routingFile), (doc) => (doc.rubric as Json[]).every((row) => row.driver === "pi"), "rows pinned to pi");
 	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), {}, "pi turns the native switches off");
 });
 
@@ -307,7 +307,7 @@ test("SD-codex-switches: Settings shows the three Codex switches off; on writes 
 	const native = `${LAYOUT.data}/native.json`;
 	const catalog = ((await h.read()).catalog as Json[]).filter((field) => keys.includes(field.key as string));
 	assert.deepEqual(catalog.map((field) => [field.key, field.type, field.default, field.section]), keys.map((key) => [key, "boolean", false, "workers"]));
-	for (const field of catalog) assert.match(field.help as string, /driver "codex" with an OpenAI GPT model \(provider openai, id gpt-…\) and this switch is on\. Tokens only: cost reads unknown.*never move to pi/);
+	for (const field of catalog) assert.match(field.help as string, /driver "codex" with an OpenAI GPT model \(provider openai, id gpt-…\) and this switch is on\. An Auto rule \(no driver\) on such a model runs there too, and on pi when the Codex CLI refuses it\. Tokens only: cost reads unknown.*never move to pi/);
 	for (const key of keys) assert.deepEqual(await h.field(key), { key, value: false, source: "code", status: "ok" });
 
 	const ui = await settingsTab(h);
@@ -347,7 +347,7 @@ test("SD-codex-switches: Settings shows the three Codex switches off; on writes 
 // Scenario (SD-codex-rule): Given the shipped rubric and only codex_review on, When a rule's CLI is set to Codex, saved,
 //   refused (switch off, off-model, role deny, stale page), left by the Workers CLI and put back on pi, Then Codex
 //   shows only under its class switch, writes driver codex on that row alone with native.json untouched, refusals
-//   write nothing and pi deletes the key. Without the driver-move deny check (`toCodex`) the denied save would land.
+//   write nothing and pi pins the row. Without the driver-move deny check (`toCodex`) the denied save would land.
 test("SD-codex-rule: a rule's CLI offers Codex under its class switch, saves driver codex, refuses what its guards refuse and reverts to pi", { timeout: 180_000 }, async (t) => {
 	const nativeFile = join(LAYOUT.data, "native.json");
 	const h = await home(t, (root) => put(join(root, LAYOUT.data, "native.json"), JSON.stringify({ codex_review: true, codex_max_concurrent: 1 })));
@@ -406,7 +406,7 @@ test("SD-codex-rule: a rule's CLI offers Codex under its class switch, saves dri
 	assert.deepEqual(driversOf(), shipped.map((row) => [row.id, row.id === "reviews" ? "codex" : "claude"]), "the Workers CLI leaves the codex row");
 	assert.equal((await h.field("workers.driver"))?.value, "claude");
 	assert.equal((await h.post("/api/settings/apply", { changes: { "workers.driver": "pi" } })).status, 200);
-	assert.deepEqual(driversOf(), shipped.map((row) => [row.id, row.id === "reviews" ? "codex" : undefined]));
+	assert.deepEqual(driversOf(), shipped.map((row) => [row.id, row.id === "reviews" ? "codex" : "pi"]));
 
 	ui = await settingsTab(h);
 	await ui.choose(ui.thinking(ui.row("reviews")), "medium");
@@ -424,8 +424,7 @@ test("SD-codex-rule: a rule's CLI offers Codex under its class switch, saves dri
 	await ui.press(ui.section("Model routing"), "Save");
 	await ui.tab.find(".settings-ok");
 	assert.equal((ui.posts().at(-1)?.json.changes["models.rubric"] as Json[]).find((row) => row.id === "reviews")?.driver, "pi");
-	const { driver: _driver, ...piRow } = want;
-	assert.deepEqual(fileRow("reviews"), piRow, "pi deletes the driver key and keeps the row");
+	assert.deepEqual(fileRow("reviews"), { ...want, driver: "pi" }, "a pi pin: Auto would resolve this openai row to codex");
 	await until(() => (cli("reviews") as HTMLSelectElement).value, (value) => value === "pi", "the re-read after the pi save");
 	assert.ok(codexOption("implementer-small").hasAttribute("disabled"), "implementer-small stays without Codex while codex_ship is off");
 	assert.match(codexOption("implementer-small").textContent ?? "", /codex_ship is off/);
@@ -564,4 +563,28 @@ test("Operator CLI: with compact_at_tokens absent the operator threshold in forc
 	assert.equal((await h.post("/api/settings/apply", { changes: { "models.operator_driver": "pi" } })).status, 200);
 	assert.deepEqual(h.json(`${LAYOUT.data}/operator.json`), { driver: "pi", model });
 	assert.equal(await inForce(), "In force: 200000 tokens, from code");
+});
+
+// Scenario (review 1): Given a home worker-clis-v1 left all-claude with pi unchecked (pi_workers false), When the
+//   Workers CLI is saved as pi, or Model routing is restored, Then pi_workers goes with the claude switches, so pi is
+//   checked again; leaving it would strand every pinned-pi or Auto row with no checked worker CLI.
+test("Workers CLI pi and restore re-check pi on a home migrated to pi_workers false", { timeout: 120_000 }, async (t) => {
+	const switches = { claude_research: true, claude_ship: true, claude_review: true };
+	const allClaude = (root: string) => {
+		const routing = JSON.parse(readFileSync(join(REPO_ROOT, "defaults/routing.default.json"), "utf8")) as Json;
+		for (const row of routing.rubric as Json[]) row.driver = "claude";
+		put(join(root, LAYOUT.routingFile), JSON.stringify(routing));
+		put(join(root, LAYOUT.data, "native.json"), JSON.stringify({ ...switches, pi_workers: false, max_concurrent: 2 }));
+	};
+	const h = await home(t, allClaude);
+	const saved = await h.post("/api/settings/apply", { changes: { "workers.driver": "pi" } });
+	assert.deepEqual([saved.status, saved.body.state], [200, "applied"], JSON.stringify(saved.body).slice(0, 400));
+	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), { max_concurrent: 2 }, "pi_workers goes with the claude switches");
+	assert.ok((h.json(LAYOUT.routingFile).rubric as Json[]).every((row) => row.driver === "pi"), "every row pinned to pi");
+
+	allClaude(h.root);
+	const restored = await h.post("/api/settings/restore", { keys: ["models.rubric", "workers.driver"] });
+	assert.deepEqual([restored.status, restored.body.state], [200, "applied"], JSON.stringify(restored.body).slice(0, 400));
+	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), { max_concurrent: 2 }, "a restore re-checks pi too");
+	assert.ok((h.json(LAYOUT.routingFile).rubric as Json[]).every((row) => !("driver" in row)), "every row back to Auto");
 });

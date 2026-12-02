@@ -23,8 +23,8 @@ const only = (value: Json, keys: readonly string[]) => Object.keys(value).every(
 const SWITCHES = ["claude_research", "claude_ship", "claude_review"] as const;
 const CODEX_SWITCHES = ["codex_research", "codex_ship", "codex_review"] as const;
 const count = (value: unknown) => value === undefined || (Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 4);
-const validSwitches = (config: Json): boolean => only(config, [...SWITCHES, "max_concurrent", ...CODEX_SWITCHES, "codex_max_concurrent"])
-	&& [...SWITCHES, ...CODEX_SWITCHES].every((key) => config[key] === undefined || typeof config[key] === "boolean")
+const validSwitches = (config: Json): boolean => only(config, [...SWITCHES, "max_concurrent", ...CODEX_SWITCHES, "codex_max_concurrent", "pi_workers"])
+	&& [...SWITCHES, ...CODEX_SWITCHES, "pi_workers"].every((key) => config[key] === undefined || typeof config[key] === "boolean")
 	&& count(config.max_concurrent) && count(config.codex_max_concurrent);
 /** The validated `max_concurrent`/`codex_max_concurrent` in `data/native.json`; undefined when absent or invalid. */
 export function nativeLimit(stateDir: string, driver: string): number | undefined {

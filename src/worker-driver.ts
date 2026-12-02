@@ -5,7 +5,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { LAYOUT } from "./contracts.ts";
+import { LAYOUT, type RoutingDriver } from "./contracts.ts";
 import type { WorkerProcess } from "./worker-process.ts";
 
 export type WorkerDriverHandle = Pick<WorkerProcess, "pid" | "closed" | "exit" | "alive" | "busy" | "settledCount" | "onEvent" | "send" | "getState" | "shutdown" | "kill" | "stderrTail">;
@@ -22,12 +22,13 @@ export type NativeClass = (typeof NATIVE_CLASSES)[number];
 /** The Codex CLI's switches: `codex_research` (C1b), `codex_review` (C6) and `codex_ship` (C7b) each select a class. */
 export const CODEX_CLASSES = ["codex_research", "codex_ship", "codex_review"] as const;
 export type CodexClass = (typeof CODEX_CLASSES)[number];
-export type NativeConfig = Record<NativeClass | CodexClass, boolean> & { max_concurrent: number; codex_max_concurrent: number };
-const NATIVE_KEYS: readonly string[] = [...NATIVE_CLASSES, "max_concurrent", ...CODEX_CLASSES, "codex_max_concurrent"];
+/** `pi_workers`: false unchecks pi as a worker CLI; absent is on, so only `false` is ever stored. */
+export type NativeConfig = Record<NativeClass | CodexClass | "pi_workers", boolean> & { max_concurrent: number; codex_max_concurrent: number };
+const NATIVE_KEYS: readonly string[] = [...NATIVE_CLASSES, "max_concurrent", ...CODEX_CLASSES, "codex_max_concurrent", "pi_workers"];
 const MAX_CONCURRENT = 4;
 const OFF: NativeConfig = {
 	claude_research: false, claude_ship: false, claude_review: false, max_concurrent: 1,
-	codex_research: false, codex_ship: false, codex_review: false, codex_max_concurrent: 1,
+	codex_research: false, codex_ship: false, codex_review: false, codex_max_concurrent: 1, pi_workers: true,
 };
 
 /** `data/native.json`: absent means every class off; an unknown key, a non-boolean switch or a bad count throws. */
@@ -43,7 +44,7 @@ export function loadNativeConfig(file: string): NativeConfig {
 	const extra = Object.keys(raw).filter((key) => !NATIVE_KEYS.includes(key));
 	if (extra.length) throw new Error(`${file} has unknown key ${extra.join(", ")}; the keys are ${NATIVE_KEYS.join(", ")}`);
 	const values = raw as Record<string, unknown>;
-	for (const key of [...NATIVE_CLASSES, ...CODEX_CLASSES]) {
+	for (const key of [...NATIVE_CLASSES, ...CODEX_CLASSES, "pi_workers"]) {
 		if (values[key] !== undefined && typeof values[key] !== "boolean") throw new Error(`${file}: ${key} must be true or false`);
 	}
 	const counts = Object.fromEntries((["max_concurrent", "codex_max_concurrent"] as const).map((key) => {
@@ -52,5 +53,14 @@ export function loadNativeConfig(file: string): NativeConfig {
 		return [key, count as number];
 	})) as Pick<NativeConfig, "max_concurrent" | "codex_max_concurrent">;
 	const on = Object.fromEntries([...NATIVE_CLASSES, ...CODEX_CLASSES].map((key) => [key, values[key] === true])) as Record<NativeClass | CodexClass, boolean>;
-	return { ...on, ...counts };
+	return { ...on, ...counts, pi_workers: values.pi_workers !== false };
+}
+
+/** The checked worker CLIs: pi unless `pi_workers` is false, a native CLI when any of its class switches is on. */
+export function enabledClis(config: NativeConfig): RoutingDriver[] {
+	return [
+		...(config.pi_workers ? ["pi" as const] : []),
+		...(NATIVE_CLASSES.some((key) => config[key]) ? ["claude" as const] : []),
+		...(CODEX_CLASSES.some((key) => config[key]) ? ["codex" as const] : []),
+	];
 }

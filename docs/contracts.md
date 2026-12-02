@@ -9243,8 +9243,16 @@ keeps the model it has. An invalid `deny_by_role` (unknown role key, non-array,
 empty or overlong pattern) makes the whole file invalid, exactly like any
 invalid `routing.json` today. Absent, nothing is denied.
 
-**Driver (native routing S1).** A rubric row may carry `driver: "pi" | "claude" | "codex"`; absent (every legacy row)
-is `pi`, and any other value makes the whole file invalid. A `codex` row (C1b) works the same way for planner research
+**Driver (native routing S1).** A rubric row may carry `driver: "pi" | "claude" | "codex"`, a **pin**; any other
+value makes the whole file invalid. A row with no `driver` is **Auto** (mixed worker CLIs): dispatch picks the first
+checked CLI that runs its model and effort, natives in `NATIVE_DRIVERS` order (Claude CLI for an Anthropic Claude model,
+Codex CLI for an OpenAI GPT model, each spec's own matcher and effort list), then pi. The checked set is derived from
+`data/native.json`: a native CLI when any of its class switches is on, pi unless `pi_workers` is `false` (only `false`
+is ever stored; an older build refuses the key, so remove it by hand before a rollback). An Auto job whose native CLI
+refuses (`occupied`, `window`, `auth`, `lockdown`, `switch`, `ineligible`, `cli_missing`, `cli_version`, `containment`)
+runs on pi with `driver_reason` `auto: <cli> <category>: <why>; pi fallback` when pi is checked, through pi's own
+checks; a role deny (`denied`) never crosses, and a pin never crosses CLIs. An Auto row no checked CLI runs, a `pi`
+pin and a fresh explicit `driver: "pi"` while pi is unchecked refuse with `switch`. A `codex` row (C1b) works the same way for planner research
 with delivery `local` or `answer`, on the Codex CLI with the row's explicit OpenAI GPT model (provider `openai`, model
 id starting `gpt-`); a build before C1b
 cannot read a file holding one ([`docs/native-drivers.md`](native-drivers.md#c1b-research-wiring)). `claude` is a preference, resolved at dispatch by
@@ -9860,6 +9868,15 @@ each difference. It is `warn` while retired shipped ids remain, otherwise `ok`, 
 `error`. It also gives the manual reset: back up, then copy the package's
 `defaults/routing.default.json` over `data/routing.json`.
 
+**`worker-clis-v1` (once, after `routing-template-v1`).** Auto rows resolve their CLI from the model, so the
+`routing.worker_clis` scaffold step keeps every existing home where it ran. Under the derived checked set it pins
+`driver: "pi"` on each row with no `driver` whose Auto CLI is not pi, and writes `pi_workers: false` to
+`data/native.json` when the Claude CLI is checked and every non-codex row names `claude` (the old "Workers CLI =
+claude"). It takes `state/settings.lock`, journals `intent` (`pinned`, `pi_workers`, `backup`), copies
+`data/routing.json` to `routing.json.bak-worker-clis-v1-<UTC>` before the pin write, writes atomically and journals
+`done`; nothing to change journals `covered`. A replayed intent re-applies only what is missing. An unreadable
+`routing.json` or `native.json` skips with no journal line, so the next start retries.
+
 **Workers may edit workflow files by default.** The shipped `exclude_paths` default is
 `secrets/`, `**/.env*`; it used to also hold `.github/workflows/`. The scaffold step
 `mandate-defaults.workflows` runs the one-time migration `mandate-defaults-workflows-v1`:
@@ -10090,15 +10107,15 @@ template is 409 and restores nothing. `models.parent_driver` and `models.operato
 below.
 
 **Rubric writes.** A `models.rubric` set sends the snapshot's rows with only `model`,
-`fallbacks`, `thinking` and (C8b) `driver` edited; a sent `driver` of `pi` deletes the key, an absent `driver` key keeps
+`fallbacks`, `thinking` and (C8b) `driver` edited; a sent `driver` is stored (`pi` included, as a pin), an absent `driver` key keeps
 the stored one. A changed id, role, project, scope, risk or note, or an
 added, removed or reordered row is 400. The rest of `routing.json` (`profiles`,
 `deny_by_role`, …) is kept as stored, except a retired `allow`, which any routing write drops (cp-2p0t).
 
 **CLI writes.** A `workers.driver` write touches two owners in one transaction. `claude` sets `driver: "claude"` on
 every rubric row not on `codex` and `claude_research`, `claude_ship` and `claude_review: true` in `data/native.json`
-(created if absent). `pi` deletes the `driver` of every row not on `codex` and those three keys; a restore deletes
-every row's `driver`, codex included. `max_concurrent` and every other key stay, the four
+(created if absent). `pi` pins `driver: "pi"` on every row not on `codex` and deletes those three keys; a restore deletes
+every row's `driver` (Auto), codex included. `max_concurrent` and every other key stay, the four
 Codex keys too (`codex_research`, `codex_ship`, `codex_review`, `codex_max_concurrent` 1-4): the Workers CLI never sets
 or deletes them. A row's driver is set to `codex` only by a `models.rubric` write (C8b). In the same
 write a `models.rubric` edit applies first, so one Save can switch the CLI and pick the new models. Any routing write is
