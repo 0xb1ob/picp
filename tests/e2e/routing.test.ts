@@ -489,6 +489,69 @@ test("P16-route-template: an earlier shipped rubric shape becomes the shipped ro
 	});
 });
 
+// T-M1 worker-clis-v1 (A7): Auto rows now resolve their CLI from the model, so once per home every row that ran on pi
+// stays on pi (a pi pin, backup first) and an all-claude home unchecks pi. Without the step, (b)'s openai row would
+// resolve to codex: the negative control pre-journals the step as covered and previews that.
+test("worker-clis-v1: a legacy home keeps every pi row on pi and an all-claude home unchecks pi, once and journaled", { timeout: 600_000 }, async (t) => {
+	const b = await dispatchS29(t);
+	type Row = Record<string, unknown>;
+	const M = "worker-clis-v1";
+	const data = join(b.home, LAYOUT.data), file = join(b.home, LAYOUT.routingFile), nativeFile = join(data, "native.json");
+	const journal = join(b.home, LAYOUT.routingMigrationsFile);
+	const lines = () => (existsSync(journal) ? readFileSync(journal, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Row) : [])
+		.filter((line) => line.migration === M).map(({ migration: _m, at: _at, ...rest }) => rest);
+	const backups = () => readdirSync(data).filter((name) => name.startsWith(`routing.json.bak-${M}-`));
+	const shipped = JSON.parse(SHIPPED) as { schema_version: number; rubric: Row[] };
+	const seed = (rubric: Row[], native: Row | null): string => {
+		for (const name of backups()) rmSync(join(data, name));
+		rmSync(journal, { force: true });
+		const text = `${JSON.stringify({ ...shipped, rubric }, null, 2)}\n`;
+		writeFileSync(file, text);
+		if (native === null) rmSync(nativeFile, { force: true });
+		else writeFileSync(nativeFile, JSON.stringify(native));
+		return text;
+	};
+	const research = await job(b, "research", "answer");
+	const call = { job_id: research, task: "t", scope: "S", risk: "low" };
+	const sol = (row: Row): Row => {
+		const { fallbacks: _f, ...rest } = row;
+		return row.id === "planner-default" ? { ...rest, model: SOL } : row;
+	};
+
+	// (a) the old "Workers CLI = claude": every row pinned claude with the claude switches on.
+	const claudeSwitches = { claude_research: true, claude_ship: true, claude_review: true };
+	const allClaude = seed(shipped.rubric.map((row) => ({ ...row, driver: "claude" })), claudeSwitches);
+	await parent(b, { doctor: true });
+	assert.equal(readFileSync(file, "utf8"), allClaude, "(a) routing.json untouched");
+	assert.deepEqual(JSON.parse(readFileSync(nativeFile, "utf8")), { ...claudeSwitches, pi_workers: false });
+	assert.deepEqual([lines(), backups()], [[{ outcome: "intent", pi_workers: false }, { outcome: "done", pi_workers: false }], []]);
+
+	// (b) an Auto openai row with codex_research on: pinned to pi, backup first; the preview stays on pi.
+	const before = seed(shipped.rubric.map(sol), { codex_research: true });
+	const b1 = await parent(b, { phases: [{ calls: [call] }], env: { OPENAI_API_KEY: "sk-test" } });
+	const rows = (JSON.parse(readFileSync(file, "utf8")) as { rubric: Row[] }).rubric;
+	assert.deepEqual(rows, shipped.rubric.map(sol).map((row) => (row.id === "planner-default" ? { ...row, driver: "pi" } : row)));
+	assert.equal(backups().length, 1);
+	assert.equal(readFileSync(join(data, backups()[0]!), "utf8"), before, "(b) the backup is the file as it was");
+	const backup = join(data, backups()[0]!);
+	assert.deepEqual(lines(), [{ outcome: "intent", pinned: ["planner-default"], backup }, { outcome: "done", pinned: ["planner-default"], backup }]);
+	assert.deepEqual(JSON.parse(readFileSync(nativeFile, "utf8")), { codex_research: true }, "(b) native.json untouched");
+	const kept = b1.previews[0]![0]!;
+	assert.deepEqual([kept.decision?.model, kept.decision?.requested_driver, kept.decision?.driver], [SOL, undefined, undefined], said(kept));
+
+	// Negative control: the same seed with the step already journaled leaves the row Auto, and it resolves to codex.
+	seed(shipped.rubric.map(sol), { codex_research: true });
+	writeFileSync(journal, `${JSON.stringify({ migration: M, at: new Date().toISOString(), outcome: "covered" })}\n`);
+	const control = (await parent(b, { phases: [{ calls: [call] }], env: { OPENAI_API_KEY: "sk-test" } })).previews[0]![0]!;
+	assert.equal(control.decision?.requested_driver, "codex", said(control));
+
+	// (c) the shipped rubric and no native.json: nothing to keep, journaled covered once; a second start adds nothing.
+	const plain = seed(shipped.rubric, null);
+	await parent(b, { doctor: true });
+	await parent(b, { doctor: true });
+	assert.deepEqual([readFileSync(file, "utf8"), existsSync(nativeFile), lines(), backups()], [plain, false, [{ outcome: "covered" }], []]);
+});
+
 // P16-route-rubric: the policy file itself — precedence, gates, globs, the ladder and the load-time refusals.
 test("P16-route-rubric: rubric order, override and project rows, the allowlist, role deny and the fallback ladder decide each preview, and a bad file refuses", { timeout: 300_000 }, async (t) => {
 	const b = await dispatchS29(t);

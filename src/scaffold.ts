@@ -6,7 +6,7 @@
  * scaffold` calls this, and `/doctor` reports what it found. Three rules:
  *
  *  - **Idempotent, and never destructive.** An existing directory, ledger or
- *    file is left as it is (data/routing.json: two journaled one-time migrations).
+ *    file is left as it is (data/routing.json: three journaled one-time migrations).
  *    Scaffolding twice is a no-op that says so.
  *  - **It reports rather than logs.** Every action comes back as a line the
  *    operator can read; nothing is written to stdout from inside a session.
@@ -50,6 +50,7 @@ import {
 import { uncoveredRoles } from "./routed-models.ts";
 import { boundedList, loadRoutingConfig } from "./routing.ts";
 import { routingTemplateStep } from "./routing-template.ts";
+import { workerClisStep } from "./worker-clis-migration.ts";
 
 /** Id prefix for the ledger this package creates. Job ids are `cp-...`. */
 export const LEDGER_PREFIX = "cp";
@@ -144,6 +145,7 @@ export function scaffoldHome(options: ScaffoldOptions = {}): ScaffoldReport {
 	steps.push(routingDefaultStep(home, options.packageRoot ?? PACKAGE_ROOT));
 	steps.push(routingRoleDefaultsStep(home, options.packageRoot ?? PACKAGE_ROOT));
 	steps.push(routingTemplateStep(home, options.packageRoot ?? PACKAGE_ROOT, roleDefaultsAppended(home)));
+	steps.push(workerClisStep(home));
 	steps.push(mandateDefaultsStep(home));
 	steps.push(mandateDefaultsWorkflowsStep(home));
 	if (options.ledger !== false) steps.push(ledgerStep(home, env));

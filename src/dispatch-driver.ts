@@ -1,15 +1,15 @@
 /**
- * Native routing S1: which driver a dispatch runs on. A rubric row's `driver` binds (cp-qmry: never another CLI, a
- * full one queues), a started job keeps its driver (D1). Each driver's spec (src/drivers/registry.ts) decides
- * eligibility.
+ * Native routing S1: which driver a dispatch runs on. A pinned row (`driver`) binds (cp-qmry: never another CLI, a
+ * full one queues); an Auto row resolves from its model, native first, and a refused native CLI falls to pi when pi is
+ * checked. A started job keeps its driver (D1). Each driver's spec (src/drivers/registry.ts) decides eligibility.
  */
 import { type Delivery, type FleetRecord, isScriptFleetRecord, type JobKind, type Role, type RoutingConfig, type RoutingDecision, type RoutingDriver } from "./contracts.ts";
 import { liveNativeJobs, nativeBaseEnv, NativeDriverError, type NativeRefusal, nativeSlotRefusal, nativeThinkingEnv } from "./drivers/claude.ts";
-import { nativeDriverSpec, type NativeDriverSpec } from "./drivers/registry.ts";
+import { nativeDriverSpec, type NativeDriverSpec, rowCli } from "./drivers/registry.ts";
 import { deniedFor, type ModelProbe, pickModel, resolveWithCapacity, type RouteRequest, RoutingError } from "./routing.ts";
 export { observeNative } from "./native-availability-observer.ts";
 export { NativeDriverError };
-import { NATIVE_DRIVERS, type NativeDriver } from "./worker-driver.ts";
+import { enabledClis, loadNativeConfig, NATIVE_DRIVERS, nativeConfigFile, type NativeDriver } from "./worker-driver.ts";
 import type { WorkerManager } from "./worker-manager.ts";
 
 export interface DriverContext {
@@ -69,18 +69,21 @@ export async function resolveDriverRoute(
 ): Promise<RoutingDecision> {
 	const prior = ctx.jobs.find((job) => job.job_id === ctx.jobId);
 	const locked = prior && !isScriptFleetRecord(prior) ? (prior.worker.driver ?? "pi") : undefined;
-	// The CLI settings bind this job to: its row's driver without any model override (absent is pi).
+	const enabled = checkedClis(ctx.home);
+	// The CLI settings bind this job to: its row's pin or Auto CLI without any model override (no row is pi).
 	const configuredRow = overrideRow(route, config);
-	const configured = configuredRow?.driver === undefined || configuredRow.driver === "pi" ? undefined : (configuredRow.driver as NativeDriver);
+	const configuredCli = configuredRow ? rowCli(configuredRow, enabled).cli : "pi";
+	const configured = configuredCli === undefined || configuredCli === "pi" ? undefined : configuredCli;
 	const override = ctx.driverOverride !== undefined && ctx.driverOverride.driver === ctx.explicit ? ctx.driverOverride : undefined;
 	// P3: an explicit driver other than the configured CLI is a parent's choice unless the human's v2 pick names it.
-	if (ctx.explicit !== undefined && locked === undefined && ctx.explicit !== (configured ?? "pi") && !override) {
-		const where = configured ? `the ${nativeDriverSpec(configured).label}` : "pi";
+	if (ctx.explicit !== undefined && locked === undefined && ctx.explicit !== configuredCli && !override) {
+		const where = configured ? `the ${nativeDriverSpec(configured).label}` : configuredCli ? "pi" : "no checked worker CLI";
 		const rule = configuredRow ? `rule ${configuredRow.id}` : "no row names a CLI";
 		throw new NativeDriverError(`refused: ${ctx.jobId} is configured to run on ${where} (${rule}), and a parent's driver choice is not an override; only the operator's own per-job request (cp_parent model_pick with driver) switches the CLI`, "switch", configured);
 	}
 	if (ctx.explicit === "pi") {
 		if (locked !== undefined && locked !== "pi") throw new NativeDriverError(`refused: ${ctx.jobId} started on ${locked} and a started job keeps its driver; dispatch a new job to run pi`);
+		if (locked === undefined && !enabled.includes("pi")) throw piUnchecked(ctx.jobId, "asks for pi");
 		const pi = await resolveWithCapacity(route, config, probe, capacity);
 		return { ...pi, requested_driver: "pi", driver: "pi", driver_reason: bounded(override?.reason ?? "explicit: cp_dispatch driver pi") };
 	}
@@ -93,9 +96,16 @@ export async function resolveDriverRoute(
 	const picked = pickModel(route, config);
 	const fresh = ctx.explicit === undefined && locked === undefined;
 	const rule = !route.override ? rowOf(picked, config) : fresh ? configuredRow : undefined;
-	const rowDriver = rule?.driver === undefined || rule.driver === "pi" ? undefined : (rule.driver as NativeDriver);
-	// A model-only change never changes the CLI: a model the configured CLI cannot run refuses (J4 used to run pi).
-	if (fresh && rowDriver !== undefined && route.override && !nativeDriverSpec(rowDriver).isModel(route.override)) {
+	// An Auto row resolves from the picked model (an override's included); a pin stays its CLI.
+	const resolved = fresh && rule ? rowCli({ model: picked.model, thinking: picked.thinking, driver: rule.driver }, enabled) : undefined;
+	const auto = resolved?.pinned === false;
+	if (resolved && resolved.cli === undefined) {
+		throw new NativeDriverError(`refused: ${ctx.jobId}: no checked worker CLI runs ${picked.model}${picked.thinking ? ` at thinking ${picked.thinking}` : ""} (rule ${rule!.id}, Auto; checked: ${enabled.join(", ") || "none"}); pin the rule to a CLI that runs it or pick another model`, "switch");
+	}
+	if (resolved?.pinned && resolved.cli === "pi" && !enabled.includes("pi")) throw piUnchecked(ctx.jobId, `is pinned to pi (rule ${rule!.id})`);
+	const rowDriver = resolved?.cli === undefined || resolved.cli === "pi" ? undefined : resolved.cli;
+	// A model-only change never changes a pinned CLI: a model the pinned CLI cannot run refuses (J4 used to run pi).
+	if (fresh && !auto && rowDriver !== undefined && route.override && !nativeDriverSpec(rowDriver).isModel(route.override)) {
 		throw new NativeDriverError(`refused: ${ctx.jobId} asks for ${route.override}, which cannot run on the configured ${nativeDriverSpec(rowDriver).label} (rule ${rule!.id}); a model change never changes the CLI — pick a model that CLI runs, or omit model`, "model", rowDriver);
 	}
 	// `explicit` is not `pi` here, and `locked` is a fleet `worker.driver` (a native name) or `pi`.
@@ -103,7 +113,7 @@ export async function resolveDriverRoute(
 	if (wanted === undefined) return resolveWithCapacity(route, config, probe, capacity);
 	const spec = nativeDriverSpec(wanted);
 	const why = override ? override.reason : ctx.explicit ? `explicit: cp_dispatch driver ${wanted}` : locked ? `lock: the job started on ${wanted}`
-		: `rule: ${rule!.id} prefers ${wanted}${route.override ? `; override ${route.override}` : ""}`;
+		: `${auto ? "auto" : "rule"}: ${rule!.id} ${auto ? "resolves to" : "prefers"} ${wanted}${route.override ? `; override ${route.override}` : ""}`;
 	// A config error, never a silent fallback: the native primary is the row's (or caller's) own explicit model.
 	spec.modelId(picked.model);
 	spec.assertEffort(picked.thinking);
@@ -139,6 +149,11 @@ export async function resolveDriverRoute(
 	}
 	const { model, note, skipped, refusal } = chosen;
 	const freed = released === undefined ? "" : `; released ${released}`;
+	// Only an Auto row crosses CLIs, and never on a role deny (policy, not capacity); pi re-runs its own checks.
+	if (refusal && auto && refusal.category !== "denied" && enabled.includes("pi")) {
+		const pi = await resolveWithCapacity(route, config, probe, capacity);
+		return { ...pi, requested_driver: wanted, driver: "pi", driver_reason: bounded(`auto: ${wanted} ${refusal.category}: ${refusal.why}${freed}; pi fallback`) };
+	}
 	// Never another CLI: a full CLI is `occupied` (the caller queues), every other refusal is named.
 	if (refusal) throw new NativeDriverError(`refused: ${ctx.jobId} cannot run on the ${spec.label} driver: ${refusal.why}${freed}`, refusal.category, wanted);
 	const borrowed = ctx.borrowFrom !== undefined && slotRefusal({ ...ctx, borrowFrom: undefined }, wanted) !== undefined
@@ -153,6 +168,18 @@ export async function resolveDriverRoute(
 	const fellBack = skipped ? `; ${skipped.category}: ${skipped.why}; native fallback ${model}` : "";
 	return { ...native, requested_driver: wanted, driver: wanted, driver_reason: bounded(`${borrowed}${why}; effort ${picked.thinking ?? "CLI default"}${fellBack}${note ? `; ${note}` : ""}${freed}`) };
 }
+
+/** The home's checked worker CLIs; an unreadable data/native.json resolves Auto as pi (pinned native rows refuse by name). */
+function checkedClis(home: string): RoutingDriver[] {
+	try {
+		return enabledClis(loadNativeConfig(nativeConfigFile(home)));
+	} catch {
+		return ["pi"];
+	}
+}
+
+const piUnchecked = (jobId: string, what: string): NativeDriverError =>
+	new NativeDriverError(`refused: ${jobId} ${what}, and pi is unchecked as a worker CLI (data/native.json pi_workers is false); check pi or pick a checked CLI`, "switch");
 
 const rowOf = (picked: ReturnType<typeof pickModel>, config: RoutingConfig) =>
 	picked.source === "rubric" ? config.rubric.find((row) => row.id === picked.rule) : undefined;

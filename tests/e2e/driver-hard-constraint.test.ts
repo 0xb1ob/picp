@@ -50,6 +50,41 @@ test("T1: a row-routed job never runs pi when the codex slot is full; it queues 
 	const record = h.record(second.id);
 	assert.equal(record?.worker.driver, "codex", JSON.stringify(record?.worker));
 	assert.equal(record?.routing?.driver, "codex");
+	// T-D3 (A9): pi was checked the whole time (no pi_workers), and the pinned row still never crossed to it.
+	assert.equal("pi_workers" in JSON.parse(readFileSync(h.nativeFile, "utf8")), false);
+});
+
+// T1-auto (A5): an Auto row (no driver) on a full Codex CLI runs on pi while pi is checked; with pi unchecked
+// (pi_workers false) the next job queues for Codex CLI capacity and starts on codex. The journal line stands in
+// for a home that already ran worker-clis-v1, which would otherwise pin this row to pi at the parent's start.
+test("T1-auto: an Auto row falls to pi when the codex slot is full and pi is checked; with pi unchecked it queues for codex", { skip, timeout: 300_000 }, async (t) => {
+	const h = await codexWorkerHome(t);
+	const piModel = h.b.provider.addScript(`auto-pi-${Math.random().toString(36).slice(2, 8)}`, [{ kind: "text", text: "idle" }]);
+	writeFileSync(join(h.b.home, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, allow: ["mock/*", FAKE_CODEX_REF],
+		rubric: [{ id: "codex-auto", role: "planner", model: FAKE_CODEX_REF, fallbacks: [piModel] }] }));
+	mkdirSync(join(h.b.home, LAYOUT.state), { recursive: true });
+	writeFileSync(join(h.b.home, LAYOUT.routingMigrationsFile), `${JSON.stringify({ migration: "worker-clis-v1", at: isoTimestamp(), outcome: "covered" })}\n`);
+	const [first, second, third] = await Promise.all([h.job(), h.job(), h.job()]);
+	h.setScript({ turns: [[{ kind: "hold", marker: "held", forMs: 4_000 }, ...h.reporting(first.id)], h.reporting(third.id)] });
+	const auto = (id: string) => step("cp_dispatch", { job_id: id, task: "Report what README.md says." });
+	const ends = await h.run([
+		auto(first.id), h.awaitFile(join(h.state, "held")), auto(second.id),
+		step("bash", { command: `printf '%s' '{"codex_research":true,"pi_workers":false}' > ${h.nativeFile}` }), auto(third.id),
+		h.awaitEnvelope(first.id), h.pause(2), step("cp_teardown", { job_id: first.id }), h.awaitEnvelope(third.id), h.pause(2),
+	]);
+	const dispatched = ends.filter((end) => end.toolName === "cp_dispatch");
+	assert.notEqual(dispatched[0]?.isError, true, text(dispatched[0]));
+	assert.equal(h.record(first.id)?.worker.driver, "codex");
+	assert.match(h.record(first.id)?.routing?.driver_reason ?? "", /^auto: codex-auto resolves to codex; effort /);
+	assert.notEqual(dispatched[1]?.isError, true, text(dispatched[1]));
+	assert.notEqual(dispatched[1]?.result.details?.state, "queued", text(dispatched[1]));
+	const fell = h.record(second.id);
+	assert.deepEqual([fell?.worker.driver, fell?.routing?.requested_driver, fell?.routing?.driver], [undefined, "codex", "pi"], JSON.stringify(fell?.routing));
+	assert.match(fell?.routing?.driver_reason ?? "", /^auto: codex occupied: codex concurrency is 1 and .*; pi fallback$/);
+	assert.ok([FAKE_CODEX_REF, piModel].includes(fell?.worker.model ?? ""), `pi ran the row's own list: ${fell?.worker.model}`);
+	assert.equal(dispatched[2]?.result.details?.state, "queued", text(dispatched[2]));
+	assert.match(text(dispatched[2]), /waiting for Codex CLI capacity/);
+	assert.deepEqual([h.record(third.id)?.worker.driver, h.record(third.id)?.routing?.driver], ["codex", "codex"]);
 });
 
 // T4: on a codex row only the human's own per-job request moves a job to pi, recorded on it with its source; a parent's

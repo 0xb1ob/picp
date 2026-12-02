@@ -134,7 +134,7 @@ test("Workers CLI: native filters every row's model and effort list, names the r
 	await ui.press(ui.section("Model routing"), "Save");
 	await until(() => ui.posts().length, (n) => n === 2, "the pi save");
 	assert.deepEqual(ui.posts()[1]?.json.changes, { "workers.driver": "pi" });
-	await until(() => h.json(LAYOUT.routingFile), (doc) => (doc.rubric as Json[]).every((row) => !("driver" in row)), "rows back on pi");
+	await until(() => h.json(LAYOUT.routingFile), (doc) => (doc.rubric as Json[]).every((row) => row.driver === "pi"), "rows pinned to pi");
 	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), {}, "pi turns the native switches off");
 });
 
@@ -347,7 +347,7 @@ test("SD-codex-switches: Settings shows the three Codex switches off; on writes 
 // Scenario (SD-codex-rule): Given the shipped rubric and only codex_review on, When a rule's CLI is set to Codex, saved,
 //   refused (switch off, off-model, role deny, stale page), left by the Workers CLI and put back on pi, Then Codex
 //   shows only under its class switch, writes driver codex on that row alone with native.json untouched, refusals
-//   write nothing and pi deletes the key. Without the driver-move deny check (`toCodex`) the denied save would land.
+//   write nothing and pi pins the row. Without the driver-move deny check (`toCodex`) the denied save would land.
 test("SD-codex-rule: a rule's CLI offers Codex under its class switch, saves driver codex, refuses what its guards refuse and reverts to pi", { timeout: 180_000 }, async (t) => {
 	const nativeFile = join(LAYOUT.data, "native.json");
 	const h = await home(t, (root) => put(join(root, LAYOUT.data, "native.json"), JSON.stringify({ codex_review: true, codex_max_concurrent: 1 })));
@@ -406,7 +406,7 @@ test("SD-codex-rule: a rule's CLI offers Codex under its class switch, saves dri
 	assert.deepEqual(driversOf(), shipped.map((row) => [row.id, row.id === "reviews" ? "codex" : "claude"]), "the Workers CLI leaves the codex row");
 	assert.equal((await h.field("workers.driver"))?.value, "claude");
 	assert.equal((await h.post("/api/settings/apply", { changes: { "workers.driver": "pi" } })).status, 200);
-	assert.deepEqual(driversOf(), shipped.map((row) => [row.id, row.id === "reviews" ? "codex" : undefined]));
+	assert.deepEqual(driversOf(), shipped.map((row) => [row.id, row.id === "reviews" ? "codex" : "pi"]));
 
 	ui = await settingsTab(h);
 	await ui.choose(ui.thinking(ui.row("reviews")), "medium");
@@ -424,8 +424,7 @@ test("SD-codex-rule: a rule's CLI offers Codex under its class switch, saves dri
 	await ui.press(ui.section("Model routing"), "Save");
 	await ui.tab.find(".settings-ok");
 	assert.equal((ui.posts().at(-1)?.json.changes["models.rubric"] as Json[]).find((row) => row.id === "reviews")?.driver, "pi");
-	const { driver: _driver, ...piRow } = want;
-	assert.deepEqual(fileRow("reviews"), piRow, "pi deletes the driver key and keeps the row");
+	assert.deepEqual(fileRow("reviews"), { ...want, driver: "pi" }, "a pi pin: Auto would resolve this openai row to codex");
 	await until(() => (cli("reviews") as HTMLSelectElement).value, (value) => value === "pi", "the re-read after the pi save");
 	assert.ok(codexOption("implementer-small").hasAttribute("disabled"), "implementer-small stays without Codex while codex_ship is off");
 	assert.match(codexOption("implementer-small").textContent ?? "", /codex_ship is off/);

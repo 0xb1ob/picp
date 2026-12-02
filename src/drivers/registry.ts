@@ -1,7 +1,8 @@
 /** One spec per native driver (C1b): the route, the spawn guard, the respawn check and the stop wording read it. */
 import { codexAvailability, type NativeAvailability, nativeAvailability } from "../native-availability.ts";
 import type { WorkerSpawnOptions } from "../worker-process.ts";
-import type { NativeDriver } from "../worker-driver.ts";
+import { NATIVE_DRIVERS, type NativeDriver } from "../worker-driver.ts";
+import type { RoutingDriver, RoutingRule } from "../contracts.ts";
 import type { WorkerManager } from "../worker-manager.ts";
 import {
 	assertNativeEffort, isNativeModel, nativeMaxConcurrent, nativeModelId, type NativeRefusal, type NativeSelection, nativeSelectionRefusal,
@@ -49,6 +50,29 @@ export const NATIVE_DRIVER_SPECS: Readonly<Record<NativeDriver, NativeDriverSpec
 };
 
 export const nativeDriverSpec = (driver: NativeDriver): NativeDriverSpec => NATIVE_DRIVER_SPECS[driver];
+
+/** Whether `cli` runs `model` at `thinking`: pi runs any ref; a native CLI needs its model rule and effort list. */
+export function runs(cli: RoutingDriver, model: string, thinking?: string): boolean {
+	if (cli === "pi") return true;
+	const spec = nativeDriverSpec(cli);
+	try {
+		spec.assertEffort(thinking);
+	} catch {
+		return false;
+	}
+	return spec.isModel(model);
+}
+
+/** The enabled CLIs that run the pair: native ones in `NATIVE_DRIVERS` order first, then pi. */
+export const clisFor = (model: string, thinking: string | undefined, enabled: readonly RoutingDriver[]): RoutingDriver[] =>
+	[...NATIVE_DRIVERS, "pi" as const].filter((cli) => enabled.includes(cli) && runs(cli, model, thinking));
+
+/** A row's CLI: its `driver` pin, else (Auto) the first enabled CLI that runs its model and effort, else none. */
+export function rowCli(row: Pick<RoutingRule, "model" | "thinking" | "driver">, enabled: readonly RoutingDriver[]): { cli?: RoutingDriver; pinned: boolean } {
+	if (row.driver !== undefined) return { cli: row.driver, pinned: true };
+	const cli = clisFor(row.model, row.thinking, enabled)[0];
+	return cli === undefined ? { pinned: false } : { cli, pinned: false };
+}
 
 /** The spawn-time check: `holders` of `driver` other than `key` fill its own `max` slots. */
 export function nativeWorkerSlotRefusal(home: string, driver: NativeDriver, holders: Iterable<string>, key: string): { category: NativeRefusal; why: string } | undefined {

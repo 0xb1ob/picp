@@ -222,7 +222,8 @@ const RULE_MODEL_KEYS = ["model", "fallbacks", "thinking"] as const;
 /**
  * A `models.rubric` set: `submitted` (the snapshot's rows, edited) may change only model, fallbacks, thinking and driver
  * of the existing rows, in place; anything else, or a different count or order, is 400 with one error per row.
- * Empty fallbacks and absent thinking are deleted; a sent `driver` of pi deletes it, an absent `driver` key keeps it.
+ * Empty fallbacks and absent thinking are deleted; a sent `driver` pins (pi too), undefined deletes it (Auto), and an
+ * absent `driver` key keeps it.
  */
 export function mergeRubric(rawRows: unknown, submitted: readonly Record<string, unknown>[]): unknown[] {
 	const raw = Array.isArray(rawRows) ? rawRows : [];
@@ -243,7 +244,7 @@ export function mergeRubric(rawRows: unknown, submitted: readonly Record<string,
 		if (next.thinking !== undefined) out.thinking = next.thinking;
 		else delete out.thinking;
 		if ("driver" in next) {
-			if (next.driver === undefined || next.driver === "pi") delete out.driver;
+			if (next.driver === undefined) delete out.driver;
 			else out.driver = next.driver;
 		}
 		return out;
@@ -348,13 +349,13 @@ const NATIVE_KEYS: Readonly<Record<"parent" | "operator", readonly SettingKey[]>
 /** The workers CLI a request asks for: the set value, or pi (the shipped rows name no driver) on restore. */
 const workersDriver = (request: SettingsWriteRequest): string => (request.mode === "set" ? String(request.changes["workers.driver"]) : "pi");
 
-/** Every rubric row runs `driver` (claude stored, pi deletes the key); `keepCodex` skips codex rows. True on a change. */
+/** Every rubric row is pinned to `driver`; a restore (`keepCodex` false) deletes every pin (Auto). True on a change. */
 function setRowDrivers(doc: Record<string, unknown>, driver: string, keepCodex: boolean): boolean {
 	let changed = false;
 	for (const row of Array.isArray(doc.rubric) ? doc.rubric.filter(isObject) : []) {
 		if (keepCodex && row.driver === "codex") continue;
-		if (driver === "claude" ? row.driver === "claude" : !("driver" in row)) continue;
-		if (driver === "claude") row.driver = "claude";
+		if (keepCodex ? row.driver === driver : !("driver" in row)) continue;
+		if (keepCodex) row.driver = driver;
 		else delete row.driver;
 		changed = true;
 	}
@@ -493,7 +494,7 @@ function planWrites(home: string, snapshot: SettingsSnapshot, request: SettingsW
 				const driver = workersDriver(request);
 				if (driver === "claude" && !(Array.isArray(doc.rubric) && doc.rubric.length)) throw new Refusal(409, `${status.path} has no rubric rows to run on the Claude CLI`);
 				if (!setRowDrivers(doc, driver, request.mode === "set")) continue;
-				changes.push({ key: field.key, file_key: "rubric[].driver", action: driver === "claude" ? "set" : "delete", ...old, new: driver, expected: driver });
+				changes.push({ key: field.key, file_key: "rubric[].driver", action: request.mode === "set" ? "set" : "delete", ...old, new: driver, expected: driver });
 				// A rubric edit in the same write reads back with the new drivers.
 				for (const change of changes) if (change.key === "models.rubric") change.expected = normalizeLegacyRoles(clone(doc.rubric)) as SettingValue;
 				continue;
