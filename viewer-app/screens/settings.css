@@ -51,7 +51,7 @@ label > .settings-meta, legend > .settings-meta { margin-left: 6px; padding: 1px
 .settings-body > p.settings-readonly, .settings-body > p.settings-warn { padding: 8px 18px; }
 .settings-rule-name { color: var(--text); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .settings-rule-invalid { border-left-color: var(--danger, var(--text)); }
-.settings-rule-error, .settings-cli-note { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.settings-rule-error, .settings-cli-note, .settings-cli-stranded { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .settings-body > p.settings-cli-block { overflow-wrap: anywhere; }
 .settings-body > p.settings-boards-state {
   margin: 0; padding: 8px 18px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere;

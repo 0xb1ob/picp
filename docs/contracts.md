@@ -9992,21 +9992,24 @@ model (provider `anthropic`, id `claude-…`), is `refused` with the reason. It 
 `models.operator_driver` ("Operator CLI") is `data/operator.json` `driver`, read the same way as
 `operatorDriverSetting` reads it; it applies at the next operator start (Restart session, which starts a clean session
 when the CLI changed).
-`workers.driver` has no key of its own: it is the one `driver` every `data/routing.json` rubric row not on `codex`
-names (absent is `pi`); codex rows are left out and noted in the diagnostic as `codex on {ids}` (C8b). Its source is
-`file` when any row names one. When rows disagree the value is null, with a diagnostic naming
-both sides. A `claude` value also names any `data/native.json` switch its rows' roles need that is off. An invalid
-routing file refuses it, as it refuses `models.rubric`. `settings_get` also returns `drivers`: pi's thinking levels,
-the Claude effort levels (`off` plus `NATIVE_EFFORTS`), the native model rule (`NATIVE_MODEL`), and (C8b) the Codex
-efforts (`efforts.codex`, `CODEX_EFFORTS`), the Codex model rule (`codex_model`) and each role's Codex switch
-(`codex_class`). The pickers filter by these, so the lists come from the drivers' own code.
+`workers.clis` ("Worker CLIs", an `enum_list` of distinct `pi`, `claude`, `codex`, at least one) has no key of its
+own: it is the set `enabledClis` derives from `data/native.json`, in that order. pi is checked unless `pi_workers` is
+`false`; a native CLI is checked when any of its class switches is on. Its source is `file` once a class switch or
+`pi_workers` is in the file. The diagnostic names a checked CLI's class switches that are still off, and every rubric
+row the set leaves with no CLI (`strandedRows`). An empty set is `refused`; an unreadable `data/native.json` refuses
+it. A row with no `driver` is Auto: it runs on the first checked CLI that runs its model and thinking (the native CLI
+first, then pi). A `driver` pins the row to that CLI (`pi` too). `settings_get` also returns `drivers`: pi's thinking
+levels, the Claude effort levels (`off` plus `NATIVE_EFFORTS`), the native model rule (`NATIVE_MODEL`), and (C8b) the
+Codex efforts (`efforts.codex`, `CODEX_EFFORTS`), the Codex model rule (`codex_model`) and each role's Codex switch
+(`codex_class`). `drivers.clis` lists each worker CLI in Auto's order with its label, model rule (null for pi, which
+runs any model) and efforts. The pickers filter by these, so the lists come from the drivers' own code.
 
 **Codex switch keys (C8).** `workers.native_codex_research`, `workers.native_codex_ship` and
 `workers.native_codex_review` are `data/native.json` `codex_research`, `codex_ship` and `codex_review` (booleans,
 default `false`, source `code` while absent). A write of `true` stores `true`; a write of `false` and a restore delete
 the key (absent is off), so with every codex switch off the file holds no codex key and a build before C1b still reads
-it. No write checks the Codex CLI: selection refuses by name and `/doctor` explains. `workers.driver` never sets them,
-and `codex_max_concurrent` has no catalog field.
+it. No write checks the Codex CLI: selection refuses by name and `/doctor` explains. These keys are API-only (the page
+shows the Codex CLI box under Worker CLIs instead), and `codex_max_concurrent` has no catalog field.
 
 **Tool-call cap (cp-2p0t).** `sessions.tool_call_cap` is `data/worker-bounds.json` `tool_call_cap` (integer ≥1, default
 900), editable like `sessions.wall_clock_seconds`: explicit dispatch override > home file > `CP_JOB_TOOL_CALL_CAP` >
@@ -10103,27 +10106,30 @@ adds, removes or renames rows. A rubric still on an earlier template's rows is r
 `routing-template-v1` at session start. One that doctor names as edited
 (`config.routing.template`) is reset by hand: back up, then copy the package's
 `defaults/routing.default.json` over `data/routing.json`. An unreadable
-template is 409 and restores nothing. `models.parent_driver` and `models.operator_driver` delete the key (pi). `workers.driver` restores `pi`, as
+template is 409 and restores nothing. `models.parent_driver` and `models.operator_driver` delete the key (pi). `workers.clis` restores `["pi"]`, as
 below.
 
 **Rubric writes.** A `models.rubric` set sends the snapshot's rows with only `model`,
-`fallbacks`, `thinking` and (C8b) `driver` edited; a sent `driver` is stored (`pi` included, as a pin), an absent `driver` key keeps
-the stored one. A changed id, role, project, scope, risk or note, or an
+`fallbacks`, `thinking` and (C8b) `driver` edited; a sent `driver` is stored (`pi` included, as a pin) and an absent
+one deletes the stored one (Auto). A changed id, role, project, scope, risk or note, or an
 added, removed or reordered row is 400. The rest of `routing.json` (`profiles`,
 `deny_by_role`, …) is kept as stored, except a retired `allow`, which any routing write drops (cp-2p0t).
 
-**CLI writes.** A `workers.driver` write touches two owners in one transaction. `claude` sets `driver: "claude"` on
-every rubric row not on `codex` and `claude_research`, `claude_ship` and `claude_review: true` in `data/native.json`
-(created if absent). `pi` pins `driver: "pi"` on every row not on `codex` and deletes those three keys; a restore deletes
-every row's `driver` (Auto), codex included. `max_concurrent` and every other key stay, the four
-Codex keys too (`codex_research`, `codex_ship`, `codex_review`, `codex_max_concurrent` 1-4): the Workers CLI never sets
-or deletes them. A row's driver is set to `codex` only by a `models.rubric` write (C8b). In the same
-write a `models.rubric` edit applies first, so one Save can switch the CLI and pick the new models. Any routing write is
-then refused 400, with one error per row, when a `claude` row's `model` is not an Anthropic Claude model or its
+**CLI writes.** A `workers.clis` set writes only the CLIs whose checked state flips, in `data/native.json` (created if
+absent): checking a native CLI sets each of its class switches to `true` (`claude_research`, `claude_ship`,
+`claude_review`, or the three `codex_*`), unchecking deletes them, unchecking pi stores `pi_workers: false` and
+checking it deletes the key. A CLI already checked keeps its partial switches as they are. `max_concurrent`,
+`codex_max_concurrent` and every other key stay. Before any write the set is refused 400
+(`workers.clis: unchecking would leave rows with no worker CLI`), one error per row, when it leaves a row with no CLI:
+a row pinned to an unchecked CLI (`row {id} is pinned to the {CLI}; set it to Auto or keep {CLI} checked`), or an Auto
+row whose model and thinking no checked CLI runs (`row {id}: no checked worker CLI runs {model}[ at thinking {t}];
+check {CLIs that run it} or pick another model`). It checks the request's own `models.rubric` rows when the request has
+them. A restore checks pi alone and also deletes every row's `driver` (Auto) on the routing owner. Any routing write is
+then refused 400, with one error per row, when a new or changed row has no checked CLI (the same line), when a `claude` row's `model` is not an Anthropic Claude model or its
 `thinking` has no Claude effort (`minimal`), when a `codex` row's `model` is not an OpenAI GPT model or its `thinking` is not
 `low`…`max`, and when a new or changed `codex` row is written while its class switch is off. It is also refused when a row's changed `model` (or a row newly moved to `codex`)
-matches its role's `deny_by_role`. Fallbacks are never checked or dropped. `claude` with no rubric rows is 409. A `set`
-naming both `workers.driver` and `workers.native_claude_research` is 400. A parent write touching `models.parent_driver`,
+matches its role's `deny_by_role`. Fallbacks are never checked or dropped. A `set` naming `workers.clis` beside any `workers.native_*` key is 400
+(`workers.clis sets the class switches itself; send one of them`). A parent write touching `models.parent_driver`,
 `models.parent` or `models.parent_thinking` is refused 400 when the result pairs `driver: "claude"` with a model
 (the file's, else `CP_PARENT_MODEL`) that is not an Anthropic Claude model, or with `minimal`. An operator write touching
 `models.operator_driver`, `models.operator` or `models.operator_thinking` is refused the same way (the model falls back

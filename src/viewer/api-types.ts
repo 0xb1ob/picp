@@ -140,7 +140,11 @@ export interface BoardsListenerState {
 	error?: string;
 }
 /** Effort levels per CLI, the model rules (RegExp sources over `provider/id`) and each role's Codex switch; codex fields are absent from an older session. */
-export interface SettingsDriverChoices { efforts: { pi: string[]; claude: string[]; codex?: string[] }; claude_model: string; codex_model?: string; codex_class?: Record<string, string> }
+export interface SettingsDriverChoices {
+	efforts: { pi: string[]; claude: string[]; codex?: string[] }; claude_model: string; codex_model?: string; codex_class?: Record<string, string>;
+	/** Each worker CLI in Auto's order with its label, model rule (null: pi, any model) and efforts; absent from an older session. */
+	clis?: Array<{ cli: string; label: string; model: string | null; efforts: string[] }>;
+}
 /** pi's `provider/id` models; `loading` while a `pi --list-models` run is going; `listed_at` is when it last landed. */
 export interface ModelList { models: string[] | null; error: string | null; loading: boolean; listed_at: string | null }
 /** `GET /api/settings/models`: the picker list per CLI, pi's whole list and its anthropic/claude-* part. */

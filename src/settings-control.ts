@@ -9,6 +9,7 @@ import { type Mode, ROLES, SETTING_FIELDS, THINKING_LEVELS } from "./contracts.t
 import type { ControlPorts } from "./dashboard-control.ts";
 import { NATIVE_EFFORTS, NATIVE_MODEL } from "./drivers/claude.ts";
 import { CODEX_EFFORTS, CODEX_MODEL, codexRowClass } from "./drivers/codex.ts";
+import { NATIVE_DRIVER_SPECS } from "./drivers/registry.ts";
 import { readSettings } from "./settings.ts";
 import { applySettings, readSettingsAudit, redact, type SettingsApplyResult, type SettingsWriteRequest } from "./settings-write.ts";
 
@@ -24,6 +25,12 @@ export const DRIVER_CHOICES = Object.freeze({
 	claude_model: NATIVE_MODEL.source,
 	codex_model: CODEX_MODEL.source,
 	codex_class: Object.fromEntries(ROLES.flatMap((role) => { const codexClass = codexRowClass(role); return codexClass ? [[role, codexClass]] : []; })) as Record<string, string>,
+	/** Auto's order: the native CLIs (`clisFor`), then pi, which runs any model (`model` null). */
+	clis: [
+		{ cli: "claude", label: NATIVE_DRIVER_SPECS.claude.label, model: NATIVE_MODEL.source, efforts: ["off", ...NATIVE_EFFORTS] },
+		{ cli: "codex", label: NATIVE_DRIVER_SPECS.codex.label, model: CODEX_MODEL.source, efforts: [...CODEX_EFFORTS] },
+		{ cli: "pi", label: "pi", model: null, efforts: [...THINKING_LEVELS] },
+	],
 });
 
 type Checked = { ok: true; request: SettingsWriteRequest; expected_revision: string | null; dry_run: boolean; request_id: string; peer: string | null } | { ok: false; error: string };

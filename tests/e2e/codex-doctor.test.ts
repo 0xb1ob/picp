@@ -87,7 +87,7 @@ test("CX-8d: /doctor names a missing, below-floor and signed-out codex, its cont
 	writeFileSync(routingFile, JSON.stringify(routing));
 	const dark = one(await first.doctor(), "codex.workers");
 	assert.deepEqual([dark.severity, dark.what], ["warn", "Codex workers: 1 codex row(s) run pi because their class switch is off"]);
-	assert.match(dark.fix ?? "", /^turn codex_review on in Settings → Native workers, or remove the driver from reviews$/);
+	assert.match(dark.fix ?? "", /^turn codex_review on \(Settings → Model routing → Worker CLIs: Codex CLI\), or remove the driver from reviews$/);
 	assert.match(dark.detail ?? "", /codex_research on, codex_ship off, codex_review off; codex_max_concurrent 1; rows naming codex: reviews/);
 	await first.child.close();
 

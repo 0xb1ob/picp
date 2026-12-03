@@ -706,16 +706,18 @@ try {
 			["driver-fallback-desktop-dark-1440x1000", "#job/cp-s3-fallback-f4bk", 1440, 1000, ".job-fact-driver", ".job-fact-driver dd", fallback],
 			["driver-fallback-phone-dark-390x844", "#job/cp-s3-fallback-f4bk", 390, 844, ".job-fact-driver", ".job-fact-driver dd", fallback],
 			["driver-native-phone-dark-390x844", "#job/cp-s3-native-n4tv", 390, 844, ".job-fact-driver", ".job-fact-driver dd", "claude, effort high"],
-			["settings-native-phone-dark-390x844", "#settings", 390, 844, ".settings-screen", `.settings-section[aria-label="Native workers"]`, "refuses resumes and revives"],
+			["settings-native-phone-dark-390x844", "#settings", 390, 844, ".settings-screen", ".settings-cli", "A rule pinned to a CLI never moves to another"],
 		] as const) await capture(`native-routing-${name}`, hash, width, height, "dark", ready, undefined, fits(selector, text));
 		if (posts.length) throw new Error(`p3-quota sent ${posts.join(", ")}: the Job page only reads`);
 	}
 	if (SC) {
-		// Each capture drafts one CLI to the Claude CLI through the real select and shows its section; nothing is saved.
+		// Each capture drafts one CLI change through the real control and shows its section; nothing is saved.
 		const draft = (select: string, section: string, ready: string): Step[] => [
 			[`(() => { const s = document.querySelector(${JSON.stringify(select)}); s.value = "claude"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`, ready],
 			[`document.querySelector(${JSON.stringify(section)}).scrollIntoView({ block: "start" })`, "true"], ["document.activeElement?.blur()", "true"]];
-		const workers = draft("#setting-workers-driver", `.settings-section[aria-label="Model routing"]`, `!!document.querySelector(".settings-cli-block")`);
+		// Unchecking pi with no native CLI checked strands every Auto rule: the alert names them.
+		const workers: Step[] = [[`(() => { document.querySelector('.settings-cli input[value="pi"]').click(); return true; })()`, `!!document.querySelector(".settings-cli-stranded")`],
+			[`document.querySelector('.settings-section[aria-label="Model routing"]').scrollIntoView({ block: "start" })`, "true"], ["document.activeElement?.blur()", "true"]];
 		const parent = draft("#setting-models-parent_driver", `.settings-section[aria-label="Parent and operator models"]`, `!!document.querySelector(".settings-section .settings-field .settings-warn[role=alert]")`);
 		const operator = draft("#setting-models-operator_driver", ".settings-field:has(#setting-models-operator_driver)", `!!document.querySelector(".settings-field:has(#setting-models-operator) .settings-warn[role=alert]")`);
 		for (const [device, width, height] of [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {

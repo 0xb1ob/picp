@@ -1,5 +1,5 @@
 /**
- * Settings Parent CLI and Workers CLI through `bin/cp-view`'s HTTP routes and served page, into the operator session's
+ * Settings Parent CLI and Worker CLIs through `bin/cp-view`'s HTTP routes and served page, into the operator session's
  * real dashboard-control server and settings ports. `pi --list-models` is a stub on PATH; no model runs.
  */
 import assert from "node:assert/strict";
@@ -22,6 +22,7 @@ const put = (file: string, text: string) => { mkdirSync(dirname(file), { recursi
 const settle = () => new Promise((done) => setTimeout(done, 150));
 const optionValues = (select: Element) => [...select.querySelectorAll("option")].map((option) => option.getAttribute("value"));
 const groupLabels = (select: Element) => [...select.querySelectorAll("optgroup")].map((group) => group.getAttribute("label"));
+const labels = (select: Element) => [...select.querySelectorAll("option")].map((option) => [option.getAttribute("value"), option.textContent]);
 
 /** A home with the shipped routing.json, `pi` stubbed and a live session whose parent restarts are recorded. */
 async function home(t: TestContext, seed: (home: string) => void = () => {}) {
@@ -72,70 +73,114 @@ async function settingsTab(h: Awaited<ReturnType<typeof home>>) {
 	const press = async (scope: Element, label: string) => { tab.click(button(scope, label)); await settle(); };
 	const posts = () => tab.requests.filter((r) => r.method === "POST").map((r) => ({ ...r, json: JSON.parse(r.body ?? "{}") as Json }));
 	const thinking = (li: Element) => [...li.querySelectorAll("label")].find((label) => label.textContent?.startsWith("Thinking"))!.querySelector("select")!;
-	return { tab, section, row, choose, button, press, posts, thinking };
+	const cli = (id: string) => row(id).querySelector(`select[aria-label="CLI of ${id}"]`)!;
+	const boxes = () => [...section("Model routing").querySelectorAll(".settings-cli input[type=checkbox]")] as HTMLInputElement[];
+	// linkedom has no `checked` property: preact renders it as the attribute, and the handler reads a one-off own property.
+	const checked = (box: Element) => box.hasAttribute("checked");
+	const toggle = async (value: string) => {
+		const box = boxes().find((each) => each.value === value)!;
+		Object.assign(box, { checked: !checked(box) });
+		box.dispatchEvent(new tab.window.Event("change", { bubbles: true }));
+		delete (box as { checked?: boolean }).checked;
+		await settle();
+	};
+	return { tab, section, row, choose, button, press, posts, thinking, cli, boxes, checked, toggle };
 }
 
-// Scenario: switching the workers CLI pi↔native filters the model lists and validates rows
-//   Given the shipped rubric with implementer-small on openai/gpt-5 and planner-default at thinking minimal
-//   When the operator picks the Claude CLI, then pi again
-//   Then only Claude models and efforts are offered, both rows are named and Save is off until they are fixed
-test("Workers CLI: native filters every row's model and effort list, names the rows to fix, saves rows and switches together", { timeout: 120_000 }, async (t) => {
+// Scenario (A1/A3/A4): Worker CLIs are checkboxes, an Auto rule resolves native-first and the pickers follow the set
+//   Given the shipped rubric (anthropic rows, no driver) with only pi checked
+//   When the operator checks the Claude CLI and saves, then pins one rule to pi and sets it back to Auto
+//   Then native.json gains the claude switches with the rows untouched, the pin stores driver pi and Auto deletes it
+test("Worker CLIs: checkboxes, Auto rows and union pickers", { timeout: 120_000 }, async (t) => {
+	const h = await home(t);
+	const ui = await settingsTab(h);
+	const routing = ui.section("Model routing");
+	assert.equal(routing.querySelector("#setting-workers-driver"), null, "no single Workers CLI select");
+	assert.equal(ui.section("Native workers"), null, "no Native workers section");
+	assert.deepEqual(await h.field("workers.clis"), { key: "workers.clis", value: ["pi"], source: "code", status: "ok" });
+	assert.deepEqual(ui.boxes().map((box) => [box.value, ui.checked(box), box.parentElement?.textContent]), [["pi", true, "pi"], ["claude", false, "Claude CLI"], ["codex", false, "Codex CLI"]]);
+	const ids = ["reviews", "implementer-small", "implementer-default", "planner-default"];
+	for (const id of ids) {
+		assert.deepEqual(labels(ui.cli(id)), [["", "Auto (→ pi)"], ["pi", "pi"]], id);
+		assert.deepEqual(groupLabels(ui.row(id).querySelector("select")!), ["anthropic", "openai"], `${id}: pi's whole list`);
+	}
+
+	await ui.toggle("claude");
+	for (const id of ids) assert.deepEqual(labels(ui.cli(id)), [["", "Auto (→ Claude CLI)"], ["claude", "Claude CLI"], ["pi", "pi"]], id);
+	assert.deepEqual(optionValues(ui.thinking(ui.row("implementer-default"))), ["", ...CLAUDE_EFFORTS], "an Auto rule on the Claude CLI offers its efforts");
+	await ui.toggle("pi");
+	assert.deepEqual(groupLabels(ui.row("reviews").querySelector("select")!), ["anthropic"], "without pi, only the models a checked CLI runs");
+	await ui.toggle("pi");
+	assert.deepEqual(groupLabels(ui.row("reviews").querySelector("select")!), ["anthropic", "openai"]);
+	await ui.press(routing, "Save");
+	await ui.tab.find(".settings-ok");
+	assert.deepEqual(ui.posts().map((post) => [post.status, post.json.changes]), [[200, { "workers.clis": ["pi", "claude"] }]]);
+	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), { claude_research: true, claude_ship: true, claude_review: true });
+	assert.ok((h.json(LAYOUT.routingFile).rubric as Json[]).every((row) => !("driver" in row)), "the rows stay Auto");
+	assert.deepEqual([(await h.field("workers.clis"))?.value, (await h.field("workers.clis"))?.source], [["pi", "claude"], "file"]);
+
+	await until(() => labels(ui.cli("implementer-small"))[0]?.[1], (label) => label === "Auto (→ Claude CLI)", "the re-read after the save");
+	await ui.choose(ui.cli("implementer-small"), "pi");
+	await ui.press(routing, "Save");
+	await until(() => ui.posts().length, (n) => n === 2, "the pin save");
+	const small = () => (h.json(LAYOUT.routingFile).rubric as Json[]).find((row) => row.id === "implementer-small")!;
+	await until(small, (row) => row.driver === "pi", "the pi pin");
+	await until(() => (ui.cli("implementer-small") as HTMLSelectElement).value, (value) => value === "pi", "the re-read after the pin");
+	await ui.choose(ui.cli("implementer-small"), "");
+	await ui.press(routing, "Save");
+	await until(() => ui.posts().length, (n) => n === 3, "the Auto save");
+	assert.equal(ui.posts()[2]?.status, 200);
+	await until(small, (row) => !("driver" in row), "Auto deletes the key");
+});
+
+// Scenario (A6): unchecking a CLI a rule needs is refused, naming the rules
+//   Given pi and the Claude CLI checked and implementer-small on openai/gpt-5 (Auto, so on pi)
+//   When the page unchecks pi, or the API posts workers.clis without it; then reviews is pinned to the Codex CLI
+//   Then the alert names the rule and Save stays off; the API is a 400 naming each rule with nothing written;
+//   unchecking a CLI no rule needs saves (the negative control)
+test("Worker CLIs: unchecking a CLI a rule needs is refused, naming the rules", { timeout: 120_000 }, async (t) => {
+	const claude = { claude_research: true, claude_ship: true, claude_review: true };
 	const h = await home(t, (root) => {
 		const routing = JSON.parse(readFileSync(join(root, LAYOUT.routingFile), "utf8")) as Json;
-		for (const row of routing.rubric as Json[]) {
-			if (row.id === "implementer-small") row.model = "openai/gpt-5";
-			if (row.id === "planner-default") row.thinking = "minimal";
-		}
+		(routing.rubric as Json[]).find((row) => row.id === "implementer-small")!.model = "openai/gpt-5";
 		put(join(root, LAYOUT.routingFile), JSON.stringify(routing));
+		put(join(root, LAYOUT.data, "native.json"), JSON.stringify(claude));
 	});
-	const ui = await settingsTab(h);
-	const cli = ui.section("Model routing").querySelector("#setting-workers-driver")!;
-	assert.deepEqual([(await h.field("workers.driver"))?.value, optionValues(cli)], ["pi", ["pi", "claude"]]);
-	const cliSource = () => ui.section("Model routing").querySelector(".settings-cli .settings-meta")?.textContent;
-	assert.equal(cliSource(), "from code", "no row names a driver yet");
-	const small = ui.row("implementer-small");
-	assert.match(small.querySelector(".settings-rule-name")?.textContent ?? "", /^Small implementer$/, "a human label over the row id");
-	assert.deepEqual(groupLabels(small.querySelector("select")!), ["anthropic", "openai"], "pi offers every model pi lists");
-	assert.ok(optionValues(ui.thinking(small)).includes("minimal"), "pi offers its own levels");
-	const save = () => ui.button(ui.section("Model routing"), "Save");
+	let ui = await settingsTab(h);
+	await ui.toggle("pi");
+	const alert = () => ui.section("Model routing").querySelector(".settings-cli-stranded")?.textContent ?? "";
+	assert.match(alert(), /^No checked worker CLI is left for: Small implementer \(implementer-small\)\./);
+	assert.match(ui.row("implementer-small").querySelector(".settings-rule-error")?.textContent ?? "", /No checked worker CLI runs openai\/gpt-5 at thinking high/);
+	assert.ok(ui.button(ui.section("Model routing"), "Save").hasAttribute("disabled"), "Save stays off");
+	assert.equal(ui.posts().length, 0);
 
-	await ui.choose(cli, "claude");
-	for (const li of ui.section("Model routing").querySelectorAll("li.settings-rule")) {
-		assert.deepEqual(groupLabels(li.querySelector("select")!), ["anthropic"], `${li.querySelector("code")?.textContent}: only anthropic/claude-* under native`);
-	}
-	assert.deepEqual(optionValues(ui.thinking(ui.row("implementer-default"))), ["", ...CLAUDE_EFFORTS], "the Claude driver's effort levels, from the session");
-	const block = ui.section("Model routing").querySelector(".settings-cli-block")?.textContent ?? "";
-	assert.match(block, /These rules need a new model, effort or CLI: Small implementer \(implementer-small\), Planner \(planner-default\)\./);
-	assert.match(small.querySelector(".settings-rule-error")?.textContent ?? "", /anthropic\/claude-… model, not openai\/gpt-5/);
-	assert.match(ui.row("planner-default").querySelector(".settings-rule-error")?.textContent ?? "", /Effort minimal has no Claude equivalent/);
-	assert.ok(save().hasAttribute("disabled"), "Save stays off while a row cannot run native");
+	const files = () => [readFileSync(join(h.root, LAYOUT.data, "native.json"), "utf8"), readFileSync(join(h.root, LAYOUT.routingFile), "utf8")];
+	const auditTail = () => readFileSync(settingsAuditFile(h.root), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Json).at(-1);
+	const refuse = async (clis: string[], errors: string[]) => {
+		const before = files();
+		assert.equal((await h.post("/api/settings/apply", { changes: { "workers.clis": clis } }, true)).status, 400, "a dry run refuses too");
+		const reply = await h.post("/api/settings/apply", { changes: { "workers.clis": clis } });
+		assert.deepEqual([reply.status, reply.body.error, reply.body.errors], [400, "workers.clis: unchecking would leave rows with no worker CLI", errors]);
+		assert.deepEqual(files(), before, "nothing written");
+		assert.deepEqual([auditTail()?.type, auditTail()?.status], ["refused", 400]);
+	};
+	await refuse(["claude"], ["row implementer-small: no checked worker CLI runs openai/gpt-5 at thinking high; check Codex CLI or pi or pick another model"]);
 
-	await ui.choose(small.querySelector("select")!, "anthropic/claude-haiku-5");
-	assert.ok(save().hasAttribute("disabled"), "one row still needs an effort");
-	await ui.choose(ui.thinking(ui.row("planner-default")), "high");
-	assert.equal(ui.section("Model routing").querySelector(".settings-cli-block"), null);
-	assert.equal(save().hasAttribute("disabled"), false);
-	await ui.press(ui.section("Model routing"), "Save");
-	await ui.tab.find(".settings-ok");
-	const [saved] = ui.posts();
-	assert.equal(saved?.status, 200);
-	assert.equal(saved?.json.changes["workers.driver"], "claude");
+	put(join(h.root, LAYOUT.data, "native.json"), JSON.stringify({ ...claude, codex_review: true }));
 	const routing = h.json(LAYOUT.routingFile);
-	assert.deepEqual((routing.rubric as Json[]).map((row) => row.driver), Array(4).fill("claude"), "every row runs native");
-	const smallRow = (routing.rubric as Json[]).find((row) => row.id === "implementer-small")!;
-	assert.deepEqual([smallRow.model, smallRow.fallbacks], ["anthropic/claude-haiku-5", ["anthropic/claude-opus-5-5", "openai/gpt-6.1-sol"]], "fallbacks kept as they were");
-	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), { claude_research: true, claude_ship: true, claude_review: true });
-	assert.deepEqual([(await h.field("workers.driver"))?.value, (await h.field("workers.native_claude_research"))?.value], ["claude", true]);
+	Object.assign((routing.rubric as Json[]).find((row) => row.id === "reviews")!, { model: "openai/gpt-5", driver: "codex" });
+	put(join(h.root, LAYOUT.routingFile), JSON.stringify(routing));
+	ui = await settingsTab(h);
+	await ui.toggle("codex");
+	assert.match(alert(), /^No checked worker CLI is left for: Reviews \(reviews\)\./);
+	assert.match(ui.row("reviews").querySelector(".settings-rule-error")?.textContent ?? "", /Pinned to Codex CLI, which is unchecked/);
+	assert.ok(ui.button(ui.section("Model routing"), "Save").hasAttribute("disabled"));
+	await refuse(["pi", "claude"], ["row reviews is pinned to the Codex CLI; set it to Auto or keep Codex CLI checked"]);
 
-	await until(cliSource, (source) => source === "from file", "the re-read");
-	await ui.choose(ui.section("Model routing").querySelector("#setting-workers-driver")!, "pi");
-	assert.deepEqual(groupLabels(ui.row("implementer-small").querySelector("select")!), ["anthropic", "openai"], "pi lists every model again");
-	assert.ok(optionValues(ui.thinking(ui.row("implementer-small"))).includes("minimal"));
-	await ui.press(ui.section("Model routing"), "Save");
-	await until(() => ui.posts().length, (n) => n === 2, "the pi save");
-	assert.deepEqual(ui.posts()[1]?.json.changes, { "workers.driver": "pi" });
-	await until(() => h.json(LAYOUT.routingFile), (doc) => (doc.rubric as Json[]).every((row) => row.driver === "pi"), "rows pinned to pi");
-	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), {}, "pi turns the native switches off");
+	const saved = await h.post("/api/settings/apply", { changes: { "workers.clis": ["pi", "codex"] } });
+	assert.deepEqual([saved.status, saved.body.state], [200, "applied"], JSON.stringify(saved.body).slice(0, 400));
+	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), { codex_review: true }, "only the unchecked CLI's switches go");
+	assert.deepEqual((await h.field("workers.clis"))?.value, ["pi", "codex"]);
 });
 
 // Scenario: the parent CLI switch writes driver and reports restart-needed
@@ -171,29 +216,32 @@ test("Parent CLI: native narrows the parent pickers, writes driver, reports rest
 });
 
 // Scenario: native + an openai model is refused
-//   Given a parent on openai/gpt-5 and a rubric row on openai/gpt-5
-//   When a write asks for the claude parent or the claude workers CLI
-//   Then each is a 400 naming the model, nothing is written and the audit records the refusal
+//   Given a parent on openai/gpt-5, a rubric row on openai/gpt-5 and only the Claude CLI checked as a worker CLI
+//   When a write asks for the claude parent, or a rubric write moves an Auto rule to openai/gpt-5
+//   Then each is a 400 naming the model (the rule: no checked CLI runs it), nothing is written and the audit records it
 test("native + an openai model is refused before any write, for the parent and for a worker row", { timeout: 120_000 }, async (t) => {
 	const h = await home(t, (root) => {
 		put(join(root, LAYOUT.data, "parent.json"), JSON.stringify({ compact_at_tokens: 150000, model: "openai/gpt-5" }));
+		put(join(root, LAYOUT.data, "native.json"), JSON.stringify({ claude_research: true, claude_ship: true, claude_review: true, pi_workers: false }));
 		const routing = JSON.parse(readFileSync(join(root, LAYOUT.routingFile), "utf8")) as Json;
 		(routing.rubric as Json[])[0]!.model = "openai/gpt-5";
 		put(join(root, LAYOUT.routingFile), JSON.stringify(routing));
 	});
-	const before = [readFileSync(join(h.root, LAYOUT.data, "parent.json"), "utf8"), readFileSync(join(h.root, LAYOUT.routingFile), "utf8")];
+	const files = [join(LAYOUT.data, "parent.json"), LAYOUT.routingFile, join(LAYOUT.data, "native.json")];
+	const before = files.map((file) => readFileSync(join(h.root, file), "utf8"));
 	const parent = await h.post("/api/settings/apply", { changes: { "models.parent_driver": "claude" } });
 	assert.equal(parent.status, 400, JSON.stringify(parent.body));
 	assert.deepEqual(parent.body.errors, ['models.parent: the claude parent runs only an anthropic/claude-… model, not "openai/gpt-5"']);
 	const both = await h.post("/api/settings/apply", { changes: { "models.parent_driver": "claude", "models.parent": "openai/gpt-5", "models.parent_thinking": "minimal" } });
 	assert.equal(both.status, 400);
 	assert.equal((both.body.errors as string[]).length, 2, "the model and the effort, each named");
-	const workers = await h.post("/api/settings/apply", { changes: { "workers.driver": "claude" } });
+	const shown = (await h.field("models.rubric"))?.value as Json[];
+	const rubric = { "models.rubric": shown.map((row) => (row.id === "implementer-small" ? { ...row, model: "openai/gpt-5" } : row)) };
+	const workers = await h.post("/api/settings/apply", { changes: rubric });
 	assert.equal(workers.status, 400);
-	assert.deepEqual(workers.body.errors, ["row reviews: the Claude CLI runs only an anthropic/claude-… model, not openai/gpt-5; pick one for this row"]);
-	assert.equal((await h.post("/api/settings/apply", { changes: { "workers.driver": "claude" } }, true)).status, 400, "a dry run refuses the same way");
-	assert.deepEqual([readFileSync(join(h.root, LAYOUT.data, "parent.json"), "utf8"), readFileSync(join(h.root, LAYOUT.routingFile), "utf8")], before, "nothing written");
-	assert.equal(existsSync(join(h.root, LAYOUT.data, "native.json")), false, "no native switch turned on");
+	assert.deepEqual(workers.body.errors, ["row implementer-small: no checked worker CLI runs openai/gpt-5 at thinking high; check Codex CLI or pi or pick another model"]);
+	assert.equal((await h.post("/api/settings/apply", { changes: rubric }, true)).status, 400, "a dry run refuses the same way");
+	assert.deepEqual(files.map((file) => readFileSync(join(h.root, file), "utf8")), before, "nothing written");
 	const audit = readFileSync(settingsAuditFile(h.root), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Json);
 	assert.deepEqual(audit.map((line) => [line.type, line.status]), [["refused", 400], ["refused", 400], ["refused", 400]]);
 
@@ -218,8 +266,8 @@ test("C1b codex row: a changed codex row is refused while codex_research is off;
 		id = row.id as string;
 		put(join(root, LAYOUT.routingFile), JSON.stringify(routing));
 	});
-	const withModel = (model: string) => (h.json(LAYOUT.routingFile).rubric as Json[]).map((row) => (row.id === id ? { id: row.id, role: row.role, ...(row.risk ? { risk: row.risk } : {}), ...(row.scope ? { scope: row.scope } : {}), model, fallbacks: row.fallbacks, thinking: "high" } : row));
-	assert.match(String((await h.field("workers.driver"))?.diagnostic), new RegExp(`codex on ${id}`));
+	const withModel = (model: string) => (h.json(LAYOUT.routingFile).rubric as Json[]).map((row) => (row.id === id ? { id: row.id, role: row.role, ...(row.risk ? { risk: row.risk } : {}), ...(row.scope ? { scope: row.scope } : {}), model, fallbacks: row.fallbacks, thinking: "high", driver: "codex" } : row));
+	assert.match(String((await h.field("workers.clis"))?.diagnostic), new RegExp(`row ${id} is pinned to the Codex CLI; set it to Auto or keep Codex CLI checked`));
 	const before = readFileSync(join(h.root, LAYOUT.routingFile), "utf8");
 	const off = await h.post("/api/settings/apply", { changes: { "models.rubric": withModel("openai/gpt-6.1-sol") } });
 	assert.equal(off.status, 400, JSON.stringify(off.body));
@@ -298,10 +346,11 @@ test("SD-codex-class: a changed codex row saves under its own class switch and i
 });
 
 // Scenario (C8 A2, C1): Given a fresh home with no data/native.json
-//   When the page turns codex_ship on, the API the other two, then codex_ship off, then the three are restored
+//   When the API turns codex_ship on, then the other two, then codex_ship off, then the three are restored
 //   Then each write reads back with one intent and one applied audit line, and off and restore delete the key, so the
 //   file holds no codex text; an operator's max_concurrent and claude_research stay. Storing false fails the off step.
-test("SD-codex-switches: Settings shows the three Codex switches off; on writes true, off and restore delete the key", { timeout: 120_000 }, async (t) => {
+//   The page has no Native workers section, and one request naming workers.clis beside a switch is refused.
+test("SD-codex-switches: the three Codex switches read off; on writes true, off and restore delete the key", { timeout: 120_000 }, async (t) => {
 	const h = await home(t);
 	const keys = ["workers.native_codex_research", "workers.native_codex_ship", "workers.native_codex_review"];
 	const native = `${LAYOUT.data}/native.json`;
@@ -310,22 +359,13 @@ test("SD-codex-switches: Settings shows the three Codex switches off; on writes 
 	for (const field of catalog) assert.match(field.help as string, /driver "codex" with an OpenAI GPT model \(provider openai, id gpt-…\) and this switch is on\. An Auto rule \(no driver\) on such a model runs there too, and on pi when the Codex CLI refuses it\. Tokens only: cost reads unknown.*never move to pi/);
 	for (const key of keys) assert.deepEqual(await h.field(key), { key, value: false, source: "code", status: "ok" });
 
-	const ui = await settingsTab(h);
-	const section = ui.section("Native workers");
-	const id = (key: string) => `setting-${key.replace(/\./g, "-")}`;
-	const box = (key: string) => section.querySelector(`#${id(key)}`) as HTMLInputElement;
-	assert.deepEqual(keys.map((key) => [Boolean(box(key).checked), box(key).parentElement?.textContent, section.querySelector(`label[for="${id(key)}"]`)?.textContent]),
-		[[false, "Off", "Codex CLI research workers from code"], [false, "Off", "Codex CLI ship workers from code"], [false, "Off", "Codex CLI reviewers from code"]]);
-	assert.match(section.querySelector(".settings-help")?.textContent ?? "", /The Codex switches are set here only; with one on, Model routing offers the Codex CLI on that class's rules\./);
-	const ship = box("workers.native_codex_ship");
-	ship.checked = true;
-	ship.dispatchEvent(new ui.tab.window.Event("change", { bubbles: true }));
-	await settle();
-	assert.equal(ship.parentElement?.textContent, "On");
-	await ui.press(section, "Save");
-	await ui.tab.find(".settings-ok");
-	assert.deepEqual(ui.posts().map((post) => [post.status, post.json.changes]), [[200, { "workers.native_codex_ship": true }]]);
+	// The page shows them as the Codex CLI box under Worker CLIs; the per-class keys stay API-only.
+	assert.equal((await settingsTab(h)).section("Native workers"), null);
+	const ship = await h.post("/api/settings/apply", { changes: { "workers.native_codex_ship": true } });
+	assert.deepEqual([ship.status, ship.body.state], [200, "applied"], JSON.stringify(ship.body));
 	assert.deepEqual(h.json(native), { codex_ship: true });
+	const both = await h.post("/api/settings/apply", { changes: { "workers.native_codex_review": true, "workers.clis": ["pi", "codex"] } });
+	assert.deepEqual([both.status, both.body.error], [400, "workers.clis sets the class switches itself; send one of them"]);
 
 	const on = await h.post("/api/settings/apply", { changes: { "workers.native_codex_research": true, "workers.native_codex_review": true } });
 	assert.deepEqual([on.status, on.body.state], [200, "applied"], JSON.stringify(on.body));
@@ -341,14 +381,14 @@ test("SD-codex-switches: Settings shows the three Codex switches off; on writes 
 	assert.doesNotMatch(readFileSync(join(h.root, native), "utf8"), /codex/);
 	assert.deepEqual(h.json(native), { max_concurrent: 2, claude_research: true });
 	const audit = readFileSync(settingsAuditFile(h.root), "utf8").trim().split("\n").map((line) => (JSON.parse(line) as Json).type);
-	assert.deepEqual(audit, Array(4).fill(["intent", "applied"]).flat(), "one intent and one applied line per write");
+	assert.deepEqual(audit, ["intent", "applied", "refused", ...Array(3).fill(["intent", "applied"]).flat()], "one intent and one applied line per write");
 });
 
-// Scenario (SD-codex-rule): Given the shipped rubric and only codex_review on, When a rule's CLI is set to Codex, saved,
-//   refused (switch off, off-model, role deny, stale page), left by the Workers CLI and put back on pi, Then Codex
-//   shows only under its class switch, writes driver codex on that row alone with native.json untouched, refusals
-//   write nothing and pi pins the row. Without the driver-move deny check (`toCodex`) the denied save would land.
-test("SD-codex-rule: a rule's CLI offers Codex under its class switch, saves driver codex, refuses what its guards refuse and reverts to pi", { timeout: 180_000 }, async (t) => {
+// Scenario (SD-codex-rule): Given the shipped rubric and only codex_review on (Codex CLI checked), When a rule moves to
+//   an openai/gpt-… model, is pinned to the Codex CLI and saved, refused (switch off, off-model, role deny) and pinned to
+//   pi, Then Auto resolves it to the Codex CLI, the pin writes driver codex on that row alone with native.json untouched,
+//   refusals write nothing and pi pins the row. Without the driver-move deny check (`toCodex`) the denied save would land.
+test("SD-codex-rule: a rule's CLI offers the Codex CLI for its model, saves driver codex, refuses what its guards refuse and pins pi", { timeout: 180_000 }, async (t) => {
 	const nativeFile = join(LAYOUT.data, "native.json");
 	const h = await home(t, (root) => put(join(root, LAYOUT.data, "native.json"), JSON.stringify({ codex_review: true, codex_max_concurrent: 1 })));
 	const nativeBytes = readFileSync(join(h.root, nativeFile), "utf8");
@@ -358,34 +398,24 @@ test("SD-codex-rule: a rule's CLI offers Codex under its class switch, saves dri
 	const shipped = JSON.parse(readFileSync(join(REPO_ROOT, "defaults/routing.default.json"), "utf8")).rubric as Json[];
 	const auditTypes = () => readFileSync(settingsAuditFile(h.root), "utf8").trim().split("\n").map((line) => (JSON.parse(line) as Json).type as string);
 	let ui = await settingsTab(h);
-	const cli = (id: string) => ui.row(id).querySelector(`select[aria-label="CLI of ${id}"]`)!;
-	const codexOption = (id: string) => cli(id).querySelector('option[value="codex"]')!;
 	const save = () => ui.button(ui.section("Model routing"), "Save");
 
-	assert.deepEqual(optionValues(cli("reviews")), ["pi", "codex"]);
-	assert.deepEqual([codexOption("reviews").hasAttribute("disabled"), codexOption("reviews").textContent], [false, "Codex CLI"]);
-	for (const [id, name] of [["planner-default", "codex_research"], ["implementer-small", "codex_ship"]] as const) {
-		assert.ok(codexOption(id).hasAttribute("disabled"), `${id}: no Codex while ${name} is off`);
-		assert.match(codexOption(id).textContent ?? "", new RegExp(`${name} is off`));
-	}
-	await ui.choose(cli("reviews"), "codex");
+	assert.deepEqual(labels(ui.cli("reviews")), [["", "Auto (→ pi)"], ["pi", "pi"]], "the Codex CLI runs no anthropic model");
+	await ui.choose(ui.row("reviews").querySelector("select")!, "openai/gpt-5");
+	assert.deepEqual(labels(ui.cli("reviews")), [["", "Auto (→ Codex CLI)"], ["codex", "Codex CLI"], ["pi", "pi"]]);
+	await ui.choose(ui.cli("reviews"), "codex");
 	assert.deepEqual(groupLabels(ui.row("reviews").querySelector("select")!), ["openai"], "only openai/gpt-… under the Codex CLI");
 	assert.deepEqual(optionValues(ui.thinking(ui.row("reviews"))), ["", "low", "medium", "high", "xhigh", "max"]);
-	assert.match(ui.row("reviews").querySelector(".settings-rule-error")?.textContent ?? "", /Codex CLI runs only an openai\/gpt-… model, not anthropic\/claude-opus-5-5/);
-	assert.ok(save().hasAttribute("disabled"));
-	await ui.choose(ui.row("reviews").querySelector("select")!, "openai/gpt-5");
 	assert.equal(save().hasAttribute("disabled"), false);
 	await ui.press(ui.section("Model routing"), "Save");
 	await ui.tab.find(".settings-ok");
 	const want = { ...shipped.find((row) => row.id === "reviews"), model: "openai/gpt-5", driver: "codex" };
 	const [saved] = ui.posts();
 	assert.equal(saved?.status, 200);
-	assert.deepEqual(saved?.json.changes["models.rubric"], shipped.map((row) => (row.id === "reviews" ? want : row)));
+	assert.deepEqual(saved?.json.changes, { "models.rubric": shipped.map((row) => (row.id === "reviews" ? want : row)) });
 	assert.deepEqual(fileRows(), shipped.map((row) => (row.id === "reviews" ? want : row)), "only reviews moved; its fallbacks kept");
 	assert.equal(readFileSync(join(h.root, nativeFile), "utf8"), nativeBytes, "native.json, codex_max_concurrent included, untouched");
-	const workers = await h.field("workers.driver");
-	assert.equal(workers?.value, "pi");
-	assert.match(String(workers?.diagnostic), /codex on reviews/);
+	assert.deepEqual((await h.field("workers.clis"))?.value, ["pi", "codex"]);
 	assert.deepEqual(auditTypes(), ["intent", "applied"]);
 
 	const refused = async (over: Record<string, Json>, pattern: RegExp) => {
@@ -400,37 +430,17 @@ test("SD-codex-rule: a rule's CLI offers Codex under its class switch, saves dri
 	await refused({ "planner-default": { driver: "codex", model: "openai/gpt-5" } }, /row planner-default names the codex driver while codex_research is off/);
 	await refused({ "implementer-small": { driver: "codex" } }, /row implementer-small: the Codex CLI runs only an openai\/gpt-… model, not anthropic\/claude-sonnet-5-5/);
 
-	const driversOf = () => fileRows().map((row) => [row.id, row.driver]);
-	const claude = await h.post("/api/settings/apply", { changes: { "workers.driver": "claude" } });
-	assert.deepEqual([claude.status, claude.body.state], [200, "applied"], JSON.stringify(claude.body).slice(0, 400));
-	assert.deepEqual(driversOf(), shipped.map((row) => [row.id, row.id === "reviews" ? "codex" : "claude"]), "the Workers CLI leaves the codex row");
-	assert.equal((await h.field("workers.driver"))?.value, "claude");
-	assert.equal((await h.post("/api/settings/apply", { changes: { "workers.driver": "pi" } })).status, 200);
-	assert.deepEqual(driversOf(), shipped.map((row) => [row.id, row.id === "reviews" ? "codex" : "pi"]));
-
 	ui = await settingsTab(h);
-	await ui.choose(ui.thinking(ui.row("reviews")), "medium");
-	put(join(h.root, nativeFile), JSON.stringify({ codex_max_concurrent: 1 }));
-	await ui.press(ui.section("Model routing"), "Save");
-	await ui.tab.find(".settings-stale");
-	assert.match(ui.row("reviews").querySelector(".settings-rule-error")?.textContent ?? "", /codex_review is off: turn it on under Native workers, or pick pi/);
-	assert.ok(save().hasAttribute("disabled"), "the page blocks what the server would refuse");
-	assert.equal(fileRow("reviews")?.thinking, "high");
-
-	put(join(h.root, nativeFile), nativeBytes);
-	ui = await settingsTab(h);
-	await ui.choose(cli("reviews"), "pi");
+	await ui.choose(ui.cli("reviews"), "pi");
 	assert.deepEqual(groupLabels(ui.row("reviews").querySelector("select")!), ["anthropic", "openai"], "pi lists every model again");
 	await ui.press(ui.section("Model routing"), "Save");
 	await ui.tab.find(".settings-ok");
 	assert.equal((ui.posts().at(-1)?.json.changes["models.rubric"] as Json[]).find((row) => row.id === "reviews")?.driver, "pi");
 	assert.deepEqual(fileRow("reviews"), { ...want, driver: "pi" }, "a pi pin: Auto would resolve this openai row to codex");
-	await until(() => (cli("reviews") as HTMLSelectElement).value, (value) => value === "pi", "the re-read after the pi save");
-	assert.ok(codexOption("implementer-small").hasAttribute("disabled"), "implementer-small stays without Codex while codex_ship is off");
-	assert.match(codexOption("implementer-small").textContent ?? "", /codex_ship is off/);
-	await ui.choose(cli("reviews"), "codex");
+	await until(() => (ui.cli("reviews") as HTMLSelectElement).value, (value) => value === "pi", "the re-read after the pi save");
+	await ui.choose(ui.cli("reviews"), "codex");
 	assert.equal(ui.section("Model routing").querySelector(".settings-unsaved")?.textContent, "1 unsaved change");
-	await ui.choose(cli("reviews"), "pi");
+	await ui.choose(ui.cli("reviews"), "pi");
 	assert.equal(ui.section("Model routing").querySelector(".settings-unsaved"), null, "codex then pi leaves nothing to save");
 	assert.ok(save().hasAttribute("disabled"), "nothing to save");
 
@@ -440,58 +450,59 @@ test("SD-codex-rule: a rule's CLI offers Codex under its class switch, saves dri
 });
 
 // Scenario: restore works
-//   Given the parent and every worker on the Claude CLI
+//   Given the parent on the Claude CLI, pi and the Claude CLI checked and every rule pinned to the Claude CLI
 //   When the operator restores the Model routing and the parent keys
-//   Then the rows lose their driver, the native switches go, the parent is back on pi and the read says pi
-test("restore puts the parent and every worker back on pi and turns the native switches off", { timeout: 120_000 }, async (t) => {
+//   Then the rules go back to Auto, the claude switches go (only pi checked), the parent is back on pi
+test("restore puts every rule back to Auto with only pi checked, and the parent back on pi", { timeout: 120_000 }, async (t) => {
 	const h = await home(t, (root) => {
 		put(join(root, LAYOUT.data, "parent.json"), JSON.stringify({ compact_at_tokens: 150000, model: "anthropic/claude-opus-5-5" }));
 		put(join(root, LAYOUT.data, "native.json"), JSON.stringify({ max_concurrent: 2 }));
 	});
-	const set = await h.post("/api/settings/apply", { changes: { "workers.driver": "claude", "models.parent_driver": "claude" } });
+	const pinned = ((await h.field("models.rubric"))?.value as Json[]).map((row) => ({ ...row, driver: "claude" }));
+	const set = await h.post("/api/settings/apply", { changes: { "workers.clis": ["pi", "claude"], "models.rubric": pinned, "models.parent_driver": "claude" } });
 	assert.deepEqual([set.status, set.body.state, set.body.restart], [200, "applied", "parent"], JSON.stringify(set.body));
 	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), { max_concurrent: 2, claude_research: true, claude_ship: true, claude_review: true });
-	assert.deepEqual([(await h.field("workers.driver"))?.value, (await h.field("models.parent_driver"))?.value], ["claude", "claude"]);
+	assert.ok((h.json(LAYOUT.routingFile).rubric as Json[]).every((row) => row.driver === "claude"));
+	assert.deepEqual([(await h.field("workers.clis"))?.value, (await h.field("models.parent_driver"))?.value], [["pi", "claude"], "claude"]);
 
 	const ui = await settingsTab(h);
 	await ui.press(ui.section("Model routing"), "Restore defaults");
 	await until(() => ui.posts().length, (n) => n === 1, "the routing restore");
-	assert.deepEqual([ui.posts()[0]?.path, ui.posts()[0]?.json.keys], ["/api/settings/restore", ["models.rubric", "workers.driver"]]);
-	await until(() => h.json(LAYOUT.routingFile), (doc) => (doc.rubric as Json[]).every((row) => !("driver" in row)), "rows back on pi");
+	assert.deepEqual([ui.posts()[0]?.path, ui.posts()[0]?.json.keys], ["/api/settings/restore", ["models.rubric", "workers.clis"]]);
+	await until(() => h.json(LAYOUT.routingFile), (doc) => (doc.rubric as Json[]).every((row) => !("driver" in row)), "rules back to Auto");
 	assert.deepEqual(h.json(LAYOUT.routingFile), JSON.parse(readFileSync(join(REPO_ROOT, "defaults/routing.default.json"), "utf8")), "the shipped routing, byte for byte in value");
 	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), { max_concurrent: 2 }, "only the three switches go");
 
 	const parent = await h.post("/api/settings/restore", { keys: ["models.parent_driver"] });
 	assert.deepEqual([parent.status, parent.body.state, parent.body.restart], [200, "applied", "parent"]);
 	assert.deepEqual(h.json(`${LAYOUT.data}/parent.json`), { compact_at_tokens: 150000, model: "anthropic/claude-opus-5-5" });
-	assert.deepEqual([(await h.field("workers.driver"))?.value, (await h.field("models.parent_driver"))?.value], ["pi", "pi"]);
-	assert.equal((await h.post("/api/settings/restore", { keys: ["workers.driver", "models.parent_driver"] })).body.state, "unchanged");
+	assert.deepEqual([(await h.field("workers.clis"))?.value, (await h.field("models.parent_driver"))?.value], [["pi"], "pi"]);
+	assert.equal((await h.post("/api/settings/restore", { keys: ["workers.clis", "models.parent_driver"] })).body.state, "unchanged");
 });
 
 // Scenario: the claude option is labelled "Claude CLI" and still saves `claude`
 //   Given a parent on anthropic/claude-opus-5-5 and the shipped rubric
-//   When the operator picks "Claude CLI" for the Workers CLI and the Parent CLI and saves each
-//   Then both options read "Claude CLI", no label keeps the old name, and the saved value is still `claude`
-test("Workers CLI and Parent CLI label the claude option Claude CLI and save the value claude", { timeout: 120_000 }, async (t) => {
+//   When the operator checks "Claude CLI" under Worker CLIs and picks it as the Parent CLI, and saves each
+//   Then both read "Claude CLI", no label keeps the old name, and the saved values are still `claude`
+test("Worker CLIs and Parent CLI label the claude option Claude CLI and save the value claude", { timeout: 120_000 }, async (t) => {
 	const h = await home(t, (root) => put(join(root, LAYOUT.data, "parent.json"), JSON.stringify({ compact_at_tokens: 150000, model: "anthropic/claude-opus-5-5" })));
 	const ui = await settingsTab(h);
-	const workers = ui.section("Model routing").querySelector("#setting-workers-driver")!;
 	const people = ui.section("Parent and operator models");
 	const parent = people.querySelector("#setting-models-parent_driver")!;
-	const labels = (select: Element) => [...select.querySelectorAll("option")].map((option) => [option.getAttribute("value"), option.textContent]);
-	for (const select of [workers, parent]) assert.deepEqual(labels(select), [["pi", "pi"], ["claude", "Claude CLI"]]);
+	assert.deepEqual(labels(parent), [["pi", "pi"], ["claude", "Claude CLI"]]);
+	assert.deepEqual(ui.boxes().map((box) => [box.value, box.parentElement?.textContent]), [["pi", "pi"], ["claude", "Claude CLI"], ["codex", "Codex CLI"]]);
+	assert.match(ui.section("Model routing").querySelector(".settings-cli legend")?.textContent ?? "", /^Worker CLIs/);
 	assert.doesNotMatch(ui.tab.$(".settings-screen")?.textContent ?? "", /native[ -]claude/i);
 
-	await ui.choose(workers, "claude");
+	await ui.toggle("claude");
 	await ui.press(ui.section("Model routing"), "Save");
 	await until(() => ui.posts().length, (n) => n === 1, "the workers save");
 	await ui.choose(people.querySelector("#setting-models-parent_driver")!, "claude");
 	await ui.press(people, "Save");
 	await until(() => ui.posts().length, (n) => n === 2, "the parent save");
-	assert.deepEqual(ui.posts().map((post) => [post.status, post.json.changes]), [[200, { "workers.driver": "claude" }], [200, { "models.parent_driver": "claude" }]]);
-	assert.deepEqual([(await h.field("workers.driver"))?.value, (await h.field("models.parent_driver"))?.value], ["claude", "claude"]);
+	assert.deepEqual(ui.posts().map((post) => [post.status, post.json.changes]), [[200, { "workers.clis": ["pi", "claude"] }], [200, { "models.parent_driver": "claude" }]]);
+	assert.deepEqual([(await h.field("workers.clis"))?.value, (await h.field("models.parent_driver"))?.value], [["pi", "claude"], "claude"]);
 	assert.equal(h.json(`${LAYOUT.data}/parent.json`).driver, "claude");
-	assert.ok((h.json(LAYOUT.routingFile).rubric as Json[]).every((row) => row.driver === "claude"));
 });
 
 // Scenario (NO-10): Given an operator on anthropic/claude-opus-5-5, When "Claude CLI" is saved as its Operator CLI,
@@ -565,10 +576,10 @@ test("Operator CLI: with compact_at_tokens absent the operator threshold in forc
 	assert.equal(await inForce(), "In force: 200000 tokens, from code");
 });
 
-// Scenario (review 1): Given a home worker-clis-v1 left all-claude with pi unchecked (pi_workers false), When the
-//   Workers CLI is saved as pi, or Model routing is restored, Then pi_workers goes with the claude switches, so pi is
-//   checked again; leaving it would strand every pinned-pi or Auto row with no checked worker CLI.
-test("Workers CLI pi and restore re-check pi on a home migrated to pi_workers false", { timeout: 120_000 }, async (t) => {
+// Scenario (review 1): Given a home worker-clis-v1 left all-claude with pi unchecked (pi_workers false), When pi is
+//   checked again under Worker CLIs, or Model routing is restored, Then pi_workers goes; the check keeps the claude
+//   switches and pins, and the restore also drops them and puts every rule back to Auto.
+test("Worker CLIs: checking pi, and restore, re-check pi on a home migrated to pi_workers false", { timeout: 120_000 }, async (t) => {
 	const switches = { claude_research: true, claude_ship: true, claude_review: true };
 	const allClaude = (root: string) => {
 		const routing = JSON.parse(readFileSync(join(REPO_ROOT, "defaults/routing.default.json"), "utf8")) as Json;
@@ -577,14 +588,15 @@ test("Workers CLI pi and restore re-check pi on a home migrated to pi_workers fa
 		put(join(root, LAYOUT.data, "native.json"), JSON.stringify({ ...switches, pi_workers: false, max_concurrent: 2 }));
 	};
 	const h = await home(t, allClaude);
-	const saved = await h.post("/api/settings/apply", { changes: { "workers.driver": "pi" } });
+	assert.deepEqual((await h.field("workers.clis"))?.value, ["claude"]);
+	const saved = await h.post("/api/settings/apply", { changes: { "workers.clis": ["pi", "claude"] } });
 	assert.deepEqual([saved.status, saved.body.state], [200, "applied"], JSON.stringify(saved.body).slice(0, 400));
-	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), { max_concurrent: 2 }, "pi_workers goes with the claude switches");
-	assert.ok((h.json(LAYOUT.routingFile).rubric as Json[]).every((row) => row.driver === "pi"), "every row pinned to pi");
+	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), { ...switches, max_concurrent: 2 }, "pi_workers goes; the claude switches stay");
+	assert.ok((h.json(LAYOUT.routingFile).rubric as Json[]).every((row) => row.driver === "claude"), "every rule keeps its pin");
 
 	allClaude(h.root);
-	const restored = await h.post("/api/settings/restore", { keys: ["models.rubric", "workers.driver"] });
+	const restored = await h.post("/api/settings/restore", { keys: ["models.rubric", "workers.clis"] });
 	assert.deepEqual([restored.status, restored.body.state], [200, "applied"], JSON.stringify(restored.body).slice(0, 400));
-	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), { max_concurrent: 2 }, "a restore re-checks pi too");
-	assert.ok((h.json(LAYOUT.routingFile).rubric as Json[]).every((row) => !("driver" in row)), "every row back to Auto");
+	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), { max_concurrent: 2 }, "a restore re-checks pi and unchecks the Claude CLI");
+	assert.ok((h.json(LAYOUT.routingFile).rubric as Json[]).every((row) => !("driver" in row)), "every rule back to Auto");
 });

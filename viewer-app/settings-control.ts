@@ -13,7 +13,7 @@ type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 export type SettingsStatus = SettingsResponse | {error: string};
 export type ModelsStatus = SettingsModelsResponse | {error: string};
 export type RestoreSelector = {keys: SettingKey[]} | {section: string};
-/** "codex" is a per-rule choice only: no session or Workers CLI field offers it. */
+/** "codex" is a worker CLI only: no parent or operator field offers it. */
 export type Cli = "pi" | "claude" | "codex";
 /** A CLI's picker choices: claude and codex keep the models their rule matches and their efforts; null `models` is no list yet. */
 export interface CliChoices { cli: Cli | null; models: string[] | null | undefined; efforts: string[]; native: RegExp | null }
@@ -46,8 +46,26 @@ export function cliError(choices: CliChoices, model: string | null | undefined, 
  return null;
 }
 
-/** The Codex switch a rubric role falls under (`codexRowClass`), or null from an older session or a role with none. */
-export const codexSwitchOf = (status: SettingsResponse, role: string): string | null => status.drivers?.codex_class?.[role] ?? null;
+type CliSpec = NonNullable<NonNullable<SettingsResponse["drivers"]>["clis"]>[number];
+/** pi alone when an older session sends no `clis`. */
+const specsOf = (status: SettingsResponse): CliSpec[] => status.drivers?.clis ?? [{cli: "pi", label: "pi", model: null, efforts: []}];
+/** The registry's `runs`: pi runs any pair; a native CLI needs its model rule and, when set, one of its efforts. */
+const runsOn = (spec: CliSpec, model: string, thinking: string | undefined): boolean =>
+ spec.model === null || (new RegExp(spec.model).test(model) && (!thinking || spec.efforts.includes(thinking)));
+
+/** The checked CLIs that run a rule's model and thinking, in Auto's order (native first, then pi). */
+export const clisRunning = (status: SettingsResponse, row: {model: string; thinking?: string}, enabled: readonly string[]): Cli[] =>
+ specsOf(status).filter(spec => enabled.includes(spec.cli) && runsOn(spec, row.model, row.thinking)).map(spec => spec.cli as Cli);
+
+/** An Auto rule's pickers: every model a checked CLI runs (pi's whole list while pi is checked) and `auto`'s efforts. */
+export function autoChoices(status: SettingsResponse, enabled: readonly string[], auto: Cli | undefined, fallback: readonly string[], list: SettingsModelsResponse | null): CliChoices {
+ const specs = specsOf(status).filter(spec => enabled.includes(spec.cli));
+ const rules = specs.map(spec => spec.model === null ? null : new RegExp(spec.model));
+ const all = list?.pi.models ?? null;
+ const models = rules.includes(null) ? all : all?.filter(model => rules.some(rule => rule?.test(model))) ?? null;
+ const efforts = specs.find(spec => spec.cli === auto)?.efforts;
+ return {cli: null, models, efforts: efforts?.length ? efforts : [...fallback], native: null};
+}
 
 /** A write's outcome: the owner transaction's answer with its HTTP status, or why it never reached one. */
 export type SettingsWriteResult = {status: number; body: SettingsWriteResponse} | {status: number; error: string};

@@ -197,7 +197,8 @@ the switch stays OFF. The mechanism is in [`docs/native-drivers.md`](native-driv
 
    Back up `data/routing.json` first (`cp -p data/routing.json data/routing.json.bak-<stamp>`), then check it with
    `/doctor`: `models.planner` reports `driver=claude <model>, never pi; pi lane (unused) …`.
-2. **The switch.** Dashboard Settings → Native workers, or `data/native.json` `{"claude_research": true}`. Only local
+2. **The switch.** Dashboard Settings → Model routing → Worker CLIs: check the Claude CLI (all three claude switches),
+   or `data/native.json` `{"claude_research": true}`. Only local
    and answer research runs native, `max_concurrent` jobs at a time (default 1); pipeline research, reviews, gates and ship jobs stay pi. Ship
    implementers have their own switch, `claude_ship` (off by default; [native-drivers.md](native-drivers.md#native-ship-jobs-n4f)).
 3. **What to watch.**
@@ -238,9 +239,10 @@ every codex switch stays OFF. The mechanism is in [native-drivers.md](native-dri
    a codex job reports tokens only and costs $0.00 in every USD sum, so token caps are the only spend bound.
 2. **Back up** both files with dated copies: `cp -p data/routing.json data/routing.json.<date>.bak` and
    `cp -p data/native.json data/native.json.<date>.bak` (when it exists).
-3. **The switch.** Dashboard Settings → Native workers: the Codex CLI switch for that class. Leave
+3. **The switch.** Dashboard Settings → Model routing → Worker CLIs: check the Codex CLI (all three codex switches),
+   or turn on only that class's `workers.native_codex_*` key through the settings API. Leave
    `codex_max_concurrent` at 1 (it is set in `data/native.json` by hand and is not in Settings). The switch comes
-   first: Model routing offers the Codex CLI on a rule only while its class switch is on.
+   first: a rule pinned to the Codex CLI refuses while its class switch is off.
 4. **A codex rule.** In Settings → Model routing, set the rule's CLI to Codex CLI, pick an `openai/gpt-…` model
    (not denied for the role by `deny_by_role`) and a thinking from `low` to `max` (`off` and `minimal` have no Codex effort), keep pi
    models as its fallbacks, and Save. Or write a row of its own by hand, above the row it should shadow:
@@ -250,8 +252,10 @@ every codex switch stays OFF. The mechanism is in [native-drivers.md](native-dri
      "fallbacks": ["<the pi research model>"], "thinking": "high", "driver": "codex" }
    ```
 
-   Settings writes `driver: "codex"` on that rule through the audited write (SD-codex-rule); picking pi again deletes
-   it. The Workers CLI leaves a codex rule alone.
+   Settings writes `driver: "codex"` on that rule through the audited write (SD-codex-rule); picking Auto deletes it
+   and picking pi pins pi. A rule's `driver` is a pin: it never moves to another CLI. A rule with no `driver` is Auto
+   (the default): it runs on its model's own CLI when that CLI is checked, else on pi, and falls to pi with the same
+   model when that CLI refuses and pi is checked.
 5. **Order.** Research first (`codex_research`), then reviews (the `reviews` row, `codex_review`), then ship (the
    `implementer-small` row, `codex_ship`). Move to the next class only after five clean jobs in the current one.
 6. **What to watch.**

@@ -35,7 +35,7 @@ export function routeNamed(home: string, models: readonly string[], options: { s
 }
 
 /**
- * cp-qmry: the configured CLI binds, so a native harness configures it the way Settings → Workers CLI does: `project`'s
+ * cp-qmry: the configured CLI binds, so a native harness pins it the way a Settings rule's CLI pin does: `project`'s
  * rows for `roles` run `driver` on `model`, ahead of every other row. Re-running replaces this helper's earlier rows.
  */
 export function routeDriver(home: string, driver: "claude" | "codex", model: string, options: { project?: string; roles?: readonly string[] } = {}): void {
