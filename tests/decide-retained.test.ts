@@ -3,6 +3,7 @@
  * b02.md, the entry point no e2e has. Everything reachable moved to tests/e2e/decisions-p10e.test.ts.
  */
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { AwaitingStore, deriveFromEscalations, type ResolvedAwaitingItem } from "../src/awaiting.ts";
@@ -368,4 +369,23 @@ test("a close whose revoke failed after the answer converges on the same call re
 	assert.equal(mandates.get(unrelated.id)?.status, "active");
 	await call();
 	assert.equal(mandates.get(target.id)?.status, "revoked", "a third call is a no-op");
+});
+
+test("stall: MandateStore.get serves an unchanged file from cache but always sees a rewrite, by the store or by hand", (t) => {
+	const home = createScratchHome();
+	t.after(() => home.cleanup());
+	const store = new MandateStore(home.path);
+	const grant = issueGrant(store);
+	const first = store.get(grant.id)!;
+	// Callers own their copy: editing it never leaks into the next read.
+	first.objective = "edited by a caller";
+	assert.equal(store.get(grant.id)!.objective, "ship the bump");
+	// A write through another store instance (another process, in production) is seen.
+	new MandateStore(home.path).pause(grant.id, "operator");
+	assert.equal(store.get(grant.id)!.status, "paused");
+	// So is a same-size hand edit, which changes the file's mtime and ctime.
+	const file = store.file(grant.id);
+	const text = readFileSync(file, "utf8").replace("ship the bump", "ship the dump");
+	writeFileSync(file, text);
+	assert.equal(store.get(grant.id)!.objective, "ship the dump");
 });

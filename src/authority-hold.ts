@@ -10,7 +10,7 @@ import { ArtifactStore } from "./artifacts.ts";
 import { type EscalationAuthorityHold, LAYOUT, paths } from "./contracts.ts";
 import { EscalationStore, holdRoot, releasesHold } from "./escalation.ts";
 import { gateInputDigest } from "./gate-input.ts";
-import { parseJobLabels, readJobsDocument } from "./ledger.ts";
+import { ledgerJobsView, parseJobLabels } from "./ledger.ts";
 import { covers, MandateError } from "./mandate-accounting.ts";
 import type { MandateStore } from "./mandate.ts";
 
@@ -98,7 +98,7 @@ function staleConsent(store: MandateStore, hold: EscalationAuthorityHold): strin
 /** What a gate or plan decision on `researchId` holds: its project, linked ships, covering mandate and evidence. */
 export function authorityHold(home: string, mandates: MandateStore | undefined, researchId: string,
 	input: { project?: string; attempt?: number; mandateId?: string } = {}): EscalationAuthorityHold | undefined {
-	const jobs = (existsSync(join(home, LAYOUT.jobsFile)) ? readJobsDocument(home).jobs : []).map((job) => ({ ...job, ...parseJobLabels(job.labels) }));
+	const jobs = (existsSync(join(home, LAYOUT.jobsFile)) ? ledgerJobsView(home) : []).map((job) => ({ ...job, ...parseJobLabels(job.labels) }));
 	const pipeline = pipelineLinks(home).links.find((link) => link.research_id === researchId);
 	const project = input.project ?? pipeline?.project ?? jobs.find((job) => job.id === researchId)?.project;
 	if (!project) return undefined;
@@ -148,7 +148,7 @@ export function assertNoAuthorityHold(store: MandateStore, job: { jobId: string;
 			(live ? `cp_decide ${live.id} with an affirmative operator answer naming ${live.id}` : `cp_escalate action replace escalation_id ${last.id}, then cp_decide the replacement with an operator answer naming its own id`));
 	}
 	const { links, unreadable } = pipelineLinks(store.home);
-	const ledger = existsSync(join(store.home, LAYOUT.jobsFile)) ? readJobsDocument(store.home).jobs : [];
+	const ledger = existsSync(join(store.home, LAYOUT.jobsFile)) ? ledgerJobsView(store.home) : [];
 	// An unreadable pipeline may hide a hold's links: refuse its research job's project, or every project if unknown.
 	const broken = unreadable.find((file) => {
 		const owner = ledger.find((entry) => `${LAYOUT.pipelines}/${entry.id}.json` === file);

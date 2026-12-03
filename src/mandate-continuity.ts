@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Job, type Mandate, isoTimestamp, paths, REVIEW_ORIGINAL_TASK_MAX_BYTES } from "./contracts.ts";
-import { parseJobLabels, readJobsDocument } from "./ledger.ts";
+import { ledgerJobsView, parseJobLabels } from "./ledger.ts";
 import { atomicWriteText, queued } from "./json-store.ts";
 import { MandateError, capReached, covers, scheduleIdOf, workIdentity, type MandateUsageJob } from "./mandate-accounting.ts";
 import { replacementTaskFile, validReplacement } from "./mandate-replacement.ts";
@@ -27,7 +27,7 @@ export function workUnfinished(home: string, job: Job, grant?: Mandate): boolean
 		const owner = roots.find((entry) => entry.same_work_replacements?.some((link) => link.original_job_id === current.id && link.phase === "committed"));
 		const link = owner?.same_work_replacements?.find((entry) => entry.original_job_id === current.id && entry.phase === "committed");
 		if (!link) break;
-		const jobs = readJobsDocument(home).jobs;
+		const jobs = ledgerJobsView(home);
 		const replacement = jobs.find((entry) => entry.id === link.replacement_job_id);
 		if (seen.has(current.id) || !replacement || !validReplacement(home, owner!, replacement, jobs)) return true;
 		seen.add(current.id);
@@ -120,7 +120,7 @@ export async function continueAdmittedWork(
 		if (source.expiry > store.authorityNow() && !source.coverage_superseded && !options.replacement_id) return result("ineligible", "admission remains open");
 		if (capReached(source, store.withReviewerSpend(usage, [source]))) return result("ineligible", "original budget exhausted");
 		if (!source.job_ids?.length) return result("ineligible", "continuation requires named original work");
-		const all = readJobsDocument(store.home).jobs;
+		const all = ledgerJobsView(store.home);
 		const named = source.job_ids.map((id) => all.find((job) => job.id === id));
 		if (named.some((job) => !job)) return result("ineligible", "original named job evidence is missing; full scope cannot be frozen", source.job_ids);
 		const jobs = named as Job[];
@@ -211,10 +211,12 @@ export function assertContinuationTask(grant: Mandate | undefined, jobId: string
 export function continuationProof(home: string, job: Job | undefined, grants: readonly Mandate[], now = isoTimestamp()): Record<string, string> {
 	const proof: Record<string, string> = {};
 	if (!job) return proof;
+	// One ledger read per proof, taken at the first committed grant, not one per grant.
+	let ledger: readonly Job[] | undefined;
 	for (const grant of grants) {
 		const receipt = grant.continuity;
 		if (receipt?.phase !== "committed" || receipt.source_grant_id !== grant.id || receipt.accounting_root_id !== grant.id) continue;
-		const records = readJobsDocument(home).jobs;
+		const records = (ledger ??= ledgerJobsView(home));
 		const originalJobs = grant.job_ids?.map((id) => records.find((entry) => entry.id === id));
 		if (!originalJobs?.length || originalJobs.some((entry) => !entry)) continue;
 		if (grant.coverage_superseded && !validCoverage(home, grant, originalJobs as Job[], grants, now)) continue;
@@ -242,7 +244,7 @@ export function continuationProof(home: string, job: Job | undefined, grants: re
 export async function continueForJob(store: MandateStore, jobId: string, usage: readonly MandateUsageJob[], use: GrantUse = "dispatch"): Promise<ContinuationResult | undefined> {
 	const job = store.runContext().ledgerJob(jobId);
 	if (!job || scheduleIdOf(job.labels)) return;
-	for (const grant of store.list()) {
+	for (const grant of store.listView()) {
 		const replaced = grant.same_work_replacements?.find((entry) => entry.original_job_id === jobId);
 		if (replaced) throw new MandateError(`${jobId}: same work is bound to ${replaced.replacement_job_id}; original history cannot be rerun`);
 		const pending = grant.same_work_replacements?.find((entry) => entry.replacement_job_id === jobId && entry.phase === "prepared");
@@ -255,7 +257,7 @@ export async function continueForJob(store: MandateStore, jobId: string, usage: 
 	if (standing?.cause === "active" || (standing?.cause === "expired" && standing.standing === "permit")) return;
 	const refused = new Map<string, ContinuationResult>();
 	let pending: ContinuationResult | undefined;
-	for (const source of store.list()) {
+	for (const source of store.listView()) {
 		if (!source.job_ids?.includes(workIdentity(source, jobId)) || (source.expiry > store.authorityNow() && !source.coverage_superseded) ||
 			!["active", "expired"].includes(source.status)) continue;
 		const result = await store.continue(source.id, usage);

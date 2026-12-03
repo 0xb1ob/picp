@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { type Job, type Mandate, type Escalation } from "./contracts.ts";
 import { EscalationStore, escalationApproves } from "./escalation.ts";
 import { confirmationInputFile, confirmationScope } from "./mandate-continuity-confirmation.ts";
-import { readJobsDocument } from "./ledger.ts";
+import { ledgerJobsView } from "./ledger.ts";
 import type { MandateStore } from "./mandate.ts";
 
 
@@ -54,7 +54,7 @@ export async function confirmCoverage(store: MandateStore, source: Mandate, jobs
 		JSON.stringify(item.job_ids) !== JSON.stringify(source.job_ids) || !item.answered_at) return { reason: "coverage confirmation denied, withdrawn or unauthenticated" };
 	const latest = store.get(source.id);
 	const latestReplacement = store.get(replacement.id);
-	const records = readJobsDocument(store.home).jobs;
+	const records = ledgerJobsView(store.home);
 	const currentJobs = source.job_ids!.map((id) => records.find((job) => job.id === id)).filter((job): job is Job => job !== undefined);
 	if (!latest || !latestReplacement || !["active", "expired"].includes(latest.status) || scope(store.home, latest, latestReplacement, currentJobs) !== digest) return { reason: "coverage scope or source stop changed before commit" };
 	return { coverage: { replacement_id: replacement.id, at: item.answered_at, authority_reference: item.id, scope_digest: digest } };

@@ -41,7 +41,7 @@ import {
 	validateFleetFile,
 	validateRunStatus,
 } from "./contracts.ts";
-import { markValidated, validatedOnce } from "./validated-text.ts";
+import { deepFreeze, fileIdentity, markValidated, validatedOnce } from "./validated-text.ts";
 
 export class FleetError extends Error {}
 
@@ -270,6 +270,9 @@ export interface FleetFilter {
 /** Mutator contract: mutate the draft in place, or return a replacement array. */
 export type FleetMutator = (jobs: FleetRecord[]) => FleetRecord[] | void;
 
+/** The last validated fleet per file, keyed by `fileIdentity`, deep-frozen; `read`, `get` and `list` hand out copies. */
+const FLEET_READS = new Map<string, { key: string; fleet: FleetFile }>();
+
 export class FleetStore {
 	readonly home: string;
 	readonly file: string;
@@ -294,9 +297,27 @@ export class FleetStore {
 	 * guessed at.
 	 */
 	read(): FleetFile {
-		if (!existsSync(this.file)) {
+		return structuredClone(this.#view());
+	}
+
+	/**
+	 * `read()` without the copy: shared and deep-frozen, never handed to code that edits it. The fleet is megabytes on a
+	 * long-lived home and `get()` runs per job on every tick, so an unchanged file (same identity) is not read or parsed
+	 * again; see `FLEET_READS`.
+	 */
+	#view(): FleetFile {
+		const key = fileIdentity(this.file);
+		if (key === undefined) {
 			return { schema_version: SCHEMA_VERSION, updated_at: "1970-01-01T00:00:00Z", jobs: [] };
 		}
+		const hit = FLEET_READS.get(this.file);
+		if (hit?.key === key) return hit.fleet;
+		const fleet = deepFreeze(structuredClone(this.#parse()));
+		FLEET_READS.set(this.file, { key, fleet });
+		return fleet;
+	}
+
+	#parse(): FleetFile {
 		let text: string;
 		let parsed: unknown;
 		try {
@@ -321,7 +342,8 @@ export class FleetStore {
 	}
 
 	get(jobId: string): FleetRecord | undefined {
-		return this.read().jobs.find((job) => job.job_id === jobId);
+		const record = this.#view().jobs.find((job) => job.job_id === jobId);
+		return record && structuredClone(record);
 	}
 
 	require(jobId: string): FleetRecord {
@@ -333,13 +355,13 @@ export class FleetStore {
 	list(filter: FleetFilter = {}): FleetRecord[] {
 		const phases =
 			filter.phase === undefined ? undefined : Array.isArray(filter.phase) ? filter.phase : [filter.phase as JobPhase];
-		return this.read().jobs.filter((job) => {
+		return this.#view().jobs.filter((job) => {
 			if (phases && !phases.includes(job.phase)) return false;
 			if (filter.project !== undefined && job.project !== filter.project) return false;
 			if (filter.kind !== undefined && job.kind !== filter.kind) return false;
 			if (filter.delivery !== undefined && job.delivery !== filter.delivery) return false;
 			return true;
-		});
+		}).map((job) => structuredClone(job));
 	}
 
 	/**
@@ -348,7 +370,7 @@ export class FleetStore {
 	 */
 	async mutate(mutator: FleetMutator): Promise<FleetFile> {
 		return queued(this.file, async () => {
-			const current = this.read();
+			const current = this.#view(); // shared and frozen: read only, the draft is the copy
 			const draft = structuredClone(current.jobs) as FleetRecord[];
 			const returned = mutator(draft);
 			const jobs = returned ?? draft;

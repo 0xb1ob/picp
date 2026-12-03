@@ -7,7 +7,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type Job, LAYOUT } from "../src/contracts.ts";
-import { initJobsDocument, Ledger, mintJobId, readJobsDocument } from "../src/ledger.ts";
+import { initJobsDocument, Ledger, ledgerJobsView, ledgerReadStats, mintJobId, readJobsDocument } from "../src/ledger.ts";
 import { recordAssessedRisk } from "../src/ledger-filter.ts";
 import { createScratchLedger } from "./harness/index.ts";
 
@@ -111,4 +111,32 @@ test("every path that reads a jobs document from disk goes through the legacy st
 	write();
 	assert.equal(initJobsDocument(scratch.path, "cp").created, false, "an existing document is read, never recreated");
 	assert.equal("type" in (initJobsDocument(scratch.path, "cp").document.jobs[0] ?? {}), false, "initJobsDocument");
+});
+
+test("stall: an unchanged ledger is validated once, callers get private copies, and any change re-validates", async (t) => {
+	const scratch = createScratchLedger({ knownProjects: ["demo"] });
+	t.after(() => scratch.cleanup());
+	const job = await scratch.ledger.create({ title: "ship", project: "demo", delivery: "pr", kind: "ship" });
+	readJobsDocument(scratch.path);
+	const before = ledgerReadStats.validations;
+	// Hundreds of reads of the same bytes (the mandate authority paths read per job and per grant) cost one validation, not one each.
+	for (let index = 0; index < 200; index++) readJobsDocument(scratch.path);
+	assert.equal(ledgerJobsView(scratch.path).length, 1);
+	assert.equal(ledgerReadStats.validations, before);
+	// A caller may sort or edit what it read without touching the cached document.
+	const mine = readJobsDocument(scratch.path);
+	mine.jobs[0]!.title = "edited by a caller";
+	mine.jobs.sort(() => 0);
+	assert.equal(readJobsDocument(scratch.path).jobs[0]!.title, "ship");
+	assert.ok(Object.isFrozen(ledgerJobsView(scratch.path)));
+	// A write through the ledger, or by hand on disk, is seen on the next read.
+	await scratch.ledger.close(job.id, "done");
+	assert.equal(readJobsDocument(scratch.path).jobs[0]!.status, "closed");
+	const onDisk = readJobsDocument(scratch.path);
+	onDisk.jobs[0]!.title = "edited on disk";
+	writeFileSync(join(scratch.path, LAYOUT.jobsFile), `${JSON.stringify(onDisk, null, 2)}\n`);
+	assert.equal(readJobsDocument(scratch.path).jobs[0]!.title, "edited on disk");
+	// A broken file is never served from the cache.
+	writeFileSync(join(scratch.path, LAYOUT.jobsFile), "{ not json");
+	assert.throws(() => readJobsDocument(scratch.path), /is not JSON/);
 });

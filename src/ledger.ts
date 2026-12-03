@@ -5,7 +5,9 @@
  * One JSON document per home at `<home>/.pi-command-post/jobs.json`, written
  * with the same discipline as `state/fleet.json`: every mutation runs inside
  * pi's per-path mutation queue, reads the file, validates, mutates, validates
- * again and lands with tmp → fsync → rename. No in-memory cache; the parent
+ * again and lands with tmp → fsync → rename. Every read re-reads the file; the
+ * only memory is the last validated document per exact text (`LEDGER_READS`),
+ * so an unchanged ledger is not parsed and schema-checked again. The parent
  * lock already guarantees one writer process per home.
  *
  * The contract it enforces is the one ported from command-post AGENTS.md §Jobs:
@@ -61,6 +63,7 @@ import {
 } from "./contracts.ts";
 import { atomicWriteJson, canonicalDir, durableAppend, queued } from "./json-store.ts";
 import { filterJobs, LABEL_PREFIX, type ListFilter } from "./ledger-filter.ts";
+import { deepFreeze, fileIdentity } from "./validated-text.ts";
 export { LABEL_PREFIX, type ListFilter } from "./ledger-filter.ts";
 
 // Callers (dispatch.ts, status.ts, tests) import the job type from here, not
@@ -188,23 +191,68 @@ export function initJobsDocument(home: string, prefix: string): { document: Jobs
  * the exact path its mutation queue is keyed on — see `Ledger.file`).
  */
 function readJobsDocumentAt(file: string): JobsDocument {
-	if (!existsSync(file)) {
+	// Callers own what they get back (some sort or edit it), so the shared validated document is never handed out.
+	return structuredClone(validatedJobsDocumentAt(file));
+}
+
+function validatedJobsDocumentAt(file: string): JobsDocument {
+	const key = fileIdentity(file);
+	if (key === undefined) {
 		throw new LedgerError(`no ledger at ${file} — start a session (the scaffold creates it), or run /doctor`);
 	}
-	let parsed: unknown;
+	// An unchanged file identity skips the read; an unchanged text skips the parse and the schema check (see `LEDGER_READS`).
+	const hit = LEDGER_READS.get(file);
+	if (hit?.key === key) return hit.document;
+	let text: string;
 	try {
-		parsed = JSON.parse(readFileSync(file, "utf8"));
+		text = readFileSync(file, "utf8");
 	} catch (error) {
 		throw new LedgerError(`${file} is not JSON: ${(error as Error).message}`);
 	}
+	if (hit?.text === text) {
+		LEDGER_READS.set(file, { ...hit, key });
+		return hit.document;
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch (error) {
+		throw new LedgerError(`${file} is not JSON: ${(error as Error).message}`);
+	}
+	ledgerReadStats.validations++;
 	const result = validateJobsDocument(stripLegacyJobFields(parsed), { tolerateLegacyLabels: true });
-	if (!result.ok) throw new LedgerError(`${file} violates the jobs contract:\n  ${result.errors.join("\n  ")}`);
-	return result.value;
+	if (!result.ok) {
+		LEDGER_READS.delete(file);
+		throw new LedgerError(`${file} violates the jobs contract:\n  ${result.errors.join("\n  ")}`);
+	}
+	const document = deepFreeze(result.value);
+	LEDGER_READS.set(file, { key, text, document });
+	return document;
 }
+
+/**
+ * The last validated document per ledger file, keyed by its file identity and exact text. A full read used to parse and
+ * schema-check the whole ledger (2,000+ jobs, megabytes: ~200 ms), and the authority paths read it once per job and once
+ * per grant, so a parent with a few PRs open spent minutes per tick blocked. Reads stay fresh (the identity is checked on
+ * every call). The cached document is deep-frozen and only `ledgerJobsView` hands it out; `readJobsDocument` clones it.
+ */
+const LEDGER_READS = new Map<string, { key: string; text: string; document: JobsDocument }>();
+
+/** Count of full parse-and-validate passes (cache misses); tests read it to prove an unchanged ledger is not re-checked. */
+export const ledgerReadStats = { validations: 0 };
 
 /** Read and validate, or throw a `LedgerError` that names the file and the fault. */
 export function readJobsDocument(home: string): JobsDocument {
 	return readJobsDocumentAt(jobsFile(home));
+}
+
+/**
+ * The ledger's jobs for lookups on hot paths (authority, continuation proofs): the same fresh, validated read as
+ * `readJobsDocument`, without the copy. Deep-frozen and shared, so a caller must never change it; clone a job before
+ * handing it to code that might. Throws like `readJobsDocument`.
+ */
+export function ledgerJobsView(home: string): readonly Job[] {
+	return validatedJobsDocumentAt(jobsFile(home)).jobs;
 }
 
 /** Where the retired `type`/`priority` values are kept once a mutation drops them. */
@@ -719,7 +767,7 @@ export class Ledger {
 	/** Read → mutate a clone → validate → archive retired fields → atomic write, serialized per file. */
 	#mutate<T>(fn: (doc: JobsDocument) => T): Promise<T> {
 		return queued(this.file, async () => {
-			const before = this.read();
+			const before = validatedJobsDocumentAt(this.file); // shared and frozen: read only, the draft is the copy
 			const draft = structuredClone(before);
 			const out = fn(draft);
 			const result = validateJobsDocument(draft, { tolerateLegacyLabels: true });

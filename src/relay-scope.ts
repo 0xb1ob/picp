@@ -6,7 +6,7 @@
  */
 import { currentEscalationRelay } from "./escalation-relay.ts";
 import type { BridgeRelay } from "./cp-bridge.ts";
-import { readJobsDocument } from "./ledger.ts";
+import { ledgerJobsView } from "./ledger.ts";
 import { WAKEUP_CUSTOM_TYPES } from "./wakeups.ts";
 
 const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -15,7 +15,7 @@ const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 export function scheduledJobIds(home: string, ids: readonly string[]): Set<string> {
 	if (ids.length === 0) return new Set();
 	try {
-		const jobs = readJobsDocument(home).jobs;
+		const jobs = ledgerJobsView(home);
 		return new Set(ids.filter((id) => jobs.some((job) => job.id === id && (job.labels ?? []).some((label) => label.startsWith("schedule:")))));
 	} catch {
 		return new Set();
