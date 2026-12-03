@@ -11,6 +11,7 @@ import type { ControlPorts } from "../../src/dashboard-control.ts";
 import { settingsPorts } from "../../src/settings-control.ts";
 import { settingsAuditFile } from "../../src/settings-write.ts";
 import { readControlRecord } from "../../src/viewer/control-files.ts";
+import { NATIVE_DRIVERS } from "../../src/worker-driver.ts";
 import { operatorSession, startViewer, until } from "../harness/dashboard.ts";
 import { createScratchHome, REPO_ROOT } from "../harness/index.ts";
 import type { Init } from "../harness/remote.ts";
@@ -254,6 +255,27 @@ test("models.rubric: an absent driver keeps the pin; driver null is Auto", { tim
 	const auto = await write({ driver: null });
 	assert.deepEqual([auto.status, auto.body.state], [200, "applied"], JSON.stringify(auto.body).slice(0, 400));
 	assert.equal("driver" in reviews(), false, "driver null unpins");
+});
+
+// Scenario (PR #906 review 1): Given reviews pinned to the Claude CLI on disk, When the page sets its CLI to Auto and
+//   saves, Then the post sends driver null for that row and the stored row has no driver; the page's CLI order is
+//   clisFor's (native CLIs in NATIVE_DRIVERS order, then pi). Regression: Auto dropped the key, so the pin stayed.
+test("models.rubric: Auto on a pinned rule in the page sends driver null and unpins it", { timeout: 120_000 }, async (t) => {
+	const h = await home(t, (root) => {
+		const routing = JSON.parse(readFileSync(join(root, LAYOUT.routingFile), "utf8")) as Json;
+		(routing.rubric as Json[]).find((row) => row.id === "reviews")!.driver = "claude";
+		put(join(root, LAYOUT.routingFile), JSON.stringify(routing));
+		put(join(root, LAYOUT.data, "native.json"), JSON.stringify({ claude_research: true, claude_ship: true, claude_review: true }));
+	});
+	assert.deepEqual(((await h.read()).drivers.clis as Json[]).map((choice) => choice.cli), [...NATIVE_DRIVERS, "pi"]);
+	const ui = await settingsTab(h);
+	await ui.choose(ui.cli("reviews"), "");
+	await ui.press(ui.section("Model routing"), "Save");
+	await until(() => ui.posts().length, (n) => n === 1, "the Auto save");
+	const [saved] = ui.posts();
+	assert.equal(saved?.status, 200, String(saved?.body));
+	assert.equal((saved?.json.changes["models.rubric"] as Json[]).find((row) => row.id === "reviews")?.driver, null);
+	assert.equal("driver" in (h.json(LAYOUT.routingFile).rubric as Json[]).find((row) => row.id === "reviews")!, false, "the pin is gone");
 });
 
 // Scenario: the parent CLI switch writes driver and reports restart-needed
