@@ -49,7 +49,8 @@ export const INNER_READY_MS = 60_000;
 export const INNER_STOP_MS = 20_000;
 export const CRASH_LOOP_RETRY_MS = 300_000;
 export const ROTATE_EVERY_MS = 60_000;
-export const FORWARD_TIMEOUT_MS = 10_000;
+// 1 ms off KILL_GRACE_MS/VIEWER_RESTART_MS so time-scale.ts, which matches timers by value, can keep only this real.
+export const FORWARD_TIMEOUT_MS = 9_999;
 
 export interface InnerChild {
 	/** Absent when the spawn failed: never a placeholder like -1, which `kill` would read as every process. */
@@ -286,7 +287,7 @@ export function runOuter(options: { home: string }, ports: OuterPorts): Outer {
 			if (!current || reloading) return Promise.resolve({ ok: false, detail: `no inner runtime to ask (${reloading ? "reloading" : state.inner.state})` });
 			const id = `r${++seq}`;
 			return new Promise((resolve) => {
-				const cancel = ports.setTimer(() => finish({ ok: false, detail: `the runtime did not answer ${op} within ${FORWARD_TIMEOUT_MS / 1000}s` }), FORWARD_TIMEOUT_MS);
+				const cancel = ports.setTimer(() => finish({ ok: false, detail: `the runtime did not answer ${op} within ${Math.round(FORWARD_TIMEOUT_MS / 1000)}s` }), FORWARD_TIMEOUT_MS);
 				const finish = (reply: { ok: boolean; detail?: string }): void => {
 					cancel();
 					current.replies.delete(id);

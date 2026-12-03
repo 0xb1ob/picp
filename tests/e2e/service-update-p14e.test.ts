@@ -19,6 +19,7 @@ import { parentHostPaths } from "../../src/parent-host.ts";
 import { initialStatus } from "../../src/run-artifacts.ts";
 import { daemonPaths } from "../../src/service/daemon-files.ts";
 import { whichAll } from "../../src/doctor.ts";
+import { FORWARD_TIMEOUT_MS } from "../../src/service/daemon-outer.ts";
 import { HEALTH_WAIT_MS, HOST_CONNECT_MS, PROBE_CONNECT_MS, STATUS_PROBE_MS, type UpdateState } from "../../src/service/update.ts";
 import { createScratchHome, REPO_ROOT } from "../harness/index.ts";
 import { until } from "../harness/dashboard.ts";
@@ -114,7 +115,7 @@ async function bench(t: TestContext, config: unknown = { enabled: true, interval
 		const child = spawn(process.execPath, ["--import", join(REPO_ROOT, "tests/harness/time-scale.ts"), script, ...(opts.dry ? ["--dry-run"] : [])], {
 			cwd: home,
 			env: { HOME: home, CP_HOME: home, PATH: bin, CP_DAEMON_JOB: "update", CP_VIEWER_HOST: "127.0.0.1", CP_VIEWER_PORT: String((viewer.address() as AddressInfo).port),
-				CP_TEST_TIME_SCALE: String(SCALE), CP_TEST_TIME_ZERO: String(zero), CP_TEST_TIME_REAL_MS: [HEALTH_WAIT_MS, HOST_CONNECT_MS, PROBE_CONNECT_MS, STATUS_PROBE_MS].join(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", ...opts.env },
+				CP_TEST_TIME_SCALE: String(SCALE), CP_TEST_TIME_ZERO: String(zero), CP_TEST_TIME_REAL_MS: [HEALTH_WAIT_MS, HOST_CONNECT_MS, PROBE_CONNECT_MS, STATUS_PROBE_MS, FORWARD_TIMEOUT_MS].join(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", ...opts.env },
 		});
 		let text = "";
 		child.stderr.on("data", (chunk) => (text += String(chunk)));
