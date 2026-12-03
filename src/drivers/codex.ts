@@ -65,12 +65,13 @@ export const codexRowClass = (role: Role): CodexClass | undefined =>
 /**
  * Why picp may not persist a `codex` value (a queued or armed request, a rubric row) in this home: while every codex
  * switch is off, the fleet, queue, routing and native.json files stay readable by a build before C1b. C8 (h): a value
- * of a known class needs that class's switch; with no class (queue, armed) any codex switch passes.
+ * of a known class needs that class's switch; with no class (queue, armed) any codex switch passes. `planned`: the
+ * switches a Settings write is about to store, read instead of the file.
  */
-export function codexPersistRefusal(home: string, what: string, codexClass?: CodexClass): string | undefined {
+export function codexPersistRefusal(home: string, what: string, codexClass?: CodexClass, planned?: ReturnType<typeof loadNativeConfig>): string | undefined {
 	let config: ReturnType<typeof loadNativeConfig>;
 	try {
-		config = loadNativeConfig(nativeConfigFile(home));
+		config = planned ?? loadNativeConfig(nativeConfigFile(home));
 	} catch (error) {
 		return `${what} names the codex driver and data/native.json is unreadable (${(error as Error).message}); nothing was written`;
 	}

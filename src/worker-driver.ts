@@ -40,6 +40,11 @@ export function loadNativeConfig(file: string): NativeConfig {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ...OFF };
 		throw new Error(`${file} is unreadable: ${(error as Error).message}`);
 	}
+	return parseNativeConfig(raw, file);
+}
+
+/** `data/native.json`'s parsed value, checked as `loadNativeConfig` checks it; `file` names it in the errors. */
+export function parseNativeConfig(raw: unknown, file: string): NativeConfig {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`${file} is not a JSON object`);
 	const extra = Object.keys(raw).filter((key) => !NATIVE_KEYS.includes(key));
 	if (extra.length) throw new Error(`${file} has unknown key ${extra.join(", ")}; the keys are ${NATIVE_KEYS.join(", ")}`);

@@ -283,7 +283,11 @@ export function Settings({view, children}: {view: SettingsView; children?: Compo
    const edited: RoutingRule = {...row, ...patch};
    if (!edited.thinking) delete edited.thinking;
    if (!edited.fallbacks?.length) delete edited.fallbacks;
-   if (!edited.driver) delete edited.driver;
+   // An absent driver keeps the saved pin: Auto on a pinned rule sends null.
+   if (!edited.driver) {
+    if (original[index]?.driver) (edited as {driver?: string | null}).driver = null;
+    else delete edited.driver;
+   }
    return edited;
   });
   // Every row back to its saved value drops the draft, so Save has nothing to post (as with the Workers CLI).

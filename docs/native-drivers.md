@@ -1812,7 +1812,8 @@ driver moved to codex. `data/native.json` is never written by a rubric save. A W
 read model reports the other rows and notes `codex on {ids}`); restoring Model routing clears every driver.
 
 Since Worker CLIs (`workers.clis`) the select is Auto plus each checked CLI that runs the rule's model and thinking,
-with no class-switch gating on the page; an absent `driver` in a rubric write is Auto (the key is deleted), and the
+with no class-switch gating on the page; `driver: null` in a rubric write is Auto (the key is deleted), an absent
+`driver` keeps the stored pin, the row checks read the switches the same write stores, and the
 Codex CLI checkbox replaces the Workers CLI select. See docs/contracts.md §Settings catalog, CLI writes.
 
 **Persisted shapes.** Only `rubric[].driver` in `data/routing.json`; no new file or key. With every codex switch off the

@@ -10110,8 +10110,8 @@ template is 409 and restores nothing. `models.parent_driver` and `models.operato
 below.
 
 **Rubric writes.** A `models.rubric` set sends the snapshot's rows with only `model`,
-`fallbacks`, `thinking` and (C8b) `driver` edited; a sent `driver` is stored (`pi` included, as a pin) and an absent
-one deletes the stored one (Auto). A changed id, role, project, scope, risk or note, or an
+`fallbacks`, `thinking` and (C8b) `driver` edited; a sent `driver` is stored (`pi` included, as a pin), `driver: null`
+deletes the stored one (Auto) and an absent `driver` keeps it. A changed id, role, project, scope, risk or note, or an
 added, removed or reordered row is 400. The rest of `routing.json` (`profiles`,
 `deny_by_role`, …) is kept as stored, except a retired `allow`, which any routing write drops (cp-2p0t).
 
@@ -10123,11 +10123,13 @@ checking it deletes the key. A CLI already checked keeps its partial switches as
 (`workers.clis: unchecking would leave rows with no worker CLI`), one error per row, when it leaves a row with no CLI:
 a row pinned to an unchecked CLI (`row {id} is pinned to the {CLI}; set it to Auto or keep {CLI} checked`), or an Auto
 row whose model and thinking no checked CLI runs (`row {id}: no checked worker CLI runs {model}[ at thinking {t}];
-check {CLIs that run it} or pick another model`). It checks the request's own `models.rubric` rows when the request has
-them. A restore checks pi alone and also deletes every row's `driver` (Auto) on the routing owner. Any routing write is
+check {CLIs that run it} or pick another model`). It checks the rows as the request leaves them. A `workers.native_*` set
+or restore that turns off a CLI's last class switch is refused the same way (`turning off a CLI's last class switch would
+leave rows with no worker CLI`). A restore checks pi alone and also deletes every row's `driver` (Auto) on the routing owner. Any routing write is
 then refused 400, with one error per row, when a new or changed row has no checked CLI (the same line), when a `claude` row's `model` is not an Anthropic Claude model or its
 `thinking` has no Claude effort (`minimal`), when a `codex` row's `model` is not an OpenAI GPT model or its `thinking` is not
-`low`…`max`, and when a new or changed `codex` row is written while its class switch is off. It is also refused when a row's changed `model` (or a row newly moved to `codex`)
+`low`…`max`, and when a new or changed `codex` row is written while its class switch is off. Both checks read the class
+switches the same request leaves in `data/native.json`, so one Save that checks the Codex CLI may pin a row to it. It is also refused when a row's changed `model` (or a row newly moved to `codex`)
 matches its role's `deny_by_role`. Fallbacks are never checked or dropped. A `set` naming `workers.clis` beside any `workers.native_*` key is 400
 (`workers.clis sets the class switches itself; send one of them`). A parent write touching `models.parent_driver`,
 `models.parent` or `models.parent_thinking` is refused 400 when the result pairs `driver: "claude"` with a model
