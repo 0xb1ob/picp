@@ -41,7 +41,7 @@ import {
 	validateFleetFile,
 	validateRunStatus,
 } from "./contracts.ts";
-import { deepFreeze, fileIdentity, markValidated, validatedOnce } from "./validated-text.ts";
+import { deepFreeze, FileReadCache, markValidated, validatedOnce } from "./validated-text.ts";
 
 export class FleetError extends Error {}
 
@@ -270,8 +270,8 @@ export interface FleetFilter {
 /** Mutator contract: mutate the draft in place, or return a replacement array. */
 export type FleetMutator = (jobs: FleetRecord[]) => FleetRecord[] | void;
 
-/** The last validated fleet per file, keyed by `fileIdentity`, deep-frozen; `read`, `get` and `list` hand out copies. */
-const FLEET_READS = new Map<string, { key: string; fleet: FleetFile }>();
+/** Validated fleets (see `FileReadCache`), deep-frozen; `read`, `get` and `list` hand out copies. */
+const FLEET_READS = new FileReadCache<FleetFile>();
 
 export class FleetStore {
 	readonly home: string;
@@ -302,26 +302,22 @@ export class FleetStore {
 
 	/**
 	 * `read()` without the copy: shared and deep-frozen, never handed to code that edits it. The fleet is megabytes on a
-	 * long-lived home and `get()` runs per job on every tick, so an unchanged file (same identity) is not read or parsed
-	 * again; see `FLEET_READS`.
+	 * long-lived home and `get()` runs per job on every tick, so an unchanged file is not parsed again; see `FLEET_READS`.
 	 */
 	#view(): FleetFile {
-		const key = fileIdentity(this.file);
-		if (key === undefined) {
-			return { schema_version: SCHEMA_VERSION, updated_at: "1970-01-01T00:00:00Z", jobs: [] };
+		let read: { value: FleetFile } | undefined;
+		try {
+			read = FLEET_READS.read(this.file, (text) => deepFreeze(structuredClone(this.#parse(text))));
+		} catch (error) {
+			if (error instanceof FleetError) throw error;
+			throw new FleetError(`${this.file} is not valid JSON (${(error as Error).message}). Refusing to guess; move it aside to start clean.`);
 		}
-		const hit = FLEET_READS.get(this.file);
-		if (hit?.key === key) return hit.fleet;
-		const fleet = deepFreeze(structuredClone(this.#parse()));
-		FLEET_READS.set(this.file, { key, fleet });
-		return fleet;
+		return read?.value ?? { schema_version: SCHEMA_VERSION, updated_at: "1970-01-01T00:00:00Z", jobs: [] };
 	}
 
-	#parse(): FleetFile {
-		let text: string;
+	#parse(text: string): FleetFile {
 		let parsed: unknown;
 		try {
-			text = readFileSync(this.file, "utf8");
 			parsed = JSON.parse(text);
 		} catch (error) {
 			throw new FleetError(

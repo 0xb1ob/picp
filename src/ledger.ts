@@ -63,7 +63,7 @@ import {
 } from "./contracts.ts";
 import { atomicWriteJson, canonicalDir, durableAppend, queued } from "./json-store.ts";
 import { filterJobs, LABEL_PREFIX, type ListFilter } from "./ledger-filter.ts";
-import { deepFreeze, fileIdentity } from "./validated-text.ts";
+import { deepFreeze, FileReadCache } from "./validated-text.ts";
 export { LABEL_PREFIX, type ListFilter } from "./ledger-filter.ts";
 
 // Callers (dispatch.ts, status.ts, tests) import the job type from here, not
@@ -196,23 +196,18 @@ function readJobsDocumentAt(file: string): JobsDocument {
 }
 
 function validatedJobsDocumentAt(file: string): JobsDocument {
-	const key = fileIdentity(file);
-	if (key === undefined) {
-		throw new LedgerError(`no ledger at ${file} — start a session (the scaffold creates it), or run /doctor`);
-	}
-	// An unchanged file identity skips the read; an unchanged text skips the parse and the schema check (see `LEDGER_READS`).
-	const hit = LEDGER_READS.get(file);
-	if (hit?.key === key) return hit.document;
-	let text: string;
+	let read: { value: JobsDocument } | undefined;
 	try {
-		text = readFileSync(file, "utf8");
+		read = LEDGER_READS.read(file, (text) => parseJobsText(file, text));
 	} catch (error) {
+		if (error instanceof LedgerError) throw error;
 		throw new LedgerError(`${file} is not JSON: ${(error as Error).message}`);
 	}
-	if (hit?.text === text) {
-		LEDGER_READS.set(file, { ...hit, key });
-		return hit.document;
-	}
+	if (!read) throw new LedgerError(`no ledger at ${file} — start a session (the scaffold creates it), or run /doctor`);
+	return read.value;
+}
+
+function parseJobsText(file: string, text: string): JobsDocument {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);
@@ -221,22 +216,17 @@ function validatedJobsDocumentAt(file: string): JobsDocument {
 	}
 	ledgerReadStats.validations++;
 	const result = validateJobsDocument(stripLegacyJobFields(parsed), { tolerateLegacyLabels: true });
-	if (!result.ok) {
-		LEDGER_READS.delete(file);
-		throw new LedgerError(`${file} violates the jobs contract:\n  ${result.errors.join("\n  ")}`);
-	}
-	const document = deepFreeze(result.value);
-	LEDGER_READS.set(file, { key, text, document });
-	return document;
+	if (!result.ok) throw new LedgerError(`${file} violates the jobs contract:\n  ${result.errors.join("\n  ")}`);
+	return deepFreeze(result.value);
 }
 
 /**
- * The last validated document per ledger file, keyed by its file identity and exact text. A full read used to parse and
- * schema-check the whole ledger (2,000+ jobs, megabytes: ~200 ms), and the authority paths read it once per job and once
- * per grant, so a parent with a few PRs open spent minutes per tick blocked. Reads stay fresh (the identity is checked on
- * every call). The cached document is deep-frozen and only `ledgerJobsView` hands it out; `readJobsDocument` clones it.
+ * Validated ledger documents (see `FileReadCache`). A full read used to parse and schema-check the whole ledger (2,000+
+ * jobs, megabytes: ~200 ms), and the authority paths read it once per job and once per grant, so a parent with a few
+ * PRs open spent minutes per tick blocked. The cached document is deep-frozen and only `ledgerJobsView` hands it out;
+ * `readJobsDocument` clones it.
  */
-const LEDGER_READS = new Map<string, { key: string; text: string; document: JobsDocument }>();
+const LEDGER_READS = new FileReadCache<JobsDocument>();
 
 /** Count of full parse-and-validate passes (cache misses); tests read it to prove an unchanged ledger is not re-checked. */
 export const ledgerReadStats = { validations: 0 };

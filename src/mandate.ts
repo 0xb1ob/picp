@@ -8,7 +8,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
 	type CheckpointKind,
@@ -52,7 +52,7 @@ import { assertDispatchAllowed, type DispatchAuthorityJob, riskGateExempt } from
 import { openScheduleRunStore, type ScheduleRunStore } from "./schedule-runs.ts";
 import { runAuthority, runRiskPreapproval, scheduleRunVerdict, type ScheduleAuthorityContext } from "./schedule-authority.ts";
 import { continuationProof, continueAdmittedWork, issueAdmissions } from "./mandate-continuity.ts";
-import { deepFreeze, fileIdentity, validatedOnce } from "./validated-text.ts";
+import { deepFreeze, FileReadCache, validatedOnce } from "./validated-text.ts";
 
 export * from "./mandate-accounting.ts";
 export * from "./mandate-permission.ts";
@@ -340,8 +340,8 @@ export interface MandateStoreOptions {
 }
 
 export const liveGrants = (all: readonly Mandate[]): Mandate[] => all.filter((m) => m.status === "active" || m.status === "paused" || m.continuity !== undefined);
-/** The last validated grant per mandate file, keyed by its stat identity (see `MandateStore.get`); callers get clones. */
-const MANDATE_READS = new Map<string, { key: string; mandate: Mandate }>();
+/** Validated grants per mandate file (see `FileReadCache`), deep-frozen; `get` and `list` hand out clones. */
+const MANDATE_READS = new FileReadCache<Mandate>();
 
 export class MandateStore {
 	readonly home: string;
@@ -382,23 +382,15 @@ export class MandateStore {
 		return mandate && structuredClone(mandate);
 	}
 
-	/** The validated grant, shared and deep-frozen (never edit it); an unchanged file (`fileIdentity`) is not re-read. */
+	/** The validated grant, shared and deep-frozen (never edit it); an unchanged file is not re-parsed (`FileReadCache`). */
 	#view(id: string | undefined): Mandate | undefined {
 		if (id === undefined) return undefined;
 		const file = this.file(id);
-		const key = fileIdentity(file);
-		if (key === undefined) return undefined;
-		const hit = MANDATE_READS.get(file);
-		if (hit?.key === key) return hit.mandate;
-		const text = readFileSync(file, "utf8");
-		const parsed = validatedOnce(file, text, JSON.parse(text), (v) => validate<Mandate>(MandateSchema, v));
-		if (!parsed.ok) {
-			MANDATE_READS.delete(file);
-			throw new MandateError(`${file} violates the mandate contract:\n  ${parsed.errors.join("\n  ")}`);
-		}
-		const mandate = deepFreeze(structuredClone(parsed.value));
-		MANDATE_READS.set(file, { key, mandate });
-		return mandate;
+		return MANDATE_READS.read(file, (text) => {
+			const parsed = validatedOnce(file, text, JSON.parse(text), (v) => validate<Mandate>(MandateSchema, v));
+			if (!parsed.ok) throw new MandateError(`${file} violates the mandate contract:\n  ${parsed.errors.join("\n  ")}`);
+			return deepFreeze(structuredClone(parsed.value));
+		})?.value;
 	}
 
 	list(): Mandate[] {

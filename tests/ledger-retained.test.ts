@@ -3,12 +3,14 @@
  * mintJobId's seeded draws, Ledger.history and importJobs (no production caller), and the legacy-strip sweep.
  */
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type Job, LAYOUT } from "../src/contracts.ts";
 import { initJobsDocument, Ledger, ledgerJobsView, ledgerReadStats, mintJobId, readJobsDocument } from "../src/ledger.ts";
 import { recordAssessedRisk } from "../src/ledger-filter.ts";
+import { FileReadCache } from "../src/validated-text.ts";
 import { createScratchLedger } from "./harness/index.ts";
 
 const NOW = new Date("2026-09-04T10:00:00Z");
@@ -139,4 +141,36 @@ test("stall: an unchanged ledger is validated once, callers get private copies, 
 	// A broken file is never served from the cache.
 	writeFileSync(join(scratch.path, LAYOUT.jobsFile), "{ not json");
 	assert.throws(() => readJobsDocument(scratch.path), /is not JSON/);
+});
+
+test("stall: FileReadCache trusts a file's identity only once it has settled, so quick same-size rewrites are never stale", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "cp-read-cache-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const file = join(dir, "state.json");
+	let clock = Date.now();
+	const cache = new FileReadCache<string>({ now: () => clock });
+	const parse = (text: string) => text.trim();
+	writeFileSync(file, "aaaa\n");
+	assert.equal(cache.read(file, parse)?.value, "aaaa");
+	// Just written: kernel timestamps are coarse and inodes reused, so the identity proves nothing yet and the text is
+	// compared on every read (an unchanged text still skips the parse).
+	assert.equal(cache.read(file, parse)?.value, "aaaa");
+	assert.deepEqual(cache.stats, { textReads: 2, parses: 1 });
+	writeFileSync(file, "bbbb\n");
+	assert.equal(cache.read(file, parse)?.value, "bbbb", "a same-size rewrite in the same clock tick is seen");
+	// Settled (last changed well before it was cached): the identity alone is trusted and nothing is read.
+	clock += 10_000;
+	cache.read(file, parse);
+	const settled = { ...cache.stats };
+	for (let index = 0; index < 50; index++) assert.equal(cache.read(file, parse)?.value, "bbbb");
+	assert.deepEqual(cache.stats, settled);
+	// A change after that moves the identity (here its size; in production also its change times), so it is a miss again.
+	writeFileSync(file, "cccccc\n");
+	assert.equal(cache.read(file, parse)?.value, "cccccc");
+	// A failed parse is never cached, and a missing file is undefined.
+	writeFileSync(file, "dddd\n");
+	assert.throws(() => cache.read(file, () => { throw new Error("bad"); }), /bad/);
+	assert.equal(cache.read(file, parse)?.value, "dddd");
+	rmSync(file);
+	assert.equal(cache.read(file, parse), undefined);
 });
