@@ -267,3 +267,23 @@ test("isPidAlive: an exited but unreaped (zombie) process is not alive", async (
 		assert.equal(isPidAlive(holder), true);
 	});
 });
+
+test("stall: an unchanged fleet file is served from cache as private copies, and any rewrite is seen", async (t) => {
+	const home = withHome(t);
+	const store = new FleetStore({ home: home.path });
+	await store.add(makeRecord({ job_id: "cp-a" }));
+	// Callers own what they get: editing a read, a get or a list result never reaches the next read.
+	store.read().jobs[0]!.project = "edited";
+	store.get("cp-a")!.project = "edited";
+	store.list()[0]!.project = "edited";
+	assert.equal(store.get("cp-a")!.project, "demo");
+	// A write by another store instance (another process, in production) is seen at once.
+	await new FleetStore({ home: home.path }).patch("cp-a", { phase: "held", reported_at: isoTimestamp() });
+	assert.equal(store.get("cp-a")!.phase, "held");
+	// So is a hand edit of the file, and a missing file is an empty fleet again.
+	const file = join(home.path, LAYOUT.fleetFile);
+	writeFileSync(file, readFileSync(file, "utf8").replace('"project": "demo"', '"project": "deme"'));
+	assert.equal(store.get("cp-a")!.project, "deme");
+	writeFileSync(file, "{ not json");
+	assert.throws(() => store.read(), /is not valid JSON/);
+});

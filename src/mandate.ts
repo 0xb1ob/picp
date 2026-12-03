@@ -8,7 +8,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
 	type CheckpointKind,
@@ -45,14 +45,14 @@ import { readScheduleFile } from "./viewer/schedule-core.ts";
 import { assertGrantsPermit, type GrantPermission, type GrantUse, selectGrant, inFlightRecord, isInFlight } from "./mandate-permission.ts";
 import { formatMandate } from "./mandate-format.ts";
 import { preapprovedRow, riskPreapproval, withPreapproval } from "./risk-preapproval.ts";
-import { type Ledger, readJobsDocument } from "./ledger.ts";
+import { type Ledger, ledgerJobsView, readJobsDocument } from "./ledger.ts";
 import { grantPolicyRefusal, loadTokenCeiling } from "./mandate-defaults.ts";
 import { describeRefMismatch, describeRefVerification, type RefVerification, verifyExternalRef } from "./verify-external-ref.ts";
 import { assertDispatchAllowed, type DispatchAuthorityJob, riskGateExempt } from "./dispatch-authority.ts";
 import { openScheduleRunStore, type ScheduleRunStore } from "./schedule-runs.ts";
 import { runAuthority, runRiskPreapproval, scheduleRunVerdict, type ScheduleAuthorityContext } from "./schedule-authority.ts";
 import { continuationProof, continueAdmittedWork, issueAdmissions } from "./mandate-continuity.ts";
-import { validatedOnce } from "./validated-text.ts";
+import { deepFreeze, FileReadCache, validatedOnce } from "./validated-text.ts";
 
 export * from "./mandate-accounting.ts";
 export * from "./mandate-permission.ts";
@@ -340,6 +340,9 @@ export interface MandateStoreOptions {
 }
 
 export const liveGrants = (all: readonly Mandate[]): Mandate[] => all.filter((m) => m.status === "active" || m.status === "paused" || m.continuity !== undefined);
+/** Validated grants per mandate file (see `FileReadCache`), deep-frozen; `get` and `list` hand out clones. */
+const MANDATE_READS = new FileReadCache<Mandate>();
+
 export class MandateStore {
 	readonly home: string;
 	readonly #now: () => Date;
@@ -357,10 +360,10 @@ export class MandateStore {
 	}
 	continuationProof(jobId: string) {
 		const job = this.runContext().ledgerJob(jobId);
-		return continuationProof(this.home, job, this.list(), this.#stamp());
+		return continuationProof(this.home, job, this.listView(), this.#stamp());
 	}
 	runContext(): ScheduleAuthorityContext {
-		return { home: this.home, runs: this.scheduleRuns, ledgerJob: (id) => existsSync(join(this.home, LAYOUT.jobsFile)) ? readJobsDocument(this.home).jobs.find((job) => job.id === id) : undefined };
+		return { home: this.home, runs: this.scheduleRuns, ledgerJob: (id) => { if (!existsSync(join(this.home, LAYOUT.jobsFile))) return undefined; const job = ledgerJobsView(this.home).find((entry) => entry.id === id); return job && structuredClone(job); } };
 	}
 
 	/** Every instant this store writes, normalized once here to second precision (a caller's `…:20.123Z` included). */
@@ -375,16 +378,27 @@ export class MandateStore {
 	}
 
 	get(id: string | undefined): Mandate | undefined {
+		const mandate = this.#view(id);
+		return mandate && structuredClone(mandate);
+	}
+
+	/** The validated grant, shared and deep-frozen (never edit it); an unchanged file is not re-parsed (`FileReadCache`). */
+	#view(id: string | undefined): Mandate | undefined {
 		if (id === undefined) return undefined;
 		const file = this.file(id);
-		if (!existsSync(file)) return undefined;
-		const text = readFileSync(file, "utf8");
-		const parsed = validatedOnce(file, text, JSON.parse(text), (v) => validate<Mandate>(MandateSchema, v));
-		if (!parsed.ok) throw new MandateError(`${file} violates the mandate contract:\n  ${parsed.errors.join("\n  ")}`);
-		return parsed.value;
+		return MANDATE_READS.read(file, (text) => {
+			const parsed = validatedOnce(file, text, JSON.parse(text), (v) => validate<Mandate>(MandateSchema, v));
+			if (!parsed.ok) throw new MandateError(`${file} violates the mandate contract:\n  ${parsed.errors.join("\n  ")}`);
+			return deepFreeze(structuredClone(parsed.value));
+		})?.value;
 	}
 
 	list(): Mandate[] {
+		return this.listView().map((mandate) => structuredClone(mandate));
+	}
+
+	/** `list()` without the copies, oldest first: shared and deep-frozen, for read-only paths that run per job or per tick. */
+	listView(): readonly Mandate[] {
 		const dir = join(this.home, LAYOUT.mandates);
 		if (!existsSync(dir)) return [];
 		const all: Mandate[] = [];
@@ -392,7 +406,7 @@ export class MandateStore {
 			if (!entry.endsWith(".json")) continue;
 			const id = entry.slice(0, -".json".length);
 			try {
-				const mandate = this.get(id);
+				const mandate = this.#view(id);
 				if (mandate) all.push(mandate);
 			} catch {
 				// Skip a torn file; get() still throws on a direct read.
@@ -440,7 +454,7 @@ export class MandateStore {
 	/** The ledger job's schedule scope (its `schedule:` label and the mandate that schedule names), for `covers`. */
 	scheduleOf(jobId: string): ScheduleScope {
 		if (!existsSync(join(this.home, LAYOUT.jobsFile))) return {};
-		const labels = readJobsDocument(this.home).jobs.find((job) => job.id === jobId)?.labels;
+		const labels = ledgerJobsView(this.home).find((job) => job.id === jobId)?.labels;
 		return scheduleScope(scheduleIdOf(labels), this.scheduleMandates());
 	}
 
@@ -644,7 +658,7 @@ export class MandateStore {
 		if (refusal) throw new MandateError(`cannot enroll ${job.jobId}: ${refusal}`);
 		const next = { ...mandate, job_ids: [...(mandate.job_ids ?? []), job.jobId] };
 		if (existsSync(join(this.home, LAYOUT.jobsFile))) {
-			const record = readJobsDocument(this.home).jobs.find((entry) => entry.id === job.jobId);
+			const record = ledgerJobsView(this.home).find((entry) => entry.id === job.jobId);
 			if (record) next.admissions = [...(mandate.admissions ?? []), ...issueAdmissions(next, [record], this.#stamp())];
 		}
 		return this.#write(next);
@@ -687,11 +701,11 @@ export class MandateStore {
 	selection(use: GrantUse, job: { jobId: string; project: string; kind?: JobKind; pathHints?: string[] }, jobs: readonly MandateUsageJob[] = []) {
 		if (runAuthority(this.runContext(), job.jobId).source === "schedule-run") return undefined;
 		const record = inFlightRecord({ ...job, jobKind: job.kind }, jobs);
-		return selectGrant(this.list(), use, { ...job, jobKind: job.kind, continuationProof: this.continuationProof(job.jobId), ...this.scheduleOf(job.jobId), startedAt: record?.dispatched_at ?? this.jobCreatedAt(job.jobId), inFlight: record !== undefined, failed: record?.phase === "failed" }, this.#stamp(), jobs);
+		return selectGrant(this.listView(), use, { ...job, jobKind: job.kind, continuationProof: this.continuationProof(job.jobId), ...this.scheduleOf(job.jobId), startedAt: record?.dispatched_at ?? this.jobCreatedAt(job.jobId), inFlight: record !== undefined, failed: record?.phase === "failed" }, this.#stamp(), jobs);
 	}
 
 	jobCreatedAt(jobId: string): string | undefined {
-		return existsSync(join(this.home, LAYOUT.jobsFile)) ? readJobsDocument(this.home).jobs.find((job) => job.id === jobId)?.created_at : undefined;
+		return existsSync(join(this.home, LAYOUT.jobsFile)) ? ledgerJobsView(this.home).find((job) => job.id === jobId)?.created_at : undefined;
 	}
 
 	/**
