@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { daemonPaths, OUTER_SOURCES } from "../../src/service/daemon-files.ts";
+import { FORWARD_TIMEOUT_MS } from "../../src/service/daemon-outer.ts";
 import { createScratchHome, REPO_ROOT } from "../harness/index.ts";
 
 const INNER_SOURCES = ["daemon-runtime.ts", "daemon-tunnel.ts", "daemon-tunnel-files.ts"];
@@ -92,7 +93,8 @@ function rig(t: TestContext, { scale = 1, inner = "real" as "real" | "stub", out
 	}
 	const node = join(fakeBin, "node");
 	const zero = Date.now();
-	writeFileSync(node, `#!/bin/sh\nCP_TEST_TIME_SCALE=${scale} CP_TEST_TIME_ZERO=${zero} exec ${process.execPath} --import ${PRELOAD} "$@"\n`, { mode: 0o755 });
+	// The outer's forward budgets a real IPC round trip; shrunk 30x it answered "did not answer" while health started.
+	writeFileSync(node, `#!/bin/sh\nCP_TEST_TIME_SCALE=${scale} CP_TEST_TIME_ZERO=${zero} CP_TEST_TIME_REAL_MS=${FORWARD_TIMEOUT_MS} exec ${process.execPath} --import ${PRELOAD} "$@"\n`, { mode: 0o755 });
 	writeFileSync(join(fakeBin, "systemctl"), `#!/bin/sh\necho "$*" >> "${fake}/systemctl.log"\nif [ -e "${fake}/systemctl.fail" ]; then echo "Unit cp-daemon.service not found." >&2; exit 5; fi\n`, { mode: 0o755 });
 	const PATH = `${fakeBin}:${dirname(process.execPath)}:/usr/bin:/bin`;
 	const config = (over: Record<string, unknown> = {}) =>
@@ -289,7 +291,7 @@ test("P14-daemon-outer: one locked outer per home, its socket, and its inner's r
 
 	// The inner's env: the daemon's markers, the config's PATH and the base keys, nothing else from the shell.
 	const [first] = r.starts("inner");
-	const { CP_TEST_TIME_SCALE: _s, CP_TEST_TIME_ZERO: _z, PWD: _p, ...innerEnv } = first!.env!;
+	const { CP_TEST_TIME_SCALE: _s, CP_TEST_TIME_ZERO: _z, CP_TEST_TIME_REAL_MS: _r, PWD: _p, ...innerEnv } = first!.env!;
 	assert.deepEqual(innerEnv, { HOME: r.home, CP_HOME: r.home, CP_MODE: "multi", PATH: r.PATH, CP_DAEMON_PROTOCOL: "1", CP_DAEMON_STARTED_AT: r.state().started_at, CP_DAEMON_REASON: "start" });
 	r.at("stop");
 	assert.equal(r.cli(["start", "--home", r.home], env).code, 0);
@@ -387,7 +389,7 @@ test("P14-daemon-hash: outer_hash covers every outer source — changing any one
 
 /** The env a stand-in saw, without what the scaled-clock wrapper and its shell add. */
 const roleEnv = (env: Record<string, string> | undefined) => {
-	const { CP_TEST_TIME_SCALE: _s, CP_TEST_TIME_ZERO: _z, PWD: _p, ...rest } = env ?? {};
+	const { CP_TEST_TIME_SCALE: _s, CP_TEST_TIME_ZERO: _z, CP_TEST_TIME_REAL_MS: _r, PWD: _p, ...rest } = env ?? {};
 	return rest;
 };
 
