@@ -382,12 +382,7 @@ export class MandateStore {
 		return mandate && structuredClone(mandate);
 	}
 
-	/**
-	 * The validated grant, shared and deep-frozen: never hand it to code that edits it. `listView()` reads every grant
-	 * (1,500+ files on a long-lived home) and the authority paths ask several times per job, so an unchanged file is not
-	 * read again: the key is its inode, size and change times. Every write here is an atomic rename (a new inode), so a
-	 * rewrite is always a miss, and a hand edit changes the change time.
-	 */
+	/** The validated grant, shared and deep-frozen (never edit it); an unchanged file (`fileIdentity`) is not re-read. */
 	#view(id: string | undefined): Mandate | undefined {
 		if (id === undefined) return undefined;
 		const file = this.file(id);
