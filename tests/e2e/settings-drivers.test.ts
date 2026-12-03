@@ -183,6 +183,79 @@ test("Worker CLIs: unchecking a CLI a rule needs is refused, naming the rules", 
 	assert.deepEqual((await h.field("workers.clis"))?.value, ["pi", "codex"]);
 });
 
+// Scenario (review 1, finding 1): Given only pi checked, When one Save checks the Codex CLI and pins reviews to it on
+//   openai/gpt-5, Then it saves: the codex switches go on and the row stores driver codex. Regression: the row check read
+//   codex_review from the file (still off), so the single Save was a 400.
+test("Worker CLIs: one Save that checks the Codex CLI and pins a rule to it saves", { timeout: 120_000 }, async (t) => {
+	const h = await home(t);
+	const ui = await settingsTab(h);
+	await ui.toggle("codex");
+	await ui.choose(ui.row("reviews").querySelector("select")!, "openai/gpt-5");
+	await ui.choose(ui.cli("reviews"), "codex");
+	await ui.press(ui.section("Model routing"), "Save");
+	await until(() => ui.posts().length, (n) => n === 1, "the save");
+	const [saved] = ui.posts();
+	assert.deepEqual([saved?.status, Object.keys(saved?.json.changes ?? {})], [200, ["models.rubric", "workers.clis"]], String(saved?.body));
+	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), { codex_research: true, codex_ship: true, codex_review: true });
+	const reviews = (h.json(LAYOUT.routingFile).rubric as Json[]).find((row) => row.id === "reviews");
+	assert.deepEqual([reviews?.model, reviews?.driver], ["openai/gpt-5", "codex"]);
+});
+
+// Scenario (review 1, finding 2; A6 over the API): Given reviews pinned to the Claude CLI and claude_research the only claude
+//   switch on, When the API turns claude_research off, Then it is a 400 naming the rule with nothing written; with claude_ship
+//   also on the same write saves (the Claude CLI stays checked). Regression: only a workers.clis write ran the check.
+test("Worker CLIs: turning off a CLI's last class switch a rule needs is refused over the API", { timeout: 120_000 }, async (t) => {
+	const h = await home(t, (root) => {
+		const routing = JSON.parse(readFileSync(join(root, LAYOUT.routingFile), "utf8")) as Json;
+		(routing.rubric as Json[]).find((row) => row.id === "reviews")!.driver = "claude";
+		put(join(root, LAYOUT.routingFile), JSON.stringify(routing));
+		put(join(root, LAYOUT.data, "native.json"), JSON.stringify({ claude_research: true }));
+	});
+	const native = join(h.root, LAYOUT.data, "native.json");
+	const before = readFileSync(native, "utf8");
+	const off = { changes: { "workers.native_claude_research": false } };
+	assert.equal((await h.post("/api/settings/apply", off, true)).status, 400, "a dry run refuses too");
+	const reply = await h.post("/api/settings/apply", off);
+	assert.deepEqual([reply.status, reply.body.error, reply.body.errors], [400, "turning off a CLI's last class switch would leave rows with no worker CLI",
+		["row reviews is pinned to the Claude CLI; set it to Auto or keep Claude CLI checked"]]);
+	assert.equal(readFileSync(native, "utf8"), before, "nothing written");
+	const restore = await h.post("/api/settings/restore", { keys: ["workers.native_claude_research"] });
+	assert.equal(restore.status, 400, "a restore that unchecks it is refused the same way");
+	assert.equal(readFileSync(native, "utf8"), before, "nothing written");
+
+	put(native, JSON.stringify({ claude_research: true, claude_ship: true }));
+	const saved = await h.post("/api/settings/apply", off);
+	assert.deepEqual([saved.status, saved.body.state], [200, "applied"], JSON.stringify(saved.body).slice(0, 400));
+	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), { claude_research: false, claude_ship: true });
+});
+
+// Scenario (review 1, finding 3): Given reviews pinned to the Claude CLI, When a rubric write sends that row without a
+//   driver while changing its thinking, Then the pin stays; When it sends driver null, Then the row is Auto again.
+//   Regression: an absent driver silently deleted the pin.
+test("models.rubric: an absent driver keeps the pin; driver null is Auto", { timeout: 120_000 }, async (t) => {
+	const h = await home(t, (root) => {
+		const routing = JSON.parse(readFileSync(join(root, LAYOUT.routingFile), "utf8")) as Json;
+		(routing.rubric as Json[]).find((row) => row.id === "reviews")!.driver = "claude";
+		put(join(root, LAYOUT.routingFile), JSON.stringify(routing));
+		put(join(root, LAYOUT.data, "native.json"), JSON.stringify({ claude_research: true, claude_ship: true, claude_review: true }));
+	});
+	const write = async (over: Json) => {
+		const shown = (await h.field("models.rubric"))?.value as Json[];
+		return await h.post("/api/settings/apply", { changes: { "models.rubric": shown.map((row) => {
+			if (row.id !== "reviews") return row;
+			const { driver: _driver, ...rest } = row;
+			return { ...rest, ...over };
+		}) } });
+	};
+	const reviews = () => (h.json(LAYOUT.routingFile).rubric as Json[]).find((row) => row.id === "reviews")!;
+	const kept = await write({ thinking: "low" });
+	assert.deepEqual([kept.status, kept.body.state], [200, "applied"], JSON.stringify(kept.body).slice(0, 400));
+	assert.deepEqual([reviews().thinking, reviews().driver], ["low", "claude"], "the pin stays");
+	const auto = await write({ driver: null });
+	assert.deepEqual([auto.status, auto.body.state], [200, "applied"], JSON.stringify(auto.body).slice(0, 400));
+	assert.equal("driver" in reviews(), false, "driver null unpins");
+});
+
 // Scenario: the parent CLI switch writes driver and reports restart-needed
 //   Given a parent on pi with anthropic/claude-opus-5-5
 //   When the operator picks the Claude CLI for the parent and saves

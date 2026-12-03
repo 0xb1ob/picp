@@ -14,7 +14,7 @@ import { IsoTimestampSchema, type ValidationResult, validate } from "./core.ts";
 import { DEFAULT_BUDGET_CONFIG, DEFAULT_JOB_TOOL_CALL_CAP, DEFAULT_JOB_WALL_CLOCK_SECONDS } from "./limits.ts";
 import { MANDATE_ACTIONS, MANDATE_ASK_ON } from "./mandates.ts";
 import { DEFAULT_QUALITY_THRESHOLD, DEFAULT_QUALITY_VOTERS, GATE_REVIEW_TIMEOUT_MAX_MS, GATE_REVIEW_TIMEOUT_MIN_MS } from "./reviews.ts";
-import { ReviewerModelSchema, ROUTING_DRIVERS, RoutingRuleSchema, ThinkingLevelSchema } from "./routing.ts";
+import { ReviewerModelSchema, ROUTING_DRIVERS, RoutingDriverSchema, RoutingRuleSchema, ThinkingLevelSchema } from "./routing.ts";
 
 /** The CLIs a Settings driver field offers: the Codex CLI is set per rule in Model routing (C8b). */
 const SETTING_DRIVERS = ["pi", "claude"] as const;
@@ -296,6 +296,12 @@ export const SETTING_FIELDS: readonly SettingField[] = deepFreeze([
 
 const FIELD_BY_KEY = new Map<string, SettingField>(SETTING_FIELDS.map((field) => [field.key, field]));
 
+/** A rubric row as a Settings write sends it: `driver: null` is an explicit Auto; an absent `driver` keeps the pin. */
+const RubricEditRowSchema = Type.Object(
+	{ ...RoutingRuleSchema.properties, driver: Type.Optional(Type.Union([RoutingDriverSchema, Type.Null()])) },
+	{ additionalProperties: false },
+);
+
 /** A TypeBox schema for one field's value, built from its descriptor. */
 export function settingValueSchema(field: SettingField): TSchema {
 	const bounds = {
@@ -326,7 +332,7 @@ export function settingValueSchema(field: SettingField): TSchema {
 		case "thinking_level":
 			return Type.Union([ThinkingLevelSchema, Type.Null()]);
 		case "rubric":
-			return Type.Array(RoutingRuleSchema, items);
+			return Type.Array(RubricEditRowSchema, items);
 		case "url":
 			return Type.Union([Type.String(), Type.Null()]);
 		case "driver":

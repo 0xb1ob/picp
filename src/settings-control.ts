@@ -5,12 +5,13 @@
  * (src/settings-write.ts). The viewer only forwards; this runs in the operator's own session.
  */
 import { resolve } from "node:path";
-import { type Mode, ROLES, SETTING_FIELDS, THINKING_LEVELS } from "./contracts.ts";
+import { type Mode, ROLES, type RoutingDriver, SETTING_FIELDS, THINKING_LEVELS } from "./contracts.ts";
 import type { ControlPorts } from "./dashboard-control.ts";
 import { NATIVE_EFFORTS, NATIVE_MODEL } from "./drivers/claude.ts";
 import { CODEX_EFFORTS, CODEX_MODEL, codexRowClass } from "./drivers/codex.ts";
 import { NATIVE_DRIVER_SPECS } from "./drivers/registry.ts";
 import { readSettings } from "./settings.ts";
+import { NATIVE_DRIVERS, type NativeDriver } from "./worker-driver.ts";
 import { applySettings, readSettingsAudit, redact, type SettingsApplyResult, type SettingsWriteRequest } from "./settings-write.ts";
 
 const REVISION_RE = /^[0-9a-f]{64}$/;
@@ -19,17 +20,19 @@ const PEER_MAX = 64;
 
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
+const EFFORTS: Record<RoutingDriver, string[]> = { pi: [...THINKING_LEVELS], claude: ["off", ...NATIVE_EFFORTS], codex: [...CODEX_EFFORTS] };
+const MODEL_RULES: Record<NativeDriver, string> = { claude: NATIVE_MODEL.source, codex: CODEX_MODEL.source };
+
 /** The CLI pickers' choices, from the drivers' own code: each CLI's levels, the model rules and each role's Codex switch. */
 export const DRIVER_CHOICES = Object.freeze({
-	efforts: { pi: [...THINKING_LEVELS], claude: ["off", ...NATIVE_EFFORTS], codex: [...CODEX_EFFORTS] },
-	claude_model: NATIVE_MODEL.source,
-	codex_model: CODEX_MODEL.source,
+	efforts: EFFORTS,
+	claude_model: MODEL_RULES.claude,
+	codex_model: MODEL_RULES.codex,
 	codex_class: Object.fromEntries(ROLES.flatMap((role) => { const codexClass = codexRowClass(role); return codexClass ? [[role, codexClass]] : []; })) as Record<string, string>,
 	/** Auto's order: the native CLIs (`clisFor`), then pi, which runs any model (`model` null). */
 	clis: [
-		{ cli: "claude", label: NATIVE_DRIVER_SPECS.claude.label, model: NATIVE_MODEL.source, efforts: ["off", ...NATIVE_EFFORTS] },
-		{ cli: "codex", label: NATIVE_DRIVER_SPECS.codex.label, model: CODEX_MODEL.source, efforts: [...CODEX_EFFORTS] },
-		{ cli: "pi", label: "pi", model: null, efforts: [...THINKING_LEVELS] },
+		...NATIVE_DRIVERS.map((cli) => ({ cli, label: NATIVE_DRIVER_SPECS[cli].label, model: MODEL_RULES[cli] as string | null, efforts: EFFORTS[cli] })),
+		{ cli: "pi" as const, label: "pi", model: null, efforts: EFFORTS.pi },
 	],
 });
 

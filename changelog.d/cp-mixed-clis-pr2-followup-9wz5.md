@@ -1,0 +1,1 @@
+- Worker CLIs follow-up: one Settings Save that checks the Codex CLI and pins a rule to it now saves (the row checks read the switches the same write stores); a `workers.native_*` set or restore that turns off a CLI's last class switch is refused 400 naming each rule it would strand; an absent `driver` on a `models.rubric` row keeps its pin and only `driver: null` (Auto) unpins.

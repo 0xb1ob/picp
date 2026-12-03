@@ -596,7 +596,7 @@ models matching `drivers.claude_model` ("<id> (not a Claude model)" for a curren
 `drivers.efforts.claude`; on the Codex CLI `drivers.codex_model` and `drivers.efforts.codex`. Fallbacks keep pi's whole
 list. A row its CLI cannot run gets an inline alert, and one section alert names them all ("These rules need a new
 model, effort or CLI: …"). A pin on an unchecked CLI, or an Auto row no checked CLI runs, is flagged once the set is
-drafted or the row is edited. Auto sends no `driver`; a pin sends it. Save stays off until each row is valid; one Save
+drafted or the row is edited. Auto on a saved pin sends `driver: null`; a pin sends it. Save stays off until each row is valid; one Save
 posts `workers.clis` with the edited rows. The section counts the CLI set as one unsaved change, and checking back to
 the saved set drops it. *Restore defaults* there restores `["models.rubric", "workers.clis"]`: only pi checked and
 every rule back to Auto. *Parent and operator models* opens with **Parent CLI** (`models.parent_driver`);
