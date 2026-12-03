@@ -462,8 +462,8 @@ test("P20-settings-page: four sections; Save posts If-Match, the control token a
 	const ui = await settingsTab(t);
 	assert.deepEqual(ui.tab.$$("section.settings-section > h2").map((h) => h.textContent), [
 		"Model routing", "Parent and operator models", "Grant defaults", "Job limits", "Job bounds", "Auto-compaction", "Reviews",
-		"Provider quota", "Automatic updates", "Dashboard address", "Boards", "Native workers", "Devices",
-	], "the twelve settings sections, then the served page's Devices");
+		"Provider quota", "Automatic updates", "Dashboard address", "Boards", "Devices",
+	], "the eleven settings sections, then the served page's Devices");
 	assert.doesNotMatch(ui.tab.text(), /Allowed models/, "the retired fence is gone from the page");
 	assert.equal(ui.section("Model routing").querySelectorAll("li.settings-rule").length, 4, "one row per shipped rubric entry");
 	const people = ui.section("Parent and operator models");
@@ -514,7 +514,7 @@ test("P20-settings-rubric: rubric edits post the whole row list; restore bodies 
 	await ui.press(ui.section("Grant defaults"), "Restore defaults");
 	await until(() => ui.posts().length, (n) => n === 4, "three restores");
 	assert.deepEqual(ui.posts().slice(1).map((p) => [p.path, p.json.keys ?? p.json.section]), [
-		["/api/settings/restore", ["models.rubric", "workers.driver"]],
+		["/api/settings/restore", ["models.rubric", "workers.clis"]],
 		["/api/settings/restore", ["models.parent_driver", "models.parent", "models.parent_thinking", "models.operator_driver", "models.operator", "models.operator_thinking"]],
 		["/api/settings/restore", "grants"],
 	]);
@@ -552,7 +552,7 @@ test("P20-settings-restore-race: Restore in other sections while one is in fligh
 	await until(() => restores().length, (n) => n === 3, "three restores after the held one");
 	await until(() => restoreButton("Grant defaults").hasAttribute("disabled"), (busy) => !busy, "the last section settles");
 	assert.deepEqual(restores().map((p) => [p.status, p.json.keys ?? p.json.section]), [
-		[200, ["models.rubric", "workers.driver"]],
+		[200, ["models.rubric", "workers.clis"]],
 		[200, ["models.parent_driver", "models.parent", "models.parent_thinking", "models.operator_driver", "models.operator", "models.operator_thinking"]],
 		[200, "grants"],
 	], "each section once, in click order, none refused as stale");

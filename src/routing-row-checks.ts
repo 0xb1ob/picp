@@ -1,5 +1,6 @@
 /** The per-row driver, effort and role-deny checks a Settings rubric write is refused on, each tagged by field. */
-import type { RoutingConfig, RoutingRule } from "./contracts.ts";
+import type { RoutingConfig, RoutingDriver, RoutingRule } from "./contracts.ts";
+import { strandedRows } from "./drivers/registry.ts";
 import { isNativeModel, NATIVE_EFFORTS } from "./drivers/claude.ts";
 import { CODEX_EFFORTS, codexPersistRefusal, codexRowClass, isCodexModel } from "./drivers/codex.ts";
 import { deniedFor } from "./routing.ts";
@@ -12,9 +13,12 @@ export interface RowRefusal {
 	message: string;
 }
 
-/** `prior` is the same row as the file held it (legacy roles normalised); absent, every check applies. */
+/**
+ * `prior` is the same row as the file held it (legacy roles normalised); absent, every check applies. `enabled`, the
+ * checked worker CLIs, refuses a new or changed row they leave with no CLI.
+ */
 export function routingRowRefusals(
-	home: string, config: RoutingConfig, row: RoutingRule, prior?: Record<string, unknown>,
+	home: string, config: RoutingConfig, row: RoutingRule, prior?: Record<string, unknown>, enabled?: readonly RoutingDriver[],
 ): RowRefusal[] {
 	const out: RowRefusal[] = [];
 	const add = (field: RowRefusal["field"], message: string): void => void out.push({ field, message });
@@ -25,6 +29,7 @@ export function routingRowRefusals(
 	const kept = prior !== undefined && JSON.stringify(prior) === JSON.stringify(row);
 	const off = driver === "codex" && !kept ? codexPersistRefusal(home, `row ${id}`, codexRowClass(row.role)) : undefined;
 	if (off !== undefined) add("driver", off);
+	else if (enabled !== undefined && !kept) for (const message of strandedRows([row], enabled)) add("driver", message);
 	if (driver === "claude" && !isNativeModel(model)) {
 		add("model", `row ${id}: the Claude CLI runs only an anthropic/claude-… model, not ${model}; pick one for this row`);
 	}

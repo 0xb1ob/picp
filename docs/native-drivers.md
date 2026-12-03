@@ -284,8 +284,8 @@ never opens it. Recommend an auth-only settings file for workers.
 
 ## N3b research wiring
 
-**The switch.** `workers.native_claude_research` (dashboard Settings → *Native workers*, file `data/native.json`, key
-`claude_research`) is OFF by default. It changes nothing on its own: a job runs native only when `cp_dispatch` also
+**The switch.** `workers.native_claude_research` (an API-only settings key since Worker CLIs; the Claude CLI box under dashboard
+Settings → *Model routing* sets all three claude switches; file `data/native.json`, key `claude_research`) is OFF by default. It changes nothing on its own: a job runs native only when `cp_dispatch` also
 names `driver: "claude"` or its rubric row carries `driver: "claude"` ([S1](#routing-level-driver-s1)). pi stays the
 default driver, and no shipped routing row names claude.
 
@@ -671,18 +671,18 @@ refusal) and never runs pi. An explicit or locked native job is refused by name 
 **Rollback** means restoring both `.bak` files. New dispatches follow the restored files at once. Jobs that already
 started keep their driver.
 
-**The flip from Settings.** Dashboard Settings → *Model routing* → **Workers CLI** (`workers.driver`) does the flip for
-every worker type at once, through the audited settings path. Claude CLI sets `driver: "claude"` on every rubric row
-and turns `claude_research`, `claude_ship` and `claude_review` on; pi deletes every row's `driver` (absent is pi) and
-deletes those three switches (absent is off). Since C8b a set leaves a row on the Codex CLI alone; restore still clears it. `max_concurrent` is never touched by the Workers CLI (Job limits sets it). The router reads the same files as
-before, so no routing code changed. Every rubric role has a native class (`nativeClassOf`), so no row stays pinned.
-Under native, each row's model picker lists only Anthropic Claude models and its thinking picker only the Claude
-effort levels. The page names each row that needs a new model or effort and keeps Save off until all are valid. A
-write that would leave a claude row on another model, or on `minimal`, is refused 400 and nothing is written. Fallbacks
-are kept as they are. A non-Claude fallback stays the row's pi lane, under the S1 router rules above. The read model
-reports `workers.driver` as the one driver every row names; when rows disagree it is null and names the split. A
-claude value also names any switch still off. *Restore defaults* on that section puts the shipped models back and sets
-pi.
+**The flip from Settings.** Dashboard Settings → *Model routing* → **Worker CLIs** (`workers.clis`) is a checkbox per
+CLI (pi, Claude CLI, Codex CLI), written through the audited settings path. Checking the Claude CLI turns
+`claude_research`, `claude_ship` and `claude_review` on, and unchecking it deletes them; the Codex CLI box does the same
+for the three `codex_*` switches, and unchecking pi stores `pi_workers: false`. A rule with no CLI is Auto: an
+`anthropic/claude-…` rule runs on the Claude CLI once it is checked, else on pi; a rule pinned to a CLI stays there and
+never moves to another. `max_concurrent` is never touched (Job limits sets it). An Auto rule's model picker lists every
+model a checked CLI runs, and its thinking picker the efforts of the CLI it resolves to; a pinned rule's pickers follow
+its CLI. Unchecking a CLI a rule needs (a pin on it, or an Auto rule no other checked CLI runs) is refused 400 naming
+each rule, and the page names the same rules and keeps Save off. Fallbacks are kept as they are. A non-Claude fallback
+stays the row's pi lane, under the S1 router rules above. The read model reports the checked set and names any class
+switch of a checked CLI still off. *Restore defaults* on that section puts the shipped models back, checks only pi and
+sets every rule back to Auto.
 
 ## Native reviewer (N4h)
 
@@ -1214,8 +1214,8 @@ Every other role, kind and delivery stays on pi. No `data/*.json` or `defaults/r
 
 **Switches (`data/native.json`).** `codex_research`, `codex_ship`, `codex_review` (booleans, default off) and
 `codex_max_concurrent` (1-4, default 1, counted apart from Claude's `max_concurrent`). `codex_research`, (C6)
-`codex_review` and (C7b) `codex_ship` select. Since C8, Settings → Native workers sets the three switches (on writes
-`true`, off deletes the key); it never sets `codex_max_concurrent`. A codex row is set on its rule under Model routing
+`codex_review` and (C7b) `codex_ship` select. Since C8, Settings sets the three switches (on writes
+`true`, off deletes the key; since Worker CLIs the Codex CLI box sets all three); it never sets `codex_max_concurrent`. A codex row is set on its rule under Model routing
 (C8b, below).
 
 **Selection** (`codexSelectionRefusal` in `src/drivers/codex.ts`), each a named refusal before any lease, in order:
@@ -1776,8 +1776,8 @@ ships **off**; no `data/*.json` or `defaults/routing*.json` was edited and no sh
 - **Settings.** `workers.native_codex_research`, `workers.native_codex_ship` and `workers.native_codex_review` (42
   catalog fields) sit under Native workers beside the Claude switch. On writes `true`; off and restore delete the key,
   so a home that turned codex off again has no codex key. There is no availability check at write time: selection
-  refuses by name and `/doctor` explains. The Workers CLI still offers pi and claude only and never touches a codex
-  switch; `codex_max_concurrent` stays hand-written. Since C8b a rule's own CLI select writes a codex row (below).
+  refuses by name and `/doctor` explains. Since Worker CLIs (`workers.clis`) the page shows a Codex CLI checkbox instead,
+  and these keys are API-only; `codex_max_concurrent` stays hand-written. Since C8b a rule's own CLI select writes a codex row (below).
 - **`/doctor`** (`src/codex-doctor.ts`, selection's own probes): `codex.containment` (`systemd-run` and
   `CP_WORKER_MEMORY_MAX`), `codex.cli` (`codex --version` against the floor; missing or below it names `codex update`),
   `codex.login` (the `codex login status` exit code only, `HOME=/nonexistent`; named `codex login`) and
@@ -1810,6 +1810,10 @@ key, an absent key keeps the stored one), and `refuseRoutingRows` keeps every gu
 `codexPersistRefusal`, the Codex model and effort rules, and the allow list and `deny_by_role`, now also when only the
 driver moved to codex. `data/native.json` is never written by a rubric save. A Workers CLI set leaves codex rows (the
 read model reports the other rows and notes `codex on {ids}`); restoring Model routing clears every driver.
+
+Since Worker CLIs (`workers.clis`) the select is Auto plus each checked CLI that runs the rule's model and thinking,
+with no class-switch gating on the page; an absent `driver` in a rubric write is Auto (the key is deleted), and the
+Codex CLI checkbox replaces the Workers CLI select. See docs/contracts.md §Settings catalog, CLI writes.
 
 **Persisted shapes.** Only `rubric[].driver` in `data/routing.json`; no new file or key. With every codex switch off the
 page offers no Codex and the server refuses a changed codex row, so no codex value can be written (T-row, CX-off-2).

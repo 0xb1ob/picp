@@ -36,7 +36,7 @@ const LIVE_PHASES: readonly string[] = ["launching", "waiting", "held"];
 const RESEARCH_DELIVERIES: readonly Delivery[] = ["local", "answer", "board", "pipeline"];
 const SHIP_DELIVERIES: readonly Delivery[] = ["pr", "local"];
 const SWITCH_WHERE: Record<NativeClass, string> = {
-	claude_research: "dashboard Settings → Native workers",
+	claude_research: "dashboard Settings → Model routing → Worker CLIs",
 	claude_ship: "data/native.json claude_ship",
 	claude_review: "data/native.json claude_review",
 };

@@ -14,7 +14,7 @@ import { IsoTimestampSchema, type ValidationResult, validate } from "./core.ts";
 import { DEFAULT_BUDGET_CONFIG, DEFAULT_JOB_TOOL_CALL_CAP, DEFAULT_JOB_WALL_CLOCK_SECONDS } from "./limits.ts";
 import { MANDATE_ACTIONS, MANDATE_ASK_ON } from "./mandates.ts";
 import { DEFAULT_QUALITY_THRESHOLD, DEFAULT_QUALITY_VOTERS, GATE_REVIEW_TIMEOUT_MAX_MS, GATE_REVIEW_TIMEOUT_MIN_MS } from "./reviews.ts";
-import { ReviewerModelSchema, RoutingRuleSchema, ThinkingLevelSchema } from "./routing.ts";
+import { ReviewerModelSchema, ROUTING_DRIVERS, RoutingRuleSchema, ThinkingLevelSchema } from "./routing.ts";
 
 /** The CLIs a Settings driver field offers: the Codex CLI is set per rule in Model routing (C8b). */
 const SETTING_DRIVERS = ["pi", "claude"] as const;
@@ -124,7 +124,7 @@ export const SETTING_KEYS = [
 	"workers.native_codex_research",
 	"workers.native_codex_ship",
 	"workers.native_codex_review",
-	"workers.driver",
+	"workers.clis",
 	"boards.port",
 	"boards.host",
 	"boards.index",
@@ -149,6 +149,8 @@ export interface SettingField {
 	enum?: readonly string[];
 	min_items?: number;
 	max_items?: number;
+	/** An `enum_list` that names each value at most once. */
+	unique_items?: true;
 	max_length?: number;
 	default: SettingValue;
 	applies: SettingApplies;
@@ -215,7 +217,7 @@ export const SETTING_FIELDS: readonly SettingField[] = deepFreeze([
 		operator_compact_at_tokens: { file_key: "compact_at_tokens", type: "integer", minimum: 1, maximum: SAFE_MAX, default: 200000, label: "Operator compaction threshold (tokens)", help: "Context size at which the operator session compacts; an invalid value keeps the default, 150000 when the Operator CLI is the Claude CLI." },
 	}),
 	...group("models", "routing", { applies: "next_dispatch", on_invalid: "refuse" }, {
-		rubric: { file_key: "rubric", type: "rubric", max_items: 64, default: [], label: "Worker models", help: "Model, fallbacks, thinking and CLI per rubric row (Codex only while its class switch is on); restore puts back the shipped rows." },
+		rubric: { file_key: "rubric", type: "rubric", max_items: 64, default: [], label: "Worker models", help: "Model, fallbacks, thinking and CLI per rubric row (Auto, or a pin to one checked worker CLI); restore puts back the shipped rows." },
 	}),
 	...group("models", "parent", { applies: "next_parent_start", on_invalid: "default" }, {
 		parent: { file_key: "model", env: "CP_PARENT_MODEL", type: "model_ref", default: null, label: "Parent model", help: "Switches the running parent when its current turn ends; else the next start. A later Settings change beats an earlier cp_parent model. Beats CP_PARENT_MODEL and the saved control model. Empty unsets it." },
@@ -262,9 +264,12 @@ export const SETTING_FIELDS: readonly SettingField[] = deepFreeze([
 		native_codex_research: { file_key: "codex_research", type: "boolean", default: false, label: "Codex CLI research workers", help: `Planner research (delivery local or answer)${CODEX_HELP}` },
 		native_codex_ship: { file_key: "codex_ship", type: "boolean", default: false, label: "Codex CLI ship workers", help: `Implementer ship jobs (delivery pr or local)${CODEX_HELP}` },
 		native_codex_review: { file_key: "codex_review", type: "boolean", default: false, label: "Codex CLI reviewers", help: `Gate reviews${CODEX_HELP}` },
-	}),
-	...group("workers", "routing", { applies: "next_dispatch", on_invalid: "refuse" }, {
-		driver: { type: "driver", enum: [...SETTING_DRIVERS], default: "pi", label: "Workers CLI", help: "pi or the Claude CLI for every worker type at once: sets the driver of each data/routing.json rubric row not on the Codex CLI, and data/native.json claude_research, claude_ship and claude_review (on for claude, off for pi). Under claude every row needs an Anthropic Claude model (provider anthropic, id claude-…) and a Claude effort level. Off refuses resumes and revives of live native jobs; they never move to pi. A full CLI queues new jobs (waiting for its capacity); they never run on another CLI." },
+		clis: {
+			type: "enum_list", enum: [...ROUTING_DRIVERS], min_items: 1, max_items: ROUTING_DRIVERS.length, unique_items: true, default: ["pi"], label: "Worker CLIs",
+			help: "The CLIs workers may run on. A rule set to Auto runs on its model's own CLI when checked (the Claude CLI for an Anthropic Claude model, the Codex CLI for an OpenAI GPT model), else on pi;"
+				+ " when that CLI is busy, out of quota or signed out it runs on pi with the same model if pi is checked. A rule pinned to a CLI never moves to another."
+				+ " Checking a CLI turns its data/native.json class switches on; unchecking turns them off. Unchecking a CLI a rule needs is refused, naming the rule.",
+		},
 	}),
 	...group("boards", "daemon", { applies: "boards_listener", on_invalid: "disable" }, {
 		port: {
@@ -301,6 +306,7 @@ export function settingValueSchema(field: SettingField): TSchema {
 	const items = {
 		...(field.min_items === undefined ? {} : { minItems: field.min_items }),
 		...(field.max_items === undefined ? {} : { maxItems: field.max_items }),
+		...(field.unique_items ? { uniqueItems: true } : {}),
 	};
 	switch (field.type) {
 		case "integer":

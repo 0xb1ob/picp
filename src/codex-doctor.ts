@@ -59,7 +59,7 @@ export async function codexFindings(o: { home: string; env?: NodeJS.ProcessEnv }
 	const named = rows.length ? `rows naming codex: ${rows.map((row) => row.id).join(", ")}` : "no rubric row names codex";
 	if (unreadable !== undefined) {
 		out.push(finding("codex.workers", "warn", "Codex workers: data/native.json is unreadable, so every codex switch reads off",
-			"fix data/native.json by hand (or restore it in Settings → Native workers)", `${unreadable.slice(0, 600)}; ${named}`));
+			"fix data/native.json by hand (Settings refuses to write it until it reads)", `${unreadable.slice(0, 600)}; ${named}`));
 		return out;
 	}
 	const dark = rows.filter((row) => {
@@ -69,7 +69,7 @@ export async function codexFindings(o: { home: string; env?: NodeJS.ProcessEnv }
 	const detail = `${switches}; codex_max_concurrent ${config?.codex_max_concurrent ?? 1}; ${named}`;
 	out.push(dark.length
 		? finding("codex.workers", "warn", `Codex workers: ${dark.length} codex row(s) run pi because their class switch is off`,
-			`turn ${[...new Set(dark.map((row) => codexRowClass(row.role) ?? `no class for ${row.role}`))].join(", ")} on in Settings → Native workers, or remove the driver from ${dark.map((row) => row.id).join(", ")}`,
+			`turn ${[...new Set(dark.map((row) => codexRowClass(row.role) ?? `no class for ${row.role}`))].join(", ")} on (Settings → Model routing → Worker CLIs: Codex CLI), or remove the driver from ${dark.map((row) => row.id).join(", ")}`,
 			detail)
 		: finding("codex.workers", "ok", on.length ? `Codex workers: ${on.join(", ")} on` : "Codex workers: every codex switch off (shipped default)", undefined, detail));
 	return out;

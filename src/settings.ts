@@ -29,7 +29,6 @@ import {
 	type SettingSource,
 	type SettingValue,
 	ReviewerModelSchema,
-	type Role,
 	ThinkingLevelSchema,
 	type RoutingConfig,
 	type RoutingRule,
@@ -46,7 +45,8 @@ import { loadRoutingConfig } from "./routing.ts";
 import { type DaemonConfig, readDaemonConfig } from "./service/daemon-files.ts";
 import { readUpdateConfig } from "./service/update.ts";
 import { loadViewerConfig } from "./viewer/host-config.ts";
-import { loadNativeConfig, type NativeClass, type NativeConfig, nativeConfigFile } from "./worker-driver.ts";
+import { CODEX_CLASSES, enabledClis, loadNativeConfig, NATIVE_CLASSES, type NativeConfig, nativeConfigFile } from "./worker-driver.ts";
+import { strandedRows } from "./drivers/registry.ts";
 
 const ERROR_MAX = 500;
 const ENV_KEYS = ["CP_JOB_WALL_CLOCK_SECONDS", "CP_JOB_TOOL_CALL_CAP"] as const;
@@ -203,31 +203,26 @@ function driverView(read: OwnerRead<unknown>, role: "parent" | "operator", env: 
 	return { value: driver.json, source: "file", status: "ok" };
 }
 
-/** The native switch each rubric role falls under (`nativeClassOf` in src/drivers/claude.ts). */
-const ROLE_NATIVE_SWITCH: Readonly<Record<Role, NativeClass>> = Object.freeze({ planner: "claude_research", implementer: "claude_ship", "gate-reviewer": "claude_review" });
-
-/** `workers.driver`: the one driver every non-codex rubric row names (absent is pi), else null naming the split. */
-function workersDriverView(rubric: View | undefined, native: OwnerRead<unknown> | undefined): View {
-	const field = SETTING_FIELDS.find((row) => row.key === "workers.driver") as SettingField;
-	if (!rubric || rubric.status !== "ok") return failed(field, rubric?.diagnostic);
-	const all = (Array.isArray(rubric.value) ? rubric.value : []) as RoutingRule[];
-	const source = all.some((row) => row.driver !== undefined) ? "file" : "code";
-	const codex = all.filter((row) => row.driver === "codex").map((row) => row.id);
-	const rows = all.filter((row) => row.driver !== "codex");
-	const on = (driver: string) => rows.filter((row) => (row.driver ?? "pi") === driver).map((row) => row.id);
-	const view = (value: string | null, diagnostic?: string): View => {
-		const note = [diagnostic, codex.length ? `codex on ${codex.join(", ")} (set on its rule; the Workers CLI leaves it)` : undefined].filter(Boolean).join("; ");
-		return { value, source, status: "ok", ...(note ? { diagnostic: note } : {}) };
-	};
-	const claude = on("claude");
-	if (claude.length && claude.length < rows.length) {
-		return view(null, `rows disagree: claude on ${claude.join(", ")}; pi on ${on("pi").join(", ")}. Choose one CLI to set every row`);
-	}
-	if (!claude.length) return view("pi");
-	const config = native?.state === "valid" || native?.state === "absent" ? (native.result as NativeConfig) : undefined;
-	if (!config) return view("claude", "data/native.json is unreadable or invalid: every claude row refuses its jobs (they never run on pi)");
-	const off = [...new Set(rows.map((row) => ROLE_NATIVE_SWITCH[row.role]))].filter((name) => !config[name]);
-	return view("claude", off.length ? `data/native.json has ${off.join(", ")} off: those rows refuse their jobs by name (never pi)` : undefined);
+/**
+ * `workers.clis`: the checked set `enabledClis` derives from data/native.json (`file` once a switch or `pi_workers` is
+ * there). The diagnostic names a checked CLI's off class switches and every rule the set leaves with no CLI.
+ */
+function workersClisView(rubric: View | undefined, native: OwnerRead<unknown> | undefined): View {
+	const field = SETTING_FIELDS.find((row) => row.key === "workers.clis") as SettingField;
+	if (native?.state !== "valid" && native?.state !== "absent") return failed(field, native?.error);
+	const config = native.result as NativeConfig;
+	const value = enabledClis(config);
+	const raw = parsed(native.text);
+	const keys = [...NATIVE_CLASSES, ...CODEX_CLASSES, "pi_workers"];
+	const source = keys.some((key) => at(raw, key) !== undefined) ? "file" : "code";
+	const off = ([["claude", NATIVE_CLASSES], ["codex", CODEX_CLASSES]] as const)
+		.flatMap(([cli, classes]) => (value.includes(cli) ? classes.filter((name) => !config[name]) : []));
+	const stranded = rubric?.status === "ok" ? strandedRows((rubric.value ?? []) as RoutingRule[], value) : [];
+	const note = [
+		value.length ? "" : "no worker CLI is checked: every new job is refused",
+		off.length ? `data/native.json has ${off.join(", ")} off: those classes refuse that CLI by name` : "", ...stranded,
+	].filter(Boolean).join("; ");
+	return { value, source, status: value.length ? "ok" : "refused", ...(note ? { diagnostic: note } : {}) };
 }
 
 type Owner = { file: (home: string) => string; read: (home: string, env: NodeJS.ProcessEnv, file: string) => Settled };
@@ -412,7 +407,7 @@ export function readSettings(home: string, env: NodeJS.ProcessEnv = process.env)
 		owners.push({ owner, path: relative(home, file), state: read.state, sha256: read.sha256, ...(read.error === undefined || read.state === "absent" ? {} : { error: redact(read.error, home) }) });
 		Object.assign(views, settled);
 	}
-	views["workers.driver"] = workersDriverView(views["models.rubric"], native);
+	views["workers.clis"] = workersClisView(views["models.rubric"], native);
 	const fields = SETTING_FIELDS.map((field): SettingFieldView => {
 		const view = views[field.key] ?? { value: null, source: "none", status: "disabled", diagnostic: "no reader for this field" };
 		return { key: field.key, ...view, ...(view.diagnostic === undefined ? {} : { diagnostic: redact(view.diagnostic, home) }) };

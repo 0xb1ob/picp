@@ -1,5 +1,5 @@
 /**
- * cp-qmry, the reported bug on the Claude CLI: with Settings → Workers CLI = claude (applied through the dashboard's
+ * cp-qmry, the reported bug on the Claude CLI: with a rule pinned to the Claude CLI (applied through the dashboard's
  * settings writer) the CLI binds every job. A fake `claude` shim on PATH answers `--version`, so the saturation case
  * never skips; the real `cp_dispatch` of a pi parent (mock model) decides. Nothing here may reach the pi model.
  */
@@ -44,14 +44,18 @@ function pathWith(tools: string, shim?: string): string {
 	return [...(shim ? [shim] : []), tools, ...dirs.filter((dir) => !existsSync(join(dir, "claude")))].join(delimiter);
 }
 
-/** A home whose planner row names a Claude model with a pi fallback, then Workers CLI = claude (settings writer). */
+/**
+ * A home whose planner row names a Claude model with a pi fallback, then (settings writer) pi and the Claude CLI
+ * checked and that row pinned to the Claude CLI: a pin never crosses CLIs (A9), even with pi checked.
+ */
 async function claudeHome(t: TestContext) {
 	const b = await dispatchS29(t);
 	const script = `hard-claude-pi-${Math.random().toString(36).slice(2, 8)}`;
 	const piModel = b.provider.addScript(script, [{ kind: "text", text: "idle" }], { onExhausted: "repeat" });
-	writeFileSync(join(b.home, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, allow: ["mock/*", FAKE_NATIVE_MODEL],
-		rubric: [{ id: "research", role: "planner", model: FAKE_NATIVE_MODEL, fallbacks: [piModel] }] }));
-	const applied = applySettings(b.home, { request: { mode: "set", changes: { "workers.driver": "claude" } }, expected_revision: readSettings(b.home, {}).revision,
+	const row = { id: "research", role: "planner", model: FAKE_NATIVE_MODEL, fallbacks: [piModel] };
+	writeFileSync(join(b.home, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, allow: ["mock/*", FAKE_NATIVE_MODEL], rubric: [row] }));
+	const changes = { "workers.clis": ["pi", "claude"], "models.rubric": [{ ...row, driver: "claude" }] };
+	const applied = applySettings(b.home, { request: { mode: "set", changes }, expected_revision: readSettings(b.home, {}).revision,
 		dry_run: false, request_id: "req-12345678", peer: null, actor: "dashboard", env: {} });
 	assert.equal(applied.state, "applied", JSON.stringify(applied));
 	const shim = mkdtempSync(join(tmpdir(), "cp-fake-claude-"));
@@ -71,7 +75,7 @@ async function claudeHome(t: TestContext) {
 
 // The reported bug: the default claude home (max_concurrent 1) with one live claude job used to run the next row-routed
 // job on pi. It must queue for the Claude CLI instead, with no fleet record and no pi turn.
-test("claude saturation: with Workers CLI claude and max_concurrent 1 full, a second job queues waiting for Claude CLI capacity and never runs pi", { timeout: 300_000 }, async (t) => {
+test("claude saturation: with a rule pinned to the Claude CLI and max_concurrent 1 full, a second job queues waiting for Claude CLI capacity and never runs pi", { timeout: 300_000 }, async (t) => {
 	const h = await claudeHome(t);
 	const native = JSON.parse(readFileSync(join(h.b.home, LAYOUT.data, "native.json"), "utf8")) as Record<string, unknown>;
 	assert.deepEqual([native.claude_research, native.max_concurrent ?? 1], [true, 1], JSON.stringify(native));

@@ -7,7 +7,7 @@ import { ParentRestart } from "../components/ParentRestart.tsx";
 import { RestartSession } from "../components/RestartSession.tsx";
 import { ShellContext } from "../components/Shell.tsx";
 import {
- bindExposure, boardsText, type Cli, type CliChoices, cliChoices, cliError, codexSwitchOf, type Drafts, fieldError,
+ autoChoices, bindExposure, boardsText, type Cli, type CliChoices, cliChoices, cliError, clisRunning, type Drafts, fieldError,
  fieldOf, type ModelsStatus, type RestoreSelector, type SettingsView, valueOf,
 } from "../settings-control.ts";
 import "./settings.css";
@@ -19,7 +19,7 @@ const MODEL_PATTERN = "[^\\s/]+/\\S+";
 const CUSTOM = "custom";
 const MAX_FALLBACKS = 4;
 const PEOPLE_MODELS: SettingKey[] = ["models.parent_driver", "models.parent", "models.parent_thinking", "models.operator_driver", "models.operator", "models.operator_thinking"];
-const ROUTING: SettingKey[] = ["models.rubric", "workers.driver"];
+const ROUTING: SettingKey[] = ["models.rubric", "workers.clis"];
 const CLI_LABEL: Record<string, string> = {pi: "pi", claude: "Claude CLI", codex: "Codex CLI"};
 /** The shipped and flip-era rubric ids in words; any other row shows its id alone. */
 const ROW_LABEL: Record<string, string> = {"planner-default": "Planner", "implementer-small": "Small implementer", "implementer-default": "Implementer", "small-ship": "Small ship", "big-ship": "Big ship", "risky-any": "Risky (any job)", "risky-ship": "Risky ship", reviews: "Reviews", "research-big": "Big research", "native-research": "Native research"};
@@ -27,7 +27,6 @@ const rowName = (id: string) => ROW_LABEL[id] ? `${ROW_LABEL[id]} (${id})` : id;
 const GRANTS: SettingKey[] = ["grants.expiry_hours", "grants.spend_usd", "grants.spend_tokens", "grants.token_ceiling", "grants.job_cap", "grants.dispatch_parallelism", "grants.allowed_actions", "grants.ask_on", "grants.exclude_paths"];
 const COMPACTION: SettingKey[] = ["sessions.parent_compact_at_tokens", "sessions.operator_compact_at_tokens"];
 const VIEWER: SettingKey[] = ["viewer.public_url", "viewer.strict_host"];
-const WORKERS: SettingKey[] = ["workers.native_claude_research", "workers.native_codex_research", "workers.native_codex_ship", "workers.native_codex_review"];
 const BOARDS: SettingKey[] = ["boards.port", "boards.host", "boards.index", "boards.public_url"];
 const LIMITS: SettingKey[] = ["budgets.per_job_cost_usd", "budgets.per_job_tokens", "budgets.warn_ratio", "budgets.spawn_cap", "budgets.claude_max_concurrent"];
 const BOUNDS: SettingKey[] = ["sessions.wall_clock_seconds", "sessions.tool_call_cap"];
@@ -167,38 +166,35 @@ function AddFallback({rowId, models, add, disabled}: {rowId: string; models: str
  </div>;
 }
 
-/** The one CLI every worker type runs; when the rows disagree it says so and offers both. */
-function WorkersCli({field, cli, saved, set, disabled}: {field: SettingField | undefined; cli: Cli | null; saved: SettingFieldView | undefined; set: (cli: string) => void; disabled: boolean}) {
+/** The worker CLIs as checkboxes; `stranded` names the rules the checked set leaves with no CLI (Save stays off). */
+function WorkerClis({field, value, saved, set, stranded, disabled}: {field: SettingField | undefined; value: string[]; saved: SettingFieldView | undefined; set: (clis: string[]) => void; stranded: string[]; disabled: boolean}) {
  if (!field) return null;
- return <div class="settings-field settings-cli">
-  <label for="setting-workers-driver">{field.label} <span class="settings-meta">{saved?.source ? `from ${saved.source}` : ""}</span></label>
+ const all = field.enum ?? [];
+ return <fieldset class="settings-field settings-cli" disabled={disabled}>
+  <legend>{field.label} <span class="settings-meta">{saved?.source ? `from ${saved.source}` : ""}</span></legend>
   <p class="settings-help">{field.help}</p>
-  <select id="setting-workers-driver" value={cli ?? ""} disabled={disabled} onChange={event => set(event.currentTarget.value)}>
-   {cli === null && <option value="" disabled>(rows disagree)</option>}
-   {(field.enum ?? []).map(value => <option key={value} value={value}>{CLI_LABEL[value] ?? value}</option>)}
-  </select>
+  <div class="settings-checks">{all.map(cli => <label key={cli}><input type="checkbox" value={cli} checked={value.includes(cli)} onChange={event => {
+   const on = event.currentTarget.checked;
+   set(all.filter(item => item === cli ? on : value.includes(item)));
+  }}/>{CLI_LABEL[cli] ?? cli}</label>)}</div>
   {saved?.diagnostic && <small class="settings-meta settings-cli-note">{saved.diagnostic}</small>}
- </div>;
+  {stranded.length > 0 && <p class="settings-warn settings-cli-stranded" role="alert">No checked worker CLI is left for: {stranded.join(", ")}. Set those rules to Auto, pick another model, or keep the CLI checked.</p>}
+ </fieldset>;
 }
 
-/** A rule's CLI: its base (the workers CLI) or the Codex CLI, offered only while the rule's class switch is on. */
-type RowCli = {base: Cli; codex: {on: boolean; name: string}};
+/** A rule's CLI select: Auto (the CLI it resolves to, if any) and the checked CLIs that run its model and thinking. */
+type RowCli = {auto: Cli | undefined; offered: Cli[]; enabled: string[]};
 
 /** `choicesOf` filter each row's model and thinking by its CLI; fallbacks keep pi's whole list. */
-function Rubric({rows, original, setRow, disabled, models, choicesOf, cliOf, errors}: {rows: RoutingRule[]; original: RoutingRule[]; setRow: (index: number, patch: Partial<RoutingRule>) => void; disabled: boolean; models: string[] | null | undefined; choicesOf: (row: RoutingRule) => CliChoices; cliOf: (index: number) => RowCli; errors: (string | null)[]}) {
+function Rubric({rows, original, setRow, disabled, models, choicesOf, cliOf, errors}: {rows: RoutingRule[]; original: RoutingRule[]; setRow: (index: number, patch: Partial<RoutingRule>) => void; disabled: boolean; models: string[] | null | undefined; choicesOf: (row: RoutingRule) => CliChoices; cliOf: (row: RoutingRule) => RowCli; errors: (string | null)[]}) {
  return <ol class="settings-rules"><li class="settings-rules-head" aria-hidden="true"><span>Rule</span><span>Model</span><span>Fallbacks, in order</span><span>Thinking</span><span>CLI</span></li>{rows.map((row, index) => {
   const fallbacks = row.fallbacks ?? [];
   const error = errors[index];
   const choices = choicesOf(row);
-  const {base, codex} = cliOf(index);
-  const codexOff = !codex.on && row.driver !== "codex";
+  const {auto, offered, enabled} = cliOf(row);
+  const pinned = row.driver;
   const outside = choices.cli === "claude" && choices.native && !choices.native.test(row.model) ? "not a Claude model"
    : choices.cli === "codex" && choices.native && !choices.native.test(row.model) ? "not a Codex model" : undefined;
-  // Back on the base CLI, a row saved with no driver sends none, so codex-then-pi leaves no change.
-  const pickCli = (cli: string) => {
-   if (cli === "codex") { if (!codexOff) setRow(index, {driver: "codex"}); return; }
-   setRow(index, {driver: original[index]?.driver === undefined ? undefined : base});
-  };
   return <li key={row.id} class={`settings-rule${rowEdited(row, original[index]) ? " settings-rule-edited" : ""}${error ? " settings-rule-invalid" : ""}`}>
   <div class="settings-rule-head">{ROW_LABEL[row.id] && <strong class="settings-rule-name">{ROW_LABEL[row.id]}</strong>}<code>{row.id}</code><span class="settings-chips" title={row.note}>{[row.role, row.scope?.join("/"), row.risk && `risk:${row.risk}`, row.project].filter(Boolean).join(" · ")}</span></div>
   <label><span class="settings-label">Model</span><ModelSelect label={`Model of ${row.id}`} value={row.model} set={model => setRow(index, {model})} models={choices.models} required disabled={disabled} outside={outside}/><ModelNote models={models} values={[row.model]}/></label>
@@ -214,9 +210,10 @@ function Rubric({rows, original, setRow, disabled, models, choicesOf, cliOf, err
    {row.thinking && !choices.efforts.includes(row.thinking) && <option value={row.thinking}>{row.thinking}</option>}
    {choices.efforts.map(level => <option key={level} value={level}>{level}</option>)}
   </select></label>
-  <label><span class="settings-label">CLI</span><select aria-label={`CLI of ${row.id}`} value={row.driver === "codex" ? "codex" : base} disabled={disabled} onChange={event => pickCli(event.currentTarget.value)}>
-   <option value={base}>{CLI_LABEL[base]}</option>
-   <option value="codex" disabled={codexOff}>{codexOff ? `Codex CLI (${codex.name} is off in Native workers)` : "Codex CLI"}</option>
+  <label><span class="settings-label">CLI</span><select aria-label={`CLI of ${row.id}`} value={pinned ?? ""} disabled={disabled} onChange={event => setRow(index, {driver: (event.currentTarget.value || undefined) as Cli | undefined})}>
+   <option value="">Auto (→ {auto ? CLI_LABEL[auto] : "no checked CLI"})</option>
+   {pinned && !offered.includes(pinned) && <option value={pinned}>{CLI_LABEL[pinned]} ({enabled.includes(pinned) ? "cannot run this model" : "unchecked"})</option>}
+   {offered.map(cli => <option key={cli} value={cli}>{CLI_LABEL[cli]}</option>)}
   </select></label>
   {error && <small class="settings-warn settings-rule-error" role="alert">{error}</small>}
  </li>;
@@ -298,23 +295,20 @@ export function Settings({view, children}: {view: SettingsView; children?: Compo
  const cliOf = (key: SettingKey): Cli | null => { const cli = valueOf(data, drafts, key); return cli === "pi" || cli === "claude" ? cli : null; };
  // Picking the saved CLI again drops the draft, so an unchanged switch never posts.
  const setCli = (key: SettingKey, cli: SettingValue) => setDrafts(current => cli === view_(key)?.value ? omit(current, [key]) : {...current, [key]: cli});
- const workersCli = cliOf("workers.driver");
- const routeChoices = cliChoices(data, workersCli, THINKING, list);
- const codexChoices = cliChoices(data, "codex", THINKING, list);
- const rowChoices = (row: RoutingRule): CliChoices => row.driver === "codex" ? codexChoices : routeChoices;
- const rowCli = (index: number): RowCli => {
-  const row = rows[index] as RoutingRule;
-  const name = codexSwitchOf(data, row.role);
-  const base: Cli = workersCli ?? (original[index]?.driver === "claude" ? "claude" : "pi");
-  return {base, codex: {on: name !== null && view_(`workers.native_${name}` as SettingKey)?.value === true, name: name ?? "its Codex switch"}};
+ const enabled = (valueOf(data, drafts, "workers.clis") ?? []) as string[];
+ const setClis = (clis: string[]) => setDrafts(current => clis.join() === (view_("workers.clis")?.value as string[] | null)?.join() ? omit(current, ["workers.clis"]) : {...current, "workers.clis": clis});
+ const rowCli = (row: RoutingRule): RowCli => { const offered = clisRunning(data, row, enabled); return {auto: offered[0], offered, enabled}; };
+ const rowChoices = (row: RoutingRule): CliChoices => row.driver ? cliChoices(data, row.driver, THINKING, list) : autoChoices(data, enabled, rowCli(row).auto, THINKING, list);
+ // The server's `strandedRows`: every rule once the set changes, else only the rules edited here.
+ const strandedOf = (row: RoutingRule, index: number): string | null => {
+  if (!("workers.clis" in drafts) && !rowEdited(row, original[index])) return null;
+  if (row.driver) return enabled.includes(row.driver) ? null : `Pinned to ${CLI_LABEL[row.driver]}, which is unchecked: set it to Auto or check ${CLI_LABEL[row.driver]}`;
+  return rowCli(row).auto ? null : `No checked worker CLI runs ${row.model}${row.thinking ? ` at thinking ${row.thinking}` : ""}: check one that does, or pick another model`;
  };
- // A changed codex row needs its class switch on (the server's `codexPersistRefusal`); an unchanged one stays.
- const rowErrors = rows.map((row, index) => {
-  const {base, codex} = rowCli(index);
-  if (row.driver === "codex" && !codex.on && rowEdited(row, original[index])) return `${codex.name} is off: turn it on under Native workers, or pick ${CLI_LABEL[base]}`;
-  return cliError(rowChoices(row), row.model, row.thinking);
- });
- const needNew = rows.filter((_, index) => rowErrors[index]).map(row => rowName(row.id));
+ const stranded = rows.map(strandedOf);
+ const rowErrors = rows.map((row, index) => stranded[index] ?? cliError(rowChoices(row), row.model, row.thinking));
+ const strandedNames = rows.filter((_, index) => stranded[index]).map(row => rowName(row.id));
+ const needNew = rows.filter((_, index) => rowErrors[index] && !stranded[index]).map(row => rowName(row.id));
  const parentChoices = cliChoices(data, cliOf("models.parent_driver"), THINKING, list);
  const operatorChoices = cliChoices(data, cliOf("models.operator_driver"), THINKING, list);
  const choicesOf = (key: SettingKey): CliChoices | undefined => key === "models.parent" || key === "models.parent_thinking" ? parentChoices
@@ -362,10 +356,10 @@ export function Settings({view, children}: {view: SettingsView; children?: Compo
   {header}
   {!data.writable || !view.token ? <p role="status" class="settings-readonly">Read only: {data.reason ?? "no operator session serves dashboard control; start it to change settings"}</p> : null}
   {notice && <div role={notice.kind === "ok" ? "status" : "alert"} class={`settings-notice settings-${notice.kind}`}><p>{notice.text}</p>{notice.errors.length > 0 && <ul>{notice.errors.map(error => <li key={error}>{error}</li>)}</ul>}</div>}
-  <Section title="Model routing" help="First matching rule wins. The workers CLI, model, fallbacks and thinking apply from the next job or review; role, scope and risk stay fixed." keys={ROUTING} drafts={drafts} setDrafts={setDrafts} view={view} restore={routingAbsent ? null : {keys: ROUTING}} restoreText="Restore the shipped model, fallbacks and thinking on every rubric row whose id matches, and pi for every worker (native switches off)? Rows you added stay." disabled={disabled} invalid={needNew.length > 0} unsavedCount={rows.filter((row, index) => rowEdited(row, original[index])).length + ("workers.driver" in drafts ? 1 : 0)}>
+  <Section title="Model routing" help="First matching rule wins. The worker CLIs and each rule's model, fallbacks, thinking and CLI apply from the next job or review; role, scope and risk stay fixed." keys={ROUTING} drafts={drafts} setDrafts={setDrafts} view={view} restore={routingAbsent ? null : {keys: ROUTING}} restoreText="Restore the shipped model, fallbacks and thinking on every rubric row whose id matches, and only pi checked (every rule back to Auto)? Rows you added stay." disabled={disabled} invalid={needNew.length > 0 || strandedNames.length > 0} unsavedCount={rows.filter((row, index) => rowEdited(row, original[index])).length + ("workers.clis" in drafts ? 1 : 0)}>
    {routingAbsent ? <p class="settings-readonly">No data/routing.json: every worker route is refused until it exists.</p> : <>
     {modelsState}
-    <WorkersCli field={fieldOf(data, "workers.driver")} cli={workersCli} saved={view_("workers.driver")} set={cli => setCli("workers.driver", cli)} disabled={editing}/>
+    <WorkerClis field={fieldOf(data, "workers.clis")} value={enabled} saved={view_("workers.clis")} set={setClis} stranded={strandedNames} disabled={editing}/>
     {needNew.length > 0 && <p class="settings-warn settings-cli-block" role="alert">These rules need a new model, effort or CLI: {needNew.join(", ")}. Save stays off until each row is valid.</p>}
     <Rubric rows={rows} original={original} setRow={setRow} disabled={editing} models={models} choicesOf={rowChoices} cliOf={rowCli} errors={rowErrors}/>
    </>}
@@ -414,9 +408,6 @@ export function Settings({view, children}: {view: SettingsView; children?: Compo
     CP_BOARDS_PORT, CP_BOARDS_HOST and CP_BOARDS_INDEX.
    </p>}
    {boardsKeys.map(field)}
-  </Section>
-  <Section title="Native workers" help="Off by default, and pi stays every job's driver; no shipped routing rule names claude or codex. The Workers CLI under Model routing sets the Claude switch too: on with the Claude CLI, off with pi. The Codex switches are set here only; with one on, Model routing offers the Codex CLI on that class's rules." keys={WORKERS} drafts={drafts} setDrafts={setDrafts} view={view} restore={{keys: WORKERS}} restoreText="Turn the Claude CLI research workers and every Codex CLI switch off?" disabled={disabled}>
-   {WORKERS.map(field)}
   </Section>
   {children}
   <footer class="settings-audit"><h2>Recent changes</h2>{recent.length ? <ul>{recent.map((row, index) => <li key={`${row.at}-${index}`} class="job-meta">{auditLine(row)}</li>)}</ul> : <p class="job-meta">No settings change recorded</p>}</footer>

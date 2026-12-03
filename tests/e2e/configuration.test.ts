@@ -803,6 +803,11 @@ const OWNER_BASE: Partial<Record<SettingFileOwner, object>> = {
 /** The owner file holding `value` at the field's key, the rest valid. */
 function probeFile(field: SettingField, value: unknown): unknown {
 	const key = field.file_key as string;
+	// workers.clis has no key: the class switches and pi_workers spell the set.
+	if (field.key === "workers.clis") {
+		const clis = Array.isArray(value) ? value : [];
+		return { ...(clis.includes("pi") ? {} : { pi_workers: false }), ...(clis.includes("claude") ? { claude_research: true } : {}), ...(clis.includes("codex") ? { codex_review: true } : {}) };
+	}
 	if (field.owner === "capacity") return { ...CAPACITY_MIN, quota: { [key.split(".")[1] as string]: value } };
 	// A null pin is the key's absence, which is how Settings writes it.
 	if ((field.owner === "parent" || field.owner === "operator") && (key === "model" || key === "thinking")) return { compact_at_tokens: 200000, ...(value === null ? {} : { [key]: value }) };
@@ -963,9 +968,12 @@ test("P16-settings-read: the operator session's settings_get serves the catalog 
 		["maintenance.update_interval_min", 30], ["viewer.strict_host", true],
 		["sessions.tool_call_cap", 300], ["budgets.claude_max_concurrent", 4],
 		["models.rubric", [{ id: "small", role: "implementer", model: "anthropic/claude-haiku" }]], ["models.parent", "anthropic/claude-opus-5-5"], ["models.operator", "openai/gpt-5"],
-		["models.parent_thinking", "high"], ["models.operator_thinking", "low"], ["models.parent_driver", "pi", "code"], ["models.operator_driver", "pi", "code"], ["workers.driver", "pi", "code"],
+		["models.parent_thinking", "high"], ["models.operator_thinking", "low"], ["models.parent_driver", "pi", "code"], ["models.operator_driver", "pi", "code"],
 		["boards.port", 8767], ["boards.host", "0.0.0.0"], ["boards.index", true], ["boards.public_url", null, "code"],
 	] as Array<[SettingKey, unknown, string?]>) expectView(filed, key, value, source);
+	// claude_research alone checks the Claude CLI; the view names its other class switches still off.
+	assert.deepEqual(view(filed, "workers.clis"), { key: "workers.clis", value: ["pi", "claude"], source: "file", status: "ok",
+		diagnostic: "data/native.json has claude_ship, claude_review off: those classes refuse that CLI by name" });
 	await b.close();
 
 	// Model pins: file beats env; env when the key is absent; a fallback beside an invalid key; never in the revision.

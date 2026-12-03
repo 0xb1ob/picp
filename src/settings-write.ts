@@ -36,8 +36,12 @@ import {
 	normalizeLegacyRoles,
 	type RoutingConfig,
 	RoutingConfigSchema,
+	ROUTING_DRIVERS,
+	type RoutingDriver,
+	type RoutingRule,
 } from "./contracts.ts";
 import { isNativeModel } from "./drivers/claude.ts";
+import { strandedRows } from "./drivers/registry.ts";
 import { PACKAGE_ROOT } from "./home.ts";
 import { atomicWriteText, durableAppend } from "./json-store.ts";
 import { SCAFFOLD_MANDATE_DEFAULTS } from "./mandate-defaults.ts";
@@ -46,7 +50,7 @@ import { claudeEfforts, routingRowRefusals } from "./routing-row-checks.ts";
 import { validateDaemonConfig } from "./service/daemon-files.ts";
 import { readSettings } from "./settings.ts";
 import { acquireSettingsLock } from "./settings-lock.ts";
-import { CODEX_CLASSES } from "./worker-driver.ts";
+import { CODEX_CLASSES, enabledClis, loadNativeConfig, NATIVE_CLASSES, nativeConfigFile } from "./worker-driver.ts";
 
 const CODEX_SWITCH_KEYS: readonly string[] = CODEX_CLASSES;
 
@@ -101,7 +105,7 @@ export const RESTORE_ACTIONS: Readonly<Partial<Record<SettingKey, "delete" | "de
 	"workers.native_codex_research": "delete",
 	"workers.native_codex_ship": "delete",
 	"workers.native_codex_review": "delete",
-	"workers.driver": "default",
+	"workers.clis": "default",
 	"boards.port": "delete",
 	"boards.host": "delete",
 	"boards.index": "delete",
@@ -222,8 +226,7 @@ const RULE_MODEL_KEYS = ["model", "fallbacks", "thinking"] as const;
 /**
  * A `models.rubric` set: `submitted` (the snapshot's rows, edited) may change only model, fallbacks, thinking and driver
  * of the existing rows, in place; anything else, or a different count or order, is 400 with one error per row.
- * Empty fallbacks and absent thinking are deleted; a sent `driver` pins (pi too), undefined deletes it (Auto), and an
- * absent `driver` key keeps it.
+ * Empty fallbacks and absent thinking are deleted; a sent `driver` pins (pi too) and an absent one deletes it (Auto).
  */
 export function mergeRubric(rawRows: unknown, submitted: readonly Record<string, unknown>[]): unknown[] {
 	const raw = Array.isArray(rawRows) ? rawRows : [];
@@ -243,10 +246,8 @@ export function mergeRubric(rawRows: unknown, submitted: readonly Record<string,
 		else delete out.fallbacks;
 		if (next.thinking !== undefined) out.thinking = next.thinking;
 		else delete out.thinking;
-		if ("driver" in next) {
-			if (next.driver === undefined) delete out.driver;
-			else out.driver = next.driver;
-		}
+		if (next.driver !== undefined) out.driver = next.driver;
+		else delete out.driver;
 		return out;
 	});
 	if (errors.length) throw new Refusal(400, "models.rubric: only model, fallbacks and thinking may change on the existing rows", errors);
@@ -339,52 +340,48 @@ function installedHome(home: string): boolean {
 	}
 }
 
-/** The data/native.json switches the workers CLI turns on together (claude) or deletes (pi: absent is off). */
-const NATIVE_SWITCHES = ["claude_research", "claude_ship", "claude_review"] as const;
 const NATIVE_KEYS: Readonly<Record<"parent" | "operator", readonly SettingKey[]>> = {
 	parent: ["models.parent_driver", "models.parent", "models.parent_thinking"],
 	operator: ["models.operator_driver", "models.operator", "models.operator_thinking"],
 };
 
-/** The workers CLI a request asks for: the set value, or pi (the shipped rows name no driver) on restore. */
-const workersDriver = (request: SettingsWriteRequest): string => (request.mode === "set" ? String(request.changes["workers.driver"]) : "pi");
-
-/** Every rubric row is pinned to `driver`; a restore (`keepCodex` false) deletes every pin (Auto). True on a change. */
-function setRowDrivers(doc: Record<string, unknown>, driver: string, keepCodex: boolean): boolean {
-	let changed = false;
-	for (const row of Array.isArray(doc.rubric) ? doc.rubric.filter(isObject) : []) {
-		if (keepCodex && row.driver === "codex") continue;
-		if (keepCodex ? row.driver === driver : !("driver" in row)) continue;
-		if (keepCodex) row.driver = driver;
-		else delete row.driver;
-		changed = true;
-	}
-	return changed;
+/** The worker CLIs a request checks: the set value, or pi alone on restore; undefined when it names no `workers.clis`. */
+function plannedClis(request: SettingsWriteRequest, keys: readonly SettingKey[]): RoutingDriver[] | undefined {
+	if (!keys.includes("workers.clis")) return undefined;
+	const next = request.mode === "set" ? (request.changes["workers.clis"] as RoutingDriver[]) : ["pi"];
+	return ROUTING_DRIVERS.filter((cli) => next.includes(cli));
 }
 
-function setNativeSwitches(doc: Record<string, unknown>, driver: string): boolean {
+/** Only a CLI whose checked state flips is written, so a partly-on class set stays as the operator left it. */
+function setClis(doc: Record<string, unknown>, next: readonly RoutingDriver[], was: readonly unknown[]): boolean {
 	let changed = false;
-	for (const name of NATIVE_SWITCHES) {
-		if (driver === "claude" ? doc[name] === true : !(name in doc)) continue;
-		if (driver === "claude") doc[name] = true;
-		else delete doc[name];
+	for (const [cli, names] of [["claude", NATIVE_CLASSES], ["codex", CODEX_CLASSES]] as const) {
+		if (next.includes(cli) === was.includes(cli)) continue;
+		for (const name of names) {
+			if (next.includes(cli)) doc[name] = true;
+			else delete doc[name];
+		}
 		changed = true;
 	}
-	// pi (a set or a restore) re-checks pi: worker-clis-v1 may have unchecked it on an all-claude home.
-	if (driver !== "claude" && "pi_workers" in doc) {
-		delete doc.pi_workers;
-		changed = true;
-	}
-	return changed;
+	if (next.includes("pi") === (doc.pi_workers !== false)) return changed;
+	if (next.includes("pi")) delete doc.pi_workers;
+	else doc.pi_workers = false;
+	return true;
 }
 
-/** No claude or codex row on a model or effort its CLI refuses, and no newly picked model routing refuses. */
-function refuseRoutingRows(home: string, config: RoutingConfig, prior: Record<string, unknown>): void {
+/** No row on a model or effort its CLI refuses or with no checked CLI, and no newly picked model routing refuses. */
+function refuseRoutingRows(home: string, config: RoutingConfig, prior: Record<string, unknown>, clis: readonly RoutingDriver[] | undefined): void {
 	// `config` is legacy-role normalised, so the prior rows are too: `kept` compares like with like.
 	const priorRows = (Array.isArray(prior.rubric) ? (normalizeLegacyRoles(clone(prior.rubric)) as unknown[]) : []).filter(isObject);
 	const rows = new Map(priorRows.map((row) => [row.id, row]));
+	let enabled = clis;
+	try {
+		enabled ??= enabledClis(loadNativeConfig(nativeConfigFile(home)));
+	} catch {
+		// An unreadable native.json is the native owner's own refusal; dispatch still refuses such rows by name.
+	}
 	const errors = config.rubric
-		.flatMap((row) => routingRowRefusals(home, config, row, rows.get(row.id)).map((each) => each.message));
+		.flatMap((row) => routingRowRefusals(home, config, row, rows.get(row.id), enabled).map((each) => each.message));
 	if (errors.length) throw new Refusal(400, "data/routing.json would name a model its driver or role deny refuses", errors);
 }
 
@@ -443,8 +440,8 @@ function resolveKeys(request: SettingsWriteRequest): SettingKey[] {
 			return checked.ok ? [] : checked.errors.map((error) => `${key}: ${error}`);
 		});
 		if (errors.length) throw new Refusal(400, "invalid setting value", errors);
-		if ("workers.driver" in request.changes && "workers.native_claude_research" in request.changes) {
-			throw new Refusal(400, "workers.driver sets workers.native_claude_research itself; send one of them");
+		if ("workers.clis" in request.changes && keys.some((key) => key.startsWith("workers.native_"))) {
+			throw new Refusal(400, "workers.clis sets the class switches itself; send one of them");
 		}
 	}
 	return [...new Set(keys)] as SettingKey[];
@@ -455,13 +452,20 @@ type PlanContext = { env: NodeJS.ProcessEnv; seams: SettingsWriteSeams };
 /** One owner's planned writes. Pure apart from reading the owner bytes, `data/daemon.json` and the shipped routing template. */
 function planWrites(home: string, snapshot: SettingsSnapshot, request: SettingsWriteRequest, context: PlanContext): Write[] {
 	const keys = resolveKeys(request);
+	const clis = plannedClis(request, keys);
+	if (clis !== undefined && request.mode === "set") {
+		const sent = request.changes["models.rubric"];
+		const rows = (Array.isArray(sent) ? sent : snapshot.fields.find((row) => row.key === "models.rubric")?.value ?? []) as RoutingRule[];
+		const errors = strandedRows(rows, clis);
+		if (errors.length) throw new Refusal(400, "workers.clis: unchecking would leave rows with no worker CLI", errors);
+	}
+	// A `workers.clis` restore also puts every rule back to Auto, so no pin is left on an unchecked CLI.
+	const unpin = request.mode === "restore" && clis !== undefined;
 	const writes: Write[] = [];
 	let installed: boolean | undefined;
 	for (const owner of SETTING_FILE_OWNERS) {
-		// workers.driver goes after a rubric edit on its own owner, and its three switches ride the native owner.
-		const fields = keys.map((key) => FIELD.get(key) as SettingField).filter((field) => field.owner === owner).sort((a, b) => Number(a.key === "workers.driver") - Number(b.key === "workers.driver"));
-		const switches = owner === "native" && keys.includes("workers.driver");
-		if (!fields.length && !switches) continue;
+		const fields = keys.map((key) => FIELD.get(key) as SettingField).filter((field) => field.owner === owner && field.key !== "workers.clis");
+		if (!fields.length && !(owner === "native" && clis) && !(owner === "routing" && unpin)) continue;
 		const status = snapshot.owners.find((row) => row.owner === owner);
 		if (!status) throw new Refusal(500, `no snapshot row for ${owner}`);
 		if (status.state === "invalid" || status.state === "unstable") throw new Refusal(409, `${status.path} is ${status.state}${status.error ? ` (${status.error})` : ""}; fix ${status.path} by hand first`);
@@ -495,15 +499,6 @@ function planWrites(home: string, snapshot: SettingsSnapshot, request: SettingsW
 			const fileKey = field.file_key as string;
 			const view = snapshot.fields.find((row) => row.key === field.key);
 			const old = { old: view?.value ?? null, old_source: view?.source ?? "none" };
-			if (field.key === "workers.driver") {
-				const driver = workersDriver(request);
-				if (driver === "claude" && !(Array.isArray(doc.rubric) && doc.rubric.length)) throw new Refusal(409, `${status.path} has no rubric rows to run on the Claude CLI`);
-				if (!setRowDrivers(doc, driver, request.mode === "set")) continue;
-				changes.push({ key: field.key, file_key: "rubric[].driver", action: request.mode === "set" ? "set" : "delete", ...old, new: driver, expected: driver });
-				// A rubric edit in the same write reads back with the new drivers.
-				for (const change of changes) if (change.key === "models.rubric") change.expected = normalizeLegacyRoles(clone(doc.rubric)) as SettingValue;
-				continue;
-			}
 			const present = hasAt(doc, fileKey);
 			let action: "set" | "delete" = "set";
 			let value: SettingValue;
@@ -535,12 +530,17 @@ function planWrites(home: string, snapshot: SettingsSnapshot, request: SettingsW
 			}
 			changes.push({ key: field.key, file_key: fileKey, action, ...old, new: value, expected: readBackValue(field, action, value, context.env) });
 		}
-		if (switches) {
-			const driver = workersDriver(request);
-			const view = snapshot.fields.find((row) => row.key === "workers.driver");
-			if (setNativeSwitches(doc, driver)) {
-				changes.push({ key: "workers.driver", file_key: NATIVE_SWITCHES.join(", "), action: driver === "claude" ? "set" : "delete", old: view?.value ?? null, old_source: view?.source ?? "none", new: driver, expected: driver });
+		if (clis && (owner === "native" || (owner === "routing" && unpin))) {
+			const view = snapshot.fields.find((row) => row.key === "workers.clis");
+			const old = { old: view?.value ?? null, old_source: view?.source ?? "none" };
+			const rubric = owner === "routing" && Array.isArray(doc.rubric) ? doc.rubric.filter(isObject).filter((row) => "driver" in row) : [];
+			for (const row of rubric) delete row.driver;
+			if (owner === "native" ? setClis(doc, clis, Array.isArray(view?.value) ? view.value : []) : rubric.length > 0) {
+				const fileKey = owner === "native" ? "claude_*, codex_*, pi_workers" : "rubric[].driver";
+				changes.push({ key: "workers.clis", file_key: fileKey, action: owner === "native" ? "set" : "delete", ...old, new: clis, expected: clis });
 			}
+			// A rubric restore in the same write reads back with the rows unpinned.
+			for (const change of changes) if (change.key === "models.rubric") change.expected = normalizeLegacyRoles(clone(doc.rubric)) as SettingValue;
 		}
 		// The operator's threshold default follows the driver the written file names (`operatorCompactThreshold`).
 		for (const change of changes) if (change.key === "sessions.operator_compact_at_tokens" && change.action === "delete") change.new = change.expected = operatorCompactDefault(doc.driver);
@@ -549,7 +549,7 @@ function planWrites(home: string, snapshot: SettingsSnapshot, request: SettingsW
 			const checked = validate(schema, owner === "routing" ? normalizeLegacyRoles(clone(doc)) : doc);
 			if (!checked.ok) throw new Refusal(400, `${status.path} would violate its owner schema`, checked.errors);
 		}
-		if (owner === "routing" && changes.length) refuseRoutingRows(home, normalizeLegacyRoles(clone(doc)) as unknown as RoutingConfig, JSON.parse(before) as Record<string, unknown>);
+		if (owner === "routing" && changes.length) refuseRoutingRows(home, normalizeLegacyRoles(clone(doc)) as unknown as RoutingConfig, JSON.parse(before) as Record<string, unknown>, clis);
 		if ((owner === "parent" || owner === "operator") && changes.some((change) => NATIVE_KEYS[owner].includes(change.key))) refuseNative(owner, doc, context.env);
 		if (owner === "daemon" && changes.length) settleBoards(doc, status.path);
 		if (!changes.length || JSON.stringify(doc) === before) continue;

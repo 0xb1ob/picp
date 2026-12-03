@@ -578,34 +578,38 @@ selected as "<id> (not in pi's list)" with the inline "Not in pi's model list" w
 reveals a text input for any id. While the list loads or is unavailable each dropdown holds only the current value and "Custom…", and the
 page says "Loading the model list…" or "Model list unavailable". Screenshots: `docs/tui-verification/settings-model-dropdown.md`.
 
-CLI switches (cp-settings-cli-model-effort; docs/contracts.md §Settings catalog, CLI keys). *Model routing* opens with a
-**Workers CLI** select (pi or Claude CLI; "(rows disagree)" with the split named when rows differ). Each rubric row
+CLI switches (cp-settings-cli-model-effort; docs/contracts.md §Settings catalog, CLI keys). *Model routing* opens with
+**Worker CLIs** (`workers.clis`): one checkbox per CLI (pi, Claude CLI, Codex CLI), the read model's diagnostic under
+them, and, when the drafted set leaves rules with no CLI, an alert naming each ("No checked worker CLI is left for: …")
+with Save off. Each rubric row
 shows a human label over its id: Planner, Small implementer, Implementer, and for homes scaffolded before cp-4iyy Small ship, Big ship, Risky (any job), Risky ship, Reviews, Big research,
 Native research. Those older rows show only while a home keeps an edited earlier rubric. An unedited one is replaced
 with the current rows at the next session start, each keeping its model, fallbacks, thinking and CLI
 (`routing-template-v1`). For an edited one, `/doctor` `config.routing.template` names the differences and the manual
-reset, because this page neither adds nor removes rows. Any other id shows alone. With Claude CLI drafted, each row's model select lists only the
-models matching the session's `drivers.claude_model`. A current value outside it stays selected as "<id> (not a
-Claude model)". The thinking select lists `drivers.efforts.claude`; fallbacks keep pi's whole list. Each row that
-cannot run native gets an inline alert, and one section alert names them all ("These rules need a new model, effort
-or CLI: …"). (C8b) Each row also has a **CLI** select (`CLI of {id}`, after Thinking): the Workers CLI value (or the
-row's saved claude) and "Codex CLI", disabled as "Codex CLI ({switch} is off in Native workers)" unless the row's class
-switch (`drivers.codex_class`) is on. On Codex the row's model select lists pi's models matching `drivers.codex_model`
-("<id> (not a Codex model)" for a current value outside it) and its thinking select `drivers.efforts.codex`; a changed
-codex row whose switch is off gets "{switch} is off: …". Back on the base CLI a row saved with no driver sends none,
-else `driver: "pi"`/`"claude"`. Save stays off until each is valid; one Save posts `workers.driver` with the edited rows. The section
-counts the CLI as one unsaved change, and picking the saved CLI again drops it. *Restore defaults* there restores
-`["models.rubric", "workers.driver"]`. *Parent and operator models* opens with **Parent CLI** (`models.parent_driver`);
+reset, because this page neither adds nor removes rows. Any other id shows alone. Each row has a **CLI** select
+(`CLI of {id}`, after Thinking): "Auto (→ {CLI})", the first checked CLI in `drivers.clis` order that runs the row's
+model and thinking ("no checked CLI" when none does), then each checked CLI that runs them as a pin. A pin outside that
+list stays shown as "{CLI} (unchecked)" or "{CLI} (cannot run this model)". An Auto row's model select lists every model
+a checked CLI runs (pi's whole list while pi is checked, else the part matching a checked CLI's `model` rule), and its
+thinking select the efforts of the CLI it resolves to. A pinned row's selects follow its CLI: on the Claude CLI the
+models matching `drivers.claude_model` ("<id> (not a Claude model)" for a current value outside it) and
+`drivers.efforts.claude`; on the Codex CLI `drivers.codex_model` and `drivers.efforts.codex`. Fallbacks keep pi's whole
+list. A row its CLI cannot run gets an inline alert, and one section alert names them all ("These rules need a new
+model, effort or CLI: …"). A pin on an unchecked CLI, or an Auto row no checked CLI runs, is flagged once the set is
+drafted or the row is edited. Auto sends no `driver`; a pin sends it. Save stays off until each row is valid; one Save
+posts `workers.clis` with the edited rows. The section counts the CLI set as one unsaved change, and checking back to
+the saved set drops it. *Restore defaults* there restores `["models.rubric", "workers.clis"]`: only pi checked and
+every rule back to Auto. *Parent and operator models* opens with **Parent CLI** (`models.parent_driver`);
 on Claude CLI the parent model and thinking selects narrow the same way, with the same inline error and blocked Save.
 A save answered `restart: "parent"` shows "Parent CLI saved: the parent keeps its current CLI until it restarts" and the
 drain-gated `ParentRestart` buttons (two taps, `POST /api/parent/restart`); nothing restarts on save. **Operator CLI**
 (`models.operator_driver`) follows the operator model and thinking selects and narrows them the same way; a save that
 changes it shows "Operator CLI saved: this operator session keeps its current CLI until it restarts" and the shell's
-`RestartSession` (Restart session / Restart clean); again nothing restarts on save. *Native workers*
-says that the Workers CLI sets its Claude switch too, and (C8) holds the three Codex CLI checkboxes, which are set there
-only: on saves `true`, off deletes the key. An older session without `drivers` gets pi's levels and no filtering.
+`RestartSession` (Restart session / Restart clean); again nothing restarts on save. The page has no *Native workers*
+section: the per-class `workers.native_*` keys are API-only. An older session without `drivers` gets pi's levels and no
+filtering; one without `drivers.clis` resolves Auto to pi alone.
 Layout: the new rows reuse the existing 390 px single column and the 900 px rubric grid (a fifth 130 px CLI column,
-C8b); a row error and the CLI note
+C8b); the checkboxes wrap, and a row error, the CLI note and the stranded-rules alert
 span the whole row, with `overflow-wrap: anywhere`.
 
 ## Live Data

@@ -19,6 +19,7 @@ import {
 	MandateDefaultsSchema,
 	QualityConfigSchema,
 	RoutingConfigSchema,
+	ROUTING_DRIVERS,
 	SETTING_FIELDS,
 	SETTING_KEYS,
 	type SettingField,
@@ -208,9 +209,9 @@ test("(c) range agreement: validateSettingValue accepts exactly what the owner s
 		const owned = schemas[field.owner];
 		const loader = loaders[field.owner];
 		for (const value of probes(field)) {
-			// workers.driver has no key of its own: it is every rubric row's `driver`.
-			const expected = field.key === "workers.driver"
-				? validate(RoutingConfigSchema, { ...DEFAULT_ROUTING_CONFIG, rubric: [{ id: "r1", role: "planner", model: "a/b", driver: value }] }).ok
+			// workers.clis has no key of its own: it is the set of distinct worker CLIs the class switches derive.
+			const expected = field.key === "workers.clis"
+				? Array.isArray(value) && value.length > 0 && new Set(value).size === value.length && value.every((cli) => (ROUTING_DRIVERS as readonly unknown[]).includes(cli))
 				: owned
 				? validate(owned.schema, { ...owned.base, [field.file_key as string]: value }).ok
 				: (loader as (field: SettingField, value: unknown) => boolean)(field, value);
