@@ -7,11 +7,11 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { DEFAULT_ORIGIN, EMPTY_USAGE, isoTimestamp } from "../src/contracts.ts";
-import { implementerExclusions, writeScopeGuard } from "../src/drivers/claude-roles.ts";
-import { FleetStore } from "../src/fleet.ts";
-import { MandateStore } from "../src/mandate.ts";
-import { createScratchHome } from "./harness/index.ts";
+import { DEFAULT_ORIGIN, EMPTY_USAGE, isoTimestamp } from "../../src/contracts.ts";
+import { implementerExclusions, writeScopeGuard } from "../../src/drivers/claude-roles.ts";
+import { FleetStore } from "../../src/fleet.ts";
+import { MandateStore } from "../../src/mandate.ts";
+import { createScratchHome } from "../harness/index.ts";
 
 const WORKFLOWS = ".github/workflows/";
 
