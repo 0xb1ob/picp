@@ -594,7 +594,7 @@ error. The file path is in the worker's env only, never the claude child's. `Spi
 unchanged; implementer gets Read, Grep, Glob, Edit, Write and Bash plus `report_result`; any other role is refused by
 name. The lockdown's expected tools follow the role. An implementer's Edit/Write lands only where the realpath of the
 target's nearest existing parent is inside the worktree (no symlink escapes, a dangling one included), outside `.git`,
-off the secret paths and clear of the home's and every live grant's `exclude_paths`, which the worker process reads,
+off the secret paths and clear of the home's and its own covering grants' `exclude_paths`, which the worker process reads,
 never the CLI child. Its Bash runs pi's pattern guards first, then (since [WP2](#wp2-bash-scope)) the native Bash
 scope in place of the default-deny allow-list N4c shipped. The honest limit: `npm run` and `node` execute repo code, so
 this is defence in depth at pi parity, not a sandbox. Selection stays research-only until N4f, so no production job

@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { LAYOUT, paths, type Role } from "../contracts.ts";
+import { FleetStore } from "../fleet.ts";
 import { liveGrants, MandateStore } from "../mandate.ts";
+import { covers } from "../mandate-accounting.ts";
 import { loadMandateDefaults } from "../mandate-defaults.ts";
 import { SECRET_ENV_NAME } from "../web-egress.ts";
 import { NONINTERACTIVE_WORKER_ENV } from "../worker-manager.ts";
@@ -110,11 +112,17 @@ export function nativeWorkerChildEnv(env: NodeJS.ProcessEnv, profile?: string, w
 	return child;
 }
 
-/** The home's `exclude_paths` and every live grant's exclusions, read by the worker process, never the CLI child. */
-export function implementerExclusions(home: string): string[] {
+/**
+ * The home's `exclude_paths` plus the exclusions of the live grants that cover this job, read by the worker process.
+ * Another job's grant never binds it; without a fleet record every live grant does (fail closed).
+ */
+export function implementerExclusions(home: string, jobId: string): string[] {
 	if (home === "") throw new Error("Claude CLI worker started without CP_HOME; its exclude_paths cannot be read");
-	const grants = liveGrants(new MandateStore(home).list()).flatMap((grant) => grant.exclusions?.paths ?? []);
-	return [...new Set([...loadMandateDefaults(home).exclude_paths, ...grants])];
+	const store = new MandateStore(home);
+	const record = new FleetStore({ home }).read().jobs.find((job) => job.job_id === jobId);
+	const scope = { jobId, project: record?.project ?? "", ...(record?.kind ? { jobKind: record.kind } : {}), ...store.scheduleOf(jobId) };
+	const mine = liveGrants(store.list()).filter((grant) => record === undefined || covers(grant, scope));
+	return [...new Set([...loadMandateDefaults(home).exclude_paths, ...mine.flatMap((grant) => grant.exclusions?.paths ?? [])])];
 }
 
 /** The implementer's own `state/artifacts/<job id>/report.md` under `home`, its directory created for the Write guard. */
