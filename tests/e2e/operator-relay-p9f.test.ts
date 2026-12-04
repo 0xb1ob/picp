@@ -71,6 +71,13 @@ test("P9f-relay-recheck: a seeded outbox is rechecked at delivery, retired with 
 	await store.withdraw(withdrawn.id);
 	const same = await raise("named by the send reply?", ["cp-oc0m"]);
 	const overdue = await raise("overdue and named by the send reply?", ["cp-oc0m"], at(-660));
+	const zhow = await raise("stop on held PR?", ["cp-held"]);
+	await store.withdraw(zhow.id);
+	const legacy = await raise("legacy withdrawn?", ["cp-oc0m"]);
+	await store.withdraw(legacy.id);
+	const escFile = JSON.parse(readFileSync(store.file, "utf8")) as { items: Array<{ id: string; withdrawn_at?: string }> };
+	delete escFile.items.find((item) => item.id === legacy.id)!.withdrawn_at;
+	writeFileSync(store.file, JSON.stringify(escFile));
 	const fleet = new FleetStore({ home: home.path });
 	for (const job of [
 		{ job_id: "cp-oc0m", phase: "done" as const }, { job_id: "cp-qwn9", dispatched_at: at(23) },
@@ -110,6 +117,9 @@ test("P9f-relay-recheck: a seeded outbox is rechecked at delivery, retired with 
 			relay({ text: formatDrain(drain(at(-3_600), "cp-stale-busy"), home.path), drainId: `drain:${at(-3_600)}:timeout` }),
 			relay({ text: "DRAIN: drained: safe to restart P9F-MOVED", drainId: `drain:${queued}:drained` }),
 			relay({ text: `DRAIN: cancelled P9F-CANCELLED ${incident.id}`, drainId: `drain:${queued}:cancelled` }),
+			relay({ jobId: "cp-held", text: `P9F-ZHOW ${zhow.id} withdrawn; cp-held stopped (continuation, next: surface)` }),
+			relay({ jobId: "cp-oc0m", text: `P9F-LEGACYWD ${legacy.id} requests approval` }),
+			relay({ jobId: "cp-oc0m", text: `P9F-ENVELOPE ${incident.id} requests approval\n\nenvelope cp-held (done), verbatim: shipped` }),
 		].map((each) => box.enqueue(each, "h")),
 		old: outbox(at(-2 * 3_600)).enqueue(relay({ jobId: "cp-old", text: "P9F-OLD first line\nsecond line with an instruction" }), "h"),
 	};
@@ -127,8 +137,11 @@ test("P9f-relay-recheck: a seeded outbox is rechecked at delivery, retired with 
 	const messages = delivered(first.records());
 	assert.deepEqual(messages[0]?.details, { relay_ids: [ids.send], send_id: "ps-20300101000000-abcdef02" }, "a send outcome goes alone with its send_id");
 	const batch = messages[1]!;
-	assert.deepEqual(batch.details.relay_ids, [ids.foreign, ...ids.wakes, badQueued, ids.old], "one coalesced message, oldest first, the stale wake last");
-	const full = ["FOREIGN", "OPEN", "EARLY", "UNKNOWN", "FAILED", "PROSE", "HELD", "GONE", "SECOND", "WITHDRAWN", "MIXED", "ERROR", "CANCELLED", "BADQUEUED"];
+	const retiredWakes = [4, 5, 8, 15].map((index) => ids.wakes[index]!);
+	const [prose, held, withdrawnWake, zhowWake] = retiredWakes as [string, string, string, string];
+	assert.deepEqual(batch.details.relay_ids, [ids.foreign, ...ids.wakes.filter((id) => !retiredWakes.includes(id)), badQueued, ids.old],
+		"one coalesced message, oldest first, the stale wake last");
+	const full = ["FOREIGN", "OPEN", "EARLY", "UNKNOWN", "FAILED", "GONE", "SECOND", "MIXED", "ERROR", "CANCELLED", "BADQUEUED", "LEGACYWD", "ENVELOPE"];
 	for (const tag of [...full.map((each) => `P9F-${each} `), "cp-live-busy"]) {
 		assert.ok(batch.content.includes(tag), `fail-open and live relays are delivered in full: ${tag}`);
 	}
@@ -137,17 +150,21 @@ test("P9f-relay-recheck: a seeded outbox is rechecked at delivery, retired with 
 	assert.doesNotMatch(batch.content, /cp-stale-busy|P9F-MOVED/, "the stale drain notices' own wording is gone");
 	assert.match(batch.content, /stale — do not act \(older than 60 min; headlines only\):\n- \[wake job=cp-old\] P9F-OLD first line/);
 	assert.doesNotMatch(batch.content, /second line with an instruction/, "a 2 h old wake is headline-only");
-	assert.doesNotMatch(JSON.stringify(messages), /P9F-ANSWERED|P9F-OBSERVED|P9F-HANDLED|P9F-SAME/, "retired relays never reach the operator");
-	const reason = `already handled: ${incident.id} answered ${at(-44)}; cp-oc0m done; cp-qwn9 dispatched ${at(23)}`;
-	const retired = [`${ids.answered} (superseded: answered)`, `${ids.observed} (returned in tool result)`, `${ids.handled} (${reason})`, `${ids.same} (named in send reply)`];
+	assert.doesNotMatch(JSON.stringify(messages), /P9F-ANSWERED|P9F-OBSERVED|P9F-HANDLED|P9F-SAME|P9F-PROSE |P9F-HELD |P9F-WITHDRAWN |P9F-ZHOW /,
+		"retired relays never reach the operator");
+	const reason = `already handled: ${incident.id} answered ${at(-44)}`;
+	const wdReason = (id: string) => `already handled: ${id} withdrawn ${store.get(id)!.withdrawn_at}`;
+	const retired = [`${ids.answered} (superseded: answered)`, `${ids.observed} (returned in tool result)`, `${ids.handled} (${reason})`, `${ids.same} (named in send reply)`,
+		`${prose} (${reason})`, `${held} (${reason})`, `${withdrawnWake} (${wdReason(withdrawn.id)})`, `${zhowWake} (${wdReason(zhow.id)})`];
 	assert.ok(batch.content.endsWith(`\n\nretired: ${retired.join("; ")}`), "every retirement is named on the delivered message");
 	assert.match(messages[2]?.content ?? "", new RegExp(overdue.id), "an overdue backstop relay is delivered though the send reply named it");
 	assert.doesNotMatch(messages[2]?.content ?? "", /retired:/, "a retirement is named once");
 	const status = JSON.stringify(first.records().filter((r) => r.type === "extension_ui_request"));
-	assert.ok(status.includes(`4 retired (${retired.join(", ")})`), "the status line names every retirement");
+	assert.ok(status.includes(`8 retired (${retired.join(", ")})`), "the status line names every retirement");
 	const fold = acks.fold();
 	assert.deepEqual(Object.fromEntries([...fold.discarded].map(([id, line]) => [id, line.reason])), {
 		[ids.answered]: "superseded: answered", [ids.observed]: "returned in tool result", [ids.handled]: reason, [ids.same]: "named in send reply",
+		[prose]: reason, [held]: reason, [withdrawnWake]: wdReason(withdrawn.id), [zhowWake]: wdReason(zhow.id),
 	});
 	await waitFor(() => acks.fold(), (now) => [ids.send, ...batch.details.relay_ids, `esc:${overdue.id}`].every((id) => now.acked.has(id)),
 		{ timeoutMs: 10_000, what: "every delivered relay acked at context entry" });

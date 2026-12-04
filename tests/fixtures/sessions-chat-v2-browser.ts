@@ -498,8 +498,13 @@ try {
 		const file = join(out, `${name}.png`);
 		writeFileSync(file, Buffer.from(png, "base64"));
 		shots.push({ file, hash, width, height, theme, scroll: scroll ?? null, steps: steps.map(([run]) => typeof run === "string" ? run : `${run.cdp} ${JSON.stringify(run.params)}`), ...facts });
-		await evaluate("localStorage.clear()");
+		await evaluate(SEED);
 	};
+	// cp-b60y D: these shots show steps pills and wake rows, so every capture starts with the Activity toggle on.
+	const SEED = `localStorage.clear(); localStorage.setItem("cp-sessions-activity", "1")`;
+	await cdp("Page.navigate", { url: `${origin}/favicon.ico` }); // any same-origin page; the app itself would fetch routes
+	await until("storage seed", `document.readyState === "complete"`);
+	await evaluate(SEED);
 	const transcript = "#sessions?view=you&transcript=1";
 	const loaded = ".session-entries .session-pending";
 	const stage = args.stage!;

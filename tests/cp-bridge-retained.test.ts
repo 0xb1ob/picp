@@ -749,12 +749,14 @@ test("a deliberately failing fake-parent test leaves no parent or descendant pid
 	assert.match(output, /^ok \d+ - afterEach removed the failed subtest's fake-parent processes$/m);
 });
 
-test("H6: a dispatch or pipeline advance carrying a risk_warning wakes the main session with that one line; a result without one relays nothing", async (t) => {
+// A keyword-only risk_warning needs no decision: it stays on the tool result and in the run journal (s29, authority,
+// send-p9g pin those); a decision-requiring high is a risk_high escalation card instead.
+test("H6: a dispatch or pipeline advance carrying a risk_warning relays nothing to the main session", async (t) => {
 	const home = createScratchHome();
 	const bridge = new CpBridge();
 	const wakes: Array<{ jobId?: string; text: string }> = [];
 	bridge.onRelay((relay) => {
-		if (relay.kind === "wake" && relay.text.includes("risk:high inferred")) wakes.push({ jobId: relay.jobId, text: relay.text });
+		if (relay.text.includes("risk:high inferred")) wakes.push({ jobId: relay.jobId, text: relay.text });
 	});
 	t.after(async () => {
 		await bridge.stop();
@@ -762,8 +764,7 @@ test("H6: a dispatch or pipeline advance carrying a risk_warning wakes the main 
 	});
 	await bridge.start({ home: home.path, mode: "multi", model: "mock/parent", piBin: FAKE_PARENT, requestTimeoutMs: 5_000, settleTimeoutMs: 5_000 });
 	await bridge.send("RISKWARN");
-	assert.deepEqual(wakes.map((wake) => wake.jobId), ["cp-h6", "cp-h6p"], JSON.stringify(wakes));
-	assert.match(wakes[0]?.text ?? "", /cp-h6: warning: risk:high inferred from keywords only \(delete\)/);
+	assert.deepEqual(wakes, []);
 });
 
 test("H1 review: a persistently transient failure runs the ladder to its full cap of 5, and never trips the 3-consecutive-turn_failed relaunch", async (t) => {

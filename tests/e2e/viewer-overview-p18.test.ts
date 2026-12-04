@@ -302,3 +302,23 @@ test("P18-overview-lined-up: the Overview tab shows the cp_next snapshot as writ
 	const section = older.slice(older.indexOf("Lined up"), older.indexOf(pass, older.indexOf("Lined up")) + pass.length);
 	assert.doesNotMatch(section, /unavailable|unreadable|Nothing queued/, "the Lined up section names neither failure");
 });
+
+test("P18-overview-housekeeping: today's digest is one collapsed block; other days and a torn tail are skipped, a bad line is unavailable", { timeout: 120_000 }, async (t) => {
+	const v = await viewer(t);
+	const file = join(LAYOUT.state, "operator", "housekeeping", "2026-09-26.jsonl");
+	const screen = async () => { const tab = await v.view.open("#overview"); await tab.waitText(/Landed today/); return tab; };
+	const row = (at: string, kind: string, job_ids: string[], text: string) => JSON.stringify({ at, kind, job_ids, text });
+	assert.deepEqual((await v.o()).housekeeping, { availability: "missing", today: [] });
+	assert.equal((await screen()).$("details.overview-housekeeping"), null, "no digest, no block");
+	v.put(file, [row("2026-09-25T23:00:00Z", "rotation", [], "yesterday"), row(AT, "unreported", ["cp-hk1"], "cp-hk1 settled with no report"),
+		row("2026-09-26T11:30:00Z", "restart_recovery", ["cp-hk2"], "RESTART RECOVERY — cp-hk2"), "{\"at\":\"2026-09-26T11:59"].join("\n"));
+	const digest = (await v.o()).housekeeping;
+	assert.equal(digest.availability, "ok");
+	assert.deepEqual(digest.today.map((r) => [r.kind, r.job_ids]), [["unreported", ["cp-hk1"]], ["restart_recovery", ["cp-hk2"]]]);
+	const details = (await screen()).$("details.overview-housekeeping")!;
+	assert.equal(details.hasAttribute("open"), false, "collapsed by default");
+	assert.match(details.querySelector("summary")!.textContent!, /Housekeeping today · 2/);
+	v.put(file, [row(AT, "unreported", ["cp-hk1"], "ok"), "{not json", ""].join("\n"));
+	assert.equal((await v.o()).housekeeping.availability, "unavailable", "a malformed complete line is never an empty digest");
+	assert.match((await screen()).$("details.overview-housekeeping summary")!.textContent!, /Housekeeping today · -/);
+});

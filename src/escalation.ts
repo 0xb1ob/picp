@@ -368,6 +368,7 @@ export class EscalationStore {
 				throw new EscalationError(`escalation ${id} was already superseded — nothing to withdraw`);
 			}
 			item.status = "withdrawn";
+			item.withdrawn_at = isoTimestamp(this.#now());
 			result = item;
 			return items;
 		});

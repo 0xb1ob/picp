@@ -56,7 +56,7 @@ export async function startViewer(t: Context, { home, requireTailnet = true, at,
 			throw new Error(`cp-view exited before serving, ${attempt} ports tried\n${output}`);
 		}
 		const origin = `http://127.0.0.1:${port}`;
-		return { port, origin, pid: child.pid as number, pin, output: () => output, stop: async () => { child.kill("SIGKILL"); await exited; }, get: (path: string, init: Init = {}) => call(port, path, init), open: (hash: string, hold?: RegExp) => openTab(t, port, hash, new Map(), hold) };
+		return { port, origin, pid: child.pid as number, pin, output: () => output, stop: async () => { child.kill("SIGKILL"); await exited; }, get: (path: string, init: Init = {}) => call(port, path, init), open: (hash: string, hold?: RegExp) => openTab(t, port, hash, activityOn(), hold) };
 	}
 }
 
@@ -97,11 +97,14 @@ export type StreamLog = { path: string; bytes: number; events: number; comments:
  */
 export type TabOptions = { liveStream?: boolean; origin?: string; getOnly?: boolean };
 
+/** Cases written before the Sessions Activity toggle (cp-b60y D) assert steps and wake rows: tabs open with it on. */
+export const activityOn = (): Map<string, string> => new Map([["cp-sessions-activity", "1"]]);
+
 /**
  * Opens the served app at `hash`; `hold`-matched requests wait for `release()`; `headers` ride on every request (a
  * remote device's cookie); `wide` makes min-width media queries match, a desktop tab with no layout.
  */
-export async function openTab(t: Context, port: number, hash: string, storage: Map<string, string> = new Map(), hold?: RegExp, extra: Record<string, string> = {}, wide = false, options: TabOptions = {}) {
+export async function openTab(t: Context, port: number, hash: string, storage: Map<string, string> = activityOn(), hold?: RegExp, extra: Record<string, string> = {}, wide = false, options: TabOptions = {}) {
 	let release = () => {};
 	const held = new Promise<void>((done) => (release = done));
 	const origin = options.origin ? new URL(options.origin).origin : `http://127.0.0.1:${port}`;

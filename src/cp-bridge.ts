@@ -28,6 +28,7 @@ import { isRelayOnlyNotice, relayOnlyMessage } from "./wake-rules.ts";
 import { ParentDelivery } from "./parent-delivery.ts";
 import { cleanSegmentEnd, freshTurn, type TurnBuf, wakeSpans } from "./bridge-segments.ts";
 import { idleNextKey, idleWakeGate } from "./idle-wake.ts";
+import { appendHousekeeping, housekeepingKind, jobWakeGate, wakeTrigger } from "./wake-noise.ts";
 import { type ParentSendDelegation, messageText as textOf, parentSendFile, ParentSendOutbox, receiptOf, sendIdOfMessage } from "./parent-outbox.ts";
 import { agentDirFor } from "./viewer/skill-catalog.ts";
 import { parentGatewayKey } from "./gateway-key.ts";
@@ -195,8 +196,6 @@ function jobIdOfMessage(message: unknown): string | undefined {
 }
 
 const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-/** Tools whose result may carry an H6 `risk_warning` (a pipeline advance carries it on `details.dispatch`). */
-const RISK_WARNING_TOOLS: readonly string[] = ["cp_dispatch", "cp_send", "cp_pipeline"];
 export function parentEnv(home: string, mode: Mode, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {};
 	for (const [key, value] of Object.entries(base)) {
@@ -448,6 +447,8 @@ export class CpBridge {
 			if (!existsSync(old)) throw new CpBridgeError(`session file missing; cannot archive ${old}`);
 			const archivedFile = archiveSessionFile(old);
 			this.#recordControl({ lastRotateAt: new Date().toISOString(), contextTokens: null, totalCostUsd: 0, ...(mission ? { lastMissionEnd: mission } : {}) });
+			const home = this.#home;
+			appendHousekeeping(home, { kind: "rotation", job_ids: [], text: `parent session rotated; archived ${archivedFile}` }, (e, p) => journalBridgeEvent(home, e, p));
 			await rotationSettings(this.#home, { model: this.#options?.modelExplicit === true, thinking: Boolean(this.#options?.thinking) }, this.#model, { setModel: (model) => this.#setModel(proc, model), setThinking: (level) => requestThinking(proc, level, this.#options?.requestTimeoutMs), relayError: (text) => this.#emit({ kind: "error", stale: false, text, receipt: emptyReceipt(), paths: [] }) });
 			return { sessionFile: current, archivedFile };
 		} finally { this.#controlBusy = false; }
@@ -612,6 +613,7 @@ export class CpBridge {
 			if (message?.role === "custom" && directWake) this.#emit({ kind: "wake", stale: false, text: textOf(message), receipt: climb(emptyReceipt(), "owner_observed"), paths: [], ...(drainId ? { drainId } : {}) });
 			const stamped = jobIdOfMessage(message) ?? scheduleJobIdOf(message);
 			if (stamped) { this.#turn.jobId = stamped; for (const ids of [this.#turn.jobIds, this.#turn.segJobIds]) if (!ids.includes(stamped)) ids.push(stamped); }
+			if (message?.role === "custom" && String(message.customType).startsWith("cp-")) this.#turn.triggers.push(wakeTrigger(message as WakeupCarrier, durableIds));
 			const envelope = envelopeSummaryOf(message);
 			if (envelope) this.#turn.envelopes.push(envelope);
 			if (message?.role === "user") this.#delivery?.landed(textOf(message), this.#turn);
@@ -642,10 +644,6 @@ export class CpBridge {
 				this.#turn.refused = [];
 				this.#onEscalation(event);
 			}
-			return;
-		}
-		if (event.type === "tool_execution_end" && RISK_WARNING_TOOLS.includes(String(event.toolName))) {
-			this.#onRiskWarning(event);
 			return;
 		}
 		if (event.type === "tool_execution_end" && event.toolName === "cp_next" && event.isError !== true) {
@@ -684,7 +682,17 @@ export class CpBridge {
 		this.#lastReplyAt = new Date().toISOString();
 		if (!modelError && idleWakeGate(this.#home, turn.idleKey ?? undefined, (event, payload) => journalBridgeEvent(this.#home, event, payload))) return;
 		const jobIds = turn.segJobIds.length > 0 ? turn.segJobIds.splice(0) : [...turn.jobIds];
+		const triggers = turn.triggers.splice(0);
 		const home = this.#home;
+		const journal = (event: string, payload: Record<string, unknown>) => journalBridgeEvent(home, event, payload);
+		const hk = !modelError && home ? housekeepingKind(home, triggers, turn.envelopes) : undefined;
+		if (hk && home) {
+			appendHousekeeping(home, { kind: hk, job_ids: jobIds, text }, journal);
+			journal("housekeeping_digest", { kind: hk, job_ids: jobIds });
+			turn.envelopes.splice(0);
+			return;
+		}
+		if (!modelError && turn.jobId && jobWakeGate(home, jobIds, triggers, journal)) { turn.envelopes.splice(0); return; }
 		this.#emit({
 			kind: modelError ? "error" : "wake",
 			...(turn.jobId ? { jobId: turn.jobId, ...(modelError ? {} : { jobIds }) } : {}),
@@ -720,25 +728,6 @@ export class CpBridge {
 		}, {
 			job_ids: parsed.jobIds.length > 0 ? parsed.jobIds : jobId ? [jobId] : [],
 			...(parsed.mandateId ? { mandate_id: parsed.mandateId } : {}),
-		});
-	}
-
-	/** H6: a dispatch/promotion that ran under ask_on risk:high on an inferred-only high wakes the main session with its one-line warning. */
-	#onRiskWarning(event: WorkerEvent): void {
-		const details = (event.result as { details?: Record<string, unknown> } | undefined)?.details;
-		const dispatch = details?.dispatch as Record<string, unknown> | undefined;
-		const warning = details?.risk_warning ?? dispatch?.risk_warning;
-		if (typeof warning !== "string") return;
-		const id = dispatch?.job_id ?? details?.job_id;
-		const jobId = typeof id === "string" && JOB_ID.test(id) ? id : undefined;
-		const home = this.#home;
-		this.#emit({
-			kind: "wake",
-			...(jobId ? { jobId } : {}),
-			stale: false,
-			text: warning,
-			receipt: climb(emptyReceipt(), "owner_observed"),
-			paths: home && jobId ? bridgePaths(home, [jobId]) : [],
 		});
 	}
 
