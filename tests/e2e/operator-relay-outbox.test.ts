@@ -312,7 +312,7 @@ test("P9-relay-scope: a scheduled-only wake never reaches the outbox; its escala
 });
 
 const WAKE_KNOBS = ["FAKE_PARENT_WAKE", "FAKE_PARENT_WAKE_JOB", "FAKE_PARENT_WAKE_KIND", "FAKE_PARENT_WAKE_CI", "FAKE_PARENT_WAKE_DETAILS", "FAKE_PARENT_WAKE_KEYS",
-	"FAKE_PARENT_WAKE_DURABLE", "FAKE_PARENT_WAKE_ENVELOPE", "FAKE_PARENT_WAKE_SCHEDULE", "FAKE_PARENT_WAKE_TEXT"];
+	"FAKE_PARENT_WAKE_DROPPED_CI", "FAKE_PARENT_WAKE_DURABLE", "FAKE_PARENT_WAKE_ENVELOPE", "FAKE_PARENT_WAKE_SCHEDULE", "FAKE_PARENT_WAKE_TEXT"];
 const SHA_A = "a".repeat(40);
 const ciFact = (event: "ci_green" | "ci_failed" | "pr_merged") => JSON.stringify([{ job_id: "cp-rep1", event, key: `cp-rep1|${SHA_A}|${event}`, head_sha: SHA_A, branch: "cp-rep1",
 	reason: event === "ci_green" ? "green" : event === "ci_failed" ? "red" : "merged", ...(event === "ci_failed" ? { conclusion: "failure" } : {}) }]);
@@ -374,6 +374,22 @@ test("P9-relay-repeat-failure: a CI failure and a wedged worker wake every time 
 	await reaches("the waiting notice after a failure-class wake relays once", () => rig.count("still waiting"), 2);
 });
 
+// Scenario: a green waiting notice relayed once; then one run drops a text-less CI-failure segment and ends on the same
+// green notice. The dropped wake's triggers must not leak into the next wake, so the repeat is deduped (not relayed).
+test("P9-relay-repeat-dropped: a dropped wake's triggers never gate the next wake of the same run", { timeout: 300_000 }, async (t) => {
+	const home = createScratchHome();
+	const rig = wakeRig(home, t);
+	const at = isoTimestamp();
+	await new FleetStore({ home: home.path }).add(fleetRecord({ job_id: "cp-rep1", phase: "held", reported_at: at }, at));
+	new CiWatchStore({ home: home.path }).record("cp-rep1", { head_sha: SHA_A, last_ci: "green" });
+	const waiting = { FAKE_PARENT_WAKE_JOB: "cp-rep1", FAKE_PARENT_WAKE_CI: ciFact("ci_green"), FAKE_PARENT_WAKE_TEXT: "P9 dropped still waiting" };
+	await rig.run(waiting);
+	await waitFor(() => rig.count("P9 dropped"), (value) => value === 1, { timeoutMs: 30_000, what: "the first waiting wake relayed" });
+	await rig.run({ ...waiting, FAKE_PARENT_WAKE_DROPPED_CI: ciFact("ci_failed") });
+	await waitFor(() => rig.events("wake_repeat_deduped"), (value) => value === 1, { timeoutMs: 30_000, what: "the waiting repeat deduped after a dropped segment" });
+	assert.equal(rig.count("P9 dropped"), 1, "the repeat is not relayed");
+});
+
 // Every other always-deliver class of wake-noise.ts, each woken twice on an unchanged job: were any repeatable, its
 // second wake would be deduped. A deploy job's report is an envelope; a proceed verdict and an unkeyed unreported
 // notice beside a HELD PR WAITING window are the repeatable controls of the keyed/non-proceed cases.
@@ -404,9 +420,16 @@ test("P9-relay-repeat-bypass: death, bound, answer, merge, landing, deploy repor
 	await twice("P9 bypass bound", { ...job, FAKE_PARENT_WAKE_KIND: "bound" });
 	await twice("P9 bypass answered", { ...job, FAKE_PARENT_WAKE_KIND: "answered" });
 	await twice("P9 bypass merged", { ...job, FAKE_PARENT_WAKE_CI: ciFact("pr_merged") });
+	// The gate stamps a job's entry on every wake it sees: an entry that moved proves the wake reached the gate, so a
+	// wake that lost its job id (and skipped the gate) cannot pass these two cases vacuously.
+	const gated = (id: string) => (JSON.parse(readFileSync(join(home.path, LAYOUT.state, "parent-wake-state.json"), "utf8")) as Record<string, { key: string; at: string }>)[id];
+	const stamped = gated("cp-rep1")!.at;
 	await twice("P9 bypass landed", { FAKE_PARENT_WAKE_DURABLE: JSON.stringify({ id: "continuation:done:cp-rep1", job_id: "cp-rep1", content: "HELD PR LANDED — cp-rep1 merged" }) });
 	assert.equal(rig.count("HELD PR LANDED — cp-rep1"), 2, "the landing notice itself relays on each wake");
+	assert.notEqual(gated("cp-rep1")!.at, stamped, "the landed wakes ran the repeat gate");
+	assert.equal(gated("cp-dep1"), undefined, "no deploy wake yet");
 	await twice("P9 bypass deploy", { FAKE_PARENT_WAKE_ENVELOPE: JSON.stringify({ job_id: "cp-dep1", status: "done", summary: "deployed aaaaaaaaaaaa" }) });
+	assert.match(gated("cp-dep1")?.key ?? "", /^unrepeatable:/, "the deploy wakes ran the repeat gate and were never repeatable");
 	await twice("P9 bypass unstamped", { FAKE_PARENT_WAKE_SCHEDULE: "cp-rep1" });
 	assert.equal(rig.events("wake_repeat_deduped"), 0, "no always-deliver class is compared");
 	await control("P9 control verdict", { ...job, FAKE_PARENT_WAKE_KIND: "verdict", FAKE_PARENT_WAKE_DETAILS: JSON.stringify({ next: "proceed" }) });

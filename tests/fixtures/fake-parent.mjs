@@ -115,6 +115,15 @@ rl.on("line", (line) => {
 				{ type: "agent_start" },
 				...(job
 					? [
+							// FAKE_PARENT_WAKE_DROPPED_CI (JSON array): an earlier text-less segment of the same run carries these
+							// `details.ci` facts; its clean turn_end drops that wake before the real one.
+							...(process.env.FAKE_PARENT_WAKE_DROPPED_CI
+								? [
+										{ type: "message_end", message: { role: "custom", customType: `cp-${kind}`, content: "",
+											details: { ci: JSON.parse(process.env.FAKE_PARENT_WAKE_DROPPED_CI), cp_wakeup: { kind, job_id: job, issued_at: "2026-09-24T00:00:00Z" } } } },
+										SEGMENT_END,
+									]
+								: []),
 							{
 								type: "message_end",
 								message: {
