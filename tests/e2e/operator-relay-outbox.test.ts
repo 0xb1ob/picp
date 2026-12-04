@@ -352,24 +352,25 @@ test("P9-relay-repeat-failure: a CI failure and a wedged worker wake every time 
 	const at = isoTimestamp();
 	await new FleetStore({ home: home.path }).add(fleetRecord({ job_id: "cp-rep1", phase: "held", reported_at: at }, at));
 	new CiWatchStore({ home: home.path }).record("cp-rep1", { head_sha: SHA_A, last_ci: "green" });
-	const until = (what: string, read: () => number, n: number) => waitFor(read, (value) => value === n, { timeoutMs: 30_000, what });
+	// `n` is the count awaited, not a clock; the guard is the 30 s timeoutMs.
+	const reaches = (what: string, read: () => number, n: number) => waitFor(read, (value) => value === n, { timeoutMs: 30_000, what });
 	const waiting = { FAKE_PARENT_WAKE_JOB: "cp-rep1", FAKE_PARENT_WAKE_CI: ciFact("ci_green"), FAKE_PARENT_WAKE_TEXT: "P9 rep1 still waiting on review" };
 	await rig.run(waiting);
-	await until("the first waiting wake relayed", () => rig.count("still waiting"), 1);
+	await reaches("the first waiting wake relayed", () => rig.count("still waiting"), 1);
 	await rig.run(waiting);
-	await until("the identical waiting wake deduped across a host restart", () => rig.events("wake_repeat_deduped"), 1);
+	await reaches("the identical waiting wake deduped across a host restart", () => rig.events("wake_repeat_deduped"), 1);
 	assert.equal(rig.count("still waiting"), 1, "a second identical still-waiting notice is dropped");
 	for (const n of [1, 2]) {
 		await rig.run({ FAKE_PARENT_WAKE_JOB: "cp-rep1", FAKE_PARENT_WAKE_CI: ciFact("ci_failed"), FAKE_PARENT_WAKE_TEXT: "P9 rep1 CI red" });
-		await until(`CI failure wake ${n} relayed`, () => rig.count("P9 rep1 CI red"), n);
+		await reaches(`CI failure wake ${n} relayed`, () => rig.count("P9 rep1 CI red"), n);
 	}
 	for (const n of [1, 2]) {
 		await rig.run({ FAKE_PARENT_WAKE_JOB: "cp-rep1", FAKE_PARENT_WAKE_KIND: "wedged", FAKE_PARENT_WAKE_TEXT: "P9 rep1 wedged in bash" });
-		await until(`wedged wake ${n} relayed`, () => rig.count("P9 rep1 wedged"), n);
+		await reaches(`wedged wake ${n} relayed`, () => rig.count("P9 rep1 wedged"), n);
 	}
 	assert.equal(rig.events("wake_repeat_deduped"), 1, "failure-class wakes are never compared");
 	await rig.run(waiting);
-	await until("the waiting notice after a failure-class wake relays once", () => rig.count("still waiting"), 2);
+	await reaches("the waiting notice after a failure-class wake relays once", () => rig.count("still waiting"), 2);
 });
 
 test("P9-relay-repeat: a waiting notice relays again on any change of CI, liveness or job stamps, and fails open", { timeout: 300_000 }, async (t) => {

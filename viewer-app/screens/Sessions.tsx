@@ -328,7 +328,7 @@ function SessionBar({data,control,context,toolCalls,showTools,hiddenTools,onTool
      </a>)}
     </nav>
     {toolCalls > 0 && <button type="button" aria-pressed={showTools} onClick={e => { onTools(); closeMenu(e); }}>{showTools ? "Hide tool calls" : `Show tool calls (${hiddenTools})`}</button>}
-    {activity > 0 && <button type="button" aria-pressed={showActivity} onClick={e => { onActivity(); closeMenu(e); }}>{showActivity ? "Hide activity" : `Show activity (${activity})`}</button>}
+    {activity > 0 && !showTools && <button type="button" aria-pressed={showActivity} onClick={e => { onActivity(); closeMenu(e); }}>{showActivity ? "Hide activity" : `Show activity (${activity})`}</button>}
     <button type="button" aria-haspopup="dialog" onClick={e => { closeMenu(e); shell.openSearch(); }}>Search</button>
     {data.transcript === true && files.length > 0 && <label class="session-file-picker">Transcript<select aria-label="Operator session file" value={data.operator_session ?? ""} onChange={e=>openFile(e.currentTarget.value)}>{fileOptions(files)}</select></label>}
     {composer && controlReady(control.status) && control.status.session_file && <p class="session-bar-file">Delivers to <code>{control.status.session_file}</code></p>}
@@ -431,7 +431,8 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
    {/* Audit P4 #27: the decision log lives on the Decisions page; a refused transcript still falls back silently. */}
    {data.transcript === true && files.length > 0 && <label class="session-file-picker">Transcript<select aria-label="Operator session file" value={data.operator_session ?? ""} onChange={e=>openFile(e.currentTarget.value)}>{fileOptions(files)}</select></label>}
    {toolCalls > 0 && <button type="button" class="session-tools-toggle" aria-pressed={showTools} aria-label={showTools ? "Hide tool calls" : `Show tool calls (${hiddenTools})`} title={showTools ? "Hide tool calls" : `Show tool calls (${hiddenTools})`} onClick={toggleTools}>Tools {toolCalls}</button>}
-   {activity > 0 && <button type="button" class="session-activity-toggle" aria-pressed={showActivity} aria-label={showActivity ? "Hide activity" : `Show activity (${activity})`} title={showActivity ? "Hide activity" : `Show activity (${activity})`} onClick={toggleActivity}>Activity {activity}</button>}
+   {/* Tools on already shows every activity row: the toggle would do nothing. */}
+   {activity > 0 && !showTools && <button type="button" class="session-activity-toggle" aria-pressed={showActivity} aria-label={showActivity ? "Hide activity" : `Show activity (${activity})`} title={showActivity ? "Hide activity" : `Show activity (${activity})`} onClick={toggleActivity}>Activity {activity}</button>}
   </div> : undefined}/>
   <aside class="session-sidebar" aria-label="Session streams">
    {shell.rail?.head}
