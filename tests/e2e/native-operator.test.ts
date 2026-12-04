@@ -417,6 +417,7 @@ test("NO-13: the skills index and the web tools reach the Claude CLI operator", 
 	assert.match(system, /NO13 skill description/);
 	assert.ok(system.includes("Use Read to load a skill's file"), "the skills index names Read");
 	assert.ok(!system.includes("the read tool"), "pi's wording, rewritten for the Claude CLI");
+	assert.ok(system.includes("last visible report on that subject") && system.includes("[cp-dashboard"), "the native reporting rule");
 	const [fetched] = await waitFor(() => toolResults(op.provider.requests), (seen) => seen.length >= 1, { timeoutMs: 60_000, what: "the WebFetch result" });
 	assert.doesNotMatch(fetched!, /Refused/, "the guard passes WebFetch to the CLI");
 	const [record] = readOperatorSessions(join(op.state, "sessions"));

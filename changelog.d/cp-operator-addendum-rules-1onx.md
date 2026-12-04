@@ -1,0 +1,1 @@
+- The Claude CLI operator now reports fleet wakes against its last visible report on each subject, skipping unchanged project recaps while keeping receipts, gates, safety facts and asks.
