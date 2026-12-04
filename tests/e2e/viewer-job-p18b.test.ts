@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { LAYOUT } from "../../src/contracts.ts";
 import { createScratchHome, waitFor } from "../harness/index.ts";
-import { startViewer } from "../harness/dashboard.ts";
+import { activityOn, startViewer } from "../harness/dashboard.ts";
 
 process.env.TZ = "UTC";
 const DAY = new Date().toISOString().slice(0, 10);
@@ -104,7 +104,7 @@ test("P18-transcript-ui: the Transcript tab groups tools, files the report and r
 
 	// Sessions serves the steps variant of the same row: a pill whose closed card still holds the wake notice, opened by
 	// a click, and with Tools on every card open and no pill.
-	const sessions = await view.open("#sessions?view=workers&id=cp-v");
+	const sessions = await view.open("#sessions?view=workers&id=cp-v", undefined, activityOn());
 	const dashed = await sessions.find("div.session-tool-run");
 	assert.deepEqual([dashed.className.split(" ").includes("tool-run-solid"), dashed.querySelector(":scope > button")?.className], [false, "session-tools"],
 		"Sessions serves the same tool-run row and button, without solid");

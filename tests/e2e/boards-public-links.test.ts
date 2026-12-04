@@ -15,7 +15,7 @@ import { readSettings } from "../../src/settings.ts";
 import { operatorSessionsFile } from "../../src/viewer/operator-sessions.ts";
 import { readScheduleFile } from "../../src/viewer/schedule-core.ts";
 import { policyFromLegacy } from "../../src/viewer/schedule-policy.ts";
-import { dashboard } from "../harness/dashboard.ts";
+import { activityOn, dashboard } from "../harness/dashboard.ts";
 
 const SCHEDULE = "sch-abc123", JOB = "cp-sched1", SOURCE = "legacy:ans-0123456789ab", AT = "2026-09-01T00:00:00Z";
 const RUN = "run-20260921040001-abcdef";
@@ -100,7 +100,7 @@ test("boards-public-links: Reports, Schedules, decision and session read links f
 			const attrs = (a: Element) => [a.getAttribute("href"), a.getAttribute("target"), a.getAttribute("rel")];
 			const decisions = await d.open("#decisions");
 			const decision = await decisions.find(".decision-card-evidence a", (a) => a.textContent === "read");
-			const chat = await d.open(OPERATOR);
+			const chat = await d.open(OPERATOR, undefined, activityOn());
 			chat.click(await chat.find(".session-notice-line"));
 			const session = await chat.find(".session-notice-paths a", (a) => a.textContent === "read");
 			return [attrs(decision), attrs(session)];
