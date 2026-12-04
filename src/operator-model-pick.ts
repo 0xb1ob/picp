@@ -13,6 +13,7 @@ import {
 	type OperatorModelPickProof, OperatorModelPickProofSchema, type OperatorModelPickReference, type OperatorPickErrorCode,
 	type OperatorPickRecord, type OperatorPickSource, type RoutingConfig,
 } from "./contracts.ts";
+import { operatorTextEntry } from "./drivers/claude-parent-session.ts";
 import { modelInWords, type PickCatalog, wordsFitModel } from "./model-words.ts";
 import { recordOperatorSession } from "./operator-session-log.ts";
 import { routedModels, unroutedMessage } from "./routed-models.ts";
@@ -216,9 +217,14 @@ export function verifyOperatorPick(home: string, ref: OperatorModelPickReference
 	}
 	let entry: SessionEntry | undefined;
 	try {
-		entry = readFileSync(sessionFile, "utf8").split("\n").filter(Boolean).flatMap((line) => {
-			try { return [JSON.parse(line) as SessionEntry]; } catch { return []; }
-		}).find((each) => each.id === proof.source.entry_id);
+		type Line = SessionEntry & { driver?: string; text?: string; at?: string };
+		const lines = readFileSync(sessionFile, "utf8").split("\n").filter(Boolean).flatMap((line) => {
+			try { return [JSON.parse(line) as Line]; } catch { return []; }
+		});
+		// A Claude CLI operator's record logs human text as `operator_text`; the bridge issued from it as a user message.
+		const native = lines[0]?.type === "record" && lines[0].driver === "claude";
+		entry = lines.map((line) => (native && line.type === "operator_text" ? operatorTextEntry(line as Required<Line>) as SessionEntry : line))
+			.find((each) => each.id === proof.source.entry_id);
 	} catch { /* named below */ }
 	if (!entry) fail("operator_pick_missing", `entry ${proof.source.entry_id} is not in ${sessionFile}`);
 	const source = sourceOf(stateDir, sessionFile, entry!, proof.quote);

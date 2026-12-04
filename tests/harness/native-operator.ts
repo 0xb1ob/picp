@@ -22,11 +22,12 @@ type Json = Record<string, any>;
 
 export type NativeOperator = Awaited<ReturnType<typeof nativeOperator>>;
 
-/** `settingsEnv` reaches fake-claude through the settings file (its test knobs); `env` the launcher and operator. */
-export async function nativeOperator(t: TestContext, script: ClaudeStep[], options: { settingsEnv?: Record<string, string>; env?: Record<string, string>; seed?: (home: string) => void; argv?: string[] } = {}) {
+/** `settingsEnv` reaches fake-claude through the settings file (its test knobs); `env` the launcher and operator;
+ * `home` an existing home the caller owns (its cleanup stays the caller's). */
+export async function nativeOperator(t: TestContext, script: ClaudeStep[], options: { settingsEnv?: Record<string, string>; env?: Record<string, string>; seed?: (home: string) => void; argv?: string[]; home?: string } = {}) {
 	const provider = await startClaudeMockProvider(script);
-	const scratch = createScratchHome();
-	const home = scratch.path;
+	const scratch = options.home ? undefined : createScratchHome();
+	const home = options.home ?? scratch!.path;
 	const layout = layoutForHome("multi", home);
 	const state = join(home, layout.state);
 	mkdirSync(join(home, layout.data), { recursive: true });
@@ -57,7 +58,7 @@ export async function nativeOperator(t: TestContext, script: ClaudeStep[], optio
 		try { await stop(); } finally {
 			viewer.close();
 			await provider.close();
-			scratch.cleanup();
+			scratch?.cleanup();
 			rmSync(fakeHome, { recursive: true, force: true });
 		}
 	});
