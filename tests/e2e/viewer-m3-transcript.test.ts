@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { operatorSessionsFile } from "../../src/viewer/operator-sessions.ts";
 import { jsonl, viewer, write } from "../harness/conversations.ts";
-import { openTab, until } from "../harness/dashboard.ts";
+import { activityOn, openTab, until } from "../harness/dashboard.ts";
 
 /** The minified stylesheet the served page links. */
 const servedCss = async (d: { get(path: string): Promise<{ text: string }> }) => (await d.get(String(/<link rel="stylesheet" href="([^"]+)"/.exec((await d.get("/")).text)?.[1]))).text;
@@ -85,7 +85,7 @@ test("M3-transcript-chat: the operator chat keeps its steps pill and cards in a 
 	assert.match(rules(css.slice(split), ".session-entries"), /^max-width:720px;margin:0 auto;padding:0 28px$/, "desktop: 720 px, 28 px sides");
 	assert.match(rules(css, ".session-steps-open>.session-steps-card"), /max-width:640px/, "an open steps card stays compact");
 	for (const desktop of [false, true]) {
-		const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", new Map(), undefined, {}, desktop);
+		const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", activityOn(), undefined, {}, desktop);
 		await tab.waitText(/REPLY-CARD/);
 		assert.deepEqual(tab.$$(".session-steps > .session-tools").map((pill) => pill.textContent), ["≡ 2 steps · Read 42 lines ▸"], "the run is one steps pill");
 		assert.deepEqual([tab.$$(".session-own").length > 0, tab.$$(".session-other").length > 0], [true, true], "own pill and the session's card");
@@ -131,7 +131,7 @@ test("M3-fidelity-transcript: replies are unboxed text, own bubbles neutral, an 
 	assert.deepEqual([".session-message.session-other", ".session-steps", ".session-rollup-head,.session-rollup-meta"].map((s) => rules(wide, s)),
 		["padding-left:28px", "padding-left:28px", "padding-left:28px"], "desktop: reply text, runs and rollups 28 px in");
 	for (const desktop of [false, true]) {
-		const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", new Map(), undefined, {}, desktop);
+		const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", activityOn(), undefined, {}, desktop);
 		await tab.waitText(/REPLY-CARD/);
 		tab.click(tab.$(".session-steps > .session-tools")!);
 		await tab.find(".session-steps-open > .session-steps-card > .session-steps-rows");
@@ -159,7 +159,7 @@ test("full-match-transcript: time-first step rows behind \"N earlier\", a compac
 	// Negative control: restoring the old progress ordering (time last, `order:1`) fails these two.
 	assert.match(rules(css, ".session-steps-rows"), /grid-template-columns:16px auto fit-content\(14ch\) minmax\(0,1fr\)/, "time, tool, summary");
 	assert.doesNotMatch(rules(css, ".session-steps-rows .session-tool summary>.session-time"), /order:/, "the time stays first in DOM and grid order");
-	const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", new Map(), undefined, {}, true);
+	const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", activityOn(), undefined, {}, true);
 	await tab.waitText(/REPLY-CARD/);
 	const pill = tab.$(".session-steps > .session-tools")!;
 	assert.deepEqual([pill.textContent, pill.getAttribute("title")], ["≡ 6 steps · ie8w ▸", JOB], "a compact suffix; the full id in the title");

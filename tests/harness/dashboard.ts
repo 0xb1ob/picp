@@ -56,7 +56,7 @@ export async function startViewer(t: Context, { home, requireTailnet = true, at,
 			throw new Error(`cp-view exited before serving, ${attempt} ports tried\n${output}`);
 		}
 		const origin = `http://127.0.0.1:${port}`;
-		return { port, origin, pid: child.pid as number, pin, output: () => output, stop: async () => { child.kill("SIGKILL"); await exited; }, get: (path: string, init: Init = {}) => call(port, path, init), open: (hash: string, hold?: RegExp) => openTab(t, port, hash, new Map(), hold) };
+		return { port, origin, pid: child.pid as number, pin, output: () => output, stop: async () => { child.kill("SIGKILL"); await exited; }, get: (path: string, init: Init = {}) => call(port, path, init), open: (hash: string, hold?: RegExp, storage = new Map<string, string>()) => openTab(t, port, hash, storage, hold) };
 	}
 }
 
@@ -96,6 +96,8 @@ export type StreamLog = { path: string; bytes: number; events: number; comments:
  * speaks only on `refresh()`/`signal()`); `origin`: a viewer not on 127.0.0.1:`port`; `getOnly`: a write is never sent.
  */
 export type TabOptions = { liveStream?: boolean; origin?: string; getOnly?: boolean };
+/** Tab storage with the Sessions Activity toggle on: tool pills, rollups and wake rows render with Tools off. */
+export const activityOn = () => new Map([["cp-sessions-activity", "1"]]);
 
 /**
  * Opens the served app at `hash`; `hold`-matched requests wait for `release()`; `headers` ride on every request (a

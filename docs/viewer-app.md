@@ -107,6 +107,9 @@ one header toggle — *Tools N*, N the tool calls in view (its label names Show/
 run of consecutive calls collapses to one *≡ N steps · detail ▸* pill that opens that run's card
 alone; a parsed bridge notice right above the run joins its card, keeping its own toggle, and a card naming a job ends
 in *Open job transcript →* (`#job/<id>?tab=transcript`). With tools shown every card is open and has no pill.
+With tools hidden, a second toggle — *Activity N*, N the tool calls and cp-bridge `wake` rows in view — hides those
+rows entirely (no pills, no wake rollups) until shown; other bridge rows such as escalations stay. It starts off and
+is remembered in `localStorage` `cp-sessions-activity`; the phone's ⋯ sheet carries the same choice.
 **Project sections** (issue 589, read-time only; the pi file is never rewritten): an operator reply with two or more
 `[project]` header lines (a `projects/*` name, or `[a, b]`) renders one section per header with its project chip and
 the header removed; text before the first header has no chip, and *Show original* shows the reply unsplit. A reply

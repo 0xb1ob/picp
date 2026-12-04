@@ -13,7 +13,7 @@ import { operatorSessionsFile } from "../../src/viewer/operator-sessions.ts";
 import { OperatorAsks } from "../../src/operator-asks.ts";
 import { type ControlPorts, type DashboardControl, startDashboardControl } from "../../src/dashboard-control.ts";
 import { type Context, type Json, jsonl, pick, viewer, write } from "../harness/conversations.ts";
-import { browserShims, expandAsks, openTab, type Tab, until } from "../harness/dashboard.ts";
+import { activityOn, browserShims, expandAsks, openTab, type Tab, until } from "../harness/dashboard.ts";
 
 const OPERATOR = "#sessions?view=you&transcript=1";
 const PENDING = "cp-operator-pending-sends";
@@ -502,7 +502,7 @@ const sequence = (tab: Tab) => tab.$$(".session-entries .session-day, .session-e
 test("P19-chat-days: local-day pills in source order split a tool run and a bubble group; an undated bubble gets neither; a pending send past midnight opens its own day", { timeout: 120_000 }, async (t) => {
 	const d = await home(t, [reply(local(15, 23, 50), "before midnight"), ...toolPair(local(15, 23, 58), "t1"), ...toolPair(local(16, 0, 0), "t2"),
 		reply(local(16, 0, 2), "after midnight"), reply("not a time", "undated"), reply(local(15, 9), "out of order stays put")]);
-	const tab = await openTab(t, d.port, OPERATOR);
+	const tab = await openTab(t, d.port, OPERATOR, activityOn());
 	await tab.waitText(/out of order stays put/);
 	assert.deepEqual(sequence(tab), ["day:Thu, Oct 15", "before midnight", "tools", "day:Fri, Oct 16", "tools", "after midnight", "undated", "day:Thu, Oct 15", "out of order stays put"]);
 	const shown = tab.$$(".session-bubble");
@@ -554,7 +554,7 @@ test("P19-chat-steps: a run of steps takes the one wake notice above it and link
 		...toolPair(at9, "t1"), ...toolPair(at9, "t2"), reply(at9, "a message ends the run"), ...toolPair(at9, "t3")], (stateDir) => {
 		write(join(stateDir, "fleet.json"), { jobs: [{ job_id: "cp-done", project: "demo", phase: "done" }] });
 	});
-	const tab = await openTab(t, d.port, OPERATOR);
+	const tab = await openTab(t, d.port, OPERATOR, activityOn());
 	await tab.waitText(/a message ends the run/);
 	const runs = tab.$$(".session-steps");
 	assert.deepEqual(runs.map((r) => r.querySelector(".session-steps-face")?.textContent?.replace(/[▸▾]/g, "").trim()), ["≡ 3 steps · done", "≡ 1 step · ran t3"], "the notice joins its run (its job's suffix, full match S2); a message ends it");

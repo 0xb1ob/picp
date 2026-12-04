@@ -425,6 +425,8 @@ try {
 	session = (await cdp("Target.attachToTarget", { targetId, flatten: true })).sessionId;
 	await cdp("Page.enable");
 	await cdp("Emulation.setTimezoneOverride", { timezoneId: "UTC" });
+	// The captures show tool pills, rollups and wake rows: the Sessions Activity toggle starts on unless already chosen.
+	await cdp("Page.addScriptToEvaluateOnNewDocument", { source: `try { if (localStorage.getItem("cp-sessions-activity") === null) localStorage.setItem("cp-sessions-activity", "1"); } catch {}` });
 	const evaluate = async (expression: string) => (await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
 	const until = async (what: string, expression: string) => {
 		const stop = Date.now() + 15_000;

@@ -14,7 +14,7 @@ import { time } from "../../viewer-app/format.ts";
 import { OperatorAsks } from "../../src/operator-asks.ts";
 import { type ControlPorts, type DashboardControl, type InlineImage, startDashboardControl } from "../../src/dashboard-control.ts";
 import { type Context, type Json, jsonl, pick, viewer, write } from "../harness/conversations.ts";
-import { openTab, operatorSession, type Tab, until } from "../harness/dashboard.ts";
+import { activityOn, openTab, operatorSession, type Tab, until } from "../harness/dashboard.ts";
 import { syntheticPng } from "../harness/images.ts";
 import { EMPTY_USAGE, type FleetRecord, isoTimestamp, LAYOUT, SCHEMA_VERSION, type Usage } from "../../src/contracts.ts";
 import { FleetStore, isPidAlive } from "../../src/fleet.ts";
@@ -547,7 +547,7 @@ test("P19-transcript-css: phone pills reach 84% and cards the column; desktop on
 
 // ---- tool calls and bridge notices in the transcript ----------------------------------------------------------------
 
-const TOOLS_KEY = "cp-sessions-tool-calls";
+const TOOLS_KEY = "cp-sessions-tool-calls", ACTIVITY_KEY = "cp-sessions-activity";
 /** One recorded tool call and its result; the result's first line is its summary. */
 const toolRun = (id: string, name: string, result: string, hm = "14:00") => [
 	line(hm, { role: "assistant", content: [{ type: "toolCall", id, name, arguments: { id } }] }),
@@ -570,7 +570,7 @@ test("P19-tools-toggle: tool calls hide by default, a run is one pill that opens
 	], (stateDir) => { askId = new OperatorAsks(join(stateDir, "operator", "asks.jsonl")).open({ project: "demo", question: "CARD-QUESTION", recommendation: "Keep", options: [{ label: "Keep", consequence: "Keep it" }] }).id; });
 	const file = join(d.home, "pi-sessions", "chat.jsonl");
 	write(file, readFileSync(file, "utf8").replace('"ASK"', JSON.stringify(JSON.stringify({ id: askId }))));
-	let tab = await d.open(OPERATOR);
+	let tab = await openTab(t, d.port, OPERATOR, activityOn());
 	const toggle = () => tab.$(".session-tools-toggle")!;
 	await tab.find(".session-tools-toggle");
 	assert.deepEqual(toolTexts(tab), [], "no tool call renders before the toggle");
@@ -641,7 +641,7 @@ test("P19-bridge-notice: a wake is one collapsed row (chip once, job linked, tog
 		wakeNotice(stateDir),
 		line("14:01", { role: "assistant", content: [{ type: "text", text: "assistant words\nsecond assistant line" }] }),
 	]);
-	let tab = await d.open(OPERATOR);
+	let tab = await openTab(t, d.port, OPERATOR, activityOn());
 	const toggle = () => tab.$(".session-notice-line")!;
 	const row = await tab.find(".session-bridge-line");
 	assert.deepEqual([row.textContent, toggle().getAttribute("aria-expanded"), toggle().getAttribute("aria-label")], ["bridgewoke cp-xrhq· owner observednotice ▸", "false", "Show notice"], "one row: chip, verb, job, receipt, toggle");
@@ -678,7 +678,7 @@ test("P19-bridge-steps: a wake and the calls after it are one run of steps; noti
 		line("14:01", { role: "assistant", content: [{ type: "text", text: "MESSAGE-TWO" }] }),
 	];
 	const d = await bridged(t, rows);
-	const tab = await d.open(OPERATOR);
+	const tab = await openTab(t, d.port, OPERATOR, activityOn());
 	const notice = () => tab.$(".session-steps .session-notice-line")!;
 	await tab.find(".session-steps");
 	assert.deepEqual([pills(tab), tab.$(".session-steps > .session-tools")?.getAttribute("title")], [["≡ 3 steps · xrhq ▸"], "cp-xrhq"], "one pill: the wake plus two calls, named by the recorded job's suffix, its full id in the title (full match S2)");
@@ -704,7 +704,7 @@ test("P19-bridge-steps: a wake and the calls after it are one run of steps; noti
 	assert.deepEqual([toolTexts(tab).length, notice().getAttribute("aria-expanded")], [3, "true"]);
 
 	const lone = await bridged(t, (stateDir) => [...toolRun("t0", "read", "ORPHAN"), line("14:01", { role: "assistant", content: [{ type: "text", text: "MESSAGE-ONE" }] }), wakeNotice(stateDir, "14:02")]);
-	const shapes = await lone.open(OPERATOR);
+	const shapes = await openTab(t, lone.port, OPERATOR, activityOn());
 	await shapes.find(".session-tools");
 	assert.deepEqual(pills(shapes), ["≡ 1 step · ORPHAN ▸"], "a tool run with no wake notice is a run of its own, no job named");
 	assert.deepEqual([shapes.$$(".session-steps .session-bridge").length, shapes.$$(".session-bridge").length], [0, 1], "a notice no calls follow stays a standalone row");
@@ -981,4 +981,38 @@ test("P19-composer-persist-offline: text typed while the session is offline surv
 	assert.equal(pick(await posted(tab, 1), ["text"]).text, "typed while down");
 	await cleared(tab);
 	assert.deepEqual([tab.storage.has(session), tab.storage.has(offline)], [false, false], "a send clears both keys");
+});
+
+// Scenario: activity (tool calls and wake rows) is hidden by default behind one remembered Activity toggle
+//   Given a wake, two tool calls and an escalation relay   When the chat opens with no stored choice
+//   Then no woke row and no steps render, the escalation and messages stay, and "Activity 3" restores both
+test("P19-activity-default: Tools and Activity off hide tool calls and wake rows; other bridge rows stay; Activity is remembered; Tools on shows all", { timeout: 120_000 }, async (t) => {
+	const d = await bridged(t, (stateDir) => [
+		line("13:59", { role: "user", content: [{ type: "text", text: "MESSAGE-ONE" }] }),
+		wakeNotice(stateDir),
+		...toolRun("t1", "read", "Read 1 line\nTOOL-ONE"), ...toolRun("t2", "bash", "Ran git log\nTOOL-TWO"),
+		line("14:01", { role: "user", content: [{ type: "text", text: "MESSAGE-TWO" }] }),
+		{ type: "custom_message", timestamp: at("14:02"), customType: "cp-bridge", display: true, content: "[cp-bridge escalation job=cp-xrhq id=es-abc123]\nESCALATION-BODY" },
+	]);
+	const what = (tab: Tab) => texts(tab, ".session-bridge-what");
+	let tab = await d.open(OPERATOR);
+	const activity = await tab.find(".session-activity-toggle");
+	assert.deepEqual([activity.textContent, activity.getAttribute("aria-pressed"), activity.getAttribute("title")], ["Activity 3", "false", "Show activity (3)"], "one wake and two calls hidden");
+	assert.ok(activity.classList.contains("session-tools-toggle"), "it shares the Tools toggle's 44px, never-wrapping rule");
+	assert.deepEqual(texts(tab, ".session-bar-sheet button[aria-pressed]"), ["Show tool calls (2)", "Show activity (3)"], "the phone's ⋯ sheet offers both");
+	assert.deepEqual([what(tab), tab.$$(".session-steps").length, toolTexts(tab)], [["escalation cp-xrhq"], 0, []], "no woke row, no steps pill; the escalation stays");
+	for (const text of ["MESSAGE-ONE", "MESSAGE-TWO"]) assert.match(tab.text(), new RegExp(text), `${text} is never hidden`);
+	assert.equal(tab.storage.has(ACTIVITY_KEY), false, "the default writes nothing");
+	tab.click(activity);
+	await until(() => tab.$$(".session-steps").length, (n) => n === 1, "the wake's run of steps");
+	assert.deepEqual([what(tab), pills(tab), tab.storage.get(ACTIVITY_KEY)], [["woke cp-xrhq", "escalation cp-xrhq"], ["≡ 3 steps · xrhq ▸"], "1"], "the toggle restores the wake and its steps and is remembered");
+	tab = await tab.reopen();
+	await tab.find(".session-steps");
+	assert.equal(tab.$(".session-activity-toggle")?.getAttribute("aria-pressed"), "true", "the shown choice survives a reload");
+	tab.click(tab.$(".session-activity-toggle")!);
+	await until(() => tab.$$(".session-steps").length, (n) => n === 0, "hidden again");
+	assert.equal(tab.storage.get(ACTIVITY_KEY), "0");
+	const tools = await openTab(t, d.port, OPERATOR, new Map([[TOOLS_KEY, "1"]]));
+	assert.equal((await until(() => toolTexts(tools), (all) => all.length === 2, "Tools on")).length, 2, "Tools on shows every call with Activity off");
+	assert.deepEqual(what(tools), ["woke cp-xrhq", "escalation cp-xrhq"], "and the wake row");
 });

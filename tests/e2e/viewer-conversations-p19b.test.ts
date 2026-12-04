@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { LAYOUT } from "../../src/contracts.ts";
 import { operatorSessionsFile } from "../../src/viewer/operator-sessions.ts";
 import { type Context, type Json, jsonl, viewer, write } from "../harness/conversations.ts";
-import { browserShims, operatorSession, type Tab, until } from "../harness/dashboard.ts";
+import { activityOn, browserShims, operatorSession, type Tab, until } from "../harness/dashboard.ts";
 
 const ledgerFile = (stateDir: string) => join(dirname(stateDir), "jobs.json");
 const say = (timestamp: string, m: unknown) => JSON.stringify({ type: "message", timestamp, message: m });
@@ -167,7 +167,7 @@ test("P19-rollup-fold: relay turns about one PR or job fold; another subject, an
 		wake("cp-f", "F woke"), relay("F single turn", local(16, 2)),
 		wake("cp-g", "G woke 1", local(16, 22)), relay("G relay 1", local(16, 22)), wake("cp-g", "G woke 2", local(16, 23)), relay("G relay 2", local(17, 0)),
 	]);
-	const tab = await d.open(FULL);
+	const tab = await d.open(FULL, undefined, activityOn());
 	await tab.waitText(/G relay 2/);
 	const cards = tab.$$(".session-rollup").map((card) => card.textContent ?? "");
 	assert.equal(cards.length, 2, "only the cp-b pair and the cp-a pair fold");
@@ -183,7 +183,7 @@ const turns = [wake("cp-a", "first woke"), relay(`first update on ${PR}`), wake(
 
 test("P19-rollup-card: one card shows the latest relay and its chip under one meta line; a toggle opens the rest; Tools on folds nothing", { timeout: 120_000 }, async (t) => {
 	const d = await transcript(t, turns);
-	const tab = await d.open(FULL);
+	const tab = await d.open(FULL, undefined, activityOn());
 	const card = await tab.find(".session-rollup");
 	assert.equal(tab.$$(".session-rollup").length, 1, "(j) one card");
 	assert.match(card.textContent!, /latest update/);
@@ -213,7 +213,7 @@ test("P19-rollup-steps: a rollup's wake notice shows once, inside its steps pill
 	// Operator report: "bridge woke <job> Â· owner observed" showed as its own row under the steps pill, and again when
 	// the pill opened; the "1 earlier" line sat above the pill, away from the relay. Base fails the collapsed count.
 	const d = await transcript(t, [wake("cp-a", "EARLY woke"), relay("early update"), wake("cp-a", "LATEST woke"), ...bash("call-l"), relay("latest relay")]);
-	const tab = await d.open(FULL);
+	const tab = await d.open(FULL, undefined, activityOn());
 	const card = await tab.find(".session-rollup");
 	const count = () => (tab.$(".session-rollup")!.textContent!.match(/LATEST woke/g) ?? []).length;
 	assert.equal(count(), 0, "collapsed pill: no notice row of its own");
@@ -233,11 +233,11 @@ test("P19-rollup-steps: a rollup's wake notice shows once, inside its steps pill
 test("P19-rollup-chips: the header chip stays when the latest relay names no PR; a notice chips a PR like the turn card", { timeout: 120_000 }, async (t) => {
 	const head = "e".repeat(40);
 	const quiet = await transcript(t, [wake("cp-a", "first woke"), relay("first update"), wake("cp-a", "second woke"), relay("second update")]);
-	const tab = await quiet.open(FULL);
+	const tab = await quiet.open(FULL, undefined, activityOn());
 	assert.match((await tab.find(".session-rollup .session-rollup-head a.pr-chip")).textContent ?? "", /#355/, "(b) the header chip when the body has none");
 	assert.equal(tab.$$(".session-rollup a.pr-chip").length, 1);
 	const lone = await transcript(t, [wake("cp-a", "first woke"), relay("first update")]);
-	const single = await lone.open(FULL);
+	const single = await lone.open(FULL, undefined, activityOn());
 	await single.waitText(/first update/);
 	assert.equal(single.$$(".session-rollup, .session-rollup-meta").length, 0, "(c) a lone turn: no card, no meta line");
 
@@ -248,7 +248,7 @@ test("P19-rollup-chips: the header chip stays when the latest relay names no PR;
 		write(join(stateDir, "ci-watch.json"), { jobs: [{ job_id: "cp-a", head_sha: head, last_ci: "green" }] });
 		write(join(stateDir, "runs/cp-a/review-1.json"), { verdict: "pass", head_sha: head, diff_stat: { truncated: false } });
 	});
-	const chips = await chipped.open(FULL);
+	const chips = await chipped.open(FULL, undefined, activityOn());
 	const notice = await chips.find(".session-bridge a.pr-chip"), card = await chips.find(".session-bubble a.pr-chip");
 	const parts = (a: Element) => [...a.children].map((c) => [c.className, c.textContent]);
 	// Full match S3 C1: slot text "review pass"/"CI green"/"draft" became glyph + name; the state is the slot's title.
@@ -297,7 +297,7 @@ test("P19-sessions-render: the operator helper, project and bridge chips, the â‹
 	write(join(d.home, LAYOUT.projects, "atlas", "README.md"), "x\n");
 	record(d.stateDir, stamped, file);
 	const bytes = readFileSync(file);
-	const full = await d.open("#sessions?view=you&transcript=1");
+	const full = await d.open("#sessions?view=you&transcript=1", undefined, activityOn());
 	assert.equal((await full.find(".session-project")).textContent, "picp", "a [project] prefix becomes the project chip");
 	assert.ok(full.$$(".session-message").some((m) => m.textContent?.includes("landed") && !m.textContent.includes("[picp]")), "and leaves the text");
 	// Issue 589: a reply naming two projects renders one section each, the preamble unchipped; ids alone chip a reply.
@@ -451,7 +451,7 @@ test("P19-links: transcript URLs, .pi-command-post paths and #N refs render as l
 		].join("\n")}\n`);
 		record(stateDir, at, file);
 	} });
-	const tab = await d.open("#sessions?view=you&transcript=1");
+	const tab = await d.open("#sessions?view=you&transcript=1", undefined, activityOn());
 	await tab.waitText(/see #355/);
 	const anchors = (text: RegExp) => tab.$$(".session-message").find((m) => text.test(m.textContent ?? ""))!.querySelectorAll("a");
 	const links = (text: RegExp) => [...anchors(text)].map((a) => [a.textContent, a.getAttribute("href")]);

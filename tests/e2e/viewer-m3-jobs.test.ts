@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { LAYOUT } from "../../src/contracts.ts";
 import { operatorSessionsFile } from "../../src/viewer/operator-sessions.ts";
 import type { Context } from "../harness/conversations.ts";
-import { browserShims, dashboard, openTab, operatorSession, type Tab, until } from "../harness/dashboard.ts";
+import { activityOn, browserShims, dashboard, openTab, operatorSession, type Tab, until } from "../harness/dashboard.ts";
 
 process.env.TZ = "UTC";
 const NOON = Date.parse(`${new Date().toISOString().slice(0, 10)}T12:00:00Z`);
@@ -237,7 +237,7 @@ function activate(tab: Tab, link: Element) {
 test("M3-jobs-reply-log: a reply's job link opens the job's Transcript in the pane and keeps Chat; modified clicks and the direct URL keep the route", { timeout: 180_000 }, async (t) => {
 	const d = await start(t, REPLIES);
 	const filtered = `${CHAT}&untagged=1`;
-	const tab = await openTab(t, d.port, filtered, new Map(), undefined, {}, true);
+	const tab = await openTab(t, d.port, filtered, activityOn(), undefined, {}, true);
 	const focused = browserShims(t, tab);
 	await tab.waitText(/REPLY-CARD/);
 	const field = await tab.find(".operator-composer textarea") as unknown as HTMLElement & { value: string };
@@ -322,7 +322,7 @@ test("M3-jobs-log (full match S4): a reply's link opens the job's Transcript wit
 	const fleet = join(d.home, LAYOUT.fleetFile), record = JSON.parse(readFileSync(fleet, "utf8")) as { jobs: object[] };
 	writeFileSync(fleet, JSON.stringify({ ...record, jobs: [...record.jobs, { job_id: "cp-orphan", project: "picp", kind: "ship", phase: "held", dispatched_at: iso(30) }] }));
 	const filtered = `${CHAT}&untagged=1`;
-	const tab = await openTab(t, d.port, filtered, new Map(), undefined, {}, true);
+	const tab = await openTab(t, d.port, filtered, activityOn(), undefined, {}, true);
 	const focused = browserShims(t, tab);
 	await tab.waitText(/REPLY-CARD/);
 	const field = await tab.find(".operator-composer textarea") as unknown as HTMLElement & { value: string };
@@ -410,7 +410,7 @@ test("M3-jobs-log (full match S4): a reply's link opens the job's Transcript wit
 		"the reference joins the kept draft; nothing is sent");
 
 	// Frame 8's entry: what the operator typed joins Chat's kept draft on a new line (C2), beside the reference, unsent.
-	const phone = await openTab(t, d.port, filtered, new Map(), undefined, {}, false);
+	const phone = await openTab(t, d.port, filtered, activityOn(), undefined, {}, false);
 	browserShims(t, phone);
 	await phone.waitText(/REPLY-CARD/);
 	phone.type(await phone.find(".operator-composer textarea"), "KEEP-DRAFT");
