@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { operatorSessionsFile } from "../../src/viewer/operator-sessions.ts";
 import { jsonl, viewer, write } from "../harness/conversations.ts";
-import { activityOn, openTab, until } from "../harness/dashboard.ts";
+import { openTab, until } from "../harness/dashboard.ts";
 
 /** The minified stylesheet the served page links. */
 const servedCss = async (d: { get(path: string): Promise<{ text: string }> }) => (await d.get(String(/<link rel="stylesheet" href="([^"]+)"/.exec((await d.get("/")).text)?.[1]))).text;
@@ -47,7 +47,7 @@ test("M3-transcript-theme: one dark palette on Sessions and all eight other scre
 	assert.deepEqual(others.filter((m) => /#[\da-f]{3,8}\b/i.test(m[2]!)).map((m) => m[1]), [], "no colour literal outside the tokens");
 	assert.doesNotMatch(css, /font-family:(?!var\(--font-(?:sans|mono)\)|inherit)/, "every family is a system font token");
 	for (const wide of [false, true]) for (const [hash, screen, desktop, phone, sections] of SCREENS) {
-		const tab = await openTab(t, d.port, hash, activityOn(), undefined, {}, wide);
+		const tab = await openTab(t, d.port, hash, new Map(), undefined, {}, wide);
 		const main = await tab.find(`.shell-main > .${screen}`);
 		await tab.find("h2", (h) => h.textContent === sections[0]);
 		assert.equal(tab.$(".shell")!.getAttribute("class"), hash === "#sessions" ? "shell shell-sessions" : "shell", `${hash}: no theme variant on the shell`);
@@ -85,14 +85,14 @@ test("M3-transcript-chat: the operator chat keeps its steps pill and cards in a 
 	assert.match(rules(css.slice(split), ".session-entries"), /^max-width:720px;margin:0 auto;padding:0 28px$/, "desktop: 720 px, 28 px sides");
 	assert.match(rules(css, ".session-steps-open>.session-steps-card"), /max-width:640px/, "an open steps card stays compact");
 	for (const desktop of [false, true]) {
-		const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", activityOn(), undefined, {}, desktop);
+		const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", new Map(), undefined, {}, desktop);
 		await tab.waitText(/REPLY-CARD/);
 		assert.deepEqual(tab.$$(".session-steps > .session-tools").map((pill) => pill.textContent), ["≡ 2 steps · Read 42 lines ▸"], "the run is one steps pill");
 		assert.deepEqual([tab.$$(".session-own").length > 0, tab.$$(".session-other").length > 0], [true, true], "own pill and the session's card");
 		assert.doesNotMatch(tab.text(), /acknowledg/i, "M2: no acknowledgement in chat");
 		tab.close();
 	}
-	const answers = await openTab(t, d.port, "#answers", activityOn(), undefined, {}, true);
+	const answers = await openTab(t, d.port, "#answers", new Map(), undefined, {}, true);
 	await answers.find("h2", (h) => h.textContent === "Published · 0");
 	assert.deepEqual(answers.$$(".shell-sidebar-nav > a[aria-current=page]").map((a) => a.textContent), ["More"], "#answers opens Reports, under More");
 	assert.doesNotMatch(answers.text(), /acknowledg/i);
@@ -131,7 +131,7 @@ test("M3-fidelity-transcript: replies are unboxed text, own bubbles neutral, an 
 	assert.deepEqual([".session-message.session-other", ".session-steps", ".session-rollup-head,.session-rollup-meta"].map((s) => rules(wide, s)),
 		["padding-left:28px", "padding-left:28px", "padding-left:28px"], "desktop: reply text, runs and rollups 28 px in");
 	for (const desktop of [false, true]) {
-		const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", activityOn(), undefined, {}, desktop);
+		const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", new Map(), undefined, {}, desktop);
 		await tab.waitText(/REPLY-CARD/);
 		tab.click(tab.$(".session-steps > .session-tools")!);
 		await tab.find(".session-steps-open > .session-steps-card > .session-steps-rows");
@@ -159,7 +159,7 @@ test("full-match-transcript: time-first step rows behind \"N earlier\", a compac
 	// Negative control: restoring the old progress ordering (time last, `order:1`) fails these two.
 	assert.match(rules(css, ".session-steps-rows"), /grid-template-columns:16px auto fit-content\(14ch\) minmax\(0,1fr\)/, "time, tool, summary");
 	assert.doesNotMatch(rules(css, ".session-steps-rows .session-tool summary>.session-time"), /order:/, "the time stays first in DOM and grid order");
-	const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", activityOn(), undefined, {}, true);
+	const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", new Map(), undefined, {}, true);
 	await tab.waitText(/REPLY-CARD/);
 	const pill = tab.$(".session-steps > .session-tools")!;
 	assert.deepEqual([pill.textContent, pill.getAttribute("title")], ["≡ 6 steps · ie8w ▸", JOB], "a compact suffix; the full id in the title");
@@ -205,7 +205,7 @@ test("M3-nav: Chat, Jobs and More are the primary items on phone and desktop; ev
 	const lit = (tab: Awaited<ReturnType<typeof openTab>>) => ["Desktop primary", "Primary"].map((nav) =>
 		tab.$$(`nav[aria-label="${nav}"] a[aria-current=page]`).map((a) => a.textContent).join());
 	for (const wide of [false, true]) {
-		const tab = await openTab(t, d.port, "#sessions", activityOn(), undefined, {}, wide);
+		const tab = await openTab(t, d.port, "#sessions", new Map(), undefined, {}, wide);
 		await tab.find(TRAVERSE[0]![1]);
 		// Negative control: the old width-dependent primaryNav (Overview, Decisions, … on both) fails here.
 		for (const nav of ["Desktop primary", "Primary"]) {
@@ -230,7 +230,7 @@ test("M3-nav: Chat, Jobs and More are the primary items on phone and desktop; ev
 		assert.deepEqual(go.map(([href]) => href).toSorted(), TRAVERSE.map(([hash]) => hash).filter((h) => !h.includes("?")).toSorted(), "every search page is traversed");
 		tab.close();
 		for (const [hash, marker, owner] of [["#job/cp-nav", ".job-detail", "Jobs"], ["#report/cp-nav", ".report-page", "More"]] as const) {
-			const fresh = await openTab(t, d.port, hash, activityOn(), undefined, {}, wide);
+			const fresh = await openTab(t, d.port, hash, new Map(), undefined, {}, wide);
 			await fresh.find(marker);
 			assert.deepEqual(lit(fresh), [owner, owner], `fresh ${hash} lights ${owner}`);
 			fresh.close();
@@ -251,7 +251,7 @@ test("M3-shell: desktop Chat is one 261 px column of the shared sidebar head (se
 	assert.match(rules(css, ".shell-sidebar"), /width:var\(--sidebar-width,208px\)/, "other screens keep the 208 px rail");
 	assert.doesNotMatch(css, /281px/, "no second Chats column anywhere, open surfaces included");
 	assert.equal(rules(css, "select"), "font-family:var(--font-sans)", "Stats selects: the family only, sizes untouched");
-	const tab = await openTab(t, d.port, "#sessions", activityOn(), undefined, {}, true);
+	const tab = await openTab(t, d.port, "#sessions", new Map(), undefined, {}, true);
 	await tab.find(".shell-main > .sessions");
 	assert.equal(await until(() => tab.$(".shell-sidebar"), (rail) => rail === null, "the rail claim"), null, "Chat drops the shell's rail");
 	const column = tab.$(".session-sidebar")!;

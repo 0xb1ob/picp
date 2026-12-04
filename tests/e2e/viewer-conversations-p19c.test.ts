@@ -713,34 +713,6 @@ test("P19-bridge-steps: a wake and the calls after it are one run of steps; noti
 	assert.deepEqual([pills(shapes), shapes.$$(".session-steps-open .session-steps-card").length, shapes.$(".session-steps-link") === null], [[], 1, true], "no pills; the run's card; no job link without a recorded job");
 });
 
-// cp-b60y D: with Tools and Activity off (a fresh browser), tool steps and bridge wake rows are hidden; an escalation
-// row and the replies stay. The Activity toggle restores both and is remembered; Tools on shows everything.
-test("P19-activity-default: tool steps and wake rows hide behind a remembered Activity toggle; other bridge rows stay", { timeout: 120_000 }, async (t) => {
-	const d = await bridged(t, (stateDir) => [
-		line("13:59", { role: "assistant", content: [{ type: "text", text: "MESSAGE-ONE" }] }),
-		wakeNotice(stateDir),
-		line("14:00", { role: "assistant", content: [{ type: "thinking", thinking: "Checking the head\nTHINK-ONE" }] }),
-		...toolRun("t2", "bash", "Ran git log\nTOOL-TWO"),
-		line("14:01", { role: "assistant", content: [{ type: "text", text: "MESSAGE-TWO" }] }),
-		{ type: "custom_message", timestamp: at("14:02"), customType: "cp-bridge", display: true, content: "[cp-bridge escalation job=cp-other receipt=owner_observed]\nESCALATION-ROW" },
-	]);
-	const verbs = (tab: Tab) => texts(tab, ".session-bridge-what");
-	let tab = await openTab(t, d.port, OPERATOR, new Map());
-	const toggle = () => tab.$(".session-activity-toggle")!;
-	await tab.find(".session-activity-toggle");
-	assert.deepEqual([toggle().textContent, toggle().getAttribute("aria-pressed")], ["Activity 3", "false"], "the wake and two calls are counted");
-	assert.deepEqual([tab.$$(".session-steps").length, verbs(tab)], [0, ["escalation cp-other"]], "no steps pill, no woke row; the escalation row stays");
-	for (const text of ["MESSAGE-ONE", "MESSAGE-TWO"]) assert.match(tab.text(), new RegExp(text));
-	tab.click(toggle());
-	await until(() => tab.$$(".session-steps").length, (n) => n === 1, "the run of steps restored");
-	assert.deepEqual([verbs(tab), tab.storage.get("cp-sessions-activity")], [["woke cp-xrhq", "escalation cp-other"], "1"], "the wake row back; the choice written");
-	tab = await tab.reopen();
-	await until(() => tab.$$(".session-steps").length, (n) => n === 1, "remembered across a reload");
-	const tools = await openTab(t, d.port, OPERATOR, new Map([["cp-sessions-tool-calls", "1"]]));
-	await until(() => toolTexts(tools).length, (n) => n === 2, "Tools on shows every call");
-	assert.deepEqual(texts(tools, ".session-bridge-what"), ["woke cp-xrhq", "escalation cp-other"], "and the wake row");
-});
-
 // Scenario: the phone's ⋯ sheet shares the tool toggle and the chat shows no decisions panel
 //   Given an operator chat with a tool run and an open ask   When the ⋯ sheet's toggle is tapped
 //   Then tool calls show and the choice is remembered, no decisions panel renders, and the 390 px rules hold at 1440

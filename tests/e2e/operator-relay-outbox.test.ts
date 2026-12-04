@@ -4,18 +4,16 @@
  * cp-health entry point. Files are read at their documented paths under the home's runtime dir.
  */
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import "../harness/fake-parent-tracker.ts";
 import { teardownHome } from "../harness/parent-hosts.ts";
-import { CiWatchStore } from "../../src/ci-watch.ts";
-import { EMPTY_USAGE, type FleetRecord, isoTimestamp, LAYOUT, SCHEMA_VERSION } from "../../src/contracts.ts";
+import { isoTimestamp, SCHEMA_VERSION } from "../../src/contracts.ts";
 import { EscalationStore, raiseForGate } from "../../src/escalation.ts";
 import { EscalationRelayLedger, escalationRelayLedgerFile } from "../../src/escalation-backstop.ts";
-import { FleetStore, isPidAlive } from "../../src/fleet.ts";
-import { localDay } from "../../src/wake-noise.ts";
+import { isPidAlive } from "../../src/fleet.ts";
 import { OPERATOR_ASK_LIST, OPERATOR_DECIDE_LIST, OPERATOR_NOTE, OPERATOR_NOTE_MAX_LINES, OPERATOR_REMOTE_DEVICE_RULE } from "../../src/operator-note.ts";
 import { OperatorRelayOutbox } from "../../src/operator-outbox.ts";
 import { attachParentHost, currentHost, parentHostPaths, type ParentHostClient } from "../../src/parent-host.ts";
@@ -309,140 +307,6 @@ test("P9-relay-scope: a scheduled-only wake never reaches the outbox; its escala
 		{ timeoutMs: 30_000, what: "the second mixed wake relayed" });
 	assert.match(twice[1]!.id, /^wake:[0-9a-f-]{36}$/);
 	assert.notEqual(twice[0]!.id, twice[1]!.id, "two wakes, two ids");
-});
-
-const WAKE_KNOBS = ["FAKE_PARENT_WAKE", "FAKE_PARENT_WAKE_JOB", "FAKE_PARENT_WAKE_KIND", "FAKE_PARENT_WAKE_CI", "FAKE_PARENT_WAKE_DURABLE", "FAKE_PARENT_WAKE_ENVELOPE", "FAKE_PARENT_WAKE_TEXT"];
-const SHA_A = "a".repeat(40);
-const ciFact = (event: "ci_green" | "ci_failed") => JSON.stringify([{ job_id: "cp-rep1", event, key: `cp-rep1|${SHA_A}|${event}`, head_sha: SHA_A, branch: "cp-rep1",
-	reason: event === "ci_green" ? "green" : "red", ...(event === "ci_failed" ? { conclusion: "failure" } : {}) }]);
-
-function fleetRecord(overrides: Partial<FleetRecord>, at: string): FleetRecord {
-	return {
-		job_id: "cp-x", project: "demo", kind: "ship", delivery: "pr", origin: "terminal", phase: "waiting",
-		worker: { pid: process.pid, session_id: "abc", session_file: "/sessions/abc.jsonl", profile: "implementer", role: "implementer", model: "anthropic/claude-sonnet-5", started_at: at },
-		worktree: "/wt/cp-x", branch: "cp-x", dispatched_at: at, usage: EMPTY_USAGE, ...overrides,
-	};
-}
-
-/** cp-b60y B/C: one fake-parent wake per host start (it wakes once per process), with every knob set explicitly. */
-function wakeRig(home: ScratchHome, t: { after: (fn: () => Promise<void>) => void }) {
-	const restore = withEnv({ PI_HOME: home.path, CP_HOME: home.path, CP_MODE: "multi", ...Object.fromEntries(WAKE_KNOBS.map((key) => [key, undefined])) });
-	const hosts: ParentHostClient[] = [];
-	t.after(() => teardownHome(home, async () => { for (const host of hosts) host.disconnect(); }, restore));
-	const files = relayFiles(home);
-	const journal = join(home.path, LAYOUT.state, "bridge-retry.jsonl");
-	return {
-		count: (text: string) => files.entries().filter((entry) => entry.relay.text.includes(text)).length,
-		entries: files.entries,
-		events: (name: string) => existsSync(journal) ? occurrences(readFileSync(journal, "utf8"), `"event":"${name}"`) : 0,
-		run: async (env: Record<string, string | undefined>) => {
-			const last = hosts.at(-1);
-			if (last) { await last.request("stop").catch(() => undefined); await last.closed; }
-			withEnv({ ...Object.fromEntries(WAKE_KNOBS.map((key) => [key, undefined])), FAKE_PARENT_WAKE: "1", ...env });
-			const host = await attachParentHost({ home: home.path, mode: "multi", timeoutMs: 60_000 });
-			hosts.push(host);
-			await host.request("start", { home: home.path, mode: "multi", model: "mock/parent", piBin: FAKE_PARENT, requestTimeoutMs: 5_000 });
-		},
-	};
-}
-
-test("P9-relay-repeat-failure: a CI failure and a wedged worker wake every time on an unchanged job; a repeat waiting notice is dropped", { timeout: 300_000 }, async (t) => {
-	const home = createScratchHome();
-	const rig = wakeRig(home, t);
-	const at = isoTimestamp();
-	await new FleetStore({ home: home.path }).add(fleetRecord({ job_id: "cp-rep1", phase: "held", reported_at: at }, at));
-	new CiWatchStore({ home: home.path }).record("cp-rep1", { head_sha: SHA_A, last_ci: "green" });
-	const until = (what: string, read: () => number, n: number) => waitFor(read, (value) => value === n, { timeoutMs: 30_000, what });
-	const waiting = { FAKE_PARENT_WAKE_JOB: "cp-rep1", FAKE_PARENT_WAKE_CI: ciFact("ci_green"), FAKE_PARENT_WAKE_TEXT: "P9 rep1 still waiting on review" };
-	await rig.run(waiting);
-	await until("the first waiting wake relayed", () => rig.count("still waiting"), 1);
-	await rig.run(waiting);
-	await until("the identical waiting wake deduped across a host restart", () => rig.events("wake_repeat_deduped"), 1);
-	assert.equal(rig.count("still waiting"), 1, "a second identical still-waiting notice is dropped");
-	for (const n of [1, 2]) {
-		await rig.run({ FAKE_PARENT_WAKE_JOB: "cp-rep1", FAKE_PARENT_WAKE_CI: ciFact("ci_failed"), FAKE_PARENT_WAKE_TEXT: "P9 rep1 CI red" });
-		await until(`CI failure wake ${n} relayed`, () => rig.count("P9 rep1 CI red"), n);
-	}
-	for (const n of [1, 2]) {
-		await rig.run({ FAKE_PARENT_WAKE_JOB: "cp-rep1", FAKE_PARENT_WAKE_KIND: "wedged", FAKE_PARENT_WAKE_TEXT: "P9 rep1 wedged in bash" });
-		await until(`wedged wake ${n} relayed`, () => rig.count("P9 rep1 wedged"), n);
-	}
-	assert.equal(rig.events("wake_repeat_deduped"), 1, "failure-class wakes are never compared");
-	await rig.run(waiting);
-	await until("the waiting notice after a failure-class wake relays once", () => rig.count("still waiting"), 2);
-});
-
-test("P9-relay-repeat: a waiting notice relays again on any change of CI, liveness or job stamps, and fails open", { timeout: 300_000 }, async (t) => {
-	const home = createScratchHome();
-	const rig = wakeRig(home, t);
-	const at = isoTimestamp();
-	const fleet = new FleetStore({ home: home.path });
-	const record = await fleet.add(fleetRecord({ job_id: "cp-rep1", phase: "held", reported_at: at }, at));
-	const ci = new CiWatchStore({ home: home.path });
-	ci.record("cp-rep1", { head_sha: SHA_A, last_ci: "green" });
-	const waiting = { FAKE_PARENT_WAKE_JOB: "cp-rep1", FAKE_PARENT_WAKE_CI: ciFact("ci_green"), FAKE_PARENT_WAKE_TEXT: "P9 rep1 still waiting on review" };
-	const relayed = async (n: number, what: string) => {
-		await rig.run(waiting);
-		await waitFor(() => rig.count("still waiting"), (value) => value === n, { timeoutMs: 30_000, what });
-	};
-	const deduped = async (n: number, what: string) => {
-		await rig.run(waiting);
-		await waitFor(() => rig.events("wake_repeat_deduped"), (value) => value === n, { timeoutMs: 30_000, what });
-	};
-	await relayed(1, "the first waiting wake");
-	await deduped(1, "the identical one");
-	ci.record("cp-rep1", { head_sha: "b".repeat(40) });
-	await relayed(2, "a new CI head");
-	ci.record("cp-rep1", { last_ci: "pending" });
-	await relayed(3, "a new CI state");
-	await fleet.patch("cp-rep1", { worker: { ...record.worker!, exited_at: isoTimestamp() } });
-	await relayed(4, "the worker exited");
-	const later = isoTimestamp(new Date(Date.now() + 1_000));
-	await fleet.patch("cp-rep1", { reported_at: later, supersessions: 1 });
-	await relayed(5, "a new report generation");
-	await deduped(2, "the store tracks the latest key");
-	assert.equal(rig.count("still waiting"), 5);
-	const rules = join(home.path, LAYOUT.data, "wake-rules.json");
-	mkdirSync(join(home.path, LAYOUT.data), { recursive: true });
-	writeFileSync(rules, JSON.stringify({ enabled: false }));
-	await relayed(6, "the kill switch relays every wake");
-	rmSync(rules);
-	writeFileSync(join(home.path, LAYOUT.state, "parent-wake-state.json"), "{not json");
-	await relayed(7, "an unreadable wake state relays");
-	assert.ok(rig.events("wake_state_unreadable") >= 1, "the unreadable state is journaled");
-});
-
-test("P9-relay-housekeeping: unreported and restart-recovery turns go to the daily digest; anything else still relays", { timeout: 300_000 }, async (t) => {
-	const home = createScratchHome();
-	const rig = wakeRig(home, t);
-	const at = isoTimestamp();
-	const fleet = new FleetStore({ home: home.path });
-	for (const job_id of ["cp-hk1", "cp-hk2"]) await fleet.add(fleetRecord({ job_id }, at));
-	await fleet.add(fleetRecord({ job_id: "cp-hk3", phase: "failed", failure: { class: "crash", message: "exit 1", at } }, at));
-	const day = join(home.path, LAYOUT.state, "operator", "housekeeping", `${localDay(new Date())}.jsonl`);
-	const digest = () => existsSync(day) ? readFileSync(day, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { kind: string; job_ids: string[]; text: string }) : [];
-	const recovery = (job: string) => JSON.stringify({ id: `recovery:${job}`, job_id: job, keys: [job], content: `RESTART RECOVERY — ${job}` });
-	const unreported = { FAKE_PARENT_WAKE_JOB: "cp-hk1", FAKE_PARENT_WAKE_KIND: "unreported", FAKE_PARENT_WAKE_TEXT: "P9 hk unreported" };
-
-	await rig.run(unreported);
-	await waitFor(() => digest().length, (n) => n === 1, { timeoutMs: 30_000, what: "(a) the unreported turn in the digest" });
-	assert.deepEqual(digest()[0], { ...digest()[0], kind: "unreported", job_ids: ["cp-hk1"], text: "P9 hk unreported" });
-	// (b) `_KIND` is set so the case never inherits (a)'s `unreported` or the default `ci`; `_JOB` unset sends no cp-ci.
-	await rig.run({ FAKE_PARENT_WAKE_KIND: "recovery", FAKE_PARENT_WAKE_DURABLE: recovery("cp-hk2"), FAKE_PARENT_WAKE_TEXT: "P9 hk recovery" });
-	await waitFor(() => digest().length, (n) => n === 2, { timeoutMs: 30_000, what: "(b) the restart recovery in the digest" });
-	assert.equal(digest()[1]?.kind, "restart_recovery");
-	assert.equal(rig.count("P9 hk"), 0, "housekeeping turns relay nothing");
-	assert.equal(rig.events("housekeeping_digest"), 2);
-
-	await rig.run({ FAKE_PARENT_WAKE_JOB: "cp-hk2", FAKE_PARENT_WAKE_DURABLE: recovery("cp-hk2"), FAKE_PARENT_WAKE_TEXT: "P9 hk recovery" });
-	await waitFor(() => rig.count("P9 hk recovery"), (n) => n === 1, { timeoutMs: 30_000, what: "(b′) the same recovery beside a cp-ci relays" });
-	await rig.run({ FAKE_PARENT_WAKE_KIND: "recovery", FAKE_PARENT_WAKE_DURABLE: recovery("cp-hk3"), FAKE_PARENT_WAKE_TEXT: "P9 hk failed recovery" });
-	await waitFor(() => rig.count("P9 hk failed recovery"), (n) => n === 1, { timeoutMs: 30_000, what: "(c) a recovery naming a failed job relays" });
-	await rig.run({ ...unreported, FAKE_PARENT_WAKE_ENVELOPE: JSON.stringify({ job_id: "cp-hk1", status: "done", summary: "hk done" }) });
-	const [withEnvelope] = await waitFor(() => rig.entries().filter((entry) => entry.relay.text.includes("P9 hk unreported")), (items) => items.length === 1,
-		{ timeoutMs: 30_000, what: "(d) an unreported turn carrying an envelope relays" });
-	assert.ok(withEnvelope!.relay.text.endsWith("\n\nenvelope cp-hk1 (done), verbatim: hk done"), withEnvelope!.relay.text);
-	assert.equal(digest().length, 2, "nothing else entered the digest");
 });
 
 test("P9-relay-lost-write: a relay the outbox could not hold still reaches a real operator, id-less, in memory", { timeout: 180_000 }, async (t) => {

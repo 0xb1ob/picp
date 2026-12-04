@@ -9,7 +9,6 @@ import type { ModelCallError } from "./failures.ts";
 import { markSpan } from "./parent-outbox.ts";
 import type { LandedMark, LandedTurn } from "./parent-delivery.ts";
 import type { EnvelopeSummary } from "./relay-scope.ts";
-import type { WakeTrigger } from "./wake-noise.ts";
 
 export interface TurnBuf {
 	texts: string[];
@@ -31,11 +30,9 @@ export interface TurnBuf {
 	segJobIds: string[];
 	/** `idleNextKey` of a run whose only tool call was an idle cp_next; null once anything else happened. */
 	idleKey?: string | null;
-	/** cp-* messages seen since the last wake relay (wake-noise.ts). */
-	triggers: WakeTrigger[];
 }
 
-export const freshTurn = (): TurnBuf => ({ texts: [], stale: false, jobIds: [], assistantCount: 0, landed: [], answers: [], refused: [], envelopes: [], relayed: 0, segJobIds: [], triggers: [] });
+export const freshTurn = (): TurnBuf => ({ texts: [], stale: false, jobIds: [], assistantCount: 0, landed: [], answers: [], refused: [], envelopes: [], relayed: 0, segJobIds: [] });
 
 const UNCLEAN_STOPS: readonly string[] = ["error", "aborted", "length"];
 

@@ -30,7 +30,7 @@ import { ParentRestart } from "../components/ParentRestart.tsx";
 import { type ControlView, controlReady } from "../control.ts";
 import { useViewportFit } from "../viewport-fit.ts";
 import { useAnswering } from "../components/Answering.tsx";
-import { dayKey, dayStarts, isActivity, isOwn, lastDay, rollups, type Row, rowHead, rows } from "../session-rows.ts";
+import { dayKey, dayStarts, isOwn, lastDay, rollups, type Row, rowHead, rows } from "../session-rows.ts";
 import { InRollup, type OpenTranscript, RelayRollup, transcriptClick } from "../components/RelayRollup.tsx";
 
 /** A tool call/result longer than this shows its head, with the rest behind one "show all" link. */
@@ -103,10 +103,6 @@ function remember(key: string, value: string, what: string) {
 const TOOLS_KEY = "cp-sessions-tool-calls";
 const readToolCalls = (): boolean => readStored(TOOLS_KEY) === "1";
 const rememberToolCalls = (show: boolean) => remember(TOOLS_KEY, show ? "1" : "0", "tool-call toggle");
-/** Absent hides activity (tool steps, bridge wake rows) while tool calls are hidden too (cp-b60y D). */
-const ACTIVITY_KEY = "cp-sessions-activity";
-const readActivity = (): boolean => readStored(ACTIVITY_KEY) === "1";
-const rememberActivity = (show: boolean) => remember(ACTIVITY_KEY, show ? "1" : "0", "activity toggle");
 /** The project list's remembered state, "1" collapsed or "0" open; absent collapses past COLLAPSE_OVER projects. */
 const PROJECTS_KEY = "cp-sessions-projects-collapsed";
 const COLLAPSE_OVER = 5;
@@ -300,7 +296,7 @@ function openFile(id: string) {
  query.set("view","you"); query.set("transcript","1"); query.set("session",id);
  window.location.hash=`#sessions?${query}`;
 }
-function SessionBar({data,control,context,toolCalls,showTools,hiddenTools,onTools,activity,showActivity,onActivity,state,conversations}: {data:SessionsResponse;control:ControlView | undefined;context:ContextUsage | null | undefined;toolCalls:number;showTools:boolean;hiddenTools:number;onTools:()=>void;activity:number;showActivity:boolean;onActivity:()=>void;state:{text:string;dot:string};conversations:ComponentChild}) {
+function SessionBar({data,control,context,toolCalls,showTools,hiddenTools,onTools,state,conversations}: {data:SessionsResponse;control:ControlView | undefined;context:ContextUsage | null | undefined;toolCalls:number;showTools:boolean;hiddenTools:number;onTools:()=>void;state:{text:string;dot:string};conversations:ComponentChild}) {
  const shell = useContext(ShellContext);
  const composer = data.transcript === true && control;
  const files = data.operator_sessions ?? [];
@@ -328,7 +324,6 @@ function SessionBar({data,control,context,toolCalls,showTools,hiddenTools,onTool
      </a>)}
     </nav>
     {toolCalls > 0 && <button type="button" aria-pressed={showTools} onClick={e => { onTools(); closeMenu(e); }}>{showTools ? "Hide tool calls" : `Show tool calls (${hiddenTools})`}</button>}
-    {activity > 0 && <button type="button" aria-pressed={showActivity} onClick={e => { onActivity(); closeMenu(e); }}>{showActivity ? "Hide activity" : `Show activity (${activity})`}</button>}
     <button type="button" aria-haspopup="dialog" onClick={e => { closeMenu(e); shell.openSearch(); }}>Search</button>
     {data.transcript === true && files.length > 0 && <label class="session-file-picker">Transcript<select aria-label="Operator session file" value={data.operator_session ?? ""} onChange={e=>openFile(e.currentTarget.value)}>{fileOptions(files)}</select></label>}
     {composer && controlReady(control.status) && control.status.session_file && <p class="session-bar-file">Delivers to <code>{control.status.session_file}</code></p>}
@@ -343,7 +338,6 @@ export function Sessions({data,control,draft,reference,selection:asked=null}: {d
  const scroller=useRef<HTMLDivElement>(null);
  const [atBottom,setAtBottom]=useState(true);
  const [showTools,setShowTools]=useState(readToolCalls);
- const [showActivity,setShowActivity]=useState(readActivity);
  const [openRuns,setOpenRuns]=useState<string[]>([]);
  // Only the operator Full transcript carries project tags; controls, pending sends and decisions keep the full data.
  const filterable=data.selected === "you" && data.transcript === true, selection=filterable ? asked : null;
@@ -354,7 +348,7 @@ export function Sessions({data,control,draft,reference,selection:asked=null}: {d
  const scrollToEnd=()=>{const el=scroller.current; if(el) el.scrollTop=el.scrollHeight;};
  const follow=useRef(true);
  // The ref, not `atBottom`: a scroll up between a render and its deferred effect must not be undone by stale state.
- useEffect(()=>{if(follow.current) scrollToEnd();},[lastEntry,pendingKey,showTools,showActivity,openRuns]);
+ useEffect(()=>{if(follow.current) scrollToEnd();},[lastEntry,pendingKey,showTools,openRuns]);
 // The on-screen keyboard shrinks — and, on iOS, pans — the visual viewport: keep the shell on the visible
 // slice and the page itself un-panned, so the composer sits above the keyboard with the chat history above it.
 useViewportFit(()=>{if(follow.current) scrollToEnd();});
@@ -375,12 +369,10 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   return ()=>{document.removeEventListener("pointerdown",outside); document.removeEventListener("keydown",escape);};
  },[]);
  const picked=selectEntries(data.entries,selection), shown=picked.entries;
- const activity=shown.filter(isActivity).length;
- const visible=showTools || showActivity ? shown : shown.filter(e=>!isActivity(e));
  // A local-day separator opens each new day; one pending send queued past local midnight opens its own day.
- const pendingDays=dayStarts(pending.map(send=>({id:send.key,at:send.at})),lastDay(visible));
+ const pendingDays=dayStarts(pending.map(send=>({id:send.key,at:send.at})),lastDay(shown));
  const order=new Map(data.entries.map((e,i)=>[e.id,i]));
- const rowList=rows(visible,dayStarts(visible,null),order);
+ const rowList=rows(shown,dayStarts(shown,null),order);
  // Tools on, every row stands alone: rollups fold relay turns only in the chat view of the operator transcript.
  const renderRows=(list:SessionEntry[],prev:string | null)=>{const days=dayStarts(list,prev), base=rows(list,days,order), rl=data.transcript === true && !showTools ? rollups(base,days,order,data.pr_chips ?? {}) : base, st=groupStarts(rl,days);
  const node=(row:Row):ComponentChild=>row.kind === "entry" ? <Entry key={row.entry.id} entry={row.entry} first={st.has(row.entry.id)} you={data.selected === "you"}/> : row.kind === "steps" ? <Steps key={row.key} row={row} open={showTools || openRuns.includes(row.key)} onToggle={showTools ? undefined : ()=>toggleRun(row.key)} onTranscript={toTranscript}/> : <RelayRollup key={row.key} row={row} render={node} onTranscript={toTranscript}/>;
@@ -389,9 +381,8 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   return label ? [dayPill(head.id,head.at,label),node(row)] : [node(row)];
  });};
  const toolCalls=shown.filter(e=>e.kind === "tool").length;
- const hiddenTools=visible !== shown ? toolCalls : rowList.reduce((n,row)=>row.kind === "steps" && !openRuns.includes(row.key) ? n+row.entries.length : n,0);
+ const hiddenTools=rowList.reduce((n,row)=>row.kind === "steps" && !openRuns.includes(row.key) ? n+row.entries.length : n,0);
  const toggleTools=()=>{const next=!showTools; setShowTools(next); rememberToolCalls(next); setOpenRuns([]);};
- const toggleActivity=()=>{const next=!showActivity; setShowActivity(next); rememberActivity(next);};
  const toggleRun=(key:string)=>setOpenRuns(open=>open.includes(key) ? open.filter(k=>k!==key) : [...open,key]);
  /** A Chats row: avatar (none on a worker nested under CP parent), name, dot, ctx, recorded time, one meta line. */
  const row=(href:string,label:string,meta:string,selected:boolean,{avatar,phase,at,context,preview=false,role,note}:{avatar?:string;phase?:string;at?:string | undefined;context?:ContextUsage | null | undefined;preview?:boolean;role?:Worker["worker_role"] | null;note?:string | undefined})=><a href={href} aria-current={selected ? "page" : undefined} class={avatar ? "session-choice" : "session-choice session-choice-nested"}>
@@ -426,12 +417,11 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const openJob=workspace.openJob, toTranscript:OpenTranscript | undefined=openJob ? (id,el)=>openJob(id,"transcript",el) : undefined;
  return <div class="sessions">
   {/* The ⋮ menu carries the transcript file and the tool-call toggle; the phone's ⋯ sheet keeps its own. */}
-  <PageHeader title="Chats" menu={(files.length > 0 && data.transcript === true) || toolCalls > 0 || activity > 0 || data.selected === "parent" ? <div class="session-menu">
+  <PageHeader title="Chats" menu={(files.length > 0 && data.transcript === true) || toolCalls > 0 || data.selected === "parent" ? <div class="session-menu">
    {data.selected === "parent" && <ParentRestart status={shell.control?.status}/>}
    {/* Audit P4 #27: the decision log lives on the Decisions page; a refused transcript still falls back silently. */}
    {data.transcript === true && files.length > 0 && <label class="session-file-picker">Transcript<select aria-label="Operator session file" value={data.operator_session ?? ""} onChange={e=>openFile(e.currentTarget.value)}>{fileOptions(files)}</select></label>}
    {toolCalls > 0 && <button type="button" class="session-tools-toggle" aria-pressed={showTools} aria-label={showTools ? "Hide tool calls" : `Show tool calls (${hiddenTools})`} title={showTools ? "Hide tool calls" : `Show tool calls (${hiddenTools})`} onClick={toggleTools}>Tools {toolCalls}</button>}
-   {activity > 0 && <button type="button" class="session-activity-toggle" aria-pressed={showActivity} aria-label={showActivity ? "Hide activity" : `Show activity (${activity})`} title={showActivity ? "Hide activity" : `Show activity (${activity})`} onClick={toggleActivity}>Activity {activity}</button>}
   </div> : undefined}/>
   <aside class="session-sidebar" aria-label="Session streams">
    {shell.rail?.head}
@@ -440,7 +430,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   </aside>
   {shell.resizer?.(261)}
   <div class="session-panel">
-   <SessionBar data={data} control={control} context={context} toolCalls={toolCalls} showTools={showTools} hiddenTools={hiddenTools} onTools={toggleTools} activity={activity} showActivity={showActivity} onActivity={toggleActivity} state={state} conversations={workspace.conversations}/>
+   <SessionBar data={data} control={control} context={context} toolCalls={toolCalls} showTools={showTools} hiddenTools={hiddenTools} onTools={toggleTools} state={state} conversations={workspace.conversations}/>
    {/* One compact row: identity and actions from 900 px; on a phone the live/ask strip and the same actions. */}
    <header class="session-heading">{data.selected !== "workers" && <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>}
     <div class="session-heading-id"><strong>{data.selected === "you" && data.transcript === true ? "Operator" : data.title}</strong><span class="session-heading-state"><span class={`session-dot session-dot-${state.dot}`}/><span>{state.text}</span><DriverBadge driver={selectedDriver(data)}/><CtxPct usage={context} label/></span></div>
@@ -451,7 +441,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
    {control?.pending_error && <p class="session-warning" role="status" aria-live="polite" aria-atomic="true">{control.pending_error}</p>}
    {control?.pending && <p class="session-pending-live" aria-live="polite" aria-atomic="true">{pending.length ? pending.map(send=>`Message at ${time(send.at)}: ${send.state}${send.reason ? `, ${send.reason}` : ""}`).join(". ") : "No pending messages"}</p>}
    <div class="session-transcript" role="region" aria-label="Transcript" ref={scroller} onScroll={()=>{const el=scroller.current; if(el){follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<48; setAtBottom(follow.current);}}}>
-    <div class="session-entries"><PrChips.Provider value={data.pr_chips ?? {}}><VisibleSections.Provider value={picked.sections}>{data.warnings.map(w=><p class="session-warning" role="alert" key={w}>{w}</p>)}{control?.status && !("error" in control.status) && control.status.sends_error && <p class="session-warning" role="alert">Queued messages unavailable: {control.status.sends_error}</p>}{data.truncated && <p class="session-empty">Recent entries only</p>}{!data.entries.length && !pending.length && <p class="session-empty">No recorded entries</p>}{data.entries.length > 0 && !shown.length && selection && <p class="session-empty" role="status">{"project" in selection ? `No loaded entries for ${selection.project}` : "No untagged loaded entries"}</p>}{renderRows(visible,null)}{pending.flatMap(send=>{const label=pendingDays.get(send.key), node=<PendingBubble key={send.key} send={send} position={queued.indexOf(send)+1} total={queued.length} control={control!} viewing={data.operator_session ?? null} truncated={data.truncated === true}/>; return label ? [dayPill(send.key,send.at,label),node] : [node];})}</VisibleSections.Provider></PrChips.Provider></div>
+    <div class="session-entries"><PrChips.Provider value={data.pr_chips ?? {}}><VisibleSections.Provider value={picked.sections}>{data.warnings.map(w=><p class="session-warning" role="alert" key={w}>{w}</p>)}{control?.status && !("error" in control.status) && control.status.sends_error && <p class="session-warning" role="alert">Queued messages unavailable: {control.status.sends_error}</p>}{data.truncated && <p class="session-empty">Recent entries only</p>}{!data.entries.length && !pending.length && <p class="session-empty">No recorded entries</p>}{data.entries.length > 0 && !shown.length && selection && <p class="session-empty" role="status">{"project" in selection ? `No loaded entries for ${selection.project}` : "No untagged loaded entries"}</p>}{renderRows(shown,null)}{pending.flatMap(send=>{const label=pendingDays.get(send.key), node=<PendingBubble key={send.key} send={send} position={queued.indexOf(send)+1} total={queued.length} control={control!} viewing={data.operator_session ?? null} truncated={data.truncated === true}/>; return label ? [dayPill(send.key,send.at,label),node] : [node];})}</VisibleSections.Provider></PrChips.Provider></div>
     {!atBottom && <div class="session-new-wrap"><button class="session-new" type="button" aria-label="Jump to the newest entries" onClick={()=>{scrollToEnd();follow.current=true;setAtBottom(true);}}><Icon name="down" size={16}/>Jump to latest</button></div>}
    </div>
    {data.transcript === true && control && <OperatorComposer control={control} draft={draft} reference={reference} chat={workspace.composer}/>}

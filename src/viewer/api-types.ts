@@ -643,8 +643,6 @@ export interface OverviewResponse {
  quota: QuotaObservation | null;
  /** #323: the parent's last `cp_next` answer (`state/next-snapshot.json`); `at` null when none was ever written. */
  lined_up: {availability: SourceAvailability; at: string | null; project: string | null; empty_since: string | null; items: LinedUpItem[]; unavailable: {project: string; error: string}[]};
- /** Today's housekeeping digest (`state/operator/housekeeping/<local day>.jsonl`): turns that relayed nothing. */
- housekeeping: {availability: SourceAvailability; today: {at: string; kind: string; job_ids: string[]; text: string}[]};
  navigation: {project_count: number; worktree_count: number};
  warnings: {section: string; message: string}[];
 }

@@ -35,8 +35,6 @@ export type Row = {kind:"entry";entry:SessionEntry} | {kind:"steps";key:string;n
 /** The prompting side of a transcript (sessions-view.ts SIDES: the user turns); everything the session says is not. */
 const OWN = new Set(["Operator","Operator → parent","Parent"]);
 export const isOwn = (e: SessionEntry) => e.kind === "via" || OWN.has(e.who);
-/** Activity: tool steps and bridge wake rows, hidden by default behind the Activity toggle (cp-b60y D). */
-export const isActivity = (e: SessionEntry) => e.kind === "tool" || (e.kind === "system" && e.bridge?.kind === "wake");
 /** A row's entries in source order. */
 const entriesOf = (row: Row): SessionEntry[] => row.kind === "entry" ? [row.entry] : row.kind === "steps" ? [...(row.notice ? [row.notice] : []), ...row.entries] : row.turns.flat().flatMap(entriesOf);
 /** The entry a row opens with: where its day pill goes. */

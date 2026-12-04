@@ -104,11 +104,9 @@ rl.on("line", (line) => {
 		}
 		if (!woke && process.env.FAKE_PARENT_WAKE === "1") {
 			woke = true;
-			// FAKE_PARENT_WAKE_TEXT: the parent's prose; FAKE_PARENT_WAKE_JOB: the wake-up's structured job field;
-			// FAKE_PARENT_WAKE_KIND (default `ci`): its stamp kind; FAKE_PARENT_WAKE_CI (JSON array): its `details.ci`.
+			// FAKE_PARENT_WAKE_TEXT: the parent's prose; FAKE_PARENT_WAKE_JOB: the wake-up's structured job field.
 			const prose = process.env.FAKE_PARENT_WAKE_TEXT;
 			const job = process.env.FAKE_PARENT_WAKE_JOB;
-			const kind = process.env.FAKE_PARENT_WAKE_KIND ?? "ci";
 			lines.push(
 				{ type: "agent_start" },
 				...(job
@@ -117,12 +115,9 @@ rl.on("line", (line) => {
 								type: "message_end",
 								message: {
 									role: "custom",
-									customType: `cp-${kind}`,
+									customType: "cp-ci",
 									content: prose ?? "",
-									details: {
-										...(process.env.FAKE_PARENT_WAKE_CI ? { ci: JSON.parse(process.env.FAKE_PARENT_WAKE_CI) } : {}),
-										cp_wakeup: { kind, job_id: job, issued_at: "2026-09-24T00:00:00Z" },
-									},
+									details: { cp_wakeup: { kind: "ci", job_id: job, issued_at: "2026-09-24T00:00:00Z" } },
 								},
 							},
 						]
@@ -140,12 +135,11 @@ rl.on("line", (line) => {
 							details: { accepted: true, ...env, cp_wakeup: { kind: "envelope", job_id: env.job_id, issued_at: "2026-09-24T00:00:00Z" } } },
 					}))
 					: []),
-				// FAKE_PARENT_WAKE_DURABLE (JSON {id, content, job_id?, keys?}): a durable cp-recovery wake-up.
+				// FAKE_PARENT_WAKE_DURABLE (JSON {id, content}): a durable cp-recovery wake-up.
 				...(process.env.FAKE_PARENT_WAKE_DURABLE
 					? (() => {
 						const durable = JSON.parse(process.env.FAKE_PARENT_WAKE_DURABLE);
-						const stamp = { kind: "recovery", ...(durable.job_id ? { job_id: durable.job_id } : {}), ...(durable.keys ? { keys: durable.keys } : {}), issued_at: "2026-09-24T00:00:00Z" };
-						return [{ type: "message_end", message: { role: "custom", customType: "cp-recovery", content: durable.content, details: { durable_id: durable.id, cp_wakeup: stamp } } }];
+						return [{ type: "message_end", message: { role: "custom", customType: "cp-recovery", content: durable.content, details: { durable_id: durable.id, cp_wakeup: { kind: "recovery", issued_at: "2026-09-24T00:00:00Z" } } } }];
 					})()
 					: []),
 			);

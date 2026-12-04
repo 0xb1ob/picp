@@ -10,7 +10,6 @@ import { EscalationStore } from "../../src/escalation.ts";
 import { PACKAGE_ROOT } from "../../src/home.ts";
 import { acquireParentLock } from "../../src/parent-lock.ts";
 import { parentFile, parentRow } from "../../src/viewer/sessions.ts";
-import { localDay } from "../../src/wake-noise.ts";
 import { COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, MockProvider, REPO_ROOT, type ScriptStep, startRpc, waitFor } from "../harness/index.ts";
 
 type StartOptions = { model?: string; modelExplicit?: boolean; home?: string; thinking?: ThinkingLevel; fresh?: boolean };
@@ -147,18 +146,12 @@ test("P9h-bridge-relaunch: a killed parent relaunches its same session once and 
 	writeFileSync(orders, "# Standing orders\n\nP9H operator order.\n");
 	await settled(bridge);
 	const pid = bridge.status().pid;
-	const relaysBefore = f.relays.length;
 	const rotated = await bridge.rotate();
 	assert.notEqual(rotated.sessionFile, started.sessionFile);
 	assert.equal(bridge.status().pid, pid, "rotation keeps the running parent");
 	assert.equal(bridge.status().sessionFileOnDisk, false, "pi writes the rotated session only once the parent replies");
 	assert.ok(rotated.archivedFile.includes("cp-parent-"));
 	assert.ok(readFileSync(rotated.archivedFile, "utf8").includes('"type":"session"'));
-	const digest = readFileSync(join(f.home, LAYOUT.state, "operator", "housekeeping", `${localDay(new Date())}.jsonl`), "utf8").trim().split("\n")
-		.map((line) => JSON.parse(line) as { kind: string; text: string });
-	assert.deepEqual(digest.map((row) => row.kind), ["rotation"], "a rotation is one digest line");
-	assert.ok(digest[0]!.text.includes(rotated.archivedFile));
-	assert.equal(f.relays.length, relaysBefore, "a rotation relays nothing");
 	const delivered = await bridge.send("P9H after rotation");
 	assert.equal(bridge.status().sends.find((send) => send.id === delivered.send_id)?.level, "owner_observed");
 	assert.equal(bridge.status().sessionFileOnDisk, true, "the reply wrote the rotated session");

@@ -112,8 +112,6 @@
 .session-replies-failed { color: var(--secondary); }
 .session-tools-toggle { display: flex; align-items: center; flex-shrink: 0; min-height: 44px; padding: 0 12px; background: var(--surface); color: var(--muted); border: 1px solid var(--border); border-radius: 9px; font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .session-tools-toggle[aria-pressed=true] { background: var(--toggle); color: var(--text); }
-.session-activity-toggle { display: flex; align-items: center; flex-shrink: 0; min-height: 44px; padding: 0 12px; background: var(--surface); color: var(--muted); border: 1px solid var(--border); border-radius: 9px; font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
-.session-activity-toggle[aria-pressed=true] { background: var(--toggle); color: var(--text); }
 /* A collapsed run of tool calls: one faint borderless line "▸ N tool calls — first summary" (tool-run.css). */
 .session-heading > p { display: none; }
 .session-transcript { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; padding: 8px 0; scroll-padding-top: 16px; }

@@ -115,7 +115,8 @@ export function recheckRelay(home: string, sendsFile: string, relay: BridgeRelay
 	// cp-ukqv: a drain outcome re-reads the live state/drain.json; a stale one is one line with nothing to stop, hold or defer.
 	const staleDrain = relay.drainId ? staleDrainOutcome(home, relay.drainId) : undefined;
 	if (staleDrain) return { deliver: { ...relay, stale: true, text: `${DRAIN_PREFIX}stale notice ${relay.drainId}: ${staleDrain}; nothing to act on.`, paths: [] } };
-	if (relay.kind === "wake" && !relay.drainId && queuedAt) {
+	// A landing (HELD PR LANDED) is informational and always delivers, whatever escalation it names.
+	if (relay.kind === "wake" && !relay.drainId && !relay.informational && queuedAt) {
 		const handled = handledWake(home, relay, queuedAt);
 		if (handled) return { discard: `already handled: ${handled}` };
 	}

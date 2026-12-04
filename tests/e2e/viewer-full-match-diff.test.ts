@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { LAYOUT } from "../../src/contracts.ts";
 import { operatorSessionsFile } from "../../src/viewer/operator-sessions.ts";
 import type { Context } from "../harness/conversations.ts";
-import { activityOn, browserShims, dashboard, openTab, operatorSession, until } from "../harness/dashboard.ts";
+import { browserShims, dashboard, openTab, operatorSession, until } from "../harness/dashboard.ts";
 
 process.env.TZ = "UTC";
 const NOON = Date.parse(`${new Date().toISOString().slice(0, 10)}T12:00:00Z`);
@@ -132,7 +132,7 @@ test("S7-diff-http: /api/diff serves the recorded base...head from the picp clon
 
 test("S7-diff-tab: the pane's Diff labels both shas and renders lines as text; truncated and unavailable say so; the Transcript's Update shows its block", { timeout: 180_000 }, async (t) => {
 	const d = await start(t);
-	const tab = await openTab(t, d.port, CHAT, activityOn(), undefined, {}, true);
+	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
 	browserShims(t, tab);
 	await tab.waitText(/REPLY-CARD/);
 	tab.click(tab.$$(".session-steps .session-tools").find((b) => b.getAttribute("title") === JOB)!);
