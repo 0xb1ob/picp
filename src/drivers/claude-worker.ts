@@ -223,7 +223,7 @@ async function turn(prompt: string): Promise<Turn> {
 	const result = await runClaudeSpike({
 		job: {
 			job_id: jobId, kind, role, delivery: env.CP_DELIVERY as Delivery, runDir, worktree, ...(artifactPath ? { artifactPath } : {}),
-			...(implementer ? { excludePaths: implementerExclusions(env.CP_HOME ?? "") } : {}),
+			...(implementer ? { excludePaths: implementerExclusions(env.CP_HOME ?? "", jobId) } : {}),
 			...(role === "planner" ? { ghReadOwners: plannerReadOwners(env.CP_HOME ?? "") } : {}),
 		},
 		childEnv: { ...workerChildEnv(), ...PONYTAIL_ENV, ...(implementer ? { ...commitIdentityEnv(worktree), ...signing.env } : {}) },

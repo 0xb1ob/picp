@@ -220,7 +220,7 @@ async function turn(prompt: string): Promise<Turn> {
 	const skills = reviewer ? [] : absoluteDirs(SKILL_DIRS_ENV);
 	// C8 (e): read roots are a ship toolchain aid; a planner never reads the variable.
 	const readRoots = ship ? absoluteDirs(READ_ROOTS_ENV) : [];
-	const excludePaths = ship ? implementerExclusions(env.CP_HOME ?? "") : undefined;
+	const excludePaths = ship ? implementerExclusions(env.CP_HOME ?? "", jobId) : undefined;
 	// WP8 (G1): read each turn, before the app-server starts, so an invalid grant fails the turn closed.
 	const ghReadOwners = !ship && !reviewer ? plannerReadOwners(env.CP_HOME ?? "") : undefined;
 	const fresh = resuming ? await movedSession(worktree) : undefined;
@@ -342,7 +342,7 @@ async function checkpointed(last: Turn | undefined): Promise<number> {
 	const unreviewed = named === undefined ? unreviewedPaths() : [];
 	const outcome = named !== undefined ? { error: named } : !Array.isArray(unreviewed) ? unreviewed : await codexCheckpointCommit(
 		{ job_id: jobId, worktree: env.CP_WORKTREE ?? "", runDir },
-		{ excluded: implementerExclusions(env.CP_HOME ?? ""), env, unreviewed, push: env.CP_DELIVERY !== "local" },
+		{ excluded: implementerExclusions(env.CP_HOME ?? "", jobId), env, unreviewed, push: env.CP_DELIVERY !== "local" },
 	);
 	if (named === undefined) write({ type: "native_checkpoint", ...outcome });
 	for (const answer of checkpointReplies.splice(0)) answer("head" in outcome ? { success: true, data: outcome } : { success: false, ...outcome });
