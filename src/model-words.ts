@@ -14,6 +14,16 @@ export interface PickCatalog { routed: readonly string[]; known: readonly string
 const GENERIC = new Set(["openai", "anthropic", "gpt", "claude", "codex", "cli", "pi", "model",
 	"xhigh", "extra", "high", "medium", "low", "minimal", "max", "maximum", "thinking", "off"]);
 const words = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+/** The quote's words, and which start or end a whitespace-separated term ("mock/x-2" is one term of three words). */
+interface Quote { words: string[]; first: boolean[]; last: boolean[] }
+function quoteOf(text: string): Quote {
+	const quote: Quote = { words: [], first: [], last: [] };
+	for (const term of text.split(/\s+/)) {
+		const each = words(term);
+		each.forEach((word, at) => { quote.words.push(word); quote.first.push(at === 0); quote.last.push(at === each.length - 1); });
+	}
+	return quote;
+}
 
 /** routing.json's models, plus the OpenAI and Anthropic models of pi's registry snapshot the parent records. */
 export function pickCatalog(home: string, config: RoutingConfig | undefined): PickCatalog {
@@ -30,31 +40,35 @@ interface Hit { model: string; start: number; end: number; whole: boolean; tail:
 /** The whole id first, then a run ending the id, then the longest run; equal ranks are ambiguous. */
 const rank = (hit: Hit): number => (hit.whole ? 2000 : hit.tail ? 1000 : 0) + (hit.end - hit.start);
 
-/** `model`'s best run of consecutive words in `quote`: one distinctive word, or its whole id. */
-function hitOf(quote: readonly string[], model: string): Hit | undefined {
+/**
+ * `model`'s best run of consecutive words in `quote`, spanning whole terms ("mock/x-2" never names mock/x): one
+ * distinctive word, or its whole id.
+ */
+function hitOf(quote: Quote, model: string): Hit | undefined {
 	const tokens = words(model);
 	const vendor = words(model.slice(0, Math.max(0, model.indexOf("/")))).length;
 	let best: Hit | undefined;
-	for (let q = 0; q < quote.length; q++) {
+	for (let q = 0; q < quote.words.length; q++) {
+		if (!quote.first[q]) continue;
 		for (let m = 0; m < tokens.length; m++) {
-			let n = 0;
-			while (q + n < quote.length && quote[q + n] === tokens[m + n]) n++;
-			const named = tokens.slice(Math.max(m, vendor), m + n).some((word) => !GENERIC.has(word) && !/^\d+$/.test(word));
-			const whole = m <= vendor && m + n === tokens.length;
-			if (n === 0 || (!named && !whole)) continue;
-			const hit = { model, start: q, end: q + n, whole, tail: m + n === tokens.length };
-			if (!best || rank(hit) > rank(best)) best = hit;
+			for (let n = 1; q + n <= quote.words.length && quote.words[q + n - 1] === tokens[m + n - 1]; n++) {
+				const named = tokens.slice(Math.max(m, vendor), m + n).some((word) => !GENERIC.has(word) && !/^\d+$/.test(word));
+				const whole = m <= vendor && m + n === tokens.length;
+				if (!quote.last[q + n - 1] || (!named && !whole)) continue;
+				const hit = { model, start: q, end: q + n, whole, tail: m + n === tokens.length };
+				if (!best || rank(hit) > rank(best)) best = hit;
+			}
 		}
 	}
 	return best;
 }
 
 /** Whether `text` names `model` by some run of its words; the uniqueness check is `modelInWords`, at issue. */
-export const wordsFitModel = (text: string, model: string): boolean => hitOf(words(text), model) !== undefined;
+export const wordsFitModel = (text: string, model: string): boolean => hitOf(quoteOf(text), model) !== undefined;
 
 /** The one catalog model `text` names, or why not (none, a tie, or two models named apart). */
 export function modelInWords(text: string, catalog: PickCatalog): { model: string } | { refusal: string } {
-	const quote = words(text);
+	const quote = quoteOf(text);
 	const hits = [...new Set([...catalog.routed, ...catalog.known])]
 		.flatMap((model) => hitOf(quote, model) ?? []).sort((a, b) => rank(b) - rank(a));
 	const list = (each: readonly Hit[]) => each.map((hit) => hit.model).join(", ");
