@@ -18,7 +18,7 @@ const SYSTEM_PROMPT_FILE = "codex-system-prompt.md";
 export const SKILL_DIRS_ENV = "CP_CODEX_SKILL_DIRS";
 /** C7b (Q5): operator read roots for toolchains, a JSON array of absolute dirs read from the parent's env. */
 export const READ_ROOTS_ENV = "CP_CODEX_READ_ROOTS";
-const DELIVERIES: readonly Delivery[] = ["local", "answer"];
+const DELIVERIES: readonly Delivery[] = ["local", "answer", "board", "pipeline"];
 const SHIP_DELIVERIES: readonly Delivery[] = ["pr", "local"];
 export const CODEX_MODEL = /^openai\/(gpt-[A-Za-z0-9][A-Za-z0-9._-]*)$/;
 /** Routed levels the Codex CLI serves as `effort`; `off` and `minimal` have none. */
@@ -92,7 +92,7 @@ export async function codexSelectionRefusal(input: NativeSelection): Promise<{ c
 	}
 	const ineligible = {
 		category: "ineligible" as const,
-		why: "only research (role planner, delivery local or answer), ship (role implementer, delivery pr or local) and gate reviews run on the Codex CLI; " +
+		why: "only research (role planner, delivery local, answer, board or pipeline), ship (role implementer, delivery pr or local) and gate reviews run on the Codex CLI; " +
 			`this is ${input.kind}/${input.role}/${input.delivery}`,
 	};
 	const codexClass = codexClassOf(input.kind, input.role);
@@ -131,6 +131,14 @@ export const CODEX_ADDENDUM = [
 	"(CP_ARTIFACT_PATH). apply_patch, sub-agents and web search are refused. Then call report_result once.",
 ].join("\n");
 
+/** cp-22tk: delivery `board`: intake publishes the artifact dir's board.json and site/, so both are written there. */
+export const CODEX_BOARD_ADDENDUM = [
+	...CODEX_ADDENDUM.split("\n").slice(0, 3),
+	"writes only the artifact directory. This job is delivery board: with quoted heredocs, write board.json,",
+	"site/index.html and a short report.md in the artifact directory (the directory of CP_ARTIFACT_PATH). apply_patch,",
+	"sub-agents and web search are refused. Then call report_result once with artifact_path = CP_ARTIFACT_PATH.",
+].join("\n");
+
 /** C6: what a Codex reviewer is told after the profile body: picp's packet reads and the verdict, no shell. */
 export const CODEX_REVIEW_ADDENDUM = [
 	"Codex reviewer: your tools are read, grep and find, served by picp over the review packet in your working",
@@ -166,7 +174,7 @@ export const CODEX_LOCAL_SHIP_ADDENDUM = [
 function codexAddendum(env: NodeJS.ProcessEnv): string {
 	if (env.CP_ROLE === "gate-reviewer") return CODEX_REVIEW_ADDENDUM;
 	if (env.CP_ROLE === "implementer") return env.CP_DELIVERY === "local" ? CODEX_LOCAL_SHIP_ADDENDUM : CODEX_SHIP_ADDENDUM;
-	return CODEX_ADDENDUM;
+	return env.CP_DELIVERY === "board" ? CODEX_BOARD_ADDENDUM : CODEX_ADDENDUM;
 }
 
 /**

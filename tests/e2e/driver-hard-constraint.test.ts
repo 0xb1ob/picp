@@ -54,37 +54,32 @@ test("T1: a row-routed job never runs pi when the codex slot is full; it queues 
 	assert.equal("pi_workers" in JSON.parse(readFileSync(h.nativeFile, "utf8")), false);
 });
 
-// T1-auto (A5): an Auto row (no driver) on a full Codex CLI runs on pi while pi is checked; with pi unchecked
-// (pi_workers false) the next job queues for Codex CLI capacity and starts on codex. The journal line stands in
-// for a home that already ran worker-clis-v1, which would otherwise pin this row to pi at the parent's start.
-test("T1-auto: an Auto row falls to pi when the codex slot is full and pi is checked; with pi unchecked it queues for codex", { skip, timeout: 300_000 }, async (t) => {
+// T1-auto (cp-22tk): an Auto row (no driver) on a full Codex CLI queues for Codex CLI capacity even while pi is checked
+// and starts on codex when the slot frees; before cp-22tk it ran on pi ("auto: codex occupied …; pi fallback"). The
+// journal line stands in for a home that already ran worker-clis-v1, which would otherwise pin this row to pi.
+test("T1-auto: an Auto row on a full Codex CLI queues for codex even with pi checked, and never runs pi", { skip, timeout: 300_000 }, async (t) => {
 	const h = await codexWorkerHome(t);
-	const piModel = h.b.provider.addScript(`auto-pi-${Math.random().toString(36).slice(2, 8)}`, [{ kind: "text", text: "idle" }]);
+	const script = `auto-pi-${Math.random().toString(36).slice(2, 8)}`;
+	const piModel = h.b.provider.addScript(script, [{ kind: "text", text: "idle" }]);
 	writeFileSync(join(h.b.home, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, allow: ["mock/*", FAKE_CODEX_REF],
 		rubric: [{ id: "codex-auto", role: "planner", model: FAKE_CODEX_REF, fallbacks: [piModel] }] }));
 	mkdirSync(join(h.b.home, LAYOUT.state), { recursive: true });
 	writeFileSync(join(h.b.home, LAYOUT.routingMigrationsFile), `${JSON.stringify({ migration: "worker-clis-v1", at: isoTimestamp(), outcome: "covered" })}\n`);
-	const [first, second, third] = await Promise.all([h.job(), h.job(), h.job()]);
-	h.setScript({ turns: [[{ kind: "hold", marker: "held", forMs: 4_000 }, ...h.reporting(first.id)], h.reporting(third.id)] });
+	const [first, second] = await Promise.all([h.job(), h.job()]);
+	h.setScript({ turns: [[{ kind: "hold", marker: "held", forMs: 4_000 }, ...h.reporting(first.id)], h.reporting(second.id)] });
 	const auto = (id: string) => step("cp_dispatch", { job_id: id, task: "Report what README.md says." });
 	const ends = await h.run([
 		auto(first.id), h.awaitFile(join(h.state, "held")), auto(second.id),
-		step("bash", { command: `printf '%s' '{"codex_research":true,"pi_workers":false}' > ${h.nativeFile}` }), auto(third.id),
-		h.awaitEnvelope(first.id), h.pause(2), step("cp_teardown", { job_id: first.id }), h.awaitEnvelope(third.id), h.pause(2),
+		h.awaitEnvelope(first.id), h.pause(2), step("cp_teardown", { job_id: first.id }), h.awaitEnvelope(second.id), h.pause(2),
 	]);
 	const dispatched = ends.filter((end) => end.toolName === "cp_dispatch");
 	assert.notEqual(dispatched[0]?.isError, true, text(dispatched[0]));
 	assert.equal(h.record(first.id)?.worker.driver, "codex");
 	assert.match(h.record(first.id)?.routing?.driver_reason ?? "", /^auto: codex-auto resolves to codex; effort /);
-	assert.notEqual(dispatched[1]?.isError, true, text(dispatched[1]));
-	assert.notEqual(dispatched[1]?.result.details?.state, "queued", text(dispatched[1]));
-	const fell = h.record(second.id);
-	assert.deepEqual([fell?.worker.driver, fell?.routing?.requested_driver, fell?.routing?.driver], [undefined, "codex", "pi"], JSON.stringify(fell?.routing));
-	assert.match(fell?.routing?.driver_reason ?? "", /^auto: codex occupied: codex concurrency is 1 and .*; pi fallback$/);
-	assert.ok([FAKE_CODEX_REF, piModel].includes(fell?.worker.model ?? ""), `pi ran the row's own list: ${fell?.worker.model}`);
-	assert.equal(dispatched[2]?.result.details?.state, "queued", text(dispatched[2]));
-	assert.match(text(dispatched[2]), /waiting for Codex CLI capacity/);
-	assert.deepEqual([h.record(third.id)?.worker.driver, h.record(third.id)?.routing?.driver], ["codex", "codex"]);
+	assert.equal(dispatched[1]?.result.details?.state, "queued", text(dispatched[1]));
+	assert.match(text(dispatched[1]), /waiting for Codex CLI capacity/);
+	assert.deepEqual([h.record(second.id)?.worker.driver, h.record(second.id)?.routing?.driver], ["codex", "codex"]);
+	assert.equal(h.b.provider.requests(script).length, 0, "a job reached the pi model");
 });
 
 // Rulings (a) and (c): an Auto row whose native primary a role deny refuses stays refused (`denied`, never pi) while pi
@@ -148,8 +143,9 @@ test("T4: on a codex row a parent's driver pi, a model-only pick and a pi model 
 	assert.deepEqual([resolved.driver_override?.driver, resolved.driver_override?.kind, resolved.driver_override?.quote], ["pi", "terminal", v2.quote]);
 });
 
-// P3: an explicit driver is the parent's choice, so it must match the row's CLI (absent = pi) in every direction
-// (native→another native, pi→native) unless the human's v2 pick names that CLI for that one job.
+// P3: an explicit driver is the parent's choice, so it must match the configured CLI (the model's provider CLI, else
+// the row's; absent = pi) in every direction unless the human's v2 pick names that CLI for that one job. The refused
+// jobs keep the row's own model: an openai override would make codex the configured CLI (cp-22tk).
 test("P3: an explicit codex on a claude or pi row and an explicit claude on a codex row refuse; the human's codex pick allows it", { skip, timeout: 300_000 }, async (t) => {
 	const h = await codexWorkerHome(t);
 	const piModel = h.b.provider.addScript(`p3-pi-${Math.random().toString(36).slice(2, 8)}`, [{ kind: "text", text: "idle" }]);
@@ -163,7 +159,7 @@ test("P3: an explicit codex on a claude or pi row and an explicit claude on a co
 	const piRowPick = seedOperatorPick(h.b.home, FAKE_CODEX_REF, { jobId: pickedPi.id, driver: "codex" });
 	h.setScript({ turns: [h.reporting(picked.id)] });
 	const ends = (await h.run([
-		onClaude.dispatch({ scope: "M" }), onPi.dispatch({ scope: "L" }), claudeOnCodex.dispatch({ scope: "S", driver: "claude", model: FAKE_NATIVE_MODEL }),
+		onClaude.dispatch({ scope: "M", model: undefined }), onPi.dispatch({ scope: "L", model: undefined }), claudeOnCodex.dispatch({ scope: "S", driver: "claude", model: FAKE_NATIVE_MODEL }),
 		// Previewed first: once the picked job runs it holds the only codex slot.
 		pickedPi.dispatch({ scope: "L", operator_quote: piRowPick, dry_run: true }),
 		picked.dispatch({ scope: "M", operator_quote: codexPick }), h.awaitEnvelope(picked.id),
@@ -561,22 +557,19 @@ test(QMRY, { skip: ciSkip, timeout: 300_000 }, async (t) => {
 	assert.deepEqual(fakeSpawns(h.state).filter((each) => each.argv[0] === "app-server"), [], "no app-server started");
 });
 
-// Scenario (#873 T7 / #874 R2 on codex, cp-1nrn): Given a codex planner row with a pi fallback and a free codex slot,
-//   When cp_pipeline start runs, Then it is refused by name (codex_research takes delivery local or answer only), so
-//   nothing queues and nothing runs on pi or codex: no fleet record, no dispatch-queue entry, no app-server.
-const T7C = "T7-codex: cp_pipeline start on a codex planner row refuses its planner by name, never queued and never pi";
+// Scenario (#873 T7 / #874 R2 on codex, cp-22tk): Given a codex planner row with a pi fallback and a free codex slot,
+//   When cp_pipeline start runs, Then its planner starts on the Codex CLI (codex_research takes delivery pipeline since
+//   cp-22tk; before, it was refused by name as ineligible): a codex fleet record, no queue entry, never pi.
+const T7C = "T7-codex: cp_pipeline start on a codex planner row starts its planner on the Codex CLI, never queued and never pi";
 test(T7C, { skip: ciSkip, timeout: 300_000 }, async (t) => {
 	const h = await codexWorkerHome(t);
 	codexRow(h);
+	h.setScript({ turns: [[{ kind: "hold", marker: "held", forMs: 1_000 }]] });
 	const start = { action: "start", title: "t7 codex pipeline", task: "Add a line to README.md.", project: "demo" };
-	const [end] = (await h.run([step("cp_pipeline", start)])).filter((each) => each.toolName === "cp_pipeline");
-	assert.equal(end?.isError, true, text(end));
-	const ineligible = /cannot run on the Codex CLI driver: only research \(role planner, delivery local or answer\)/;
-	assert.match(text(end), ineligible);
-	assert.match(text(end), /this is research\/planner\/pipeline/);
-	const fleet = join(h.b.home, LAYOUT.fleetFile);
-	const records = existsSync(fleet) ? (JSON.parse(readFileSync(fleet, "utf8")) as { jobs: unknown[] }).jobs : [];
-	assert.deepEqual(records, [], "a pipeline job took a lease");
-	assert.deepEqual(dispatchQueue(h), [], "the refused planner was queued");
-	assert.deepEqual(fakeSpawns(h.state).filter((each) => each.argv[0] === "app-server"), [], "no app-server started");
+	const [end] = (await h.run([step("cp_pipeline", start), h.awaitFile(join(h.state, "held"))])).filter((each) => each.toolName === "cp_pipeline");
+	assert.notEqual(end?.isError, true, text(end));
+	const research = String((end?.result.details as { research_id?: string } | undefined)?.research_id ?? "");
+	assert.deepEqual([fleetRecord(h, research)?.worker.driver, fleetRecord(h, research)?.routing?.driver], ["codex", "codex"], text(end));
+	assert.deepEqual(dispatchQueue(h), [], "the planner was queued");
+	assert.equal(fakeSpawns(h.state).filter((each) => each.argv[0] === "app-server").length > 0, true, "no app-server started");
 });

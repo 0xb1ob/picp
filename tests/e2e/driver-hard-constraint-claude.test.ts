@@ -179,7 +179,8 @@ test("claude override: a dashboard-sourced driver pick runs only that job on pi,
 });
 
 // P3, the other direction: an explicit claude on a pi row or a codex row is a parent's choice and refuses; the human's
-// own v2 claude pick for that job allows it (previewed: the route resolves claude with the override recorded).
+// own v2 claude pick for that job allows it (previewed: the route resolves claude with the override recorded). The
+// refused jobs keep the row's own model: an anthropic override would make claude the configured CLI (cp-22tk).
 test("P3: an explicit claude on a pi or codex row refuses; the human's claude pick allows it", { timeout: 300_000 }, async (t) => {
 	const h = await claudeHome(t);
 	const file = join(h.b.home, LAYOUT.routingFile);
@@ -193,7 +194,7 @@ test("P3: an explicit claude on a pi or codex row refuses; the human's claude pi
 	const claude = { driver: "claude", model: FAKE_NATIVE_MODEL, queue: false, when_ready: false };
 	const pick = (id: string) => seedOperatorPick(h.b.home, FAKE_NATIVE_MODEL, { jobId: id, driver: "claude" });
 	const ends = await h.run([
-		call(onPi, { ...claude, scope: "L" }), call(onCodex, { ...claude, scope: "M" }),
+		call(onPi, { ...claude, scope: "L", model: undefined }), call(onCodex, { ...claude, scope: "M", model: undefined }),
 		call(pickedPi, { ...claude, scope: "L", operator_quote: pick(pickedPi), dry_run: true }),
 		call(pickedCodex, { ...claude, scope: "M", operator_quote: pick(pickedCodex), dry_run: true }),
 	]);

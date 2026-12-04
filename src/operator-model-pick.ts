@@ -13,6 +13,7 @@ import {
 	type OperatorModelPickProof, OperatorModelPickProofSchema, type OperatorModelPickReference, type OperatorPickErrorCode,
 	type OperatorPickRecord, type OperatorPickSource, type RoutingConfig,
 } from "./contracts.ts";
+import { modelInWords, type PickCatalog, pickCatalog } from "./model-words.ts";
 import { recordOperatorSession } from "./operator-session-log.ts";
 import { routedModels, unroutedMessage } from "./routed-models.ts";
 import { RoutingError } from "./routing.ts";
@@ -43,9 +44,11 @@ export function operatorPickError(code: OperatorPickErrorCode, detail: string, c
 }
 
 const TOKEN_CHAR = /[A-Za-z0-9_./:+-]/;
-/** Case-sensitive whole-token match: a neighbouring ASCII alnum, `_ . / : + -` makes it a different token. */
-export function quoteNamesModel(quote: string, model: string): boolean {
+/** Case-sensitive whole-token match (a neighbouring ASCII alnum, `_ . / : + -` makes it a different token), or (cp-22tk)
+ * plain words that resolve to exactly `model` in `catalog`. */
+export function quoteNamesModel(quote: string, model: string, catalog?: PickCatalog): boolean {
 	if (!model.includes("/")) return false;
+	if (catalog && (modelInWords(quote, catalog) as { model?: string }).model === model) return true;
 	for (let at = quote.indexOf(model); at >= 0; at = quote.indexOf(model, at + 1)) {
 		const before = quote[at - 1], after = quote[at + model.length];
 		if ((before === undefined || !TOKEN_CHAR.test(before)) && (after === undefined || !TOKEN_CHAR.test(after))) return true;
@@ -137,6 +140,8 @@ export interface IssueRequest {
 	jobId?: string; controlId?: string; now?: Date;
 	/** cp-qmry: the CLI the human asked for; the proof becomes version 2 and the quote must name it. */
 	driver?: RoutingDriver;
+	/** cp-22tk: the models plain words in the quote may name. */
+	catalog?: PickCatalog;
 }
 
 /** Bridge side: write `<proof_id>.json` from a human entry of the operator's own session; any doubt refuses. */
@@ -148,7 +153,7 @@ export function issueOperatorPick(request: IssueRequest): { reference: OperatorM
 	// No id: the newest human message quoting it, else the newest quoting entry (so its author is the named refusal).
 	const entry = request.entryId !== undefined ? entries.find((each) => each.id === request.entryId) : quoting.find((each) => !nonHumanAuthor(each)) ?? quoting[0];
 	if (!entry) fail("operator_pick_missing", request.entryId !== undefined ? `no entry ${request.entryId} in this operator session` : "no message in this operator session contains the quote");
-	if (!quoteNamesModel(request.quote, request.model)) fail("operator_pick_fabricated", `the quote does not name ${request.model} as a whole provider/model token`);
+	if (!quoteNamesModel(request.quote, request.model, request.catalog)) fail("operator_pick_fabricated", `the quote does not name ${request.model} as a whole provider/model token or by an unambiguous name`);
 	if (request.driver !== undefined && !quoteNamesDriver(request.quote, request.driver)) fail("operator_pick_fabricated", `the quote does not name the ${request.driver} CLI as a whole word`);
 	const source = sourceOf(stateDirOf(request.home), request.sessionFile!, entry!, request.quote);
 	if (Array.isArray(source)) return fail(source[0], source[1]);
@@ -197,7 +202,7 @@ export function verifyOperatorPick(home: string, ref: OperatorModelPickReference
 	if (driver !== undefined && !quoteNamesDriver(proof.quote, driver)) fail("operator_pick_fabricated", `the quote does not name the ${driver} CLI as a whole word`);
 	if (proof.model !== model) fail("operator_pick_fabricated", `proof ${ref.proof_id} picks ${proof.model}, not ${model}`);
 	if (proof.job_id !== undefined && proof.job_id !== jobId) fail("operator_pick_fabricated", `proof ${ref.proof_id} is bound to ${proof.job_id}, not ${jobId}`);
-	if (!quoteNamesModel(proof.quote, model!)) fail("operator_pick_fabricated", `the quote does not name ${model} as a whole provider/model token`);
+	if (!quoteNamesModel(proof.quote, model!, pickCatalog(home, config))) fail("operator_pick_fabricated", `the quote does not name ${model} as a whole provider/model token or by an unambiguous name`);
 	if (existsSync(claimFile(home, "proof", proof.proof_id))) fail("operator_pick_consumed", `proof ${proof.proof_id} was already used`);
 	if (existsSync(claimFile(home, "job", jobId))) fail("operator_pick_consumed", `${jobId} already had its one operator pick; omit model to let routing decide`);
 	const stateDir = stateDirOf(home);
