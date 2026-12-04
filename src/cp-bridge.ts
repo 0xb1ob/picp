@@ -28,6 +28,7 @@ import { isRelayOnlyNotice, relayOnlyMessage } from "./wake-rules.ts";
 import { ParentDelivery } from "./parent-delivery.ts";
 import { cleanSegmentEnd, freshTurn, type TurnBuf, wakeSpans } from "./bridge-segments.ts";
 import { idleNextKey, idleWakeGate } from "./idle-wake.ts";
+import { appendHousekeeping, housekeepingKind, jobWakeGate, wakeTrigger } from "./wake-noise.ts";
 import { type ParentSendDelegation, messageText as textOf, parentSendFile, ParentSendOutbox, receiptOf, sendIdOfMessage } from "./parent-outbox.ts";
 import { agentDirFor } from "./viewer/skill-catalog.ts";
 import { parentGatewayKey } from "./gateway-key.ts";
@@ -446,6 +447,8 @@ export class CpBridge {
 			if (!existsSync(old)) throw new CpBridgeError(`session file missing; cannot archive ${old}`);
 			const archivedFile = archiveSessionFile(old);
 			this.#recordControl({ lastRotateAt: new Date().toISOString(), contextTokens: null, totalCostUsd: 0, ...(mission ? { lastMissionEnd: mission } : {}) });
+			const home = this.#home;
+			appendHousekeeping(home, { kind: "rotation", job_ids: [], text: `parent session rotated; archived ${archivedFile}` }, (e, p) => journalBridgeEvent(home, e, p));
 			await rotationSettings(this.#home, { model: this.#options?.modelExplicit === true, thinking: Boolean(this.#options?.thinking) }, this.#model, { setModel: (model) => this.#setModel(proc, model), setThinking: (level) => requestThinking(proc, level, this.#options?.requestTimeoutMs), relayError: (text) => this.#emit({ kind: "error", stale: false, text, receipt: emptyReceipt(), paths: [] }) });
 			return { sessionFile: current, archivedFile };
 		} finally { this.#controlBusy = false; }
@@ -610,6 +613,7 @@ export class CpBridge {
 			if (message?.role === "custom" && directWake) this.#emit({ kind: "wake", stale: false, text: textOf(message), receipt: climb(emptyReceipt(), "owner_observed"), paths: [], ...(drainId ? { drainId } : {}) });
 			const stamped = jobIdOfMessage(message) ?? scheduleJobIdOf(message);
 			if (stamped) { this.#turn.jobId = stamped; for (const ids of [this.#turn.jobIds, this.#turn.segJobIds]) if (!ids.includes(stamped)) ids.push(stamped); }
+			if (message?.role === "custom" && String(message.customType).startsWith("cp-")) this.#turn.triggers.push(wakeTrigger(message as WakeupCarrier, durableIds));
 			const envelope = envelopeSummaryOf(message);
 			if (envelope) this.#turn.envelopes.push(envelope);
 			if (message?.role === "user") this.#delivery?.landed(textOf(message), this.#turn);
@@ -678,7 +682,17 @@ export class CpBridge {
 		this.#lastReplyAt = new Date().toISOString();
 		if (!modelError && idleWakeGate(this.#home, turn.idleKey ?? undefined, (event, payload) => journalBridgeEvent(this.#home, event, payload))) return;
 		const jobIds = turn.segJobIds.length > 0 ? turn.segJobIds.splice(0) : [...turn.jobIds];
+		const triggers = turn.triggers.splice(0);
 		const home = this.#home;
+		const journal = (event: string, payload: Record<string, unknown>) => journalBridgeEvent(home, event, payload);
+		const hk = !modelError && home ? housekeepingKind(home, triggers, turn.envelopes) : undefined;
+		if (hk && home) {
+			appendHousekeeping(home, { kind: hk, job_ids: jobIds, text }, journal);
+			journal("housekeeping_digest", { kind: hk, job_ids: jobIds });
+			turn.envelopes.splice(0);
+			return;
+		}
+		if (!modelError && turn.jobId && jobWakeGate(home, jobIds, triggers, journal)) { turn.envelopes.splice(0); return; }
 		this.#emit({
 			kind: modelError ? "error" : "wake",
 			...(turn.jobId ? { jobId: turn.jobId, ...(modelError ? {} : { jobIds }) } : {}),

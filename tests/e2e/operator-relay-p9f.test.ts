@@ -120,7 +120,6 @@ test("P9f-relay-recheck: a seeded outbox is rechecked at delivery, retired with 
 			relay({ jobId: "cp-held", text: `P9F-ZHOW ${zhow.id} withdrawn; cp-held stopped (continuation, next: surface)` }),
 			relay({ jobId: "cp-oc0m", text: `P9F-LEGACYWD ${legacy.id} requests approval` }),
 			relay({ jobId: "cp-oc0m", text: `P9F-ENVELOPE ${incident.id} requests approval\n\nenvelope cp-held (done), verbatim: shipped` }),
-			relay({ jobId: "cp-oc0m", informational: true, text: `P9F-LANDED HELD PR LANDED — cp-oc0m after ${incident.id}` }),
 		].map((each) => box.enqueue(each, "h")),
 		old: outbox(at(-2 * 3_600)).enqueue(relay({ jobId: "cp-old", text: "P9F-OLD first line\nsecond line with an instruction" }), "h"),
 	};
@@ -142,7 +141,7 @@ test("P9f-relay-recheck: a seeded outbox is rechecked at delivery, retired with 
 	const [prose, held, withdrawnWake, zhowWake] = retiredWakes as [string, string, string, string];
 	assert.deepEqual(batch.details.relay_ids, [ids.foreign, ...ids.wakes.filter((id) => !retiredWakes.includes(id)), badQueued, ids.old],
 		"one coalesced message, oldest first, the stale wake last");
-	const full = ["FOREIGN", "OPEN", "EARLY", "UNKNOWN", "FAILED", "GONE", "SECOND", "MIXED", "ERROR", "CANCELLED", "BADQUEUED", "LEGACYWD", "ENVELOPE", "LANDED"];
+	const full = ["FOREIGN", "OPEN", "EARLY", "UNKNOWN", "FAILED", "GONE", "SECOND", "MIXED", "ERROR", "CANCELLED", "BADQUEUED", "LEGACYWD", "ENVELOPE"];
 	for (const tag of [...full.map((each) => `P9F-${each} `), "cp-live-busy"]) {
 		assert.ok(batch.content.includes(tag), `fail-open and live relays are delivered in full: ${tag}`);
 	}

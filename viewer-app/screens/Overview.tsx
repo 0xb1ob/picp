@@ -132,6 +132,16 @@ function LinedUp({data}: {data:OverviewResponse}) {
     <code>{i.id}</code><span class="overview-line-text" title={i.title ?? undefined}>{i.title ?? i.id}</span><span class="overview-meta" title={i.reason}>{many && `${i.project} · `}{i.verdict} · {i.reason}</span></a>)}</>;
  return <Block id="lined-up" title={<>Lined up &middot; {l.at && l.availability !== "unavailable" ? l.items.length : "-"}{age}</>}>{body}</Block>;
 }
+/** cp-b60y C: turns that relayed nothing (unreported settles, restart recoveries, rotations), collapsed by default. */
+function Housekeeping({data}: {data:OverviewResponse}) {
+ const h = data.housekeeping;
+ const bad = h.availability === "unavailable";
+ if (!bad && !h.today.length) return null;
+ return <details class="overview-block overview-housekeeping"><summary>Housekeeping today &middot; {bad ? "-" : h.today.length}</summary>
+  {bad ? <p class="overview-error">Housekeeping digest unreadable</p> : h.today.map((r,i) => <div key={i} class="overview-line">
+   <span class="overview-meta">{time(r.at)} &middot; {r.kind}{r.job_ids.length > 0 && ` · ${r.job_ids.join(", ")}`}</span><span class="overview-line-text" title={r.text}>{r.text}</span></div>)}
+ </details>;
+}
 const LANDED_ROWS = 5;
 function Block({id,title,children}: {id?:string;title:ComponentChildren;children:ComponentChildren}) {
  return <section id={id} tabIndex={id ? -1 : undefined} class="overview-block"><h2>{title}</h2>{children}</section>;
@@ -175,6 +185,7 @@ export function Overview({data:all,control,selection=null}: {data:OverviewRespon
    {data.with_team.map(j => <TeamRow key={j.id} j={j} manyProjects={teamProjects} now={data.generated_at}/>)}
   </Block>}
   <LinedUp data={data}/>
+  <Housekeeping data={all}/>
   <Block title={<>Landed today &middot; {fleet ? "-" : data.shipped_today.length} merged{data.closed_today ? <> &middot; {data.closed_today} closed without PR</> : null}{costs.length > 0 && <> &middot; <span title="merged jobs only, worker plus reviewer">{money(costs.reduce((sum,c) => sum + c,0))}</span></>}</>}>
    {data.shipped_today.length > 0 && <div class="overview-landed-columns" aria-hidden="true">{["Job","Title","PR","Commit","Cost"].map(label => <span key={label}>{label}</span>)}</div>}
    {data.shipped_today.slice(0,LANDED_ROWS).map(j => <article key={j.id} class="overview-line overview-landed" aria-label={j.id}><a href={jobHref(j.id)} class="overview-job-id"><span aria-hidden="true" class="overview-dot overview-dot-done"/><code>{j.id}</code></a><span class="overview-line-text" title={j.title ?? undefined}>{j.title ?? "-"}</span><a href={j.pr_url} class="overview-landed-pr">{prNumber(j.pr_url)} ↗</a><span class="overview-meta overview-merge" title={j.merge_sha}><span class="overview-merge-word">merged </span><code>{shortSha(j.merge_sha)}</code></span><span class="overview-cost">{money(j.cost_usd)}</span></article>)}
