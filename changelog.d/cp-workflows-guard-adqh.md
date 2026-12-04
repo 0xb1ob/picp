@@ -1,0 +1,1 @@
+- A native implementer's write guard (Claude and Codex) no longer inherits `exclude_paths` from every live grant: it binds the home default plus only the grants covering its own job, so `.github/workflows/` is writable unless one of those lists it.
