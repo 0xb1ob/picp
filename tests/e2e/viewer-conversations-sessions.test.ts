@@ -11,7 +11,7 @@ import { controlJournalFile } from "../../src/viewer/control-files.ts";
 import { viewerConfigFile } from "../../src/viewer/host-config.ts";
 import { operatorSessionsFile } from "../../src/viewer/operator-sessions.ts";
 import { type Json, jsonl, pick, send, viewer, write } from "../harness/conversations.ts";
-import { until } from "../harness/dashboard.ts";
+import { activityOn, until } from "../harness/dashboard.ts";
 import { git } from "../harness/index.ts";
 
 // ---- sessions ------------------------------------------------------------------------------------------------------
@@ -299,7 +299,7 @@ test("P19-sessions-qa: the operator tier shows decisions and every ask state, ne
 	assert.equal(decisions.$$('a[href*="transcript="], .session-views').length, 0, "audit P4 #27: no Decisions / Full transcript toggle");
 	assert.equal(decisions.$('[aria-label="Operator session file"]') === null, true, "no file picker before the transcript view");
 
-	const worker = await d.open("#sessions?view=workers&id=cp-live");
+	const worker = await d.open("#sessions?view=workers&id=cp-live", undefined, activityOn());
 	const pill = await worker.find("button.session-tools");
 	assert.deepEqual([pill.getAttribute("aria-expanded"), pill.closest(".session-tool-run.session-steps") !== null], ["false", true]);
 	assert.match(pill.textContent ?? "", /≡ 1 step/, "the shared ToolRunRow's collapsed steps pill");
@@ -353,7 +353,7 @@ test("P19-sessions-transcript-ui: the Full transcript offers a file picker, rend
 	].join("\n") + "\n");
 	write(older, say("2026-09-26T18:00:00Z", { role: "user", content: "older" }) + "\n");
 	record(d.stateDir, [["2026-09-26T18:00:00Z", older], ["2026-09-27T08:24:05Z", newest]]);
-	const tab = await d.open("#sessions?view=you&transcript=1");
+	const tab = await d.open("#sessions?view=you&transcript=1", undefined, activityOn());
 	const picker = await tab.find('[aria-label="Operator session file"]');
 	const label = (at: string) => new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(at));
 	const options = [...picker.querySelectorAll("option")].map((o) => [o.getAttribute("title"), o.textContent]);

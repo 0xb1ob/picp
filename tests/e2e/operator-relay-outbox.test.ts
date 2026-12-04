@@ -311,10 +311,11 @@ test("P9-relay-scope: a scheduled-only wake never reaches the outbox; its escala
 	assert.notEqual(twice[0]!.id, twice[1]!.id, "two wakes, two ids");
 });
 
-const WAKE_KNOBS = ["FAKE_PARENT_WAKE", "FAKE_PARENT_WAKE_JOB", "FAKE_PARENT_WAKE_KIND", "FAKE_PARENT_WAKE_CI", "FAKE_PARENT_WAKE_DURABLE", "FAKE_PARENT_WAKE_ENVELOPE", "FAKE_PARENT_WAKE_TEXT"];
+const WAKE_KNOBS = ["FAKE_PARENT_WAKE", "FAKE_PARENT_WAKE_JOB", "FAKE_PARENT_WAKE_KIND", "FAKE_PARENT_WAKE_CI", "FAKE_PARENT_WAKE_DETAILS", "FAKE_PARENT_WAKE_KEYS",
+	"FAKE_PARENT_WAKE_DURABLE", "FAKE_PARENT_WAKE_ENVELOPE", "FAKE_PARENT_WAKE_SCHEDULE", "FAKE_PARENT_WAKE_TEXT"];
 const SHA_A = "a".repeat(40);
-const ciFact = (event: "ci_green" | "ci_failed") => JSON.stringify([{ job_id: "cp-rep1", event, key: `cp-rep1|${SHA_A}|${event}`, head_sha: SHA_A, branch: "cp-rep1",
-	reason: event === "ci_green" ? "green" : "red", ...(event === "ci_failed" ? { conclusion: "failure" } : {}) }]);
+const ciFact = (event: "ci_green" | "ci_failed" | "pr_merged") => JSON.stringify([{ job_id: "cp-rep1", event, key: `cp-rep1|${SHA_A}|${event}`, head_sha: SHA_A, branch: "cp-rep1",
+	reason: event === "ci_green" ? "green" : event === "ci_failed" ? "red" : "merged", ...(event === "ci_failed" ? { conclusion: "failure" } : {}) }]);
 
 function fleetRecord(overrides: Partial<FleetRecord>, at: string): FleetRecord {
 	return {
@@ -371,6 +372,48 @@ test("P9-relay-repeat-failure: a CI failure and a wedged worker wake every time 
 	assert.equal(rig.events("wake_repeat_deduped"), 1, "failure-class wakes are never compared");
 	await rig.run(waiting);
 	await reaches("the waiting notice after a failure-class wake relays once", () => rig.count("still waiting"), 2);
+});
+
+// Every other always-deliver class of wake-noise.ts, each woken twice on an unchanged job: were any repeatable, its
+// second wake would be deduped. A deploy job's report is an envelope; a proceed verdict and an unkeyed unreported
+// notice beside a HELD PR WAITING window are the repeatable controls of the keyed/non-proceed cases.
+test("P9-relay-repeat-bypass: death, bound, answer, merge, landing, deploy report, keyed unreported, non-proceed verdict and unstamped wakes always relay", { timeout: 300_000 }, async (t) => {
+	const home = createScratchHome();
+	const rig = wakeRig(home, t);
+	const at = isoTimestamp();
+	const fleet = new FleetStore({ home: home.path });
+	await fleet.add(fleetRecord({ job_id: "cp-rep1", phase: "held", reported_at: at }, at));
+	await fleet.add(fleetRecord({ job_id: "cp-dep1", kind: "research", delivery: "local" }, at));
+	new CiWatchStore({ home: home.path }).record("cp-rep1", { head_sha: SHA_A, last_ci: "green" });
+	const job = { FAKE_PARENT_WAKE_JOB: "cp-rep1" };
+	const window = { FAKE_PARENT_WAKE_KIND: "unreported", FAKE_PARENT_WAKE_DURABLE: JSON.stringify({ id: "continuation:window:cp-rep1", job_id: "cp-rep1", content: "HELD PR WAITING — cp-rep1" }) };
+	const twice = async (text: string, env: Record<string, string>) => {
+		for (const n of [1, 2]) {
+			await rig.run({ ...env, FAKE_PARENT_WAKE_TEXT: text });
+			await waitFor(() => rig.count(text), (value) => value === n, { timeoutMs: 30_000, what: `${text}: wake ${n} relayed` });
+		}
+	};
+	const control = async (text: string, env: Record<string, string>) => {
+		const deduped = rig.events("wake_repeat_deduped");
+		await rig.run({ ...env, FAKE_PARENT_WAKE_TEXT: text });
+		await waitFor(() => rig.count(text), (value) => value === 1, { timeoutMs: 30_000, what: `${text}: relayed once` });
+		await rig.run({ ...env, FAKE_PARENT_WAKE_TEXT: text });
+		await waitFor(() => rig.events("wake_repeat_deduped"), (value) => value === deduped + 1, { timeoutMs: 30_000, what: `${text}: the repeat deduped` });
+	};
+	await twice("P9 bypass death", { ...job, FAKE_PARENT_WAKE_KIND: "death" });
+	await twice("P9 bypass bound", { ...job, FAKE_PARENT_WAKE_KIND: "bound" });
+	await twice("P9 bypass answered", { ...job, FAKE_PARENT_WAKE_KIND: "answered" });
+	await twice("P9 bypass merged", { ...job, FAKE_PARENT_WAKE_CI: ciFact("pr_merged") });
+	await twice("P9 bypass landed", { FAKE_PARENT_WAKE_DURABLE: JSON.stringify({ id: "continuation:done:cp-rep1", job_id: "cp-rep1", content: "HELD PR LANDED — cp-rep1 merged" }) });
+	assert.equal(rig.count("HELD PR LANDED — cp-rep1"), 2, "the landing notice itself relays on each wake");
+	await twice("P9 bypass deploy", { FAKE_PARENT_WAKE_ENVELOPE: JSON.stringify({ job_id: "cp-dep1", status: "done", summary: "deployed aaaaaaaaaaaa" }) });
+	await twice("P9 bypass unstamped", { FAKE_PARENT_WAKE_SCHEDULE: "cp-rep1" });
+	assert.equal(rig.events("wake_repeat_deduped"), 0, "no always-deliver class is compared");
+	await control("P9 control verdict", { ...job, FAKE_PARENT_WAKE_KIND: "verdict", FAKE_PARENT_WAKE_DETAILS: JSON.stringify({ next: "proceed" }) });
+	await twice("P9 bypass verdict", { ...job, FAKE_PARENT_WAKE_KIND: "verdict", FAKE_PARENT_WAKE_DETAILS: JSON.stringify({ next: "revise" }) });
+	await control("P9 control unreported", { ...job, ...window });
+	await twice("P9 bypass unreported", { ...job, ...window, FAKE_PARENT_WAKE_KEYS: JSON.stringify(["settled_without_report"]) });
+	assert.equal(rig.events("wake_repeat_deduped"), 2, "only the two controls were deduped");
 });
 
 test("P9-relay-repeat: a waiting notice relays again on any change of CI, liveness or job stamps, and fails open", { timeout: 300_000 }, async (t) => {

@@ -678,11 +678,12 @@ export class CpBridge {
 	#relayWake(turn: TurnBuf, modelError?: ModelCallError): void {
 		const text = wakeSpans(turn, turn.relayed).join("\n");
 		turn.relayed = turn.texts.length;
+		// Taken before any early return: a dropped wake's triggers must not gate the next one.
+		const triggers = turn.triggers.splice(0);
 		if (!modelError && text.trim().length === 0) return;
 		this.#lastReplyAt = new Date().toISOString();
 		if (!modelError && idleWakeGate(this.#home, turn.idleKey ?? undefined, (event, payload) => journalBridgeEvent(this.#home, event, payload))) return;
 		const jobIds = turn.segJobIds.length > 0 ? turn.segJobIds.splice(0) : [...turn.jobIds];
-		const triggers = turn.triggers.splice(0);
 		const home = this.#home;
 		const journal = (event: string, payload: Record<string, unknown>) => journalBridgeEvent(home, event, payload);
 		const hk = !modelError && home ? housekeepingKind(home, triggers, turn.envelopes) : undefined;

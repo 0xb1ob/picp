@@ -17,8 +17,6 @@ type Journal = (event: string, payload: Record<string, unknown>) => void;
 
 export interface WakeTrigger { kind: string; durable?: string; keys?: string[]; repeatable: boolean }
 
-export const wakeStateFile = (home: string): string => join(home, LAYOUT.state, "parent-wake-state.json");
-
 /**
  * One `cp-*` message of a parent turn. Only a green CI fact, a `proceed` verdict, an unkeyed unreported notice and a
  * HELD PR WAITING recovery are repeatable; failure-class and unclassified (unstamped) triggers never are (B1).
@@ -75,7 +73,7 @@ export function jobWakeGate(home: string | undefined, jobIds: readonly string[],
 		journal("wake_state_unreadable", { job_ids: jobIds, error: (error as Error).message });
 		return false;
 	}
-	const file = wakeStateFile(home);
+	const file = join(home, LAYOUT.state, "parent-wake-state.json");
 	let saved: Record<string, { key?: unknown; at?: unknown }> = {};
 	try {
 		const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
@@ -102,7 +100,7 @@ export function jobWakeGate(home: string | undefined, jobIds: readonly string[],
 	return false;
 }
 
-/** A turn woken only by housekeeping: `unreported` and/or `restart_recovery`; undefined (relay) otherwise or on any error. */
+/** A housekeeping-only turn: `unreported` and/or `restart_recovery`; undefined (relay) otherwise or on any error. */
 export function housekeepingKind(home: string, triggers: readonly WakeTrigger[], envelopes: readonly unknown[]): string | undefined {
 	if (!wakeRulesEnabled(home) || triggers.length === 0 || envelopes.length > 0) return undefined;
 	const kinds = new Set<string>();
