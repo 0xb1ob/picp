@@ -77,7 +77,7 @@ function linedUp(state: ViewerState): OverviewResponse["lined_up"] {
  }, none);
  return {availability:older ? "missing" : read.availability, ...read.value};
 }
-/** cp-b60y C: today's digest (`src/wake-noise.ts`); a torn last line is skipped, a malformed complete one is unavailable. */
+/** cp-b60y C: today's digest (`src/wake-noise.ts`); a torn last line is skipped, a malformed one is unavailable. */
 function housekeeping(state: ViewerState, now: number): OverviewResponse["housekeeping"] {
  const d = new Date(now);
  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;

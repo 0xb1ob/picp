@@ -1257,7 +1257,8 @@ suppresses. **Job wake dedupe.** Every `cp-*` message of a parent turn is a trig
 `cp-ci` whose observations are all `ci_green`, a `cp-verdict` with `next: proceed`, an unkeyed `cp-unreported` and a
 `continuation:window:` (HELD PR WAITING) `cp-recovery` are repeatable; a CI failure (any other or no observation), a
 wedged/dead/bound worker, every other `cp-recovery` (merge refusals, drain, teardown, CI-watch errors), a non-proceed
-verdict, an envelope, an answer and an unstamped message always deliver. The key per stamped job is the turn's trigger
+verdict, an envelope (so a deploy job's report), an answer and an unstamped message always deliver; a `HELD PR
+LANDED` notice also relays straight to the operator. The key per stamped job is the turn's trigger
 kinds, the job's phase, `dispatched_at`, `reported_at`, `supersessions`, `closed_at`, the integration `step`/`next`/
 `head_sha`, the `ci-watch.json` `head_sha`/`last_ci`, the worker's liveness (`alive|dead|exited|none`) and its open
 escalation ids. `state/parent-wake-state.json` keeps the key of each job's last relayed wake for 24 h; a turn whose

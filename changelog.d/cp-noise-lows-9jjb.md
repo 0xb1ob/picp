@@ -1,0 +1,1 @@
+- Relay noise follow-up: a wake the bridge drops (no text, idle repeat) no longer carries its triggers into the next wake's repeat check; while Sessions' Tools is on, a stored Activity on is ignored and comes back, clearable, when Tools goes off.

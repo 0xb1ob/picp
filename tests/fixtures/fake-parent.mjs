@@ -105,10 +105,12 @@ rl.on("line", (line) => {
 		if (!woke && process.env.FAKE_PARENT_WAKE === "1") {
 			woke = true;
 			// FAKE_PARENT_WAKE_TEXT: the parent's prose; FAKE_PARENT_WAKE_JOB: the wake-up's structured job field;
-			// FAKE_PARENT_WAKE_KIND (default `ci`): its stamp kind; FAKE_PARENT_WAKE_CI (JSON array): its `details.ci`.
+			// FAKE_PARENT_WAKE_KIND (default `ci`): its stamp kind; FAKE_PARENT_WAKE_CI (JSON array): its `details.ci`;
+			// FAKE_PARENT_WAKE_DETAILS (JSON object): more `details`; FAKE_PARENT_WAKE_KEYS (JSON array): the stamp's keys.
 			const prose = process.env.FAKE_PARENT_WAKE_TEXT;
 			const job = process.env.FAKE_PARENT_WAKE_JOB;
 			const kind = process.env.FAKE_PARENT_WAKE_KIND ?? "ci";
+			const keys = process.env.FAKE_PARENT_WAKE_KEYS ? { keys: JSON.parse(process.env.FAKE_PARENT_WAKE_KEYS) } : {};
 			lines.push(
 				{ type: "agent_start" },
 				...(job
@@ -121,7 +123,8 @@ rl.on("line", (line) => {
 									content: prose ?? "",
 									details: {
 										...(process.env.FAKE_PARENT_WAKE_CI ? { ci: JSON.parse(process.env.FAKE_PARENT_WAKE_CI) } : {}),
-										cp_wakeup: { kind, job_id: job, issued_at: "2026-09-24T00:00:00Z" },
+										...(process.env.FAKE_PARENT_WAKE_DETAILS ? JSON.parse(process.env.FAKE_PARENT_WAKE_DETAILS) : {}),
+										cp_wakeup: { kind, job_id: job, ...keys, issued_at: "2026-09-24T00:00:00Z" },
 									},
 								},
 							},
