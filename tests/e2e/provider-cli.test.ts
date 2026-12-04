@@ -96,8 +96,8 @@ test("PC-2: with pi unchecked an anthropic Auto row runs on the Claude CLI, neve
 
 // PC-3: Given pi's snapshot holds two OpenAI astras, two mini variants and an Anthropic astra, When the operator
 // calls model_pick with only the human's quote, Then the newest bare OpenAI astra wins ("codex astra extra high", stray
-// numbers ignored), versions beside the name narrow, "astra mini" picks the mini, "use astra" (two providers) refuses
-// listing them, effort words name no model; once the Anthropic astra is gone, "PR 910 on astra" picks the astra.
+// numbers ignored), versions beside the name narrow ("astra 7" fits none: refused), "astra mini" picks the mini, "use
+// astra" (two providers) refuses; effort words name no model; with the Anthropic astra gone, "PR 910 on astra" picks.
 test("PC-3: model_pick of \"codex astra extra high\" picks the newest astra at xhigh and runs on the Codex CLI; versions beside the name narrow, bare names beat variants, cross-provider names refuse, effort words never pick a model", { skip, timeout: 300_000 }, async (t) => {
 	const h = await codexWorkerHome(t, { native: NATIVE });
 	const ASTRA = "openai/gpt-6.2-astra", OLD_ASTRA = "openai/gpt-6-astra", MINI = "openai/gpt-6.2-astra-mini", OTHER_ASTRA = "anthropic/claude-5-astra";
@@ -113,7 +113,7 @@ test("PC-3: model_pick of \"codex astra extra high\" picks the newest astra at x
 	snapshot([OLD_ASTRA, ASTRA, MINI, MINI_FIRST, OTHER_ASTRA]);
 	const pick = (id: string, quote: string) => ({ kind: "tool_calls" as const, calls: [{ id, name: "cp_parent", args: { action: "model_pick", quote } }] });
 	const said = ["codex astra extra high", "codex astra extra high for 2 jobs", "astra 6.2", "6.2 astra", "gpt-6 astra", "astra mini", "use astra",
-		"opus max", "max", "PR 910 on astra"];
+		"opus max", "max", "astra 7", "PR 910 on astra"];
 	const operatorModel = h.b.provider.addScript("pc3-operator", said.flatMap((quote, at) => [pick(`q${at}`, quote), { kind: "text" as const, text: "done" }]));
 	h.b.agent.writeModels(h.b.provider);
 	saveOperatorTarget({ home: h.b.home, mode: "multi", hostPid: 0, parentPid: 0 }, { PI_HOME: h.b.home });
@@ -126,7 +126,7 @@ test("PC-3: model_pick of \"codex astra extra high\" picks the newest astra at x
 		await waitFor(() => op.eventsOfType("agent_settled").length, (count) => count > n, { timeoutMs: 60_000, what: `operator turn ${n}` });
 	}
 	const picks = op.eventsOfType("tool_execution_end") as unknown as End[];
-	const [astra, forJobs, after, before, oldVersion, mini, crossProvider, opusMax, max, stray] = said.map((_, at) => picks.find((each) => each.toolCallId === `q${at}`));
+	const [astra, forJobs, after, before, oldVersion, mini, crossProvider, opusMax, max, unknownVersion, stray] = said.map((_, at) => picks.find((each) => each.toolCallId === `q${at}`));
 	await op.close();
 	for (const end of [astra, forJobs, after, before, oldVersion, mini, opusMax, stray]) assert.notEqual(end?.isError, true, text(end));
 	for (const end of [astra, forJobs]) {
@@ -140,6 +140,9 @@ test("PC-3: model_pick of \"codex astra extra high\" picks the newest astra at x
 	assert.deepEqual([opusMax?.result.details?.model, opusMax?.result.details?.thinking], [OPUS, "max"]);
 	assert.equal(max?.isError, true, text(max));
 	assert.match(text(max), /the quote names no model picp knows/);
+	assert.equal(unknownVersion?.isError, true, text(unknownVersion));
+	assert.match(text(unknownVersion), /the quote names version 7, which no candidate has: it fits /);
+	for (const model of [OLD_ASTRA, ASTRA]) assert.ok(text(unknownVersion).includes(model), `${model} listed: ${text(unknownVersion)}`);
 	const quotes = [astra, forJobs].map((end) => end?.result.details?.operator_quote as OperatorModelPickReference);
 	assert.deepEqual(quotes.map((quote) => quote.version), [1, 1], "no driver: v1 proofs");
 	const [first, second] = [await h.job(), await h.job()];

@@ -92,18 +92,21 @@ const extraWords = (quote: Quote, model: string): number =>
 	idWords(model).filter((word) => !isNumber(word) && !GENERIC.has(word) && !quote.words.includes(word)).length;
 
 /**
- * The one catalog model `text` names, or why not. A CLI word narrows to its provider and a quoted version beside the
- * name to that version (ignored when it fits none); within one provider the id with no extra words wins, then the
- * newest version of one family. Any other tie, a second provider or family, or two models named apart refuses.
+ * The one catalog model `text` names, or why not. A CLI word narrows to its provider; a version beside the name narrows
+ * to it, and refuses when no candidate has it. Within one provider the id with no extra words wins, then the newest
+ * version of one family. Any other tie, a second provider or family, or two models named apart refuses.
  */
 export function modelInWords(text: string, catalog: PickCatalog): { model: string } | { refusal: string } {
 	const quote = quoteOf(text);
 	const providers = [...new Set(quote.words.flatMap((word) => CLI_PROVIDER[word] ?? []))];
 	const provided = [...new Set([...catalog.routed, ...catalog.known])].flatMap((model) => hitOf(quote, model) ?? [])
 		.filter((hit) => providers.length !== 1 || hit.model.startsWith(`${providers[0]}/`));
-	const versioned = provided.filter((hit) => [versionOf(hit.model).join("."), ""].includes(versionBeside(quote, hit)));
-	const hits = (versioned.length ? versioned : provided).sort((a, b) => rank(b) - rank(a));
 	const list = (each: readonly Hit[]) => each.map((hit) => hit.model).join(", ");
+	const claims = provided.filter((hit) => versionBeside(quote, hit) !== "");
+	const fits = (hit: Hit) => [versionOf(hit.model).join("."), ""].includes(versionBeside(quote, hit));
+	// A version beside the name is a claim: one no candidate has refuses, never the newest instead.
+	if (claims.length && !provided.some(fits)) return { refusal: `names version ${versionBeside(quote, claims[0]!)}, which no candidate has: it fits ${list(claims)}; name one of them` };
+	const hits = provided.filter(fits).sort((a, b) => rank(b) - rank(a));
 	if (!hits[0]) return { refusal: `names no model picp knows${providers.length === 1 ? ` from provider ${providers[0]}` : ""}; name one of: ${catalog.routed.join(", ") || "(no routed model)"}` };
 	const top = hits.filter((hit) => rank(hit) === rank(hits[0]!));
 	const providerOf = (hit: Hit) => hit.model.slice(0, hit.model.indexOf("/"));

@@ -9212,7 +9212,8 @@ there is no routed-model tie-break. The whole id (a run that starts at or before
 beats a run that ends the id, that beats any other run, and a longer run beats a shorter one. A CLI word narrows the
 candidates to its provider ("codex" to `openai/`, "claude" to `anthropic/`). A version counts only when it sits right
 next to a matched name word, before or after it ("astra 6.2", "6.2 astra", the 6 joined by a hyphen before "astra"), and
-narrows to that version; a stray number elsewhere in the quote is ignored, and so is a version that fits no candidate.
+narrows to that version. A version there that no candidate has is refused with the candidates listed, never answered
+with the newest; a stray number elsewhere in the quote is ignored.
 Within one provider, an id with no words beyond the quoted name and its version beats variants with extra words (the
 bare astra beats its "mini" variants; "astra mini" names the mini). **Version rule:** a tie among versions of one model
 family from one provider (the same provider and the same non-number words of the id) picks the newest version. So
