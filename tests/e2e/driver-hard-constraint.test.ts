@@ -598,8 +598,8 @@ test("P-cross: a denied Claude primary's openai fallback runs on the Codex CLI, 
 	assert.match(record?.routing?.driver_reason ?? "", /^auto: claude-auto resolves to claude; effort [^;]+; denied: deny_by_role\.planner matches .*; native fallback openai\/gpt-picp-fake on codex$/);
 });
 
-// Scenario (cp-22tk override): Given a planner row pinned to the Claude CLI, When the parent dispatches with an openai
-// model override and no driver, Then the job runs on the Codex CLI with the reason `provider: … (rule … pins claude)`;
+// Scenario (cp-22tk override): Given a planner row pinned to the Claude CLI, When the parent dispatches an openai
+// model override with no driver, Then the job runs on the Codex CLI, reason `provider: … (rule … pins claude)`;
 // before cp-22tk it was refused ("a model change never changes the CLI").
 test("P-pin: an openai override on a row pinned to the Claude CLI runs on the Codex CLI with a provider reason", { skip, timeout: 300_000 }, async (t) => {
 	const h = await codexWorkerHome(t);
@@ -615,8 +615,8 @@ test("P-pin: an openai override on a row pinned to the Claude CLI runs on the Co
 	assert.match(record?.routing?.driver_reason ?? "", /^provider: openai\/gpt-picp-fake runs on codex \(rule claude-pinned pins claude\); effort /);
 });
 
-// Scenario (cp-22tk unchecked provider CLI): Given the Codex CLI and pi checked but the Claude CLI unchecked, When an Auto
-// row on an anthropic model is dispatched, Then it is refused naming the unchecked Claude CLI (no lease; before cp-22tk
+// Scenario (cp-22tk unchecked provider CLI): Given codex and pi checked but the Claude CLI unchecked, When an Auto row
+// on an anthropic model is dispatched, Then it is refused naming the unchecked Claude CLI (no lease; before cp-22tk
 // it ran pi); And a row pinned to pi on an anthropic model previews on pi (the explicit pin; pi's registry stubbed).
 test("P-unchecked: an anthropic Auto row refuses while the Claude CLI is unchecked; an explicit pi pin routes it to pi", { skip, timeout: 300_000 }, async (t) => {
 	const h = await codexWorkerHome(t);

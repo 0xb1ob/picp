@@ -96,8 +96,8 @@ test("PC-2: with pi unchecked an anthropic Auto row runs on the Claude CLI, neve
 
 // PC-3: Given the human's own words in the operator session, When the operator calls model_pick with only the quote,
 // Then "codex astra extra high" picks astra at xhigh (no model, no driver) and its cp_dispatch runs on the Codex CLI;
-// "opus max" picks opus at max ("max" is effort, never codex-max); "max" names no model; "use sonnet" fits a routed and a
-// snapshot-only model and is refused listing both (no routed-model tie-break).
+// "opus max" picks opus at max ("max" is effort, never codex-max); "max" names no model; "use sonnet" fits a routed
+// and a snapshot-only model and is refused listing both (no routed-model tie-break).
 test("PC-3: model_pick of \"codex astra extra high\" picks astra at xhigh and the job runs on the Codex CLI; effort words never pick a model; an ambiguous name lists its candidates", { skip, timeout: 300_000 }, async (t) => {
 	const h = await codexWorkerHome(t, { native: NATIVE });
 	const ASTRA = "openai/gpt-6.2-astra", OPUS = "anthropic/claude-opus-5-5";
