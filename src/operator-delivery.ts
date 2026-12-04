@@ -18,7 +18,7 @@
  * retired silently: every discard is a line with
  * a reason and a `retired:` note on the next message and the status line.
  * A wake is also retired when every escalation it names was decided after it
- * was queued and every job it names moved on (`handledWake`, cp-nbxo).
+ * was queued and no job it names is failed or unknown (`handledWake`, cp-nbxo).
  */
 import type { BridgeRelay } from "./cp-bridge.ts";
 import { formatBridgeRelay } from "./cp-bridge.ts";
@@ -34,6 +34,8 @@ export const RELAY_COALESCE_MAX = 20;
 export const RELAY_COALESCE_MAX_CHARS = 24_000;
 export const RELAY_TICK_MS = 15_000;
 const ESCALATION_ID = /\bes-[a-z0-9]{4,16}\b/g;
+/** A worker's final result (`relay-scope.ts`): a wake carrying one always delivers. */
+const ENVELOPE_LINE = /\nenvelope [A-Za-z0-9_-]+( \([^)\n]*\))?, verbatim: /;
 const HEADLINE_MAX = 200;
 
 export type RelayVerdict = { deliver: BridgeRelay } | { discard: string };
@@ -63,13 +65,12 @@ export interface RelayConsumerPorts {
 interface Due { id: string; relay: BridgeRelay; queuedAt: string; overdue: boolean; direct: boolean; reclaim: boolean }
 
 /**
- * cp-nbxo: a wake held past the operator's turn may report a decision and jobs that already moved on.
- * Delivery-time and synchronous, like `staleDrainOutcome`: a reason only when the text names at least
- * one `es-` id, every named escalation was answered/superseded strictly after `queuedAt`, and every
- * named job (stamp, the escalations' `job_ids`, exact fleet ids in the text) is `done` or has a
- * `dispatched_at`/`reported_at`/`closed_at` after it. Any unknown ref or unreadable store: `undefined` (deliver).
+ * cp-nbxo: a reason only when the text names an `es-` id, every named escalation was answered, superseded or
+ * withdrawn strictly after `queuedAt`, and every named job (stamp, `job_ids`, fleet ids in the text) is known and
+ * not `failed`. An `envelope … verbatim:` line, an unknown ref or an unreadable store: `undefined` (deliver).
  */
 export function handledWake(home: string, relay: BridgeRelay, queuedAt: string): string | undefined {
+	if (ENVELOPE_LINE.test(relay.text)) return undefined;
 	const escIds = [...new Set([...relay.text.matchAll(ESCALATION_ID)].map((match) => match[0]))];
 	const queued = Date.parse(queuedAt);
 	if (escIds.length === 0 || Number.isNaN(queued)) return undefined;
@@ -85,7 +86,9 @@ export function handledWake(home: string, relay: BridgeRelay, queuedAt: string):
 	const named = new Set([...(relay.jobId ? [relay.jobId] : []), ...(relay.jobIds ?? [])]);
 	for (const id of escIds) {
 		const record = escalations.find((item) => item.id === id);
-		const decidedAt = record?.status === "answered" ? record.answered_at : record?.status === "superseded" ? record.superseded_at : undefined;
+		const decidedAt = record?.status === "answered" ? record.answered_at
+			: record?.status === "superseded" ? record.superseded_at
+			: record?.status === "withdrawn" ? record.withdrawn_at : undefined;
 		if (!record || !after(decidedAt)) return undefined;
 		reasons.push(`${id} ${record.status} ${decidedAt}`);
 		for (const jobId of record.job_ids) named.add(jobId);
@@ -95,13 +98,6 @@ export function handledWake(home: string, relay: BridgeRelay, queuedAt: string):
 	for (const jobId of named) {
 		const job = jobs.find((each) => each.job_id === jobId);
 		if (!job || job.phase === "failed") return undefined;
-		if (job.phase === "done") {
-			reasons.push(`${jobId} done`);
-			continue;
-		}
-		const moved = (["dispatched_at", "reported_at", "closed_at"] as const).find((key) => after(job[key]));
-		if (!moved) return undefined;
-		reasons.push(`${jobId} ${moved.replace(/_at$/, "")} ${job[moved]}`);
 	}
 	return reasons.join("; ");
 }

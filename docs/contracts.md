@@ -1253,7 +1253,25 @@ reason with its standalone counts and ISO times masked, digits inside ids kept, 
 identical one is journaled `idle_wake_deduped` in
 `state/bridge-retry.jsonl` instead of relayed, and any other relayed parent-turn wake clears the file
 (`src/idle-wake.ts`); a model-error wake and direct wakes (a drain outcome, a landing relay) leave it. An unreadable file never
-suppresses. **Operator pauses in `cp_next`.** A grant paused by the operator (`pause_reason: "operator"`) is never
+suppresses. **Job wake dedupe.** Every `cp-*` message of a parent turn is a trigger (`src/wake-noise.ts`). Only a
+`cp-ci` whose observations are all `ci_green`, a `cp-verdict` with `next: proceed`, an unkeyed `cp-unreported` and a
+`continuation:window:` (HELD PR WAITING) `cp-recovery` are repeatable; a CI failure (any other or no observation), a
+wedged/dead/bound worker, every other `cp-recovery` (merge refusals, drain, teardown, CI-watch errors), a non-proceed
+verdict, an envelope, an answer and an unstamped message always deliver. The key per stamped job is the turn's trigger
+kinds, the job's phase, `dispatched_at`, `reported_at`, `supersessions`, `closed_at`, the integration `step`/`next`/
+`head_sha`, the `ci-watch.json` `head_sha`/`last_ci`, the worker's liveness (`alive|dead|exited|none`) and its open
+escalation ids. `state/parent-wake-state.json` keeps the key of each job's last relayed wake for 24 h; a turn whose
+every trigger is repeatable and whose every job's key is unchanged is journaled `wake_repeat_deduped` in
+`state/bridge-retry.jsonl` instead of relayed, across host restarts. A non-repeatable wake is stored as never-equal,
+so the next repeatable one relays once. A job with no fleet record, a read error (`wake_state_unreadable`), the kill
+switch `data/wake-rules.json` `{"enabled":false}`, or deleting the state file relays; a write error journals
+`wake_state_unwritable`. Relaunch, model-error, refused-`cp_escalate` and escalation relays never reach this gate.
+**Housekeeping digest.** A turn woken only by `cp-unreported` and/or a `recovery:` restart recovery whose jobs are
+all known and not `failed`, with no envelope, relays nothing: its first text line goes to
+`state/operator/housekeeping/<local YYYY-MM-DD>.jsonl` (`{at, kind, job_ids, text}`, kind `unreported` /
+`restart_recovery`), journaled `housekeeping_digest`; a parent rotation appends a `rotation` line. Any other trigger in
+the turn, a failed or unknown job, a read error or the kill switch relays as before. `/api/overview` `housekeeping:
+{availability, today[]}` feeds a collapsed "Housekeeping today · N" block on the Overview. **Operator pauses in `cp_next`.** A grant paused by the operator (`pause_reason: "operator"`) is never
 named in the `cp_next` text: other grants collapse to `N grant(s) paused by the operator — nothing to do`, and a
 primary one reads `a grant paused by the operator: …`. Cap pauses still name their id and the action they need.
 
@@ -1574,11 +1592,11 @@ or handed off while the operator compacts — the pass after it ends delivers; (
 an escalation no longer open (`superseded: <status>`), one named in a send reply
 (`named in send reply`; a backstop relay keeps today's rule), a send outcome
 already `owner_observed` (`returned in tool result`), and a wake every
-escalation of which was decided after its `queued_at` (`answered_at`/`superseded_at`)
-and every job of which (stamp, the escalations' `job_ids`, fleet ids in its text) is `done`
-or has a `dispatched_at`/`reported_at`/`closed_at` after it (`already handled: <ids>`; no
-escalation id, an open/withdrawn/unknown escalation, a job with no fleet record or
-`failed`, or an unreadable store delivers it in full) are `discard` lines, named
+escalation of which was answered, superseded or withdrawn strictly after its `queued_at`
+(`answered_at`/`superseded_at`/`withdrawn_at`) and no job of which (stamp, `jobIds`, the escalations' `job_ids`,
+fleet ids in its text) is `failed` or unknown (`already handled: <es-id> <status> <at>`; no escalation id, an open,
+unknown or early escalation, a legacy withdrawal with no `withdrawn_at`, a job with no fleet record or `failed`, an
+`envelope …, verbatim:` line, or an unreadable store delivers it in full) are `discard` lines, named
 once on the next message as `retired:` and on the `cp-relays` status line.
 `OperatorRelayConsumer.deliverDue` runs on a frame (a poke only), a 15 s disk
 tick, `session_start`/reattach and `agent_settled`, never during the operator's
@@ -4877,11 +4895,11 @@ written at the implementer handoff for an assessed high, replacing a stale `risk
 never written for a `defaulted`/`inferred` axis or as a low.
 When routing's risk and the recorded one differ, the fleet record keeps it as
 `JobRouting.recorded_risk` (a single additive field) so a later `cp_send`
-promotion reads the same low. The warning lands in three places: the
+promotion reads the same low. The warning lands in two places: the
 `cp_dispatch`/`cp_send` result (`risk_warning`; a pipeline advance appends it to
-`message` and carries it on `dispatch`), the run journal (`routing_resolved` /
-`prompt_sent` payload `risk_warning`), and a cp-bridge `wake` relay built from
-the tool result (`src/cp-bridge.ts`). A high that is `explicit` or `assessed`
+`message` and carries it on `dispatch`) and the run journal (`routing_resolved` /
+`prompt_sent` payload `risk_warning`); the bridge never relays it — it needs no decision, and a
+decision-requiring high is a `risk_high` escalation instead. A high that is `explicit` or `assessed`
 (an explicit `risk: high`, a planner's destructive/uncertain assessment, a
 start-time high) gates exactly as above; so does an inferred high nobody
 recorded a low against.
@@ -5081,8 +5099,9 @@ withdrawn or superseded id is refused by the store, never read as a job checkpoi
 **Withdraw.** `cp_escalate action: withdraw, escalation_id, reason` (reason nonempty) closes a moot **open**
 record as `withdrawn` via `EscalationStore.withdraw`: it leaves Awaiting-you, it can no longer be answered, and
 it never decides a linked checkpoint — withdrawal is not an answer and not authorization. An answered or
-superseded record is refused, and so is an unknown id. The persisted schema has no withdrawal reason; the reason
-travels in the tool result only.
+superseded record is refused, and so is an unknown id. `withdraw` records `withdrawn_at`; a record withdrawn
+before that field existed has none. The persisted schema has no withdrawal reason; the reason travels in the tool
+result only.
 
 **Authority metadata (self-review A0, decoder-only).** The schema reads two optional fields: `authority_hold`
 (`EscalationAuthorityHoldSchema`, a closed object: `project`, `source_job_id`, and optionally `mandate_id`,

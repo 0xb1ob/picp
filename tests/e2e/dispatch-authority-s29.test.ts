@@ -57,6 +57,7 @@ test("S29 authority: recorded risk, readonly profiles and ops enforce public dis
 			const record = fleet.find((record) => record.job_id === job.id);
 			if (spec.refused) {
 				assert.match(JSON.stringify(end.result), /risk:high under ask_on/);
+				assert.doesNotMatch(JSON.stringify(end.result), /risk_warning/, "a decision-requiring high carries no warning");
 				assert.equal(record, undefined, spec.title);
 				assert.equal((await b.ledger.show(job.id)).status, "open");
 			} else {

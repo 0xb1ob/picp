@@ -232,6 +232,7 @@ export const EscalationSchema = Type.Object(
 		answered_at: Type.Optional(IsoTimestampSchema),
 		superseded_at: Type.Optional(IsoTimestampSchema),
 		superseded_reason: Type.Optional(Type.String({ minLength: 1, maxLength: 400 })),
+		withdrawn_at: Type.Optional(IsoTimestampSchema),
 		/** Dropped-dependency decision; ordered pair, independent of covering grant. */
 		dropped_dependency: Type.Optional(Type.Object({ job_id: JobIdSchema, blocker_id: JobIdSchema }, { additionalProperties: false })),
 		checkpoint_job_id: Type.Optional(JobIdSchema),
