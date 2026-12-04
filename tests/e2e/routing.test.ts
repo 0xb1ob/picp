@@ -539,11 +539,13 @@ test("worker-clis-v1: a legacy home keeps every pi row on pi and an all-claude h
 	const kept = b1.previews[0]![0]!;
 	assert.deepEqual([kept.decision?.model, kept.decision?.requested_driver, kept.decision?.driver], [SOL, undefined, undefined], said(kept));
 
-	// Negative control: the same seed with the step already journaled leaves the row Auto, and it resolves to codex.
+	// Negative control: the same seed with the step already journaled leaves the row Auto, and it resolves to codex:
+	// it runs there, or (no codex on PATH, as on CI) is refused naming the Codex CLI; cp-22tk: never a pi fallback.
 	seed(shipped.rubric.map(sol), { codex_research: true });
 	writeFileSync(journal, `${JSON.stringify({ migration: M, at: new Date().toISOString(), outcome: "covered" })}\n`);
 	const control = (await parent(b, { phases: [{ calls: [call] }], env: { OPENAI_API_KEY: "sk-test" } })).previews[0]![0]!;
-	assert.equal(control.decision?.requested_driver, "codex", said(control));
+	if (control.decision) assert.deepEqual([control.decision.requested_driver, control.decision.driver], ["codex", "codex"], said(control));
+	else assert.match(said(control), /cannot run on the Codex CLI driver/);
 
 	// (c) the shipped rubric and no native.json: nothing to keep, journaled covered once; a second start adds nothing.
 	const plain = seed(shipped.rubric, null);

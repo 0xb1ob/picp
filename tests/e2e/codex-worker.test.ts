@@ -123,16 +123,15 @@ test("CX-1b: the switch refuses an explicit codex job by name; a codex row binds
 	const error = (end: End | undefined) => (end?.result.details as { error?: string } | undefined)?.error ?? "";
 	assert.equal(preview(rowRefused), undefined, text(rowRefused));
 	assert.match(error(rowRefused), /cannot run on the Codex CLI driver: the switch codex_research is off/);
-	// Switch on: the row routes codex; delivery board, an implementer row with codex_ship off (C7b) and a denied model
-	// refuse by name, never pi.
+	// Switch on: the row routes codex, delivery board too (cp-22tk; before, refused as ineligible); an implementer row
+	// with codex_ship off (C7b) and a denied model refuse by name, never pi.
 	writeFileSync(h.nativeFile, JSON.stringify({ codex_research: true }));
 	routing([row(), row({ id: "codex-ship", role: "implementer" })]);
 	await h.b.closeParents();
 	const on = (await h.run([dry(rowOn.id), dry(board.id), dry(ship.id)])).filter((end) => end.toolName === "cp_dispatch");
 	assert.deepEqual([preview(on[0])?.driver, preview(on[0])?.requested_driver], ["codex", "codex"], text(on[0]));
 	assert.match(preview(on[0])?.driver_reason ?? "", /^rule: codex-research prefers codex; effort \w+/);
-	assert.deepEqual([preview(on[1]), preview(on[2])], [undefined, undefined], JSON.stringify(on).slice(0, 600));
-	assert.match(error(on[1]), /cannot run on the Codex CLI driver: only research \(role planner, delivery local or answer\), ship \(role implementer, delivery pr or local\) and gate reviews run on the Codex CLI/);
+	assert.deepEqual([preview(on[1])?.driver, preview(on[2])], ["codex", undefined], JSON.stringify(on).slice(0, 600));
 	assert.match(error(on[2]), /cannot run on the Codex CLI driver: the switch codex_ship is off/);
 	routing([row()], { deny_by_role: { planner: [FAKE_CODEX_REF] } });
 	await h.b.closeParents();

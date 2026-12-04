@@ -51,6 +51,10 @@ export const NATIVE_DRIVER_SPECS: Readonly<Record<NativeDriver, NativeDriverSpec
 
 export const nativeDriverSpec = (driver: NativeDriver): NativeDriverSpec => NATIVE_DRIVER_SPECS[driver];
 
+/** cp-22tk: the worker CLI a model's provider binds it to (`openai/` the Codex CLI, `anthropic/` the Claude CLI). */
+export const providerCli = (model: string): NativeDriver | undefined =>
+	model.startsWith("openai/") ? "codex" : model.startsWith("anthropic/") ? "claude" : undefined;
+
 /** Whether `cli` runs `model` at `thinking`: pi runs any ref; a native CLI needs its model rule and effort list. */
 export function runs(cli: RoutingDriver, model: string, thinking?: string): boolean {
 	if (cli === "pi") return true;

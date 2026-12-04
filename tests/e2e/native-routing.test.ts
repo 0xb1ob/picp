@@ -573,7 +573,7 @@ test("J5 fallback walk: a claude-locked job whose opus window is spent routes na
 // Scenario: Given a claude implementer row and a pipeline implementer_model anthropic/claude-sonnet-5-5
 //   When advance dispatches the implementer
 //   Then it runs native on sonnet
-//   And an openai override refuses (cp-qmry: a model change never changes the CLI)
+//   And an openai override refuses: its provider's Codex CLI is unchecked (cp-22tk), never pi
 test("J4 override: a pipeline's anthropic implementer_model runs native on a claude row; an openai one refuses, never pi", { skip, timeout: 300_000 }, async (t) => {
 	const h = await routedHome(t, [{ kind: "text", text: "Implementing." }]);
 	const sonnet = "anthropic/claude-sonnet-5-5";
@@ -627,7 +627,7 @@ test("J4 override: a pipeline's anthropic implementer_model runs native on a cla
 	const first = await waitFor(() => h.claude.requests.find((request) => request.path.split("?")[0] === "/v1/messages" && Array.isArray(request.body.tools)),
 		(request) => request !== undefined, { timeoutMs: 60_000, what: "the native implementer's first model call" });
 	assert.equal(first?.body.model, "claude-sonnet-5-5", "the CLI ran the override's model");
-	await assert.rejects(ship(openai), /cannot run on the configured Claude CLI \(rule j4-ship\)/);
+	await assert.rejects(ship(openai), /which runs only on its provider's Codex CLI, and the Codex CLI is unchecked as a worker CLI/);
 });
 
 async function waitFailed(fleet: (id: string) => ReturnType<typeof readFleet>["jobs"][number] | undefined, id: string) {
