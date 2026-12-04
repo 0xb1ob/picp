@@ -204,7 +204,7 @@ export function verifyOperatorPick(home: string, ref: OperatorModelPickReference
 	if (proof.model !== model) fail("operator_pick_fabricated", `proof ${ref.proof_id} picks ${proof.model}, not ${model}`);
 	if (proof.job_id !== undefined && proof.job_id !== jobId) fail("operator_pick_fabricated", `proof ${ref.proof_id} is bound to ${proof.job_id}, not ${jobId}`);
 	// The bridge proved the name unique at issue; the registry snapshot may have changed since, so this re-checks the fit.
-	if (!quoteNamesModel(proof.quote, model!) && !wordsFitModel(proof.quote, model!)) fail("operator_pick_fabricated", `the quote does not name ${model} as a whole provider/model token or by an unambiguous name`);
+	if (!quoteNamesModel(proof.quote, model!) && !wordsFitModel(proof.quote, model!)) fail("operator_pick_fabricated", `the quote does not name ${model} as a whole provider/model token, and none of its words fit ${model}`);
 	if (existsSync(claimFile(home, "proof", proof.proof_id))) fail("operator_pick_consumed", `proof ${proof.proof_id} was already used`);
 	if (existsSync(claimFile(home, "job", jobId))) fail("operator_pick_consumed", `${jobId} already had its one operator pick; omit model to let routing decide`);
 	const stateDir = stateDirOf(home);

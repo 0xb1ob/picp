@@ -122,20 +122,23 @@ export async function codexSelectionRefusal(input: NativeSelection): Promise<{ c
 	return login === undefined ? undefined : { category: "auth", why: login };
 }
 
-/** What the Codex model is told after the profile body: its tools, its read-only reach, and how the artifact is written. */
-export const CODEX_ADDENDUM = [
+/** The Codex research worker's tools and reach, shared by the research and board addenda (ends mid-sentence). */
+const CODEX_RESEARCH_TOOLS = [
 	"Codex worker: your tools are the Codex shell, gh_read for GitHub reads and git_fetch for origin (never gh or git",
 	"fetch in the shell), the MCP servers named below if any, and report_result; ignore any other tool names above.",
 	"The shell reads the worktree, the skill directories your brief names and system paths only, has no network, and",
+];
+
+/** What the Codex model is told after the profile body: its tools, its read-only reach, and how the artifact is written. */
+export const CODEX_ADDENDUM = [
+	...CODEX_RESEARCH_TOOLS,
 	"writes only the artifact directory. Write the artifact with a quoted heredoc to the predeclared artifact path",
 	"(CP_ARTIFACT_PATH). apply_patch, sub-agents and web search are refused. Then call report_result once.",
 ].join("\n");
 
 /** cp-22tk: delivery `board`: intake publishes the artifact dir's board.json and site/, so both are written there. */
 export const CODEX_BOARD_ADDENDUM = [
-	"Codex worker: your tools are the Codex shell, gh_read for GitHub reads and git_fetch for origin (never gh or git",
-	"fetch in the shell), the MCP servers named below if any, and report_result; ignore any other tool names above.",
-	"The shell reads the worktree, the skill directories your brief names and system paths only, has no network, and",
+	...CODEX_RESEARCH_TOOLS,
 	"writes only the artifact directory. This job is delivery board: with quoted heredocs, write board.json,",
 	"site/index.html and a short report.md in the artifact directory (the directory of CP_ARTIFACT_PATH). apply_patch,",
 	"sub-agents and web search are refused. Then call report_result once with artifact_path = CP_ARTIFACT_PATH.",

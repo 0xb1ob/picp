@@ -66,16 +66,48 @@ function hitOf(quote: Quote, model: string): Hit | undefined {
 /** Whether `text` names `model` by some run of its words; the uniqueness check is `modelInWords`, at issue. */
 export const wordsFitModel = (text: string, model: string): boolean => hitOf(quoteOf(text), model) !== undefined;
 
-/** The one catalog model `text` names, or why not (none, a tie, or two models named apart). */
+/** A CLI word narrows the candidates to the provider whose models that CLI runs. */
+const CLI_PROVIDER: Readonly<Record<string, string>> = { codex: "openai", claude: "anthropic" };
+const idWords = (model: string): string[] => words(model.slice(model.indexOf("/") + 1));
+const isNumber = (word: string): boolean => /^\d+$/.test(word);
+/** A model's family: its provider and the id's words that are not numbers (gpt-6-astra and gpt-6.2-astra are one). */
+const familyOf = (model: string): string => `${model.slice(0, model.indexOf("/"))}/${idWords(model).filter((word) => !isNumber(word)).join("-")}`;
+const versionOf = (model: string): number[] => idWords(model).filter(isNumber).map(Number);
+const newer = (a: number[], b: number[]): number => {
+	for (let at = 0; at < Math.max(a.length, b.length); at++) if ((a[at] ?? -1) !== (b[at] ?? -1)) return (a[at] ?? -1) - (b[at] ?? -1);
+	return 0;
+};
+/** The versions a quote names: each term's run of number words ("6.2", "gpt-6" is 6). */
+function versionsIn(text: string): string[] {
+	const found: string[] = [];
+	for (const term of text.split(/\s+/)) {
+		let run: string[] = [];
+		for (const word of [...words(term), ""]) {
+			if (isNumber(word)) run.push(word);
+			else if (run.length) (found.push(run.join(".")), (run = []));
+		}
+	}
+	return found;
+}
+
+/**
+ * The one catalog model `text` names, or why not. A CLI word narrows to its provider, a version to that version; a tie
+ * among versions of one family of one provider picks the newest, any other tie (or two models named apart) refuses.
+ */
 export function modelInWords(text: string, catalog: PickCatalog): { model: string } | { refusal: string } {
 	const quote = quoteOf(text);
-	const hits = [...new Set([...catalog.routed, ...catalog.known])]
-		.flatMap((model) => hitOf(quote, model) ?? []).sort((a, b) => rank(b) - rank(a));
+	const providers = [...new Set(quote.words.flatMap((word) => CLI_PROVIDER[word] ?? []))];
+	const versions = versionsIn(text);
+	const hits = [...new Set([...catalog.routed, ...catalog.known])].flatMap((model) => hitOf(quote, model) ?? [])
+		.filter((hit) => providers.length !== 1 || hit.model.startsWith(`${providers[0]}/`))
+		.filter((hit) => versions.length === 0 || versions.includes(versionOf(hit.model).join(".")))
+		.sort((a, b) => rank(b) - rank(a));
 	const list = (each: readonly Hit[]) => each.map((hit) => hit.model).join(", ");
-	const best = hits[0];
-	if (!best) return { refusal: `names no model picp knows; name one of: ${catalog.routed.join(", ") || "(no routed model)"}` };
-	const tied = hits.filter((hit) => rank(hit) === rank(best));
-	if (tied.length > 1) return { refusal: `is ambiguous: it fits ${list(tied)}; name one of them` };
+	const narrowed = [...(providers.length === 1 ? [`provider ${providers[0]}`] : []), ...(versions.length ? [`version ${versions.join(" or ")}`] : [])];
+	if (!hits[0]) return { refusal: `names no model picp knows${narrowed.length ? ` at ${narrowed.join(", ")}` : ""}; name one of: ${catalog.routed.join(", ") || "(no routed model)"}` };
+	const tied = hits.filter((hit) => rank(hit) === rank(hits[0]!));
+	if (new Set(tied.map((hit) => familyOf(hit.model))).size > 1) return { refusal: `is ambiguous: it fits ${list(tied)}; name one of them` };
+	const best = tied.reduce((top, hit) => (newer(versionOf(hit.model), versionOf(top.model)) > 0 ? hit : top));
 	const apart = hits.filter((hit) => hit.end <= best.start || hit.start >= best.end);
 	if (apart.length) return { refusal: `names more than one model (${list([best, ...apart])}); quote only the one to use` };
 	return { model: best.model };

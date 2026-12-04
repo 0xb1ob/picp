@@ -9207,10 +9207,14 @@ owner-only proof `state/operator/model-picks/<proof_id>.json` (`OperatorModelPic
 cp-22tk the quote may name the model in plain words (`src/model-words.ts`): a distinctive word such as "astra" or
 "opus", the id without its provider, or a family and version such as "sonnet 5.5". `model` is then optional (or any
 such name). The words must fit exactly one model of the catalog: routing.json's models and the `openai/` and
-`anthropic/` models of pi's registry snapshot `state/model-windows.json`, routed or not alike. The whole id (a run
-that starts at or before the id and ends at its last word) beats a run that ends the id. That beats any other run,
-and a longer run beats a shorter one. A tie is refused with the candidates listed, and so are two models named apart.
-So "astra" is refused while the catalog holds two astra models, and "6.2 astra" picks one. Vendor, CLI and effort words
+`anthropic/` models of pi's registry snapshot `state/model-windows.json`. Routed and snapshot models are treated alike;
+there is no routed-model tie-break. The whole id (a run that starts at or before the id and ends at its last word)
+beats a run that ends the id, that beats any other run, and a longer run beats a shorter one. A CLI word narrows the
+candidates to its provider ("codex" to `openai/`, "claude" to `anthropic/`), and a version in the quote ("6.2", "6", also when
+joined to a word by a hyphen) narrows them to that version. **Version rule:** a tie among versions of one model family from one
+provider (the same provider and the same non-number words of the id) picks the newest version. So "astra" picks the
+newest OpenAI astra, and "astra" with an older version number picks that older one. A tie across families or providers is refused with the
+candidates listed, and so are two models named apart. Vendor, CLI and effort words
 ("openai", "claude", "codex", "gpt", "cli", "pi", "max", "high", …) never single out a model. Effort words beside the
 name map to a thinking level ("extra high"/"xhigh" → `xhigh`, "max", "high", "medium", "low", "minimal", "thinking
 off"/"no thinking" → `off`). The tool returns that level for the parent's `cp_dispatch thinking`, and the proof does
@@ -9265,9 +9269,11 @@ is ever stored; an older build refuses the key, so remove it by hand before a ro
 the Claude CLI whenever that CLI is checked. This holds for a rubric row's model, a fallback the walk reaches and a
 per-job `model` override; a row's `claude`/`codex` pin does not move it. Only a `pi` pin on its own row model, or the
 human's own v2 driver pick, runs such a model on pi. While its provider's CLI is unchecked such a model (an Auto row's,
-an override's or a parent's `driver: "pi"`) is refused `switch`, naming that CLI. The exceptions are a pinned row on its
-own model (a native pin refuses by its own checks) and a home whose only checked worker CLI is pi (the shipped
-default). A job whose CLI refuses never falls back to pi or crosses to another CLI.
+an override's or a parent's `driver: "pi"`) is refused `switch`, naming that CLI. The exception is a pinned row on its
+own model (a native pin refuses by its own checks). **pi-only home: every model runs on pi by the home's own choice.**
+A home whose only checked worker CLI is pi (the shipped default, so a fresh install without the Claude or Codex CLI
+works) runs `openai/` and `anthropic/` models on pi with no refusal; once a provider CLI is checked, the hard rule
+holds and nothing silently falls back to pi. A job whose CLI refuses never falls back to pi or crosses to another CLI.
 `occupied` queues, and every other category (`window`, `auth`, `lockdown`, `switch`, `ineligible`, `cli_missing`,
 `cli_version`, `containment`, `model`, `effort`, `denied`) refuses by name before any lease. A fresh route's fallback runs
 on its own provider's checked CLI (`driver_reason` `…; native fallback <model> on <cli>`) only after a model-level block
