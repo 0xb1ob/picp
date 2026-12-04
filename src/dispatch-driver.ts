@@ -1,8 +1,6 @@
 /**
- * Native routing S1: which driver a dispatch runs on. cp-22tk: an `openai/` or `anthropic/` model (row, fallback or
- * override) runs on its provider's checked CLI, and a refused CLI never falls to pi (a full one queues). A pi pin keeps
- * its own model; other rows bind as configured. A started job keeps its driver (D1). Specs: src/drivers/registry.ts.
- */
+ * Which driver a dispatch runs on (S1). cp-22tk: an `openai/` or `anthropic/` model runs on its provider's checked CLI,
+ * a refused CLI never falls to pi (full queues), a pi pin keeps its own model; a started job keeps its driver (D1). */
 import { type Delivery, type FleetRecord, isScriptFleetRecord, type JobKind, type Role, type RoutingConfig, type RoutingDecision, type RoutingDriver } from "./contracts.ts";
 import { liveNativeJobs, nativeBaseEnv, NativeDriverError, type NativeRefusal, nativeSlotRefusal, nativeThinkingEnv } from "./drivers/claude.ts";
 import { nativeDriverSpec, type NativeDriverSpec, providerCli, rowCli, runs } from "./drivers/registry.ts";

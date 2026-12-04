@@ -1,6 +1,6 @@
 /**
  * cp-22tk: the model a human names in plain words ("astra", "sonnet 5.5", "openai/gpt-6.2-astra") and the effort
- * words beside it ("extra high" is xhigh). The catalog: data/routing.json's models, then pi's OpenAI and Anthropic ones.
+ * words beside it ("extra high" is xhigh). Catalog: data/routing.json's models, then pi's OpenAI and Anthropic ones.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

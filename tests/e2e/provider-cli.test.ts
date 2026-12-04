@@ -1,8 +1,6 @@
 /**
- * cp-22tk: the model's provider decides the worker CLI. With pi unchecked an openai/ model runs on the Codex CLI and an
- * anthropic/ one on the Claude CLI, a refused CLI never falls back to pi, and the human's plain words pick a model
- * ("codex astra extra high"). Real `cp_dispatch` of a pi parent (mock model); fake codex and claude at the boundary.
- */
+ * cp-22tk: the model's provider decides the worker CLI, never pi as a fallback; plain words pick a model. Real
+ * `cp_dispatch` of a pi parent (mock model); fake codex and claude at the boundary. */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,7 +19,7 @@ const text = (end: End | undefined) => JSON.stringify(end?.result.content ?? "")
 const step = (name: string, args: Record<string, unknown>) => ({ kind: "tool_calls" as const, calls: [{ name, args }] });
 /** Both native CLIs checked, pi unchecked: the target Worker CLIs of this order. */
 const NATIVE = { claude_research: true, claude_ship: true, codex_research: true, codex_ship: true, pi_workers: false };
-/** Stands in for a home that already ran worker-clis-v1, which would otherwise pin an Auto row to pi at the parent's start. */
+/** Stands in for a home that ran worker-clis-v1, which would otherwise pin an Auto row to pi at parent start. */
 function covered(home: string): void {
 	mkdirSync(join(home, LAYOUT.state), { recursive: true });
 	writeFileSync(join(home, LAYOUT.routingMigrationsFile), `${JSON.stringify({ migration: "worker-clis-v1", at: isoTimestamp(), outcome: "covered" })}\n`);

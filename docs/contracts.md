@@ -9203,7 +9203,17 @@ the human's own one-job pick. In the operator session, `cp_parent model_pick {mo
 control_id?, job_id?}` (local to the operator bridge, no parent RPC) finds the human-typed user entry holding `quote`
 verbatim (a dashboard entry also needs one bridge `request`, a delivered/injected outcome and no edit in the control
 audit), requires `model` as a whole, case-sensitive `provider/model` token in it, registers the session, and writes an
-owner-only proof `state/operator/model-picks/<proof_id>.json` (`OperatorModelPickProofSchema`, version 1). It returns
+owner-only proof `state/operator/model-picks/<proof_id>.json` (`OperatorModelPickProofSchema`, version 1). Since
+cp-22tk the quote may name the model in plain words (`src/model-words.ts`): a distinctive word such as "astra" or
+"opus", the id without its provider, or a family and version such as "sonnet 5.5". `model` is then optional (or any
+such name). The words must fit exactly one model of the catalog
+(routing.json's models, then the `openai/` and `anthropic/` models of pi's registry snapshot `state/model-windows.json`):
+a whole name beats a partial one, a longer run of words beats a shorter one, and a routed model beats an unrouted one.
+A tie is refused with the candidates listed, and so are two models named apart. Vendor and CLI words ("openai",
+"claude", "codex", "gpt", "cli", "pi") never single out a model. Effort words beside the name map to a thinking level
+("extra high"/"xhigh" → `xhigh`, "max", "high", "medium", "low", "minimal", "thinking off"/"no thinking" → `off`).
+The tool returns that level for the parent's `cp_dispatch thinking`, and the proof does not carry it. The parent
+re-resolves the quote against its own catalog at verification. It returns
 only the reference `{version, proof_id, quote}`, which the parent passes as `operator_quote` with the same `model` on
 `cp_dispatch` (direct, preview, queued, armed) or `cp_ask`. The parent re-reads the proof and the session entry
 (sha256 and text); a verified pick is a module-created capability, never a JSON flag, and waives **only** routing.json
@@ -9248,20 +9258,27 @@ value makes the whole file invalid. A row with no `driver` is **Auto** (mixed wo
 checked CLI that runs its model and effort, natives in `NATIVE_DRIVERS` order (Claude CLI for an Anthropic Claude model,
 Codex CLI for an OpenAI GPT model, each spec's own matcher and effort list), then pi. The checked set is derived from
 `data/native.json`: a native CLI when any of its class switches is on, pi unless `pi_workers` is `false` (only `false`
-is ever stored; an older build refuses the key, so remove it by hand before a rollback). An Auto job whose native CLI
-refuses (`occupied`, `window`, `auth`, `lockdown`, `switch`, `ineligible`, `cli_missing`, `cli_version`, `containment`)
-runs on pi with `driver_reason` `auto: <cli> <category>: <why>; pi fallback` when pi is checked, through pi's own
-checks; a role deny (`denied`) never crosses, and a pin never crosses CLIs. An Auto row no checked CLI runs, a `pi`
+is ever stored; an older build refuses the key, so remove it by hand before a rollback). **The provider binds the CLI
+(cp-22tk).** A worker model whose provider is `openai` runs on the Codex CLI and one whose provider is `anthropic` on
+the Claude CLI whenever that CLI is checked. This holds for a rubric row's model, a fallback the walk reaches and a
+per-job `model` override; a row's `claude`/`codex` pin does not move it. Only a `pi` pin on its own row model, or the
+human's own v2 driver pick, runs such a model on pi. A provider CLI that is unchecked leaves the row to its pin or Auto
+resolution (pi only while pi is checked). A job whose CLI refuses never falls back to pi or crosses to another CLI.
+`occupied` queues, and every other category (`window`, `auth`, `lockdown`, `switch`, `ineligible`, `cli_missing`,
+`cli_version`, `containment`, `model`, `effort`, `denied`) refuses by name before any lease. A fresh route's fallback runs
+on its own provider's checked CLI (`driver_reason` `…; native fallback <model> on <cli>`) only after a model-level block
+(role deny or S2 evidence). The job's own CLI refusing stops the walk, and a pi lane drops every fallback a checked
+provider CLI binds. The parent and operator sessions keep their own CLI settings. An Auto row no checked CLI runs, a `pi`
 pin and a fresh explicit `driver: "pi"` while pi is unchecked refuse with `switch`. A `codex` row (C1b) works the same way for planner research
-with delivery `local` or `answer`, on the Codex CLI with the row's explicit OpenAI GPT model (provider `openai`, model
+with delivery `local`, `answer`, `board` or `pipeline` (cp-22tk), on the Codex CLI with the row's explicit OpenAI GPT model (provider `openai`, model
 id starting `gpt-`); a build before C1b
 cannot read a file holding one ([`docs/native-drivers.md`](native-drivers.md#c1b-research-wiring)). `claude` is a preference, resolved at dispatch by
 `src/dispatch-driver.ts`: an eligible job runs on the Claude CLI with the row's own `model`, which must be an
 explicit Anthropic Claude id (provider `anthropic`, model id starting `claude-`; anything else refuses the dispatch
 before any lease, never a silent fallback), and
 the row's effort (`off` disables thinking, `low`…`max` is the SDK `effort`, `minimal` refuses, absent is the CLI
-default). `[model, ...fallbacks]` stays the pi lane, resolved by `resolveWithCapacity` unchanged when the job falls
-back. `cp:routing_resolved`, the routing decision and the fleet's `routing` record carry `requested_driver`, `driver`
+default). A job that runs on pi resolves `[model, ...fallbacks]` through `resolveWithCapacity`, without the fallbacks
+a checked provider CLI binds. `cp:routing_resolved`, the routing decision and the fleet's `routing` record carry `requested_driver`, `driver`
 and a bounded `driver_reason` (`<code>: <why>`, ≤200 chars) only when a native driver was requested or chosen; while
 `codex_research` is off a codex row's fallback omits `requested_driver`; absent is pi.
 Precedence, eligibility and the lock are in [`docs/native-drivers.md`](native-drivers.md#routing-level-driver-s1).

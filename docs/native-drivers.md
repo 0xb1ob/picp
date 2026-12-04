@@ -438,9 +438,11 @@ The one exception is a human's own per-job request: `cp_parent model_pick` with 
 quote names the model and the CLI; relayed with `cp_dispatch driver`, it is recorded on the job as
 `routing.driver_reason` `override: human <terminal|dashboard> <entry or control id> proof <omp-…> asked for <cli>` and
 as `driver_override` (driver, quote, kind, entry id, control id) on the `routing_resolved` run event. An explicit
-`cp_dispatch driver` that differs from the job's row (absent = pi) is the parent's choice and is refused in every
-direction (pi ↔ claude ↔ codex: "a parent's driver choice is not an override"); one that matches the row is allowed and
-still needs that CLI's switch. A model-only override the configured CLI cannot run is refused, never routed to pi. A reviewer refused `occupied` is
+`cp_dispatch driver` that differs from the job's configured CLI (since cp-22tk the model's provider CLI, else its row's;
+absent = pi) is the parent's choice and is refused in every direction (pi ↔ claude ↔ codex: "a parent's driver choice
+is not an override"). One that matches is allowed and still needs that CLI's switch. A model-only override of a
+provider with no native CLI that the configured CLI cannot run is refused, never routed to pi. An `openai/` or
+`anthropic/` override follows its provider ([cp-22tk](#provider-binds-the-cli-cp-22tk)). A reviewer refused `occupied` is
 queued with the same waiting status (below); it may instead run in its own idle, held author's slot on the same CLI
 (`driver_reason` `borrowed: reviewer using held author's slot (<job>)`, routing line `slot="reviewer using held
 author's slot <job>"`), at most one reviewer per author; a `cp_send` to that author meanwhile is queued as "waiting for <CLI> capacity: its
@@ -478,26 +480,28 @@ file: after a downgrade, re-issue what was waiting. Nothing here ever switches t
 
 | Request | Driver | On a failed condition |
 |---|---|---|
-| explicit `driver` that differs from the row's CLI (absent = pi), any direction | that CLI only with the human's v2 driver pick for this job | refused: a parent's choice is not an override; no lease |
-| explicit `driver: "claude"` matching a claude row | claude | refused by name, today's semantics; no lease |
-| explicit `anthropic/claude-…` `model` override (cp_dispatch `model`, pipeline `implementer_model`), no `driver`, and the role's row (picked as if no override) is `driver: "claude"` | claude on the override model; `driver_reason` `rule: <row> prefers claude; override <model>` | refused by name; `occupied` queues |
-| any other explicit `model` override on a `driver: "claude"` row | — | refused `model`: a model change never changes the CLI |
-| explicit `model` override on a pi row | pi | (the row's driver is pi) |
-| matching row `driver: "claude"` | claude | refused by name; `occupied` queues |
-| row without `driver` (legacy) or `pi` | pi | — |
+| explicit `driver` that differs from the configured CLI (the model's provider CLI, else the row's; absent = pi), any direction | that CLI only with the human's v2 driver pick for this job | refused: a parent's choice is not an override; no lease |
+| explicit `driver` matching the configured CLI | that CLI | refused by name; no lease |
+| an `openai/` or `anthropic/` model (row, or `model` override incl. pipeline `implementer_model`) whose CLI is checked, no `driver` (cp-22tk) | the Codex or Claude CLI; `driver_reason` `auto:`/`rule:` for its own row, `provider: <model> runs on <cli>` across another row's pin | refused by name; `occupied` queues; never pi |
+| any other explicit `model` override on a `driver: "claude"`/`"codex"` row | — | refused `model`: a model change never changes the CLI |
+| a `driver: "pi"` row on its own model | pi | refused `switch` while pi is unchecked |
+| row without `driver` whose model no checked native CLI runs | pi while checked | refused `switch` |
 | a job whose fleet record already started (D1) | the recorded driver | a native job refuses rather than move to pi |
 
-**Fallback reasons** (`driver_reason` is `<code>: <why>`): `denied` (the native primary is hit by
+**Refusal reasons** (`driver_reason` is `<code>: <why>`): `denied` (the native primary is hit by
 `deny_by_role`), `switch`, `ineligible`, `occupied`, `cli_missing`, `cli_version`, and from S2 `window`,
-`auth`, `lockdown` (below). The pi lane is the row's `[model, ...fallbacks]` through `resolveWithCapacity`, unchanged.
+`auth`, `lockdown` (below). None falls back to pi (cp-22tk removed the Auto row's `…; pi fallback`). A job that runs
+on pi walks `[model, ...fallbacks]` through `resolveWithCapacity`, minus the fallbacks a checked provider CLI binds.
 
 **Model and effort.** The native model is the row's own `model` (or an explicit override's), an explicit
 `anthropic/claude-…` id; any other ref refuses the dispatch with no lease. The row's effort maps to SDK options: `off`
 disables thinking, `low`/`medium`/`high`/`xhigh`/`max` set `effort`, `minimal` refuses, absent leaves the CLI default and
 the reason records `effort CLI default`. The worker gets it as `CP_NATIVE_THINKING`; revive passes the same level.
-When the native primary is `denied` or blocked by `window`/`auth`/`lockdown`, the row's `anthropic/claude-…`
-fallbacks are tried in order (role deny, then availability); the first unblocked one runs native and `driver_reason`
-appends `<code>: <why>; native fallback <model>`. Switch, eligibility, CLI and slot refusals still go to pi.
+When the native primary is `denied` or blocked by `window`/`auth`/`lockdown`, the row's fallbacks are tried in order
+(role deny, then the fallback's CLI selection, then availability). Each runs on its own provider's checked CLI (a fresh
+route only, cp-22tk; a locked or explicit job stays on its CLI). The first unblocked one runs, and `driver_reason`
+appends `<code>: <why>; native fallback <model>[ on <cli>]`. A refusal from the job's own CLI (switch, eligibility, CLI,
+slot) stops the walk: `occupied` queues and the rest refuse by name, never pi.
 
 **Eligibility (D2).** Research (role `planner`) with delivery `local`, `answer`, `board` or `pipeline` routes native,
 so a pipeline's planner runs on its row's driver like any other. A gate revise is an ordinary native follow-up:
@@ -1225,7 +1229,7 @@ Every other role, kind and delivery stays on pi. No `data/*.json` or `defaults/r
 | `data/native.json` unreadable | `switch` |
 | neither planner research nor a gate reviewer | `ineligible` |
 | the class's switch off (`codex_research`, or C6 `codex_review`) | `switch` |
-| delivery not `local` or `answer` (research only) | `ineligible` |
+| delivery not `local`, `answer`, `board` or `pipeline` (research only; board and pipeline since cp-22tk) | `ineligible` |
 | profile `ops` (C5: the Codex shell has no network and no ssh agent) | `ineligible` |
 | `codex_max_concurrent` live codex jobs | `occupied` |
 | no `systemd-run`, or a malformed `CP_WORKER_MEMORY_MAX` | `containment` |
@@ -1834,9 +1838,9 @@ each server `codexMcpConfig` skips and each hyphen-named server it loads whose t
 config value; `mcp.workers` names the Codex planner's servers and that implementers and reviewers get none (R3).
 
 **Known limit.** Dynamic tools are fixed at `thread/start` (`thread/resume` carries none), so a Codex thread started
-before this build keeps its old tool set when resumed; there is no migration. #873 T7 and #874 R2 (a pipeline planner
-queued on a full CLI keeps `fetch:false`) have no Codex counterpart: `codex_research` takes delivery local or answer
-only, so a pipeline's planner on a codex row is refused by name before any queue, never run on pi (T7-codex).
+before this build keeps its old tool set when resumed; there is no migration. Since cp-22tk `codex_research` takes
+delivery pipeline too, so a pipeline's planner on a codex row starts on the Codex CLI (T7-codex) and a full CLI queues
+it as #873 T7 does on Claude.
 
 Cases: CXF-1…CXF-4 in `tests/e2e/codex-forge-parity.test.ts`; CX-7a and CX-7j in `tests/e2e/codex-ship.test.ts`;
 T9c, CX-qmry-refusals and T7-codex in `tests/e2e/driver-hard-constraint.test.ts`; P24c in
@@ -1845,3 +1849,42 @@ T9c, CX-qmry-refusals and T7-codex in `tests/e2e/driver-hard-constraint.test.ts`
 Slot park (PR-B): a full CLI releases a reported, held, idle author on that CLI for a fresh dispatch or revive, and
 its next send restores it on its own session; see docs/contracts.md "Native CLI slots". Cases: B1–B5, C4 in
 `tests/e2e/native-slot-park.test.ts`.
+
+## Provider binds the CLI (cp-22tk)
+
+A worker job's CLI follows its model's provider (`providerCli`, `src/drivers/registry.ts`): `openai/` runs on the Codex
+CLI and `anthropic/` on the Claude CLI whenever that CLI is checked. This covers a rubric row's model, a fallback the J5
+walk reaches and a per-job override (`cp_dispatch model`, a pipeline's `implementer_model`, the human's pick). A
+refusal never falls back to pi: `occupied` queues, and the rest refuse by name. pi stays installed and runs a `pi` pin on
+its own row model, the human's v2 driver pick, a provider with no native CLI, and a provider whose CLI is unchecked
+while pi is checked. The parent and operator sessions keep their own CLI files (`data/parent.json`,
+`data/operator.json`).
+
+**Plain-word picks.** `cp_parent model_pick` takes the human's words alone: "codex astra extra high" picks
+`openai/gpt-6.2-astra` at `xhigh`, and the job runs on the Codex CLI with no `driver`. A name that fits two models is
+refused with both listed ([docs/contracts.md](contracts.md), Operator model pick). The quote is still checked against the
+human's own session entry.
+
+**Audit: job shapes with no native path before cp-22tk.**
+
+| Shape (kind / role / delivery, profile, provider) | Before | Now |
+|---|---|---|
+| research / planner / board, openai | Codex `ineligible`; an Auto row ran pi | Codex CLI (`CODEX_BOARD_ADDENDUM`) |
+| research / planner / pipeline, openai | Codex `ineligible`; an Auto row ran pi | Codex CLI |
+| any eligible shape, Auto row, native CLI full, off, missing, signed out or out of window | pi (`…; pi fallback`) | `occupied` queues; the rest refuse by name |
+| openai or anthropic fallback reached by a pi-routed Auto job | pi | dropped from the pi lane; a native walk runs it on its provider's CLI |
+| openai or anthropic override on a row pinned to the other CLI | refused `model` | the override's provider CLI |
+| research / planner / local or answer; ship / implementer / pr or local; gate reviews and quality voters | native on both | unchanged |
+| profile `ops`, openai | Codex `ineligible`, an Auto row ran pi | named refusal: the Codex shell has no network or ssh agent (Claude runs `ops`, WP7) |
+| ship / implementer / answer, board or pipeline; research / planner / pr; research with the implementer profile; ship with a planner profile | `ineligible`, an Auto row ran pi | named refusal `ineligible`: no such delivery for that role |
+| openai model outside `openai/gpt-…`, anthropic outside `anthropic/claude-…` | pi | named refusal `model` |
+| effort `minimal` (both CLIs), `off` (Codex) | pi | named refusal `effort` |
+| a provider with no native CLI (mock, google, …) | pi | pi while checked, else refused `switch` |
+| a `pi` pin on its own model, the human's v2 pi pick | pi | pi (refused `switch` while pi is unchecked) |
+| a job already started on pi (D1) | pi | pi |
+
+| Command | Proves |
+|---|---|
+| `npm run test:one -- tests/e2e/provider-cli.test.ts` | PC-1: pi unchecked, an openai Auto row runs local and board research on codex and a full codex refuses by name; PC-2: an anthropic Auto row runs on claude; PC-3: "codex astra extra high" picks astra at xhigh and runs on codex, "use opus" lists its two candidates. The pi model is never called. Skips by name without treehouse on PATH |
+| `npm run test:one -- tests/e2e/driver-hard-constraint.test.ts` | T1-auto: a full codex queues an Auto row's job with pi checked (fails on base: pi fallback); T7-codex: a pipeline planner starts on codex |
+| `npm run test:one -- tests/e2e/codex-worker.test.ts` | CX-1b: delivery board previews on codex |

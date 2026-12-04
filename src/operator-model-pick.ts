@@ -44,11 +44,12 @@ export function operatorPickError(code: OperatorPickErrorCode, detail: string, c
 }
 
 const TOKEN_CHAR = /[A-Za-z0-9_./:+-]/;
-/** Case-sensitive whole-token match (a neighbouring ASCII alnum, `_ . / : + -` makes it a different token), or (cp-22tk)
- * plain words that resolve to exactly `model` in `catalog`. */
+/** Case-sensitive whole-token match (a neighbouring ASCII alnum, `_ . / : + -` makes it another token), or
+ * (cp-22tk) plain words that resolve to exactly `model` in `catalog`. */
 export function quoteNamesModel(quote: string, model: string, catalog?: PickCatalog): boolean {
 	if (!model.includes("/")) return false;
-	if (catalog && (modelInWords(quote, catalog) as { model?: string }).model === model) return true;
+	const named = catalog && modelInWords(quote, catalog);
+	if (named && "model" in named && named.model === model) return true;
 	for (let at = quote.indexOf(model); at >= 0; at = quote.indexOf(model, at + 1)) {
 		const before = quote[at - 1], after = quote[at + model.length];
 		if ((before === undefined || !TOKEN_CHAR.test(before)) && (after === undefined || !TOKEN_CHAR.test(after))) return true;
