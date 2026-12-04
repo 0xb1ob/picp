@@ -94,21 +94,26 @@ test("PC-2: with pi unchecked an anthropic Auto row runs on the Claude CLI, neve
 	assert.equal(h.b.provider.requests(script).length, 0, "a job reached the pi model");
 });
 
-// PC-3: Given pi's snapshot holds two OpenAI astras and an Anthropic one, When the operator calls model_pick with only
-// the human's quote, Then "codex astra extra high" picks the newest OpenAI astra at xhigh (its cp_dispatch runs on the
-// Codex CLI), "astra 6.2" and "gpt-6 astra" pick by version, "use astra" fits two providers and is refused listing
-// all three, "opus max" picks opus at max and "max" names no model. No routed-model tie-break decides any of them.
-test("PC-3: model_pick of \"codex astra extra high\" picks the newest astra at xhigh and the job runs on the Codex CLI; versions narrow, cross-provider names refuse, effort words never pick a model", { skip, timeout: 300_000 }, async (t) => {
+// PC-3: Given pi's snapshot holds two OpenAI astras, two mini variants and an Anthropic astra, When the operator
+// calls model_pick with only the human's quote, Then the newest bare OpenAI astra wins ("codex astra extra high", stray
+// numbers ignored), versions beside the name narrow, "astra mini" picks the mini, "use astra" (two providers) refuses
+// listing them, effort words name no model; once the Anthropic astra is gone, "PR 910 on astra" picks the astra.
+test("PC-3: model_pick of \"codex astra extra high\" picks the newest astra at xhigh and runs on the Codex CLI; versions beside the name narrow, bare names beat variants, cross-provider names refuse, effort words never pick a model", { skip, timeout: 300_000 }, async (t) => {
 	const h = await codexWorkerHome(t, { native: NATIVE });
-	const ASTRA = "openai/gpt-6.2-astra", OLD_ASTRA = "openai/gpt-6-astra", OTHER_ASTRA = "anthropic/claude-5-astra", OPUS = "anthropic/claude-opus-5-5";
+	const ASTRA = "openai/gpt-6.2-astra", OLD_ASTRA = "openai/gpt-6-astra", MINI = "openai/gpt-6.2-astra-mini", OTHER_ASTRA = "anthropic/claude-5-astra";
+	// Ties the bare astra on rank (both end in "astra"): only the fewer-extra-words preference picks the bare one.
+	const MINI_FIRST = "openai/gpt-6.2-mini-astra";
+	const OPUS = "anthropic/claude-opus-5-5";
 	writeFileSync(join(h.b.home, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, allow: ["mock/*", "openai/*", "anthropic/*"],
 		rubric: [{ id: "openai-research", role: "planner", model: FAKE_CODEX_REF }] }));
 	routeNamed(h.b.home, ["openai/gpt-6.1-sol", "openai/gpt-5.1-codex-max", OPUS]);
 	covered(h.b.home);
-	const windows = Object.fromEntries([OLD_ASTRA, ASTRA, OTHER_ASTRA].map((model) => [model, 200_000]));
-	writeFileSync(join(h.b.home, LAYOUT.state, "model-windows.json"), JSON.stringify({ recorded_at: isoTimestamp(), windows }));
+	const snapshot = (models: string[]) => writeFileSync(join(h.b.home, LAYOUT.state, "model-windows.json"),
+		JSON.stringify({ recorded_at: isoTimestamp(), windows: Object.fromEntries(models.map((model) => [model, 200_000])) }));
+	snapshot([OLD_ASTRA, ASTRA, MINI, MINI_FIRST, OTHER_ASTRA]);
 	const pick = (id: string, quote: string) => ({ kind: "tool_calls" as const, calls: [{ id, name: "cp_parent", args: { action: "model_pick", quote } }] });
-	const said = ["codex astra extra high", "astra 6.2", "gpt-6 astra", "use astra", "opus max", "max"];
+	const said = ["codex astra extra high", "codex astra extra high for 2 jobs", "astra 6.2", "6.2 astra", "gpt-6 astra", "astra mini", "use astra",
+		"opus max", "max", "PR 910 on astra"];
 	const operatorModel = h.b.provider.addScript("pc3-operator", said.flatMap((quote, at) => [pick(`q${at}`, quote), { kind: "text" as const, text: "done" }]));
 	h.b.agent.writeModels(h.b.provider);
 	saveOperatorTarget({ home: h.b.home, mode: "multi", hostPid: 0, parentPid: 0 }, { PI_HOME: h.b.home });
@@ -116,31 +121,38 @@ test("PC-3: model_pick of \"codex astra extra high\" picks the newest astra at x
 		env: { ...h.b.agent.env, PI_HOME: h.b.home, CP_HOME: h.b.home } });
 	t.after(() => op.close());
 	for (const [n, message] of said.entries()) {
+		if (message === "PR 910 on astra") snapshot([OLD_ASTRA, ASTRA, MINI, MINI_FIRST]);
 		await op.prompt(message);
 		await waitFor(() => op.eventsOfType("agent_settled").length, (count) => count > n, { timeoutMs: 60_000, what: `operator turn ${n}` });
 	}
 	const picks = op.eventsOfType("tool_execution_end") as unknown as End[];
-	const [astra, byVersion, oldVersion, crossProvider, opusMax, max] = said.map((_, at) => picks.find((each) => each.toolCallId === `q${at}`));
+	const [astra, forJobs, after, before, oldVersion, mini, crossProvider, opusMax, max, stray] = said.map((_, at) => picks.find((each) => each.toolCallId === `q${at}`));
 	await op.close();
-	for (const end of [astra, byVersion, oldVersion, opusMax]) assert.notEqual(end?.isError, true, text(end));
-	assert.deepEqual([astra?.result.details?.model, astra?.result.details?.thinking, astra?.result.details?.driver], [ASTRA, "xhigh", undefined]);
-	assert.match(text(astra), /runs on the Codex CLI \(the model's provider decides; no driver needed\)/);
-	assert.deepEqual([byVersion?.result.details?.model, oldVersion?.result.details?.model], [ASTRA, OLD_ASTRA]);
+	for (const end of [astra, forJobs, after, before, oldVersion, mini, opusMax, stray]) assert.notEqual(end?.isError, true, text(end));
+	for (const end of [astra, forJobs]) {
+		assert.deepEqual([end?.result.details?.model, end?.result.details?.thinking, end?.result.details?.driver], [ASTRA, "xhigh", undefined]);
+		assert.match(text(end), /runs on the Codex CLI \(the model's provider decides; no driver needed\)/);
+	}
+	assert.deepEqual([after, before, oldVersion, mini, stray].map((end) => end?.result.details?.model), [ASTRA, ASTRA, OLD_ASTRA, MINI, ASTRA]);
 	assert.equal(crossProvider?.isError, true, text(crossProvider));
 	assert.match(text(crossProvider), /is ambiguous: it fits /);
 	for (const model of [OLD_ASTRA, ASTRA, OTHER_ASTRA]) assert.ok(text(crossProvider).includes(model), `${model} listed: ${text(crossProvider)}`);
 	assert.deepEqual([opusMax?.result.details?.model, opusMax?.result.details?.thinking], [OPUS, "max"]);
 	assert.equal(max?.isError, true, text(max));
 	assert.match(text(max), /the quote names no model picp knows/);
-	const quote = astra?.result.details?.operator_quote as OperatorModelPickReference;
-	assert.equal(quote.version, 1, "no driver: a v1 proof");
-	const job = await h.job();
-	h.setScript({ turns: [h.reporting(job.id)] });
-	const ends = (await h.run([step("cp_dispatch", { job_id: job.id, task: "Report what README.md says.", model: ASTRA, thinking: "xhigh", operator_quote: quote,
-		queue: false, when_ready: false }), h.awaitEnvelope(job.id)])).filter((end) => end.toolName === "cp_dispatch");
-	assert.notEqual(ends[0]?.isError, true, text(ends[0]));
-	const record = h.record(job.id);
-	assert.deepEqual([record?.worker.driver, record?.worker.model, record?.routing?.driver, record?.routing?.thinking], ["codex", ASTRA, "codex", "xhigh"], JSON.stringify(record?.routing));
-	assert.match(record?.routing?.driver_reason ?? "", /^auto: openai-research resolves to codex; override openai\/gpt-6\.2-astra; effort xhigh/);
-	assert.equal(record?.routing?.operator_pick?.quote, "codex astra extra high");
+	const quotes = [astra, forJobs].map((end) => end?.result.details?.operator_quote as OperatorModelPickReference);
+	assert.deepEqual(quotes.map((quote) => quote.version), [1, 1], "no driver: v1 proofs");
+	const [first, second] = [await h.job(), await h.job()];
+	h.setScript({ turns: [h.reporting(first.id), h.reporting(second.id)] });
+	const dispatch = (id: string, quote: OperatorModelPickReference) => step("cp_dispatch", { job_id: id, task: "Report what README.md says.", model: ASTRA,
+		thinking: "xhigh", operator_quote: quote, queue: false, when_ready: false });
+	const ends = (await h.run([dispatch(first.id, quotes[0]!), h.awaitEnvelope(first.id), h.pause(2), step("cp_teardown", { job_id: first.id }),
+		dispatch(second.id, quotes[1]!), h.awaitEnvelope(second.id)])).filter((end) => end.toolName === "cp_dispatch");
+	for (const [end, job, quote] of [[ends[0], first, said[0]], [ends[1], second, said[1]]] as const) {
+		assert.notEqual(end?.isError, true, text(end));
+		const record = h.record(job.id);
+		assert.deepEqual([record?.worker.driver, record?.worker.model, record?.routing?.driver, record?.routing?.thinking], ["codex", ASTRA, "codex", "xhigh"], JSON.stringify(record?.routing));
+		assert.match(record?.routing?.driver_reason ?? "", /^auto: openai-research resolves to codex; override openai\/gpt-6\.2-astra; effort xhigh/);
+		assert.equal(record?.routing?.operator_pick?.quote, quote);
+	}
 });

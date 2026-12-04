@@ -1864,9 +1864,12 @@ refusal gap; once a provider CLI is checked nothing silently falls back to pi. T
 
 **Plain-word picks.** `cp_parent model_pick` takes the human's words alone: "codex astra extra high" picks
 `openai/gpt-6.2-astra` at `xhigh` and the job runs on the Codex CLI with no `driver`. A CLI word narrows to its
-provider and a version ("astra 6.2", "gpt-6 astra") to that version. A tie among versions of one family from one
-provider picks the newest ("astra" is the newest OpenAI astra), and a tie across families or providers is refused with
-its candidates listed. There is no routed-model tie-break. "max" and the other effort words never name a model ([docs/contracts.md](contracts.md), Operator model pick). The quote is still checked against the
+provider; a version right beside the name ("astra 6.2", "6.2 astra", "gpt-6 astra") narrows to that version, and stray
+numbers ("for 2 jobs", "PR 910") are ignored. Within one provider the bare name beats variants with extra words ("astra"
+is not the -mini; "astra mini" is), then a tie among versions of one family picks the newest. A tie across families or
+providers is refused with its candidates listed; there is no routed-model tie-break. Against this home's own model
+list (routing.json plus pi's snapshot, read-only), "astra" and "codex astra extra high" both resolve to
+`openai/gpt-6.2-astra`. "max" and the other effort words never name a model ([docs/contracts.md](contracts.md), Operator model pick). The quote is still checked against the
 human's own session entry.
 
 **Audit: job shapes with no native path before cp-22tk.**
@@ -1891,6 +1894,6 @@ human's own session entry.
 
 | Command | Proves |
 |---|---|
-| `npm run test:one -- tests/e2e/provider-cli.test.ts` | PC-1: pi unchecked, an openai Auto row runs local and board research on codex and a full codex refuses by name; PC-2: an anthropic Auto row runs on claude; PC-1's board job reports and its board publishes; PC-3 (snapshot with two OpenAI astras and an Anthropic one): "codex astra extra high" picks the newest astra at xhigh and runs on codex, "astra 6.2" and "gpt-6 astra" pick by version, "use astra" is refused listing all three, "opus max" picks opus at max, "max" names no model. The pi model is never called. Skips by name without treehouse on PATH |
+| `npm run test:one -- tests/e2e/provider-cli.test.ts` | PC-1: pi unchecked, an openai Auto row runs local and board research on codex and a full codex refuses by name; PC-2: an anthropic Auto row runs on claude; PC-1's board job reports and its board publishes; PC-3 (snapshot with two OpenAI astras, two mini variants and an Anthropic astra): "codex astra extra high" and "codex astra extra high for 2 jobs" pick the newest bare astra at xhigh and each runs on codex, "astra 6.2"/"6.2 astra" pick 6.2, "gpt-6 astra" the older astra, "astra mini" the mini, "use astra" is refused listing its candidates, "opus max" picks opus at max, "max" names no model, "PR 910 on astra" picks the astra. The pi model is never called. Skips by name without treehouse on PATH |
 | `npm run test:one -- tests/e2e/driver-hard-constraint.test.ts` | T1-auto: a full codex queues an Auto row's job with pi checked (fails on base: pi fallback); T7-codex: a pipeline planner starts on codex; P-cross: a denied Claude primary's openai fallback runs `on codex`; P-pin: an openai override across a Claude pin runs codex (`provider:`); P-unchecked: an anthropic Auto row refuses with the Claude CLI unchecked, a pi pin routes pi |
 | `npm run test:one -- tests/e2e/codex-worker.test.ts` | CX-1b: delivery board previews on codex |

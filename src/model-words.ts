@@ -77,37 +77,40 @@ const newer = (a: number[], b: number[]): number => {
 	for (let at = 0; at < Math.max(a.length, b.length); at++) if ((a[at] ?? -1) !== (b[at] ?? -1)) return (a[at] ?? -1) - (b[at] ?? -1);
 	return 0;
 };
-/** The versions a quote names: each term's run of number words ("6.2", "gpt-6" is 6). */
-function versionsIn(text: string): string[] {
-	const found: string[] = [];
-	for (const term of text.split(/\s+/)) {
-		let run: string[] = [];
-		for (const word of [...words(term), ""]) {
-			if (isNumber(word)) run.push(word);
-			else if (run.length) (found.push(run.join(".")), (run = []));
-		}
-	}
-	return found;
+/** The version quoted right before or after `hit`'s words ("astra 6.2", "6.2 astra", "gpt-6 astra"), or "". */
+function versionBeside(quote: Quote, hit: Hit): string {
+	const run = (from: number, step: number): string[] => {
+		const found: string[] = [];
+		for (let at = from; at >= 0 && at < quote.words.length && isNumber(quote.words[at]!); at += step) found.push(quote.words[at]!);
+		return step < 0 ? found.reverse() : found;
+	};
+	const before = run(hit.start - 1, -1);
+	return (before.length ? before : run(hit.end, 1)).join(".");
 }
+/** Id words a quote leaves unnamed: not quoted, not a number, not a vendor word (astra-mini has "mini" for "astra"). */
+const extraWords = (quote: Quote, model: string): number =>
+	idWords(model).filter((word) => !isNumber(word) && !GENERIC.has(word) && !quote.words.includes(word)).length;
 
 /**
- * The one catalog model `text` names, or why not. A CLI word narrows to its provider, a version to that version; a tie
- * among versions of one family of one provider picks the newest, any other tie (or two models named apart) refuses.
+ * The one catalog model `text` names, or why not. A CLI word narrows to its provider and a quoted version beside the
+ * name to that version (ignored when it fits none); within one provider the id with no extra words wins, then the
+ * newest version of one family. Any other tie, a second provider or family, or two models named apart refuses.
  */
 export function modelInWords(text: string, catalog: PickCatalog): { model: string } | { refusal: string } {
 	const quote = quoteOf(text);
 	const providers = [...new Set(quote.words.flatMap((word) => CLI_PROVIDER[word] ?? []))];
-	const versions = versionsIn(text);
-	const hits = [...new Set([...catalog.routed, ...catalog.known])].flatMap((model) => hitOf(quote, model) ?? [])
-		.filter((hit) => providers.length !== 1 || hit.model.startsWith(`${providers[0]}/`))
-		.filter((hit) => versions.length === 0 || versions.includes(versionOf(hit.model).join(".")))
-		.sort((a, b) => rank(b) - rank(a));
+	const provided = [...new Set([...catalog.routed, ...catalog.known])].flatMap((model) => hitOf(quote, model) ?? [])
+		.filter((hit) => providers.length !== 1 || hit.model.startsWith(`${providers[0]}/`));
+	const versioned = provided.filter((hit) => [versionOf(hit.model).join("."), ""].includes(versionBeside(quote, hit)));
+	const hits = (versioned.length ? versioned : provided).sort((a, b) => rank(b) - rank(a));
 	const list = (each: readonly Hit[]) => each.map((hit) => hit.model).join(", ");
-	const narrowed = [...(providers.length === 1 ? [`provider ${providers[0]}`] : []), ...(versions.length ? [`version ${versions.join(" or ")}`] : [])];
-	if (!hits[0]) return { refusal: `names no model picp knows${narrowed.length ? ` at ${narrowed.join(", ")}` : ""}; name one of: ${catalog.routed.join(", ") || "(no routed model)"}` };
-	const tied = hits.filter((hit) => rank(hit) === rank(hits[0]!));
+	if (!hits[0]) return { refusal: `names no model picp knows${providers.length === 1 ? ` from provider ${providers[0]}` : ""}; name one of: ${catalog.routed.join(", ") || "(no routed model)"}` };
+	const top = hits.filter((hit) => rank(hit) === rank(hits[0]!));
+	const providerOf = (hit: Hit) => hit.model.slice(0, hit.model.indexOf("/"));
+	const fewest = (hit: Hit) => Math.min(...top.filter((each) => providerOf(each) === providerOf(hit)).map((each) => extraWords(quote, each.model)));
+	const tied = top.filter((hit) => extraWords(quote, hit.model) === fewest(hit));
 	if (new Set(tied.map((hit) => familyOf(hit.model))).size > 1) return { refusal: `is ambiguous: it fits ${list(tied)}; name one of them` };
-	const best = tied.reduce((top, hit) => (newer(versionOf(hit.model), versionOf(top.model)) > 0 ? hit : top));
+	const best = tied.reduce((pick, hit) => (newer(versionOf(hit.model), versionOf(pick.model)) > 0 ? hit : pick));
 	const apart = hits.filter((hit) => hit.end <= best.start || hit.start >= best.end);
 	if (apart.length) return { refusal: `names more than one model (${list([best, ...apart])}); quote only the one to use` };
 	return { model: best.model };

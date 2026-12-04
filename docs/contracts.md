@@ -9210,10 +9210,14 @@ such name). The words must fit exactly one model of the catalog: routing.json's 
 `anthropic/` models of pi's registry snapshot `state/model-windows.json`. Routed and snapshot models are treated alike;
 there is no routed-model tie-break. The whole id (a run that starts at or before the id and ends at its last word)
 beats a run that ends the id, that beats any other run, and a longer run beats a shorter one. A CLI word narrows the
-candidates to its provider ("codex" to `openai/`, "claude" to `anthropic/`), and a version in the quote ("6.2", "6", also when
-joined to a word by a hyphen) narrows them to that version. **Version rule:** a tie among versions of one model family from one
-provider (the same provider and the same non-number words of the id) picks the newest version. So "astra" picks the
-newest OpenAI astra, and "astra" with an older version number picks that older one. A tie across families or providers is refused with the
+candidates to its provider ("codex" to `openai/`, "claude" to `anthropic/`). A version counts only when it sits right
+next to a matched name word, before or after it ("astra 6.2", "6.2 astra", the 6 joined by a hyphen before "astra"), and
+narrows to that version; a stray number elsewhere in the quote is ignored, and so is a version that fits no candidate.
+Within one provider, an id with no words beyond the quoted name and its version beats variants with extra words (the
+bare astra beats its "mini" variants; "astra mini" names the mini). **Version rule:** a tie among versions of one model
+family from one provider (the same provider and the same non-number words of the id) picks the newest version. So
+"astra" picks the newest bare OpenAI astra, and "astra" next to an older version number picks that older one. A tie
+across families or providers is refused with the
 candidates listed, and so are two models named apart. Vendor, CLI and effort words
 ("openai", "claude", "codex", "gpt", "cli", "pi", "max", "high", …) never single out a model. Effort words beside the
 name map to a thinking level ("extra high"/"xhigh" → `xhigh`, "max", "high", "medium", "low", "minimal", "thinking
