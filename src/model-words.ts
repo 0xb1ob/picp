@@ -10,8 +10,9 @@ import { MODEL_WINDOWS_FILE } from "./viewer/context-usage.ts";
 
 export interface PickCatalog { routed: readonly string[]; known: readonly string[] }
 
-/** Vendor and CLI words never single out a model; the CLI follows the model's provider. */
-const GENERIC = new Set(["openai", "anthropic", "gpt", "claude", "codex", "cli", "pi", "model"]);
+/** Vendor, CLI and effort words never single out a model: the CLI follows the provider, "max" is a thinking level. */
+const GENERIC = new Set(["openai", "anthropic", "gpt", "claude", "codex", "cli", "pi", "model",
+	"xhigh", "extra", "high", "medium", "low", "minimal", "max", "maximum", "thinking", "off"]);
 const words = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 
 /** routing.json's models, plus the OpenAI and Anthropic models of pi's registry snapshot the parent records. */
@@ -24,12 +25,13 @@ export function pickCatalog(home: string, config: RoutingConfig | undefined): Pi
 	return { routed: config ? routedModels(config) : [], known };
 }
 
-interface Hit { model: string; start: number; end: number; complete: boolean; routed: boolean }
-/** Whole name first, then the longest run of words, then a routed model. */
-const rank = (hit: Hit): number => (hit.complete ? 1000 : 0) + (hit.end - hit.start) * 10 + (hit.routed ? 1 : 0);
+/** `whole`: the run starts at or before the id and ends at its last word; `tail`: it only ends there. */
+interface Hit { model: string; start: number; end: number; whole: boolean; tail: boolean }
+/** The whole id first, then a run ending the id, then the longest run; equal ranks are ambiguous. */
+const rank = (hit: Hit): number => (hit.whole ? 2000 : hit.tail ? 1000 : 0) + (hit.end - hit.start);
 
 /** `model`'s best run of consecutive words in `quote`: one distinctive word, or its whole id. */
-function hitOf(quote: readonly string[], model: string, routed: boolean): Hit | undefined {
+function hitOf(quote: readonly string[], model: string): Hit | undefined {
 	const tokens = words(model);
 	const vendor = words(model.slice(0, Math.max(0, model.indexOf("/")))).length;
 	let best: Hit | undefined;
@@ -38,19 +40,23 @@ function hitOf(quote: readonly string[], model: string, routed: boolean): Hit | 
 			let n = 0;
 			while (q + n < quote.length && quote[q + n] === tokens[m + n]) n++;
 			const named = tokens.slice(Math.max(m, vendor), m + n).some((word) => !GENERIC.has(word) && !/^\d+$/.test(word));
-			if (n === 0 || (!named && !(m <= vendor && m + n === tokens.length))) continue;
-			const hit = { model, start: q, end: q + n, complete: m + n === tokens.length, routed };
+			const whole = m <= vendor && m + n === tokens.length;
+			if (n === 0 || (!named && !whole)) continue;
+			const hit = { model, start: q, end: q + n, whole, tail: m + n === tokens.length };
 			if (!best || rank(hit) > rank(best)) best = hit;
 		}
 	}
 	return best;
 }
 
+/** Whether `text` names `model` by some run of its words; the uniqueness check is `modelInWords`, at issue. */
+export const wordsFitModel = (text: string, model: string): boolean => hitOf(words(text), model) !== undefined;
+
 /** The one catalog model `text` names, or why not (none, a tie, or two models named apart). */
 export function modelInWords(text: string, catalog: PickCatalog): { model: string } | { refusal: string } {
 	const quote = words(text);
 	const hits = [...new Set([...catalog.routed, ...catalog.known])]
-		.flatMap((model) => hitOf(quote, model, catalog.routed.includes(model)) ?? []).sort((a, b) => rank(b) - rank(a));
+		.flatMap((model) => hitOf(quote, model) ?? []).sort((a, b) => rank(b) - rank(a));
 	const list = (each: readonly Hit[]) => each.map((hit) => hit.model).join(", ");
 	const best = hits[0];
 	if (!best) return { refusal: `names no model picp knows; name one of: ${catalog.routed.join(", ") || "(no routed model)"}` };

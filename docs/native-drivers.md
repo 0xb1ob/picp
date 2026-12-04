@@ -491,7 +491,7 @@ file: after a downgrade, re-issue what was waiting. Nothing here ever switches t
 **Refusal reasons** (`driver_reason` is `<code>: <why>`): `denied` (the native primary is hit by
 `deny_by_role`), `switch`, `ineligible`, `occupied`, `cli_missing`, `cli_version`, and from S2 `window`,
 `auth`, `lockdown` (below). None falls back to pi (cp-22tk removed the Auto row's `…; pi fallback`). A job that runs
-on pi walks `[model, ...fallbacks]` through `resolveWithCapacity`, minus the fallbacks a checked provider CLI binds.
+on pi walks `[model, ...fallbacks]` through `resolveWithCapacity`, minus every `openai/` and `anthropic/` fallback once a native CLI is checked.
 
 **Model and effort.** The native model is the row's own `model` (or an explicit override's), an explicit
 `anthropic/claude-…` id; any other ref refuses the dispatch with no lease. The row's effort maps to SDK options: `off`
@@ -1856,13 +1856,14 @@ A worker job's CLI follows its model's provider (`providerCli`, `src/drivers/reg
 CLI and `anthropic/` on the Claude CLI whenever that CLI is checked. This covers a rubric row's model, a fallback the J5
 walk reaches and a per-job override (`cp_dispatch model`, a pipeline's `implementer_model`, the human's pick). A
 refusal never falls back to pi: `occupied` queues, and the rest refuse by name. pi stays installed and runs a `pi` pin on
-its own row model, the human's v2 driver pick, a provider with no native CLI, and a provider whose CLI is unchecked
-while pi is checked. The parent and operator sessions keep their own CLI files (`data/parent.json`,
+its own row model, the human's v2 driver pick and a provider with no native CLI. A provider whose CLI is unchecked is
+refused `switch` by name, except in a home whose only checked worker CLI is pi (the shipped default). The parent and operator sessions keep their own CLI files (`data/parent.json`,
 `data/operator.json`).
 
 **Plain-word picks.** `cp_parent model_pick` takes the human's words alone: "codex astra extra high" picks
-`openai/gpt-6.2-astra` at `xhigh`, and the job runs on the Codex CLI with no `driver`. A name that fits two models is
-refused with both listed ([docs/contracts.md](contracts.md), Operator model pick). The quote is still checked against the
+`openai/gpt-6.2-astra` at `xhigh` where that is the only astra in the catalog, and the job runs on the Codex CLI with no
+`driver`. A name that fits two models, routed or not, is refused with both listed (pi's registry knows two astras, so
+"6.2 astra" picks one). "max" and the other effort words never name a model ([docs/contracts.md](contracts.md), Operator model pick). The quote is still checked against the
 human's own session entry.
 
 **Audit: job shapes with no native path before cp-22tk.**
@@ -1873,6 +1874,7 @@ human's own session entry.
 | research / planner / pipeline, openai | Codex `ineligible`; an Auto row ran pi | Codex CLI |
 | any eligible shape, Auto row, native CLI full, off, missing, signed out or out of window | pi (`…; pi fallback`) | `occupied` queues; the rest refuse by name |
 | openai or anthropic fallback reached by a pi-routed Auto job | pi | dropped from the pi lane; a native walk runs it on its provider's CLI |
+| openai or anthropic model (Auto row, override, a parent's `driver: "pi"`) whose provider CLI is unchecked, another native CLI checked | pi | named refusal `switch` naming that CLI; a pinned row on its own model and a pi-only home keep their path |
 | openai or anthropic override on a row pinned to the other CLI | refused `model` | the override's provider CLI |
 | research / planner / local or answer; ship / implementer / pr or local; gate reviews and quality voters | native on both | unchanged |
 | profile `ops`, openai | Codex `ineligible`, an Auto row ran pi | named refusal: the Codex shell has no network or ssh agent (Claude runs `ops`, WP7) |
@@ -1885,6 +1887,6 @@ human's own session entry.
 
 | Command | Proves |
 |---|---|
-| `npm run test:one -- tests/e2e/provider-cli.test.ts` | PC-1: pi unchecked, an openai Auto row runs local and board research on codex and a full codex refuses by name; PC-2: an anthropic Auto row runs on claude; PC-3: "codex astra extra high" picks astra at xhigh and runs on codex, "use opus" lists its two candidates. The pi model is never called. Skips by name without treehouse on PATH |
-| `npm run test:one -- tests/e2e/driver-hard-constraint.test.ts` | T1-auto: a full codex queues an Auto row's job with pi checked (fails on base: pi fallback); T7-codex: a pipeline planner starts on codex |
+| `npm run test:one -- tests/e2e/provider-cli.test.ts` | PC-1: pi unchecked, an openai Auto row runs local and board research on codex and a full codex refuses by name; PC-2: an anthropic Auto row runs on claude; PC-1's board job reports and its board publishes; PC-3: "codex astra extra high" picks astra at xhigh and runs on codex, "opus max" picks opus at max, "max" names no model, "use sonnet" lists a routed and a snapshot-only candidate. The pi model is never called. Skips by name without treehouse on PATH |
+| `npm run test:one -- tests/e2e/driver-hard-constraint.test.ts` | T1-auto: a full codex queues an Auto row's job with pi checked (fails on base: pi fallback); T7-codex: a pipeline planner starts on codex; P-cross: a denied Claude primary's openai fallback runs `on codex`; P-pin: an openai override across a Claude pin runs codex (`provider:`); P-unchecked: an anthropic Auto row refuses with the Claude CLI unchecked, a pi pin routes pi |
 | `npm run test:one -- tests/e2e/codex-worker.test.ts` | CX-1b: delivery board previews on codex |

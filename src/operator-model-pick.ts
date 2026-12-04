@@ -13,7 +13,7 @@ import {
 	type OperatorModelPickProof, OperatorModelPickProofSchema, type OperatorModelPickReference, type OperatorPickErrorCode,
 	type OperatorPickRecord, type OperatorPickSource, type RoutingConfig,
 } from "./contracts.ts";
-import { modelInWords, type PickCatalog, pickCatalog } from "./model-words.ts";
+import { modelInWords, type PickCatalog, wordsFitModel } from "./model-words.ts";
 import { recordOperatorSession } from "./operator-session-log.ts";
 import { routedModels, unroutedMessage } from "./routed-models.ts";
 import { RoutingError } from "./routing.ts";
@@ -203,7 +203,8 @@ export function verifyOperatorPick(home: string, ref: OperatorModelPickReference
 	if (driver !== undefined && !quoteNamesDriver(proof.quote, driver)) fail("operator_pick_fabricated", `the quote does not name the ${driver} CLI as a whole word`);
 	if (proof.model !== model) fail("operator_pick_fabricated", `proof ${ref.proof_id} picks ${proof.model}, not ${model}`);
 	if (proof.job_id !== undefined && proof.job_id !== jobId) fail("operator_pick_fabricated", `proof ${ref.proof_id} is bound to ${proof.job_id}, not ${jobId}`);
-	if (!quoteNamesModel(proof.quote, model!, pickCatalog(home, config))) fail("operator_pick_fabricated", `the quote does not name ${model} as a whole provider/model token or by an unambiguous name`);
+	// The bridge proved the name unique at issue; the registry snapshot may have changed since, so this re-checks the fit.
+	if (!quoteNamesModel(proof.quote, model!) && !wordsFitModel(proof.quote, model!)) fail("operator_pick_fabricated", `the quote does not name ${model} as a whole provider/model token or by an unambiguous name`);
 	if (existsSync(claimFile(home, "proof", proof.proof_id))) fail("operator_pick_consumed", `proof ${proof.proof_id} was already used`);
 	if (existsSync(claimFile(home, "job", jobId))) fail("operator_pick_consumed", `${jobId} already had its one operator pick; omit model to let routing decide`);
 	const stateDir = stateDirOf(home);

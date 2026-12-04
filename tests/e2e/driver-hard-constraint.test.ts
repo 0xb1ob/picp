@@ -15,7 +15,7 @@ import { readRecoveryAttempts } from "../../src/recovery.ts";
 import { fakePrompts, fakeSpawns } from "../harness/codex-mock.ts";
 import { FAKE_NATIVE_MODEL } from "../harness/claude-mock-provider.ts";
 import { codexWorkerHome, FAKE_CODEX_REF } from "../harness/codex-worker.ts";
-import { readRunEvents, REPO_ROOT, treehouseAvailable, waitFor } from "../harness/index.ts";
+import { readRunEvents, REPO_ROOT, routeNamed, treehouseAvailable, waitFor } from "../harness/index.ts";
 import { seedOperatorPick } from "../harness/operator-pick.ts";
 
 const skip = treehouseAvailable() ? false : "needs treehouse on PATH";
@@ -572,4 +572,68 @@ test(T7C, { skip: ciSkip, timeout: 300_000 }, async (t) => {
 	assert.deepEqual([fleetRecord(h, research)?.worker.driver, fleetRecord(h, research)?.routing?.driver], ["codex", "codex"], text(end));
 	assert.deepEqual(dispatchQueue(h), [], "the planner was queued");
 	assert.equal(fakeSpawns(h.state).filter((each) => each.argv[0] === "app-server").length > 0, true, "no app-server started");
+});
+
+/** Both native CLIs checked (codex 2 slots); the journal line keeps worker-clis-v1 from pinning Auto rows to pi. */
+function bothClis(h: H, rubric: Array<Record<string, unknown>>, extra: Record<string, unknown> = {}): void {
+	writeFileSync(h.nativeFile, JSON.stringify({ codex_research: true, claude_research: true, codex_max_concurrent: 2 }));
+	writeFileSync(join(h.b.home, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, allow: ["mock/*", FAKE_CODEX_REF, FAKE_NATIVE_MODEL], rubric, ...extra }));
+	mkdirSync(join(h.b.home, LAYOUT.state), { recursive: true });
+	writeFileSync(join(h.b.home, LAYOUT.routingMigrationsFile), `${JSON.stringify({ migration: "worker-clis-v1", at: isoTimestamp(), outcome: "covered" })}\n`);
+}
+
+// Scenario (cp-22tk fallback walk): Given an Auto planner row on a Claude model the role deny refuses, with an openai
+// fallback, When a job is dispatched with no model or driver, Then the fallback runs on its provider's Codex CLI
+// (`native fallback … on codex`), never pi and never the Claude CLI; no claude binary is needed (deny comes first).
+test("P-cross: a denied Claude primary's openai fallback runs on the Codex CLI, recorded as a native fallback on codex", { skip, timeout: 300_000 }, async (t) => {
+	const h = await codexWorkerHome(t);
+	bothClis(h, [{ id: "claude-auto", role: "planner", model: FAKE_NATIVE_MODEL, fallbacks: [FAKE_CODEX_REF] }], { deny_by_role: { planner: [FAKE_NATIVE_MODEL] } });
+	const job = await h.job();
+	h.setScript({ turns: [h.reporting(job.id)] });
+	const ends = (await h.run([step("cp_dispatch", { job_id: job.id, task: "Report what README.md says.", queue: false, when_ready: false }), h.awaitEnvelope(job.id)]))
+		.filter((end) => end.toolName === "cp_dispatch");
+	assert.notEqual(ends[0]?.isError, true, text(ends[0]));
+	const record = h.record(job.id);
+	assert.deepEqual([record?.worker.driver, record?.worker.model, record?.routing?.requested_driver, record?.routing?.driver], ["codex", FAKE_CODEX_REF, "claude", "codex"]);
+	assert.match(record?.routing?.driver_reason ?? "", /^auto: claude-auto resolves to claude; effort [^;]+; denied: deny_by_role\.planner matches .*; native fallback openai\/gpt-picp-fake on codex$/);
+});
+
+// Scenario (cp-22tk override): Given a planner row pinned to the Claude CLI, When the parent dispatches with an openai
+// model override and no driver, Then the job runs on the Codex CLI with the reason `provider: … (rule … pins claude)`;
+// before cp-22tk it was refused ("a model change never changes the CLI").
+test("P-pin: an openai override on a row pinned to the Claude CLI runs on the Codex CLI with a provider reason", { skip, timeout: 300_000 }, async (t) => {
+	const h = await codexWorkerHome(t);
+	bothClis(h, [{ id: "claude-pinned", role: "planner", model: FAKE_NATIVE_MODEL, driver: "claude" }]);
+	routeNamed(h.b.home, [FAKE_CODEX_REF]);
+	const job = await h.job();
+	h.setScript({ turns: [h.reporting(job.id)] });
+	const ends = (await h.run([step("cp_dispatch", { job_id: job.id, task: "Report what README.md says.", model: FAKE_CODEX_REF, queue: false, when_ready: false }),
+		h.awaitEnvelope(job.id)])).filter((end) => end.toolName === "cp_dispatch");
+	assert.notEqual(ends[0]?.isError, true, text(ends[0]));
+	const record = h.record(job.id);
+	assert.deepEqual([record?.worker.driver, record?.worker.model, record?.routing?.driver], ["codex", FAKE_CODEX_REF, "codex"]);
+	assert.match(record?.routing?.driver_reason ?? "", /^provider: openai\/gpt-picp-fake runs on codex \(rule claude-pinned pins claude\); effort /);
+});
+
+// Scenario (cp-22tk unchecked provider CLI): Given the Codex CLI and pi checked but the Claude CLI unchecked, When an Auto
+// row on an anthropic model is dispatched, Then it is refused naming the unchecked Claude CLI (no lease; before cp-22tk
+// it ran pi); And a row pinned to pi on an anthropic model previews on pi (the explicit pin; pi's registry stubbed).
+test("P-unchecked: an anthropic Auto row refuses while the Claude CLI is unchecked; an explicit pi pin routes it to pi", { skip, timeout: 300_000 }, async (t) => {
+	const h = await codexWorkerHome(t);
+	writeFileSync(join(h.b.home, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, allow: ["mock/*", FAKE_NATIVE_MODEL, FAKE_CODEX_REF], rubric: [
+		{ id: "anthropic-auto", role: "planner", scope: ["S"], model: FAKE_NATIVE_MODEL },
+		{ id: "anthropic-pi", role: "planner", scope: ["L"], model: FAKE_NATIVE_MODEL, driver: "pi" },
+	] }));
+	mkdirSync(join(h.b.home, LAYOUT.state), { recursive: true });
+	writeFileSync(join(h.b.home, LAYOUT.routingMigrationsFile), `${JSON.stringify({ migration: "worker-clis-v1", at: isoTimestamp(), outcome: "covered" })}\n`);
+	const [auto, pinned] = [await h.job(), await h.job()];
+	const ends = (await h.run([step("cp_dispatch", { job_id: auto.id, task: "Report.", scope: "S", queue: false, when_ready: false })]))
+		.filter((end) => end.toolName === "cp_dispatch");
+	assert.equal(ends[0]?.isError, true, text(ends[0]));
+	assert.match(text(ends[0]), /names anthropic\/claude-picp-fake, which runs only on its provider's Claude CLI, and the Claude CLI is unchecked as a worker CLI/);
+	assert.equal(existsSync(join(h.b.home, paths.runDir(auto.id))), false, `${auto.id} has a run`);
+	await h.b.closeParents();
+	const preview = await codexPost(t, h).previewDispatch({ jobId: pinned.id, task: "Report.", scope: "L" });
+	assert.equal(preview.error, undefined, String(preview.error));
+	assert.deepEqual([preview.decision?.model, preview.decision?.rule, preview.decision?.driver], [FAKE_NATIVE_MODEL, "anthropic-pi", undefined]);
 });

@@ -8,9 +8,10 @@ import { test } from "node:test";
 import { saveOperatorTarget } from "../../extensions/cp-bridge/index.ts";
 import { isoTimestamp, LAYOUT, type OperatorModelPickReference, paths } from "../../src/contracts.ts";
 import { REPORT_TOOL } from "../../src/drivers/claude-spike.ts";
+import { CODEX_BOARD_ADDENDUM } from "../../src/drivers/codex.ts";
 import { FAKE_NATIVE_MODEL } from "../harness/claude-mock-provider.ts";
 import { codexWorkerHome, FAKE_CODEX_REF } from "../harness/codex-worker.ts";
-import { CP_BRIDGE_EXTENSION, routeNamed, startPiChild, treehouseAvailable, waitFor } from "../harness/index.ts";
+import { CP_BRIDGE_EXTENSION, readRunEvents, routeNamed, startPiChild, treehouseAvailable, waitFor } from "../harness/index.ts";
 import { nativeWorkerHome } from "../harness/native-worker.ts";
 
 const skip = treehouseAvailable() ? false : "needs treehouse on PATH";
@@ -27,8 +28,8 @@ function covered(home: string): void {
 
 // PC-1: Given pi unchecked and an Auto planner row on an openai model with a pi-model fallback, When local and board
 // research are dispatched with no model or driver, Then both run on the Codex CLI (board: refused as ineligible before
-// cp-22tk), and a third job on the full CLI refuses by name with no lease; the pi model is never called.
-test("PC-1: with pi unchecked an openai Auto row runs on the Codex CLI (board research included); a full Codex CLI refuses by name, never pi", { skip, timeout: 300_000 }, async (t) => {
+// cp-22tk) and the board job's report publishes its board; a job on the full CLI refuses by name, never pi.
+test("PC-1: with pi unchecked an openai Auto row runs on the Codex CLI (board research reports and publishes); a full Codex CLI refuses by name, never pi", { skip, timeout: 300_000 }, async (t) => {
 	const h = await codexWorkerHome(t, { native: { ...NATIVE, codex_max_concurrent: 2 } });
 	const script = `pc1-pi-${Math.random().toString(36).slice(2, 8)}`;
 	const piModel = h.b.provider.addScript(script, [{ kind: "text", text: "idle" }]);
@@ -36,19 +37,30 @@ test("PC-1: with pi unchecked an openai Auto row runs on the Codex CLI (board re
 		rubric: [{ id: "openai-research", role: "planner", model: FAKE_CODEX_REF, fallbacks: [piModel] }] }));
 	covered(h.b.home);
 	const [local, board, third] = [await h.job(), await h.job("board"), await h.job()];
-	const hold = [{ kind: "hold" as const, marker: "held", forMs: 6_000 }];
-	h.setScript({ turns: [hold, hold] });
+	const dir = join(h.b.home, paths.artifactDir(board.id));
+	const meta = JSON.stringify({ title: "Codex board", description: "Codex board.", job_ids: [board.id], created_at: "2026-12-04T00:00:00Z" });
+	h.setScript({ turns: [[{ kind: "hold", marker: "held", forMs: 30_000 }], [
+		{ kind: "shell", command: `mkdir -p ${dir}/site` },
+		{ kind: "shell", command: `printf '%s' '${meta}' > ${dir}/board.json` },
+		{ kind: "shell", command: `printf 'codex board\\n' > ${dir}/site/index.html` },
+		{ kind: "shell", command: `printf '# codex board\\n' > ${dir}/report.md` },
+		{ kind: "tool", tool: "report_result", arguments: h.report(board.id, { artifact_path: join(dir, "board.json") }) },
+		{ kind: "message", text: "Reported." },
+	]] });
 	const plain = (id: string) => step("cp_dispatch", { job_id: id, task: "Report what README.md says.", queue: false, when_ready: false });
-	const ends = (await h.run([plain(local.id), h.awaitFile(join(h.state, "held")), plain(board.id), plain(third.id)]))
+	const lower = step("bash", { command: `printf '%s' '${JSON.stringify({ ...NATIVE, codex_max_concurrent: 1 })}' > ${h.nativeFile}` });
+	const ends = (await h.run([plain(local.id), h.awaitFile(join(h.state, "held")), plain(board.id), h.awaitEnvelope(board.id), lower, plain(third.id)]))
 		.filter((end) => end.toolName === "cp_dispatch");
 	for (const [end, job] of [[ends[0], local], [ends[1], board]] as const) {
 		assert.notEqual(end?.isError, true, text(end));
 		assert.deepEqual([h.record(job.id)?.worker.driver, h.record(job.id)?.routing?.driver], ["codex", "codex"], text(end));
 		assert.match(h.record(job.id)?.routing?.driver_reason ?? "", /^auto: openai-research resolves to codex; effort /);
 	}
-	assert.match(readFileSync(join(h.b.home, paths.runDir(board.id), "codex-system-prompt.md"), "utf8"), /This job is delivery board/);
+	assert.ok(readFileSync(join(h.b.home, paths.runDir(board.id), "codex-system-prompt.md"), "utf8").endsWith(`\n\n${CODEX_BOARD_ADDENDUM}\n`), "the whole board addendum");
+	await waitFor(() => existsSync(join(h.b.home, LAYOUT.state, "boards", board.id, "board.json")), Boolean, { timeoutMs: 60_000, what: "the published board" });
+	assert.match(readFileSync(join(h.b.home, LAYOUT.state, "boards", board.id, "site", "index.html"), "utf8"), /codex board/);
 	assert.equal(ends[2]?.isError, true, text(ends[2]));
-	assert.match(text(ends[2]), /cannot run on the Codex CLI driver: codex concurrency is 2 and /);
+	assert.match(text(ends[2]), /cannot run on the Codex CLI driver: codex concurrency is 1 and /);
 	assert.equal(existsSync(join(h.b.home, paths.runDir(third.id))), false, "the refused job has a run");
 	assert.equal(h.b.provider.requests(script).length, 0, "a job reached the pi model");
 });
@@ -82,39 +94,42 @@ test("PC-2: with pi unchecked an anthropic Auto row runs on the Claude CLI, neve
 	assert.equal(h.b.provider.requests(script).length, 0, "a job reached the pi model");
 });
 
-// PC-3: Given the human's own words "codex astra extra high" in the operator session, When the operator calls
-// model_pick with only that quote, Then it picks openai/gpt-6.2-astra at xhigh (no model, no driver), and the relayed
-// cp_dispatch runs it on the Codex CLI at xhigh with pi unchecked. "use opus" fits two routed models and is refused.
-test("PC-3: model_pick of \"codex astra extra high\" picks astra at xhigh and the job runs on the Codex CLI; an ambiguous name lists its candidates", { skip, timeout: 300_000 }, async (t) => {
+// PC-3: Given the human's own words in the operator session, When the operator calls model_pick with only the quote,
+// Then "codex astra extra high" picks astra at xhigh (no model, no driver) and its cp_dispatch runs on the Codex CLI;
+// "opus max" picks opus at max ("max" is effort, never codex-max); "max" names no model; "use sonnet" fits a routed and a
+// snapshot-only model and is refused listing both (no routed-model tie-break).
+test("PC-3: model_pick of \"codex astra extra high\" picks astra at xhigh and the job runs on the Codex CLI; effort words never pick a model; an ambiguous name lists its candidates", { skip, timeout: 300_000 }, async (t) => {
 	const h = await codexWorkerHome(t, { native: NATIVE });
-	const ASTRA = "openai/gpt-6.2-astra";
+	const ASTRA = "openai/gpt-6.2-astra", OPUS = "anthropic/claude-opus-5-5";
 	writeFileSync(join(h.b.home, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, allow: ["mock/*", "openai/*", "anthropic/*"],
 		rubric: [{ id: "openai-research", role: "planner", model: FAKE_CODEX_REF }] }));
-	routeNamed(h.b.home, [ASTRA, "openai/gpt-6.1-sol", "anthropic/claude-opus-5-5", "anthropic/claude-opus-5", "anthropic/claude-sonnet-5-5"]);
+	routeNamed(h.b.home, [ASTRA, "openai/gpt-6.1-sol", "openai/gpt-5.1-codex-max", OPUS, "anthropic/claude-sonnet-5-5"]);
 	covered(h.b.home);
-	const operatorModel = h.b.provider.addScript("pc3-operator", [
-		{ kind: "tool_calls", calls: [{ id: "astra", name: "cp_parent", args: { action: "model_pick", quote: "codex astra extra high" } }] },
-		{ kind: "text", text: "issued" },
-		{ kind: "tool_calls", calls: [{ id: "opus", name: "cp_parent", args: { action: "model_pick", quote: "use opus" } }] },
-		{ kind: "text", text: "refused" },
-	]);
+	writeFileSync(join(h.b.home, LAYOUT.state, "model-windows.json"), JSON.stringify({ recorded_at: isoTimestamp(), windows: { "anthropic/claude-sonnet-6": 200_000 } }));
+	const pick = (id: string, quote: string) => ({ kind: "tool_calls" as const, calls: [{ id, name: "cp_parent", args: { action: "model_pick", quote } }] });
+	const said = ["codex astra extra high", "use sonnet", "opus max", "max"];
+	const operatorModel = h.b.provider.addScript("pc3-operator", said.flatMap((quote, at) => [pick(`q${at}`, quote), { kind: "text" as const, text: "done" }]));
 	h.b.agent.writeModels(h.b.provider);
 	saveOperatorTarget({ home: h.b.home, mode: "multi", hostPid: 0, parentPid: 0 }, { PI_HOME: h.b.home });
 	const op = startPiChild({ cwd: h.b.home, model: operatorModel, extensions: [CP_BRIDGE_EXTENSION], sessionDir: join(h.b.home, "operator-sessions"),
 		env: { ...h.b.agent.env, PI_HOME: h.b.home, CP_HOME: h.b.home } });
 	t.after(() => op.close());
-	for (const [n, message] of ["codex astra extra high", "use opus"].entries()) {
+	for (const [n, message] of said.entries()) {
 		await op.prompt(message);
 		await waitFor(() => op.eventsOfType("agent_settled").length, (count) => count > n, { timeoutMs: 60_000, what: `operator turn ${n}` });
 	}
 	const picks = op.eventsOfType("tool_execution_end") as unknown as End[];
-	const astra = picks.find((each) => each.toolCallId === "astra"), opus = picks.find((each) => each.toolCallId === "opus");
+	const [astra, sonnet, opusMax, max] = said.map((_, at) => picks.find((each) => each.toolCallId === `q${at}`));
 	await op.close();
 	assert.notEqual(astra?.isError, true, text(astra));
 	assert.deepEqual([astra?.result.details?.model, astra?.result.details?.thinking, astra?.result.details?.driver], [ASTRA, "xhigh", undefined]);
 	assert.match(text(astra), /runs on the Codex CLI \(the model's provider decides; no driver needed\)/);
-	assert.equal(opus?.isError, true, text(opus));
-	assert.match(text(opus), /is ambiguous: it fits anthropic\/claude-opus-5-5, anthropic\/claude-opus-5; name one of them/);
+	assert.equal(sonnet?.isError, true, text(sonnet));
+	assert.match(text(sonnet), /is ambiguous: it fits anthropic\/claude-sonnet-5-5, anthropic\/claude-sonnet-6; name one of them/);
+	assert.notEqual(opusMax?.isError, true, text(opusMax));
+	assert.deepEqual([opusMax?.result.details?.model, opusMax?.result.details?.thinking], [OPUS, "max"]);
+	assert.equal(max?.isError, true, text(max));
+	assert.match(text(max), /the quote names no model picp knows/);
 	const quote = astra?.result.details?.operator_quote as OperatorModelPickReference;
 	assert.equal(quote.version, 1, "no driver: a v1 proof");
 	const job = await h.job();

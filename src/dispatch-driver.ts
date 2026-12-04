@@ -83,6 +83,8 @@ export async function resolveDriverRoute(
 	if (ctx.explicit === "pi") {
 		if (locked !== undefined && locked !== "pi") throw new NativeDriverError(`refused: ${ctx.jobId} started on ${locked} and a started job keeps its driver; dispatch a new job to run pi`);
 		if (locked === undefined && !enabled.includes("pi")) throw piUnchecked(ctx.jobId, "asks for pi");
+		const unbound = locked === undefined && !override ? unboundRefusal(ctx.jobId, route.override ?? configuredRow?.model, configuredRow, route.override !== undefined, enabled) : undefined;
+		if (unbound) throw unbound;
 		const pi = await resolveWithCapacity(route, config, probe, capacity);
 		return { ...pi, requested_driver: "pi", driver: "pi", driver_reason: bounded(override?.reason ?? "explicit: cp_dispatch driver pi") };
 	}
@@ -96,6 +98,8 @@ export async function resolveDriverRoute(
 	const fresh = ctx.explicit === undefined && locked === undefined;
 	const rule = !route.override ? rowOf(picked, config) : fresh ? configuredRow : undefined;
 	const bound = fresh ? boundCli(picked.model, rule, route.override !== undefined, enabled) : undefined;
+	const unbound = fresh && !bound ? unboundRefusal(ctx.jobId, picked.model, rule, route.override !== undefined, enabled) : undefined;
+	if (unbound) throw unbound;
 	// The provider's CLI first; otherwise an Auto row resolves from the picked model and a pin stays its CLI.
 	const resolved = bound ? { cli: bound, pinned: rule?.driver !== undefined } : fresh && rule ? rowCli({ model: picked.model, thinking: picked.thinking, driver: rule.driver }, enabled) : undefined;
 	const auto = resolved?.pinned === false;
@@ -183,10 +187,23 @@ function boundCli(model: string | undefined, row: { driver?: RoutingDriver } | u
 	return cli !== undefined && enabled.includes(cli) && (overridden || row?.driver !== "pi") ? cli : undefined;
 }
 
-/** `config` with row `id`'s fallbacks a checked provider CLI binds removed: they never run on pi. */
+/**
+ * Why `model` may not run: its provider's CLI is unchecked. A pinned row on its own model (pi explicit, a native pin
+ * refused by its own checks), a row pinned to that CLI and a pi-only home pass; a human's pi pick never reaches here.
+ */
+function unboundRefusal(jobId: string, model: string | undefined, row: { driver?: RoutingDriver } | undefined, overridden: boolean,
+	enabled: readonly RoutingDriver[]): NativeDriverError | undefined {
+	const cli = model === undefined ? undefined : providerCli(model);
+	if (cli === undefined || enabled.includes(cli) || enabled.every((each) => each === "pi") || row?.driver === cli || (row?.driver !== undefined && !overridden)) return undefined;
+	const label = nativeDriverSpec(cli).label;
+	return new NativeDriverError(`refused: ${jobId} names ${model}, which runs only on its provider's ${label}, and the ${label} is unchecked as a worker CLI (checked: ${enabled.join(", ")}); check it in Settings → Model routing → Worker CLIs, pin the rule to pi, or pick another model`, "switch");
+}
+
+/** `config` with row `id`'s provider-bound fallbacks removed (a home with a native CLI): pi never runs them. */
 function unboundLane(config: RoutingConfig, id: string | undefined, enabled: readonly RoutingDriver[]): RoutingConfig {
+	if (enabled.every((each) => each === "pi")) return config;
 	return { ...config, rubric: config.rubric.map((row) => row.id !== id || !row.fallbacks ? row
-		: { ...row, fallbacks: row.fallbacks.filter((model) => boundCli(model, undefined, true, enabled) === undefined) }) };
+		: { ...row, fallbacks: row.fallbacks.filter((model) => providerCli(model) === undefined) }) };
 }
 
 /** The checked worker CLIs; an unreadable data/native.json resolves Auto as pi (native pins refuse by name). */
