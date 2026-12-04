@@ -21,6 +21,11 @@ type RecordLine =
 /** `get_session_stats` `contextUsage`: the last `getContextUsage()` reading, null tokens before any. */
 export type ContextUsage = { tokens: number | null; contextWindow?: number; percent?: number };
 
+/** pi's user `message` row for a logged operator text: what model_pick issues from and the parent re-reads. */
+export function operatorTextEntry(line: { id: string; text: string; at: string }): SessionEntry {
+	return { type: "message", id: line.id, timestamp: line.at, message: { role: "user", content: [{ type: "text", text: line.text }], timestamp: Date.parse(line.at) } } as SessionEntry;
+}
+
 /** Append-only, so a death mid-write loses at most its own last line; an unparsable line is skipped. */
 export class ParentRecord {
 	readonly file: string;
@@ -107,9 +112,7 @@ export class ParentRecord {
 
 	/** pi's `get_entries` rows for the operator texts; `since` is an entry id, and an unknown one is refused as pi does. */
 	entries(since?: string): SessionEntry[] {
-		const all = this.lines().flatMap((line): SessionEntry[] => line.type === "operator_text"
-			? [{ type: "message", id: line.id, timestamp: line.at, message: { role: "user", content: [{ type: "text", text: line.text }], timestamp: Date.parse(line.at) } } as SessionEntry]
-			: []);
+		const all = this.lines().flatMap((line): SessionEntry[] => (line.type === "operator_text" ? [operatorTextEntry(line)] : []));
 		if (since === undefined) return all;
 		const at = all.findIndex((entry) => entry.id === since);
 		if (at === -1) throw new Error(`unknown entry id ${since}`);

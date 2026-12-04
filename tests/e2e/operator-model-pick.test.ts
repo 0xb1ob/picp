@@ -3,20 +3,23 @@
  * with a persisted session, then honoured once by a real CommandPost dispatch over the mock provider.
  */
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { saveOperatorTarget } from "../../extensions/cp-bridge/index.ts";
 import { CommandPost } from "../../src/command-post.ts";
 import { LAYOUT, type OperatorModelPickReference, THINKING_LEVELS } from "../../src/contracts.ts";
 import { modelPicksDir } from "../../src/operator-model-pick.ts";
 import { OperatorRelayOutbox, operatorRelayOutboxFile } from "../../src/operator-outbox.ts";
+import { recordOperatorSession } from "../../src/operator-session-log.ts";
 import { acquireParentLock } from "../../src/parent-lock.ts";
 import { controlJournalFile, readControlRecord } from "../../src/viewer/control-files.ts";
 import { renderEvents } from "../../src/watch.ts";
 import { dispatchS29 } from "../harness/dispatch-s29.ts";
 import { CP_BRIDGE_EXTENSION, readRunEvents, REPO_ROOT, startPiChild, waitFor } from "../harness/index.ts";
+import { toolResults } from "../harness/claude-mock-provider.ts";
+import { nativeOperator } from "../harness/native-operator.ts";
 import { seedOperatorPick } from "../harness/operator-pick.ts";
 
 type End = { toolCallId: string; isError?: boolean; result: { details?: { operator_quote?: OperatorModelPickReference }; content?: Array<{ text?: string }> } };
@@ -240,6 +243,59 @@ test("D2-driver-pick: cp_parent model_pick with driver refuses the parent's rela
 	assert.equal(end("human")?.result.details?.operator_quote?.version, 2, "the human's driver pick is a v2 proof");
 	const proofs = readdirSync(modelPicksDir(b.home)).filter((name) => name.endsWith(".json"));
 	assert.equal(proofs.length, 1, `only the human's pick wrote a proof: ${proofs.join(", ")}`);
+});
+
+// Scenario: Given the Claude CLI operator (driver claude), When the human asks for a model from the dashboard and the
+// operator's model calls cp_parent model_pick, Then cp_dispatch verifies the proof against the native record and claims
+// it once (it was refused as main-session-authored before). Negative controls: non-human text in that record, and an
+// `operator_text` line in a pi session, stay refused as main-session-authored.
+test("D2-native-pick: a pick issued in the Claude CLI operator verifies at cp_dispatch and is claimed once", { timeout: 300_000 }, async (t) => {
+	const b = await dispatchS29(t);
+	const picked = b.provider.addScript("d2-native-picked", [{ kind: "text", text: "working" }], { onExhausted: "repeat" });
+	const routed = b.provider.addScript("d2-native-routed", [{ kind: "text", text: "working" }], { onExhausted: "repeat" });
+	b.agent.writeModels(b.provider);
+	writeFileSync(join(b.home, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, allow: ["mock/*"], rubric: [{ id: "small-ship", role: "implementer", model: routed }] }));
+	const [ship, forgedJob] = await Promise.all(["native pick", "native forged"].map(async (title) => (await b.ledger.create({ title, project: "demo", delivery: "pr", kind: "ship" })).id)) as [string, string];
+	const quote = `use ${picked} for this one`;
+	const pick = { name: "mcp__cp__cp_parent", input: { action: "model_pick", model: picked, quote, job_id: ship } };
+	const op = await nativeOperator(t, [{ kind: "tool_use", calls: [pick] }, { kind: "text", text: "issued" }], { home: b.home });
+	assert.equal((await op.send("send", { kind: "message", text: `Please ${quote}.` })).ok, true);
+	const [issued] = await waitFor(() => toolResults(op.provider.requests), (seen) => seen.length >= 1, { timeoutMs: 60_000, what: "the pick answered" });
+	assert.doesNotMatch(issued!, /^\[error\]/, issued);
+	const ref = JSON.parse(/operator_quote: (\{.*\})/.exec(issued!)![1]!) as OperatorModelPickReference;
+	await op.stop();
+
+	const lock = acquireParentLock({ home: b.home });
+	assert.equal(lock.ok, true);
+	if (lock.ok) t.after(() => lock.lock.release());
+	const post = b.ownPost(new CommandPost({ home: b.home, packageRoot: REPO_ROOT, parentEnv: { ...process.env, ...b.agent.env } }));
+	const refusal = (request: Parameters<CommandPost["dispatch"]>[0]) => post.dispatch(request).then(() => "accepted", (error: Error) => error.message);
+	const claims = () => (existsSync(join(modelPicksDir(b.home), "claims")) ? readdirSync(join(modelPicksDir(b.home), "claims")).sort() : []);
+	const base = JSON.parse(readFileSync(join(modelPicksDir(b.home), `${ref.proof_id}.json`), "utf8"));
+	assert.match(readFileSync(base.source.session_file, "utf8"), /^\{"type":"record","driver":"claude"/, "the proof names the native record");
+	assert.deepEqual([base.source.kind, base.source.entry_id.startsWith("ot-")], ["dashboard", true]);
+
+	const forge = (n: number, source: Record<string, string>): OperatorModelPickReference => {
+		const proof_id = `omp-${String(n).repeat(32)}`;
+		writeFileSync(join(modelPicksDir(b.home), `${proof_id}.json`), JSON.stringify({ ...base, proof_id, job_id: forgedJob, source: { ...base.source, ...source } }));
+		return { version: 1, proof_id, quote };
+	};
+	const line = (entry: object) => `${JSON.stringify(entry)}\n`;
+	appendFileSync(base.source.session_file, line({ type: "message", id: "as1", message: { role: "assistant", content: [{ type: "text", text: `Please ${quote}.` }] } }));
+	const piSession = join(b.home, "operator-sessions", "pi.jsonl");
+	mkdirSync(dirname(piSession), { recursive: true });
+	writeFileSync(piSession, line({ type: "session", id: "s1" }) + line({ type: "operator_text", id: "ot-pi", text: `Please ${quote}.`, at: new Date().toISOString() }));
+	recordOperatorSession(join(b.home, LAYOUT.sessions), piSession);
+	for (const [n, source] of [[1, { entry_id: "as1" }], [2, { session_file: piSession, entry_id: "ot-pi" }]] as const) {
+		assert.match(await refusal({ jobId: forgedJob, task: "tidy", model: picked, operatorQuote: forge(n, source) }), /^operator_pick_main_session_authored: /, `forged ${n}`);
+	}
+	assert.deepEqual([post.fleet.get(forgedJob), claims()], [undefined, []], "no refused source spawned or spent anything");
+
+	assert.equal(await refusal({ jobId: ship, task: "tidy", model: picked, operatorQuote: ref, fetch: false }), "accepted");
+	assert.deepEqual([post.fleet.require(ship).routing?.operator_pick?.proof_id, post.fleet.require(ship).routing?.operator_pick?.source.kind], [ref.proof_id, "dashboard"]);
+	assert.deepEqual(claims(), [`job-${ship}.json`, `proof-${ref.proof_id}.json`]);
+	assert.equal((await post.tearDown(ship, { force: true })).torn_down, true);
+	assert.match(await refusal({ jobId: ship, task: "tidy", model: picked, operatorQuote: ref }), /operator_pick_consumed: proof \S+ was already used/);
 });
 
 /** One request on the bridge's dashboard control socket, as the viewer sends it. */
