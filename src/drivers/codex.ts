@@ -164,6 +164,10 @@ const SHIP_TOOLS = [
 /** C7b: what a Codex ship implementer (delivery pr) is told after the profile body. */
 export const CODEX_SHIP_ADDENDUM = [
 	...SHIP_TOOLS,
+	"Before Node/npm checks, probe in your worker shell: `command -v node && command -v npm`, then `node --version && npm --version`.",
+	"If a required executable is missing, keep editing, run unaffected checks, push, and name the skipped commands in report_result:",
+	"local checks not run: missing executable; delegated to required CI on <sha> (use the pushed SHA).",
+	"If present but a probe or check fails, fix it or report blocked: check failed, with command and exit code. A probe is not a passed check.",
 	"Then git_push (HEAD to origin/<job>, never forced), pr_create once for the draft PR, and report_result once with",
 	"head_sha. pr_review_reply and pr_thread_resolve act on this job's PR only (thread and comment ids from gh_read",
 	"`pr threads`). Sub-agents and web search are refused.",

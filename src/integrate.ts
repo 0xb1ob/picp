@@ -77,8 +77,9 @@ import { changeRequestObserver, projectForge } from "./forge-runtime.ts";
 import { parseChangeRequestUrl } from "./forge-url.ts";
 import type { ForgeObserver } from "./forges/adapter.ts";
 import { type HandoffPort, reviewThenHandoff } from "./human-handoff.ts";
-import { type CiRun, ghCiRuns, readCiForHead, readReviewPassVerdict, shaMatches } from "./merge-ask.ts";
-import { readOlderBranchRuns, retryTransientRead, statusRunner } from "./actions-ci.ts";
+import { ghCiRuns, readCiForHead, readReviewPassVerdict, shaMatches } from "./merge-ask.ts";
+import { type ActionsRun, readOlderBranchRuns, retryTransientRead, statusRunner } from "./actions-ci.ts";
+import { requiredCheckGate } from "./required-checks.ts";
 import { ciRunRef, formatRunRef } from "./ci-run-ref.ts";
 import { readDrain } from "./drain.ts";
 import { type MainCiScope, mainRedHold, readMainTipRuns } from "./main-ci.ts";
@@ -457,14 +458,14 @@ export class Integrator {
 			});
 		}
 		const mainCiScope = async (): Promise<MainCiScope> => (await this.#options.mainCiScope?.(record.project)) ?? { enforce: false, reason: "no main-CI scope wired" };
-		let observed: Promise<CiRun[]> | undefined; // one Actions observation of this head per advance
+		let observed: Promise<ActionsRun[]> | undefined;
 		const readRuns = () => (observed ??= retryTransientRead((timeoutMs) => ghCiRuns({ cwd, timeoutMs, exec: statusRunner((dir, bin, args, opts) => this.#run(dir, bin, args, opts)) })(head)));
 		const mainRed = await mainRedHold({ home: this.#options.home, project: record.project, branch, head, ancestry: () => this.#ancestry(cwd, branch, "main"), runs: readRuns, scope: mainCiScope, tip: () => readMainTipRuns(cwd, statusRunner((dir, bin, args, opts) => this.#run(dir, bin, args, opts))) });
 		if (mainRed.fact) facts.push(mainRed.fact); // k52: a red origin/main pauses every merge path below, fix-forward excepted
 		if (mainRed.hold) return this.#write({ jobId, branch, step: "merge", next: "wait", facts: [...facts, mainRed.hold], prUrl, headSha: head, reason: `${jobId}: ${mainRed.hold}` });
 
 		// CI, for the head that would merge: every Actions run and attempt job on exactly that sha.
-		let runsParsed: CiRun[];
+		let runsParsed: ActionsRun[];
 		try {
 			runsParsed = await readRuns();
 		} catch (error) {
@@ -485,6 +486,11 @@ export class Integrator {
 		const older = ci.ci === "unknown" && !runsParsed.length ? await readOlderBranchRuns({ cwd, exec: statusRunner((dir, bin, args, opts) => this.#run(dir, bin, args, opts)), branch, head }).catch((error: Error) => error) : [];
 		if (older instanceof Error) facts.push(`ci: branch runs unreadable — ${older.message.slice(0, 200)}`);
 		else if (older.length) ci = readCiForHead({ branch, headSha: head, runs: older });
+		if (ci.ci !== "failed") {
+			const gate = await requiredCheckGate(cwd, (dir, bin, args) => this.#run(dir, bin, args), head, runsParsed);
+			if (gate?.next === "failed") ci = { action: "refuse", ci: "failed", head, reason: gate.reason };
+			else if (gate) return this.#write({ jobId, branch, step: "ci", next: gate.next, facts: [...facts, gate.reason], prUrl, headSha: head, reason: `${jobId}: ${gate.reason}. Nothing was merged.` });
+		}
 		const runRef = ci.ci === "failed" ? formatRunRef(ciRunRef(runsParsed, head, prUrl)) : "";
 		facts.push(`ci: ${ci.ci} — ${ci.reason}${runRef}`);
 		/** Set only when the repository itself answered "no workflows" (`src/ci-configured.ts`). */

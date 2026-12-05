@@ -249,6 +249,7 @@ function runnerFor(world: World, calls: Calls, worktree?: string): CommandRunner
 				}
 				return { status: 0, stdout: typeof answer === "string" ? answer : JSON.stringify(answer), stderr: "" };
 			}
+			if (args[1] === "graphql" && args.at(-1)?.includes("requiredStatusCheckContexts")) return { status: 0, stdout: JSON.stringify({ data: { repository: { defaultBranchRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [] } } } } }), stderr: "" };
 			if (args[0] === "api" && args[1]?.includes("rules/branches")) {
 				if (world.rules && "fail" in (world.rules as GhFail)) return { status: 1, stdout: "", stderr: (world.rules as GhFail).fail };
 				return { status: 0, stdout: JSON.stringify(world.rules ?? []), stderr: "" };

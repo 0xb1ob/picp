@@ -69,11 +69,12 @@ test("CX-7a: a codex ship job commits, pushes only its branch, opens a draft PR,
 	writeFileSync(join(hooks, "pre-commit"), `#!/bin/sh\ntouch '${hook}'\n`, { mode: 0o755 });
 	const before = h.originRefs();
 	h.setScript({ turns: [[
+		{ kind: "shell", command: "PATH=empty; command -v node || printf 'node unavailable\\n'" },
 		{ kind: "shell", command: "mkdir -p src && printf 'x\\n' > src/x.txt" },
 		{ kind: "tool", tool: "git_commit", arguments: { message: "Add src/x.txt" } },
 		{ kind: "tool", tool: "git_push", arguments: {} },
 		{ kind: "tool", tool: "pr_create", arguments: { title: "Ship x", body: "Codex ship e2e." } },
-		{ kind: "tool", tool: "report_result", arguments: h.shipReport(job.id) },
+		{ kind: "tool", tool: "report_result", arguments: h.shipReport(job.id, "pr", { summary: "npm run typecheck: local checks not run: missing executable; delegated to required CI on {{HEAD}}" }) },
 		{ kind: "message", text: "Reported." },
 	]] });
 	const [dispatched] = (await h.run([job.dispatch({ task: "Add src/x.txt." }), h.awaitEnvelope(job.id), h.pause(2)])).filter((end) => end.toolName === "cp_dispatch");
@@ -87,6 +88,11 @@ test("CX-7a: a codex ship job commits, pushes only its branch, opens a draft PR,
 	assert.equal(after["refs/heads/main"], before["refs/heads/main"], "main unchanged");
 	assert.deepEqual(Object.keys(after).filter((ref) => before[ref] !== after[ref]), [`refs/heads/${job.id}`], "only the job branch moved");
 	assert.equal(envelope(h, job.id).head_sha, head);
+	assert.match(transcript(h, job.id), /node unavailable\\n/);
+	assert.equal(envelope(h, job.id).summary, `npm run typecheck: local checks not run: missing executable; delegated to required CI on ${head}`);
+	const instructions = readFileSync(join(h.b.home, paths.runDir(job.id), "codex-system-prompt.md"), "utf8");
+	assert.match(instructions, /command -v node && command -v npm/);
+	assert.match(instructions, /local checks not run: missing executable; delegated to required CI on <sha>/);
 	assert.equal(h.git(job.id, "show", "HEAD:src/x.txt"), "x");
 	assert.equal(existsSync(hook), false, "C3: git ran no repository hook");
 	assert.ok(existsSync(join(h.git(job.id, "rev-parse", "--path-format=absolute", "--git-common-dir"), "hooks", "pre-commit")), "the hook sat in the worktree's common dir");
@@ -119,6 +125,23 @@ test("CX-7a: a codex ship job commits, pushes only its branch, opens a draft PR,
 	assert.equal((ofType(h, job.id, "native_thread_deleted")[0]?.payload as { deleted?: boolean } | undefined)?.deleted, true);
 	// KC5 for teardown's own delete server too: its scope is killed or collected.
 	await allScopesKilled(h);
+	assertClean(h);
+});
+
+test("Codex PR: a present executable with a failing check reports blocked", { skip, timeout: 180_000 }, async (t) => {
+	const h = await shipHome(t);
+	const job = await h.job("pr", "ship");
+	const check = "node -e 'process.exit(42)'";
+	h.setScript({ turns: [[
+		{ kind: "shell", command: "command -v node && node --version" },
+		{ kind: "shell", command: `${check}; result=$?; printf '%s' "$result" > check.exit; exit "$result"` },
+		{ kind: "tool", tool: "report_result", arguments: h.shipReport(job.id, "pr", { status: "blocked", pr_url: undefined, summary: "check failed", blockers: [`${check}: exit 42`] }) },
+	]] });
+	await h.run([job.dispatch({ task: `Run ${check}.` }), h.awaitEnvelope(job.id)]);
+	assert.match(readFileSync(join(h.b.home, paths.runDir(job.id), "codex-system-prompt.md"), "utf8"), /fix it or report blocked: check failed/);
+	assert.equal(readFileSync(join(h.worktree(job.id), "check.exit"), "utf8"), "42");
+	assert.equal(envelope(h, job.id).status, "blocked");
+	assert.deepEqual(envelope(h, job.id).blockers, [`${check}: exit 42`]);
 	assertClean(h);
 });
 

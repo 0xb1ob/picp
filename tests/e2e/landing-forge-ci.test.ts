@@ -19,6 +19,25 @@ import { routeNamed, argOf, captureSpawns, advanceBase, git, readRunEvents, reba
 import { writeWindowPass } from "../harness/review-window.ts";
 import { SKIP, CANARY, type RunRow, type Reply, type Route, run, json, runsBody, setupJob, mergeAndDeleteHead, type GitlabReply, startFakeGitlab, landOnOrigin, startStack, mergedCalls, MERGE, deployJobs, afterMergeRecord } from "./landing-helpers.ts";
 
+test("landing: only successful required jobs on the pushed head permit integration", { skip: SKIP, timeout: 180_000 }, async (t) => {
+	const s = await startStack(t);
+	const live = await s.held("required CI", 911);
+	writeWindowPass(s.home, live.jobId, live.head, "2026-01-01T00:00:00Z");
+	const parent = git(s.post.registry.pathOf("demo"), "rev-parse", "main");
+	assert.notEqual(parent, live.head);
+	const rule = { type: "REQUIRED_STATUS_CHECKS", parameters: { requiredStatusChecks: [{ context: "test" }] } };
+	const policy = { branchProtectionRule: { requiresStatusChecks: true, requiredStatusCheckContexts: ["lint"] }, rules: { nodes: [rule], pageInfo: { hasNextPage: false } } };
+	for (const scenario of ["unreadable", "missing", "skipped", "parent", "head"]) {
+		const jobs = ["lint", ...(scenario === "missing" ? [] : ["test"])].map((name, id) => ({ id: id + 1, name, status: "completed", conclusion: scenario === "skipped" && name === "test" ? "skipped" : "success" }));
+		s.setGh({ integration: true, runs: [run(911, scenario === "parent" ? parent : live.head, "completed", "success")], jobs: { 911: jobs }, routes: [{ match: "api graphql", replies: [scenario === "unreadable" ? json({ errors: [{}] }) : json({ data: { repository: { defaultBranchRef: policy } } })] }] });
+		const result = await s.integrate(live.jobId);
+		if (scenario === "head") assert.equal(mergedCalls(result.calls).length, 1, result.text);
+		else {
+			assert.equal(result.record.next, scenario === "unreadable" ? "retry" : "wait", result.text);
+			assert.deepEqual(result.calls.filter(call => /^pr (ready|merge) /.test(call)), []);
+		}
+	}
+});
 test("landing S16: automatic green CI reviews use the current mandate reviewer", { skip: SKIP, timeout: 180_000 }, async (t) => {
  const s = await startStack(t, { continuation: true });
  const live = await s.held("S16 automatic reviewer", 916);

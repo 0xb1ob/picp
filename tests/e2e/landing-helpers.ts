@@ -213,6 +213,7 @@ if (args[0] === "pr" && args[1] === "view") {
   if (branch) out({ number: state.prs[branch].number, url: state.prs[branch].url, state: "OPEN", mergeable: "MERGEABLE", mergeStateStatus: state.permission === null ? undefined : state.permission || "CLEAN",
     headRefName: branch, headRefOid: heads()[branch], baseRefName: "main", isDraft: false, autoMergeRequest: null });
 }
+if (args[0] === "api" && path === "graphql" && line.includes("requiredStatusCheckContexts")) out({ data: { repository: { defaultBranchRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [] } } } } });
 if (state.integration && args[0] === "api" && path.includes("/rules/branches/")) out([]);
 if (state.integration && args[0] === "pr" && args[1] === "update-branch") {
   const branch = branchOf[args[args.length - 1]];
