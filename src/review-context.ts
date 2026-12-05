@@ -17,7 +17,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { GitRunner } from "./default-base.ts";
 import { githubReviewEvidence } from "./forges/github.ts";
-import { repairBinding } from "./repair-binding.ts";
+import type { RepairBinding } from "./repair-binding.ts";
 
 export const REVIEW_CONTEXT_MAX_BYTES = 300_000;
 export const REVIEW_CONTEXT_FILE = "context.md";
@@ -36,10 +36,9 @@ const TEST_PATH = /(?:^|\/)(?:tests?|__tests__)\/|\.(?:test|spec)\.[^/]+$/;
 const DATA_PATH = /(?:^|\/)(?:fixtures?|__fixtures__|testdata|data)\/|\.(?:jsonl?|ndjson|csv|tsv|txt|log|xml|ya?ml|snap)$/i;
 const LARGE_DATA_BYTES = 32_000;
 
-export async function stageReviewEvidence(req: ReviewContextRequest, run: string, digest?: string, delta?: string) {
-	const repair = repairBinding(run);
+export async function stageReviewEvidence(req: ReviewContextRequest, repair?: RepairBinding, digest?: string, delta?: string) {
 	const evidence = await githubReviewEvidence(req.clone, repair?.url ?? req.branch, req.headSha);
-	let repairDelta = delta ? "diff.md" : "not applicable";
+	let repairDelta = repair && delta ? "diff.md" : "not applicable";
 	if (repair && repair.headSha !== delta) {
 		const diff = await read(req.git, req.clone, ["diff", repair.headSha, req.headSha]);
 		repairDelta = diff.ok && Buffer.byteLength(diff.out) <= REVIEW_CONTEXT_MAX_BYTES ? "repair-delta.md" : "unavailable";

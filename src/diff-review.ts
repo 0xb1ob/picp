@@ -49,6 +49,7 @@ import type { Sender } from "./send.ts";
 import { ReviewRunsError, type ReviewRuns, type ReviewWait, type ReviewWakeup } from "./review-runs.ts";
 import { taskAddendaBlock } from "./task-addenda.ts";
 import { binding, verifyGeneration } from "./approved-inputs.ts";
+import { repairBinding } from "./repair-binding.ts";
 import { publishRecoveryFile } from "./gate-recovery.ts";
 import { materializeReviewContext, reviewContextPointer, stageReviewEvidence } from "./review-context.ts";
 import type { WorkerManager } from "./worker-manager.ts";
@@ -482,7 +483,11 @@ export class DiffReview {
 					`hand the branch back with a scope decision, answer its one final-fix checkpoint, or drop it.`,
 			);
 		}
-		const base = await resolveDefaultBase(git, clone);
+		const run = join(home, paths.runDir(jobId)), repair = repairBinding(run);
+		const base = repair?.base ?? await resolveDefaultBase(git, clone);
+		if (repair && (repair.head !== branch || (await git(clone, ["check-ref-format", `refs/heads/${base}`])).status !== 0)) {
+			throw new DiffReviewError("Invalid bound PR target or head; cannot review the canonical diff.");
+		}
 		const fullRange = `origin/${base}...origin/${branch}`;
 		const full = await git(clone, ["diff", fullRange]);
 		if (full.status !== 0) throw new DiffReviewError(`git diff ${fullRange} failed in ${clone}: ${full.stderr.trim() || "no output"}`);
@@ -571,7 +576,7 @@ export class DiffReview {
 		// the materialized diff, the frozen original task it was dispatched with
 		// (do8.4) and the read-only repository context (R2). All are files; none is inlined.
 		const taskCopy = copyOriginalTask({ home, jobId, scratch });
-		const run = join(home, paths.runDir(jobId)), approved = binding(run);
+		const approved = binding(run);
 		if (approved) {
 			const dir = join(scratch, "approved-inputs", approved.digest);
 			const files = verifyGeneration(run, approved.digest);
@@ -584,7 +589,7 @@ export class DiffReview {
 		}
 		const addenda = (approved ? `\nRead all approved inputs, including governing addenda, in approved-inputs/${approved.digest}/.` : taskAddendaBlock({ home, jobId, scratch })) + continuityInputsBlock(this.#options.mandates, jobId);
 		const packet = { git, clone, base, branch, headSha, scratch };
-		await stageReviewEvidence(packet, run, approved?.digest, deltaFrom);
+		await stageReviewEvidence(packet, repair, approved?.digest, deltaFrom);
 		const context = await materializeReviewContext(packet);
 		const profile = profileForRole(this.#options.profilesDir, "gate-reviewer");
 		const selection = selectReviewerModel({ model: request.model, record, registry: this.#options.registry, mandates: this.#options.mandates, now: now() });

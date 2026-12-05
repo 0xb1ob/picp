@@ -25,29 +25,50 @@ test("cp_review stages repair evidence from one PR snapshot without treating mis
 	h.reviewsRow(h.b.provider.addScript("evidence-pi", [{ kind: "text", text: "unused" }]));
 	const bin = h.env.PATH.split(":")[0]!;
 	const response = join(h.state, "pr.json");
-	writeFileSync(join(bin, "gh"), '#!/bin/sh\ncat "$EVIDENCE_FIXTURE"\n', { mode: 0o700 });
+	writeFileSync(join(bin, "gh"), '#!/bin/sh\ncase "$1" in run) cat "$EVIDENCE_FIXTURE.$3";; *) cat "$EVIDENCE_FIXTURE";; esac\n', { mode: 0o700 });
 	for (const state of ["pending", "stale SHA", "never-run"]) {
 		const id = `cp-evidence-${state.split(" ")[0]}`;
 		await h.heldShipJob(id);
 		const git = (...args: string[]) => execFileSync("git", ["-C", h.b.clone, ...args], { encoding: "utf8" }).trim();
 		git("fetch", "origin");
-		const head = git("rev-parse", `origin/${id}`), base = git("rev-parse", `${head}^`);
+		const target = git("rev-parse", `origin/${id}`), base = git("rev-parse", `${target}^`);
+		const release = `release-${id}`;
+		git("push", "origin", `${target}:refs/heads/${release}`);
+		git("checkout", "--detach", target);
+		writeFileSync(join(h.b.clone, "repair.txt"), "repair-only\n");
+		git("add", "repair.txt");
+		git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-m", "repair");
+		const head = git("rev-parse", "HEAD");
+		git("push", "origin", `HEAD:refs/heads/${id}`);
 		const { saveRepairBinding } = await import("../../src/repair-binding.ts");
-		saveRepairBinding(join(h.b.home, paths.runDir(id)), { head: id, base: "main", headSha: base, repo: "x/y", number: 1, url: "https://github.com/x/y/pull/1" });
-		writeFileSync(response, JSON.stringify({ body: "body password=fixture", headRefOid: state === "stale SHA" ? base : head,
-			statusCheckRollup: state === "never-run" ? [] : [{ status: state === "pending" ? "IN_PROGRESS" : "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://github.com/x/y/actions/runs/123/job/456" }] }));
+		saveRepairBinding(join(h.b.home, paths.runDir(id)), { head: id, base: release, headSha: base, repo: "x/y", number: 1, url: "https://github.com/x/y/pull/1" });
+		const url = "https://github.com/x/y/actions/runs/";
+		for (const [run, event, headSha] of [[1, "push", head], [2, "push", base], [3, "pull_request", head]]) {
+			writeFileSync(`${response}.${run}`, JSON.stringify({ event, headSha }));
+		}
+		writeFileSync(response, JSON.stringify({ url: "https://github.com/x/y/pull/1", body: "body password=fixture", headRefOid: state === "stale SHA" ? base : head,
+			statusCheckRollup: state === "never-run" ? [] : [{ status: "IN_PROGRESS", detailsUrl: `${url}123/job/456` },
+				...[`${url}1`, `${url}2`, `${url}3`, "https://external.example/check"].map(detailsUrl => ({ status: "COMPLETED", conclusion: "SUCCESS", detailsUrl }))] }));
 		nextTurn(h, [{ kind: "tool", tool: "read", arguments: { path: "review-evidence.json" } },
+			{ kind: "tool", tool: "read", arguments: { path: "diff.md" } },
 			{ kind: "tool", tool: "read", arguments: { path: "repair-delta.md" } }, { kind: "tool", tool: "report_verdict", arguments: verdict(id) }]);
 		await h.run([h.review(id)], { EVIDENCE_FIXTURE: response });
 		await h.reviewRun(id);
-		const [packet, diff] = toolResults(h).filter(entry => entry.tool === "read").slice(-2);
+		const [packet, canonical, diff] = toolResults(h).filter(entry => entry.tool === "read").slice(-3);
+		assert.match(resultText(canonical!), /repair-only/);
+		assert.doesNotMatch(resultText(canonical!), /REVIEWED-CHANGE-LINE/);
 		const evidence = JSON.parse(resultText(packet!));
 		assert.equal(evidence.expected_repair_base, base);
 		assert.equal(evidence.untrusted_pr_body, "body •••");
 		assert.equal(evidence.canonical_diff, "diff.md");
 		assert.equal(evidence.repair_delta, "repair-delta.md");
 		assert.match(resultText(diff!), /REVIEWED-CHANGE-LINE/);
-		assert.deepEqual(evidence.ci, state === "pending" ? [{ id: "123/job/456", name: "unnamed", state }] : state);
+		if (state === "pending") {
+			assert.deepEqual(evidence.ci.map((c: Record<string, unknown>) => [c.id, c.state, c.tested_sha, c.revision]), [
+				["123/job/456", "pending", null, "unknown"], ["1", "SUCCESS", head, "matching"],
+				["2", "unverifiable", base, "different"], ["3", "unverifiable", null, "unknown"], [null, "unverifiable", null, "unknown"],
+			]);
+		} else assert.equal(evidence.ci, state);
 		await h.b.closeParents();
 	}
 });
