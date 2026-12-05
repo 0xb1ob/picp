@@ -8,6 +8,8 @@ import { existsSync, mkdirSync, realpathSync, renameSync, writeFileSync } from "
 import { join, resolve } from "node:path";
 import { hitsNeedle } from "../mandate.ts";
 import { workflowScopeRefusal } from "../workflow-scope.ts";
+import { repairBinding } from "../repair-binding.ts";
+import { verifyRepair } from "./native-repair.ts";
 import { exec, FORGE_PR_FILE, type ForgeJob, type RecordedPr, recordedPr } from "./native-gh-read.ts";
 import { workerSigning } from "./worker-signing.ts";
 
@@ -28,6 +30,7 @@ const refuse = (text: string): ForgeReply => reply(`Refused: ${text}`, true);
 /** `hooksOff`: only the Codex driver passes it; every git call then starts with GIT_HOOKS_OFF. */
 export interface ForgeOptions {
 	hooksOff?: boolean;
+	prDelivery?: boolean;
 }
 
 function recordPr(runDir: string, pr: RecordedPr): void {
@@ -48,13 +51,14 @@ export interface ForgeWrites {
 export function forgeWrites(job: ForgeJob, env: NodeJS.ProcessEnv = process.env, options: ForgeOptions = {}): ForgeWrites {
 	const base = env.CP_BASE_BRANCH?.trim() || undefined;
 	const protectedBranches = [...new Set(["main", ...(base ? [base] : [])])];
-	const branch = job.job_id;
+	const binding = options.prDelivery ? repairBinding(job.runDir, true) : undefined;
+	const branch = binding?.head ?? job.job_id;
 	const gh = (args: string[]) => exec("gh", args, job.worktree, env);
 	const git = (args: string[]) => exec("git", [...(options.hooksOff ? GIT_HOOKS_OFF : []), ...args], job.worktree, env);
 	let creating: Promise<ForgeReply> | undefined;
 
 	const thisPr = (pr: number | undefined, verb: string): RecordedPr | string | undefined => {
-		const recorded = recordedPr(job.runDir);
+		const recorded = binding ?? recordedPr(job.runDir);
 		if (pr === undefined || pr === recorded?.number) return recorded;
 		return `${verb} reaches only this job's PR${recorded ? ` #${recorded.number} (${recorded.url})` : ", and pr_create has not opened it"}; #${pr} is refused.`;
 	};
@@ -71,6 +75,14 @@ export function forgeWrites(job: ForgeJob, env: NodeJS.ProcessEnv = process.env,
 			if (args.force === true) return refuse(`git_push never forces a push; merge origin/${branch} and push again.`);
 			if (protectedBranches.includes(target)) return refuse(`git_push never pushes ${target} (main and the base branch are refused); it pushes HEAD to origin/${branch} only.`);
 			if (target !== branch) return refuse(`git_push pushes only to origin/${branch}, this job's branch, not ${target}.`);
+			if (binding) {
+				try {
+					const current = repairBinding(job.runDir);
+					if (!current || current.url !== binding.url || current.head !== branch) throw new Error("repair binding changed");
+					await verifyRepair(job, current, env, true);
+					return reply(`Pushed HEAD to ${current.url} (${branch}).`, false);
+				} catch (error) { return refuse(`${(error as Error).message}; hand off to the operator`); }
+			}
 			const pushed = await git(["push", "origin", `HEAD:refs/heads/${branch}`]);
 			if (!pushed.ok && /non-fast-forward|fetch first|\[rejected\]/.test(pushed.out)) {
 				const merge = options.hooksOff ? `git_merge {ref: "origin/${branch}"}` : `\`git merge origin/${branch}\``;
@@ -89,6 +101,7 @@ export function forgeWrites(job: ForgeJob, env: NodeJS.ProcessEnv = process.env,
 			return reply(fetched.ok ? `Fetched origin.\n${fetched.out}` : `git_fetch failed:\n${fetched.out}`, !fetched.ok);
 		},
 		prCreate(args) {
+			if (binding) return Promise.resolve(reply(`Bound to existing PR: ${binding.url}`, false));
 			const recorded = recordedPr(job.runDir);
 			if (recorded !== undefined) return Promise.resolve(reply(`pr_create already opened this job's PR: ${recorded.url}`, false));
 			creating ??= (async () => {
@@ -162,6 +175,13 @@ async function gatedPaths(git: (args: string[]) => Promise<{ ok: boolean; out: s
 
 /** Codex's `git_commit`: `git add -A`, the staged-path gate over `exclude_paths`, then `git commit`; never a hook. */
 export async function gitCommit(job: ForgeJob, args: { message: string }, options: CommitOptions): Promise<ForgeReply> {
+	if (options.hooksOff) {
+		const binding = repairBinding(job.runDir, options.env.CP_DELIVERY === "pr");
+		if (binding) {
+			try { await verifyRepair(job, binding, options.env); }
+			catch (error) { return refuse(`${(error as Error).message}; hand off to the operator`); }
+		}
+	}
 	let identity: Record<string, string>;
 	try {
 		identity = commitIdentityEnv(job.worktree, options.env);
@@ -253,6 +273,13 @@ export interface CodexCheckpointOptions extends Omit<CommitOptions, "hooksOff"> 
  */
 export async function codexCheckpointCommit(job: ForgeJob, options: CodexCheckpointOptions): Promise<Checkpoint & { excluded?: string[]; unreviewed?: string[] }> {
 	const bounded = (text: string) => text.slice(0, 500);
+	let binding;
+	try { binding = repairBinding(job.runDir, options.push); }
+	catch (error) { return { error: (error as Error).message }; }
+	if (binding) {
+		try { await verifyRepair(job, binding, options.env); }
+		catch (error) { return { error: `${(error as Error).message}; hand off to the operator` }; }
+	}
 	let identity: Record<string, string>;
 	try {
 		identity = commitIdentityEnv(job.worktree, options.env);
@@ -287,6 +314,11 @@ export async function codexCheckpointCommit(job: ForgeJob, options: CodexCheckpo
 		...(hits.length > 0 ? { excluded: hits.slice(0, GATE_NAMES_MAX) } : {}), ...(held.length > 0 ? { unreviewed: held.slice(0, GATE_NAMES_MAX) } : {}),
 	};
 	if (!options.push) return { head: head.out, pushed: false, ...excluded };
+	if (binding) {
+		try { await verifyRepair(job, binding, options.env, true); }
+		catch (error) { return { head: head.out, pushed: false, error: `${(error as Error).message}; hand off to the operator`, ...excluded }; }
+		return { head: head.out, pushed: true, ...excluded };
+	}
 	const branch = job.job_id;
 	if (!branch || ["main", options.env.CP_BASE_BRANCH?.trim()].includes(branch)) return { head: head.out, pushed: false, error: `no job branch to push (${branch || "unset"})`, ...excluded };
 	const pushed = await exec("git", [...GIT_HOOKS_OFF, "push", "-q", "origin", `HEAD:refs/heads/${branch}`], job.worktree, options.env);

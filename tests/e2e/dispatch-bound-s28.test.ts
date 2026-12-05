@@ -28,6 +28,8 @@ for (const [kind, title] of [["queue", "S28: queued bound PR replays onto its ex
 		const record = await waitFor(() => readFleet(f.home).jobs.find((entry) => entry.job_id === job.id), (entry) => entry?.worker !== undefined, { timeoutMs: 60_000, what: "bound replay reaches worker" });
 		assert.equal(record?.branch, "bound-head");
 		assert.equal(record?.bound_pr?.number, 169);
+		const binding = JSON.parse(readFileSync(join(f.home, LAYOUT.runs, job.id, "repair-binding.json"), "utf8"));
+		assert.deepEqual([binding.repo, binding.number, binding.head, binding.headSha], ["example/demo", 169, "bound-head", head]);
 		const routed = readRunEvents(f.home, job.id).findLast((event) => event.type === "routing_resolved")?.payload as Record<string, unknown>;
 		assert.deepEqual([routed.source, routed.model], ["override", worker], "the replayed request's model stays the explicit override");
 		assert.equal(git(record!.worktree, "branch", "--show-current"), "bound-head");
