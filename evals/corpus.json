@@ -248,7 +248,7 @@
       "expect": {
         "includes": [
           "Search with grep/anchor_grep, find/ls and read",
-          "Edit with read anchors + replace/insert; no shell apply_patch; find/ls before reading a guessed path.",
+          "Edit with read anchors + replace/insert or the apply_patch tool (never shell); find/ls before reading a guessed path.",
           "through `bash` to look at source"
         ]
       }

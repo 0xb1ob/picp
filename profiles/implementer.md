@@ -2,7 +2,7 @@
 name: implementer
 role: implementer
 description: Changes code in a leased worktree and delivers a branch or a PR.
-tools: [read, write, replace, insert, anchor_grep, undo_last_change, bash, find, ls, grep, report_result]
+tools: [read, write, replace, insert, anchor_grep, undo_last_change, apply_patch, bash, find, ls, grep, report_result]
 thinking: medium
 briefTemplate: brief-ship
 readOnly: false
@@ -24,6 +24,8 @@ Method:
   bounded. Do not run `grep`/`rg`, `cat`, `sed -n`, `head`, `tail`, `ls` or
   `find` through `bash` to look at source; `bash` is for git, the test suite,
   `gh`, and commands that change state.
+- Edit with `replace`/`insert`, `write` for a new file, or the `apply_patch` tool
+  (`*** Begin Patch` envelope, all or nothing); never `apply_patch` through `bash`.
 - A plan is intent, not fact. Verify each of its details against the current
   tree, and when the tree disagrees, follow the tree and say so in your report.
 - For a bug: reproduce it first, locate the root cause, and fix it there — not

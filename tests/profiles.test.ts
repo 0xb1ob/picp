@@ -85,7 +85,7 @@ test("profile tools are built-ins, worker tools, or supplied by an activated pac
 	for (const { frontmatter: profile } of listProfiles(PROFILES_DIR)) {
 		const allowed = new Set([
 			"read", "bash", "edit", "write", "grep", "find", "ls",
-			"report_result", "report_verdict", "ask_operator",
+			"report_result", "report_verdict", "ask_operator", "apply_patch",
 			...(profile.packages ?? ROLE_PACKAGES[profile.role]).flatMap((name) => PACKAGE_TOOLS[name] ?? []),
 		]);
 		assert.equal(allowed.has("glob"), false, "glob is not a pi tool");
@@ -570,7 +570,7 @@ test("brief-ship is one compact delivery checklist that keeps every safeguard", 
 	// The brief is bounded so further edits must stay concise.
 	assert.doesNotMatch(ship, /bypass|without (a )?review|raise the cap/i, "the review scope paragraph grants no bypass");
 	const tooLong = `brief-ship is ${ship.length} chars; compact it or raise the ceiling on purpose`;
-	assert.ok(ship.length < 11250, tooLong);
+	assert.ok(ship.length < 11270, tooLong);
 	assert.match(ship, /credential comes only from the env var or file your task names[^]*never search files or the home/);
 	assert.equal(ship.match(/job_id: "\$\{job_id\}"/g)?.length, 1, "exactly one report_result example");
 	assert.equal(ship.match(/^## /gm)?.length, 1, "exactly one checklist section");
