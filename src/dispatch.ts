@@ -76,6 +76,7 @@ import { cleanupCreatedJobBranch, lastLine } from "./job-branch-cleanup.ts";
 import { resolveJobSkills, skillsBriefNote } from "./job-skills.ts";
 import type { ResolvedSkill } from "./viewer/skill-catalog.ts";
 import { assertBranchFree, type BindPrInput, bindFromOrigin, type BoundPrFacts, boundPrNote, checkoutBoundBranch } from "./pr-bind.ts";
+import { saveRepairBinding } from "./repair-binding.ts";
 import { assertResourcesFree, OPS_PROFILE_NAME, opsRequest } from "./ops-jobs.ts";
 import { withRunExecution } from "./schedule-native.ts";
 import { admitOperatorPick, decisionFields, driverOverrideEvent, driverOverrideOf, type PickRequest, withOperatorPick } from "./reroute.ts";
@@ -647,9 +648,7 @@ export class Dispatcher {
 		const lease = await options.leases.acquire(clone, { holder: issue.id, project: labels.project });
 		let recorder: RunRecorder | undefined;
 		let reservation: (() => void) | undefined;
-		// cp-bw4: only THIS call's branch may be cleaned up on the error path. A
-		// leftover branch from an older failure (or from a human) is somebody
-		// else's state and is refused loudly by `#createJobBranch` instead.
+		// Only clean up a branch this dispatch created.
 		let branchCreatedHere = false;
 		let boundCheckedOut = false; // picp-d0p: a bound branch is never this call's to delete; the error path only detaches.
 		try {
@@ -688,6 +687,7 @@ export class Dispatcher {
 			const originalTask = task.forInference + references + boundNote + continuityNote;
 			const runDir = join(options.home, paths.runDir(issue.id));
 			mkdirSync(runDir, { recursive: true });
+			if (kind === "ship" && delivery === "pr") saveRepairBinding(runDir, bound ?? null);
 			const artifactPath = join(options.home, paths.artifactDir(issue.id), delivery === "board" ? "board.json" : "report.md");
 			const brief = assembleBrief({
 				profile,

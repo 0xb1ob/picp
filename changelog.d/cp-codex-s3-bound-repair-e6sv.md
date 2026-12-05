@@ -1,0 +1,1 @@
+- Codex repairs now commit, push, checkpoint, and report against the existing PR head, refusing stale or protected bindings.
