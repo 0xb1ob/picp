@@ -10,7 +10,6 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { EscalationStore, gateOverride } from "../../src/escalation.ts";
 import { MandateStore } from "../../src/mandate.ts";
-import { addTaskAddendum } from "../../src/task-addenda.ts";
 import { CommandPost } from "../../src/command-post.ts";
 import {
 	type GateVerdict,
@@ -599,7 +598,7 @@ test("P11d-unanswered: pipeline: without a human answer nothing is dispatched", 
 	await b.post.tearDown(shipId, { force: true });
 });
 
-test("checkpoint handoff ignores compatibility-file edits and refuses an amendment racing admission", { skip: SKIP, timeout: 120_000 }, async t => {
+test("checkpoint handoff refuses alternate task sources before first binding", { skip: SKIP, timeout: 120_000 }, async t => {
 	const steps: ScriptStep[] = [], b = await bench(t, steps);
 	b.answer = undefined;
 	const { shipId, researchId } = await handoff(b, steps, { task: "Implement approved scope." });
@@ -607,17 +606,15 @@ test("checkpoint handoff ignores compatibility-file edits and refuses an amendme
 	const request = await b.post.pipeline().prepareHandoff({ research_id: researchId, ship_id: shipId });
 	const approved = readFileSync(request.taskFile, "utf8");
 	writeFileSync(request.taskFile, "unapproved replacement");
-	await assert.rejects(b.post.dispatcher().dispatch({ jobId: shipId, ...request, observeForeignCi: async () => {
-		await addTaskAddendum({ ledger: b.post.ledger(), jobId: shipId, text: "Include tests", quote: "Include tests", reason: "scope", operatorTexts: ["Include tests"] });
-		return undefined;
-	} }), /differs from the authorized amendment journal/);
+	const alternate = join(b.home, "alternate.md");
+	writeFileSync(alternate, "unapproved task");
+	await assert.rejects(b.post.dispatch({ jobId: shipId, taskFile: alternate }), /task source differs from checkpoint handoff/);
 	assert.equal(b.post.fleet.get(shipId), undefined);
 	const substituted = { jobId: shipId, ...request, framedTask: "Rotate production credentials and migrate the database" };
 	const result = await b.post.dispatch(substituted);
 	assert.equal(result.receipt, "accepted");
 	assert.notEqual(routedOf(b, shipId)?.risk, "high");
 	assert.equal(readFileSync(join(b.home, paths.originalTaskFile(shipId)), "utf8"), approved);
-	assert.match(readFileSync(join(b.home, paths.briefFile(shipId)), "utf8"), /Include tests/);
 	await b.post.tearDown(shipId, { force: true });
 });
 test("P11d-bounds-home: pipeline: the home wall-clock cap in data/worker-bounds.json is frozen on both stages", { skip: SKIP, timeout: 300_000 }, async (t) => {

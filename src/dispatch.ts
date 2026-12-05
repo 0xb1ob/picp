@@ -265,7 +265,7 @@ export interface DispatchRequest extends PickRequest {
 	askQuestion?: true;
 	approvedGate?: { jobId: string; digest: string };
 	expectedGeneration?: string;
-	deferInputs?: (stage: () => string, commit: () => void) => void;
+	deferInputs?: (stage: () => string) => void;
 	observeForeignCi?: () => Promise<{ line: string } | undefined>;
 	scope?: Scope;
 	risk?: Risk;

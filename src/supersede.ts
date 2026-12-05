@@ -31,7 +31,6 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { bindGeneration, binding, publishGeneration, requestKey, verifyGeneration } from "./approved-inputs.ts";
 import { dirname, join } from "node:path";
 import { type EnvelopeStatus, type FleetRecord, isoTimestamp, paths, type Receipt } from "./contracts.ts";
 import type { FleetStore } from "./fleet.ts";
@@ -316,12 +315,9 @@ export function updateFrozenTask(options: UpdateFrozenTaskOptions): TaskUpdate {
 	const { home, jobId, generation, text, source } = options;
 	const now = options.now ?? (() => new Date());
 	const current = join(home, paths.originalTaskFile(jobId));
-	const run = join(home, paths.runDir(jobId)), ref = binding(run);
-	const digest = ref && publishGeneration(run, verifyGeneration(run, ref.digest).map(file => file.name === "task.md" ? { ...file, text } : file));
 	const archived = archive(current, join(home, paths.supersededOriginalTaskFile(jobId, generation)));
 	mkdirSync(dirname(current), { recursive: true });
 	writeFileSync(current, text);
-	if (ref && digest) bindGeneration(run, { request: requestKey(text), digest }, true);
 	return {
 		job_id: jobId,
 		at: isoTimestamp(now()),

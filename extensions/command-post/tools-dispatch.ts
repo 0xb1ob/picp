@@ -226,20 +226,12 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 			const queuedAt = post.dispatchQueue.position(params.job_id);
 			if (queuedAt !== undefined) throw new Error(`${params.job_id} is already queued at position ${queuedAt} — it starts when a worker slot frees; the outcome arrives as a wake-up. Do not re-dispatch.`);
 			let result: Awaited<ReturnType<typeof post.dispatch>>;
-			let stage: (() => string) | undefined, commit: (() => void) | undefined;
+			let stage: (() => string) | undefined;
 			const deferred = () => stage ? { approved_generation: stage() } : {};
-			const finishDeferred = () => {
-				try { commit?.(); }
-				catch (error) { return `; request retained with its approved generation; binding deferred to replay: ${(error as Error).message}`; }
-				return "";
-			};
 			try {
 				result = await post.dispatch({
 					jobId: params.job_id,
-					deferInputs: (prepare, bind) => {
-						stage = prepare;
-						commit = bind;
-					},
+					deferInputs: prepare => { stage = prepare; },
 					...(params.task === undefined ? {} : { task: params.task }),
 					...(params.task_file === undefined ? {} : { taskFile: params.task_file }),
 					...(params.attachments ? { attachments: params.attachments } : {}),
@@ -271,7 +263,7 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 					}
 					tc.refresh();
 					return {
-						content: [{ type: "text", text: `${armed.rearmed ? "re-armed" : "armed"}: ${error.blockers.length > 0 ? `${params.job_id} starts when ${error.blockers.join(", ")} land(s)` : error.message}; every gate re-runs then, and the outcome arrives as a wake-up — do not re-dispatch${finishDeferred()}` }],
+						content: [{ type: "text", text: `${armed.rearmed ? "re-armed" : "armed"}: ${error.blockers.length > 0 ? `${params.job_id} starts when ${error.blockers.join(", ")} land(s)` : error.message}; every gate re-runs then, and the outcome arrives as a wake-up — do not re-dispatch` }],
 						details: { state: "armed", job_id: params.job_id, blockers: error.blockers, rearmed: armed.rearmed },
 					};
 				}
@@ -291,7 +283,7 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 				tc.refresh();
 				const waiting = waitingLabel(error) ?? "waiting for a worker slot";
 				return {
-					content: [{ type: "text", text: `queued (position ${position}): ${params.job_id} ${waiting}; it starts when a slot frees, on the same CLI, and the outcome arrives as a wake-up — do not re-dispatch${finishDeferred()}` }],
+					content: [{ type: "text", text: `queued (position ${position}): ${params.job_id} ${waiting}; it starts when a slot frees, on the same CLI, and the outcome arrives as a wake-up — do not re-dispatch` }],
 					details: { state: "queued", position, job_id: params.job_id, waiting },
 				};
 			}

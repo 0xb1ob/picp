@@ -1158,9 +1158,10 @@ export class CommandPost {
 		const dispatcher = this.dispatcher();
 		const job = await this.ledger().show(request.jobId);
 		if (job.script) return dispatcher.dispatchScript(request);
-		if (!request.approvedGate && request.taskFile && resolve(request.taskFile) === join(this.home, paths.taskFile(job.id))) {
-			const checkpoint = this.checkpoints.get(job.id);
-			if (checkpoint?.research_id) request = { ...request, ...await this.pipeline().prepareHandoff({ research_id: checkpoint.research_id, ship_id: job.id }) };
+		const checkpoint = this.checkpoints.get(job.id);
+		if (checkpoint?.research_id) {
+			if (request.task !== undefined || !request.taskFile || resolve(request.taskFile) !== join(this.home, paths.taskFile(job.id))) throw new Error(`${job.id}: task source differs from checkpoint handoff`);
+			if (!request.approvedGate) request = { ...request, ...await this.pipeline().prepareHandoff({ research_id: checkpoint.research_id, ship_id: job.id }) };
 		}
 		// cp-wlhu S5: a cp-pr-review reviewer waits (armed) for its PR's CI, bounded; open blockers are reported first.
 		return dispatcher.dispatch({ ...request, observeForeignCi: () => this.foreignCi.gate(job) });

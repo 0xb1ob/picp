@@ -38,7 +38,7 @@ test("armed dispatch dropped at release wakes the parent and leaves no stub stat
 	assert.match(JSON.stringify(ends.find((end) => end.toolName === "cp_dispatch")?.result), /"state":"armed"/);
 
 	const root = join(home.path, paths.runDir(armed.id), "approved-inputs");
-	const { digest } = JSON.parse(readFileSync(join(root, "dispatch.json"), "utf8"));
+	const digest = JSON.parse(readFileSync(join(home.path, LAYOUT.armedDispatchFile), "utf8")).entries[0].request.approved_generation;
 	rmSync(join(root, digest, "task.md"));
 	const closer = new CommandPost({ home: home.path, packageRoot: REPO_ROOT });
 	await closer.ledger().close(blocker.id, "done");

@@ -47,7 +47,7 @@ import { RunRecorder } from "./run-artifacts.ts";
 import type { RunRegistry } from "./runs.ts";
 import type { Sender } from "./send.ts";
 import { ReviewRunsError, type ReviewRuns, type ReviewWait, type ReviewWakeup } from "./review-runs.ts";
-import { checkFrozenAddenda, taskAddendaBlock } from "./task-addenda.ts";
+import { taskAddendaBlock } from "./task-addenda.ts";
 import { binding, verifyGeneration } from "./approved-inputs.ts";
 import { publishRecoveryFile } from "./gate-recovery.ts";
 import { materializeReviewContext, reviewContextPointer } from "./review-context.ts";
@@ -575,7 +575,6 @@ export class DiffReview {
 		if (approved) {
 			const dir = join(scratch, "approved-inputs", approved.digest);
 			const files = verifyGeneration(run, approved.digest);
-			checkFrozenAddenda(home, jobId, files.find(f => f.name === "addenda.md")?.text ?? "");
 			mkdirSync(dir, { recursive: true });
 			for (const file of files) {
 				const path = join(dir, file.name);

@@ -58,10 +58,7 @@ function readLock(path: string): Read {
 }
 
 export function acquireSettingsLock(home: string, options: SettingsLockOptions = {}): SettingsLockResult {
-	return acquireLockAt(settingsLockPath(home), options);
-}
-
-export function acquireLockAt(path: string, options: SettingsLockOptions = {}): SettingsLockResult {
+	const path = settingsLockPath(home);
 	const isAlive = options.isPidAlive ?? ((holder: number, startedAt: string) => isLockHolderAlive(holder, startedAt));
 	const record: SettingsLockRecord = { schema_version: 1, pid: options.pid ?? process.pid, started_at: isoTimestamp(options.now?.() ?? new Date()), nonce: randomBytes(8).toString("hex") };
 	const release = (): boolean => {

@@ -67,7 +67,7 @@ export function publishGeneration(run: string, inputs: ApprovedInput[]): string 
 }
 
 export const bindingFile = (run: string) => join(run, "approved-inputs", "dispatch.json");
-export type Binding = { request: string; digest: string; initial?: string; gate?: { jobId: string; digest: string } };
+export type Binding = { request: string; digest: string; gate?: { jobId: string; digest: string } };
 export function binding(run: string): Binding | undefined {
 	const path = bindingFile(run);
 	if (!existsSync(path)) return undefined;
@@ -77,12 +77,11 @@ export function binding(run: string): Binding | undefined {
 	} catch { /* A malformed binding is not permission to recapture. */ }
 	throw new Error(`${path}: invalid approved input binding`);
 }
-export function bindGeneration(run: string, ref: Binding, replace = false): void {
+export function bindGeneration(run: string, ref: Binding): void {
 	const file = bindingFile(run), tmp = `${file}.${randomUUID()}`;
 	writeFileSync(tmp, JSON.stringify(ref), { flag: "wx", mode: 0o600 });
 	try {
-		if (replace) renameSync(tmp, file);
-		else linkSync(tmp, file);
+		linkSync(tmp, file);
 	} finally { rmSync(tmp, { force: true }); }
 }
 export const requestKey = (task?: string, path?: string, attachments?: string[]) => hash(JSON.stringify([task, path, attachments ?? []]));
