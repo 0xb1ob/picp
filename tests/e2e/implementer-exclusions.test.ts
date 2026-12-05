@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { paths } from "../../src/contracts.ts";
 import { REPORT_TOOL } from "../../src/drivers/claude-spike.ts";
 import type { ClaudeToolUse } from "../harness/claude-mock-provider.ts";
 import { NATIVE, nativeWorkerHome } from "../harness/native-worker.ts";
@@ -48,3 +49,24 @@ for (const listed of [false, true]) {
 		}
 	});
 }
+
+test("EX-2: a declared excluded workflow check names its owner before lease", { skip: NATIVE, timeout: 300_000 }, async (t) => {
+	let id = "";
+	const h = await nativeWorkerHome(t, [
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => blocked(id) } as ClaudeToolUse] },
+		{ kind: "text", text: "Reported." },
+	], { mandateDefaults: "scaffold" });
+	const job = await h.job("ship");
+	id = job.id;
+	const ends = await h.run([
+		{ kind: "tool_calls", calls: [{ name: "cp_mandate", args: { action: "issue", projects: ["demo"], objective: job.id, job_ids: [job.id], exclude_paths: [".github/workflows/"] } }] },
+		job.dispatch("Check `.github/workflows/build.yml` as part of acceptance."),
+	]);
+	const end = ends.find((each) => each.toolName === "cp_dispatch");
+	assert.match(JSON.stringify(end?.result.content), /build\.yml.*excluded.*mandate.*operator/i);
+	assert.equal(existsSync(join(h.b.home, paths.runDir(id))), false);
+	await h.b.closeParents();
+	const admitted = await h.run([job.dispatch("Edit fixtures/build.yml."), h.awaitEnvelope(id)]);
+	assert.notEqual(admitted.find((each) => each.toolName === "cp_dispatch")?.isError, true);
+	assert.ok(h.record(id)?.worktree);
+});

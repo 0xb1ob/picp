@@ -4,9 +4,8 @@ import { userInfo } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { LAYOUT, paths, type Role } from "../contracts.ts";
 import { FleetStore } from "../fleet.ts";
-import { liveGrants, MandateStore } from "../mandate.ts";
-import { covers } from "../mandate-accounting.ts";
-import { loadMandateDefaults } from "../mandate-defaults.ts";
+import { MandateStore } from "../mandate.ts";
+import { exclusionSources } from "../implementer-exclusions.ts";
 import { SECRET_ENV_NAME } from "../web-egress.ts";
 import { NONINTERACTIVE_WORKER_ENV } from "../worker-manager.ts";
 import { secretPathIn } from "./claude-bash-policy.ts";
@@ -120,9 +119,7 @@ export function implementerExclusions(home: string, jobId: string): string[] {
 	if (home === "") throw new Error("Claude CLI worker started without CP_HOME; its exclude_paths cannot be read");
 	const store = new MandateStore(home);
 	const record = new FleetStore({ home }).read().jobs.find((job) => job.job_id === jobId);
-	const scope = { jobId, project: record?.project ?? "", ...(record?.kind ? { jobKind: record.kind } : {}), ...store.scheduleOf(jobId) };
-	const mine = liveGrants(store.list()).filter((grant) => record === undefined || covers(grant, scope));
-	return [...new Set([...loadMandateDefaults(home).exclude_paths, ...mine.flatMap((grant) => grant.exclusions?.paths ?? [])])];
+	return [...new Set(exclusionSources(store, jobId, record?.project, record?.kind).flatMap((source) => source.paths))];
 }
 
 /** The implementer's own `state/artifacts/<job id>/report.md` under `home`, its directory created for the Write guard. */

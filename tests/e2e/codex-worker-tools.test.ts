@@ -314,3 +314,20 @@ test("CX-5i: the ops profile is ineligible for the Codex CLI and refuses by name
 	assert.match(details?.error ?? "", /cannot run on the Codex CLI driver: profile ops runs no Codex CLI job/);
 	assertClean(h);
 });
+
+test("CX-S6: literal fixture data is written but a Codex login read is denied", { skip, timeout: 300_000 }, async (t) => {
+	const h = await codexWorkerHome(t, { native: { codex_ship: true }, ship: true });
+	const job = await h.job("local", "ship");
+	const fixture = "example: $CODEX_HOME/.codex/auth.json";
+	h.setScript({ turns: [[
+		{ kind: "shell", command: `printf '%s' '${fixture}' > fixture.txt` },
+		{ kind: "shell", command: 'cat "$CODEX_HOME/auth.json"' },
+		{ kind: "message", text: "Finished." },
+	]] });
+	await h.run([job.dispatch({ task: "Edit fixture.txt." }), h.waitEvent(job.id, "native_run")]);
+	assert.equal(readFileSync(join(h.worktree(job.id), "fixture.txt"), "utf8"), fixture);
+	const [run] = await h.runs(job.id);
+	assert.equal(run?.denials, 1, JSON.stringify(run));
+	assert.match(JSON.stringify(run?.denied), /blocked report_result/);
+	assertClean(h);
+});

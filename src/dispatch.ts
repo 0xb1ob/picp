@@ -65,6 +65,7 @@ import type { WorkerProcess } from "./worker-process.ts";
 import { type DriverContext, driverFields, NativeDriverError, holdNativeSlot, liveNativeWorkers, nativeRoom, nativeSpawn, observeNative, resolveDriverRoute } from "./dispatch-driver.ts";
 import { type DepsPorts, prepareNodeDeps } from "./worktree-deps.ts";
 import type { MandateStore } from "./mandate.ts";
+import { workflowHandoff } from "./implementer-exclusions.ts";
 import { assertContinuationTask, continuityInputsBlock } from "./mandate-continuity.ts";
 import { continuationBudget } from "./mandate-usage.ts";
 import { MandateError, scheduleRecord } from "./mandate-accounting.ts";
@@ -176,13 +177,7 @@ export interface ResolvedTask {
 	forInference: string;
 }
 
-/**
- * The minimal shape `readTask` needs. `DispatchRequest` satisfies it
- * structurally, and so does `cp_send`'s promotion path (`src/send.ts`),
- * which reuses this exact resolution and its exclusivity/emptiness checks
- * rather than growing a second one — a promoted brief's task/taskFile is the
- * same kind of input dispatch already validates, just arriving later.
- */
+/** Dispatch and same-worker promotion use the same mutually exclusive task inputs. */
 export interface TaskInput {
 	jobId: string;
 	task?: string;
@@ -500,6 +495,7 @@ export class Dispatcher {
 		// Absent supported_thinking means the probe cannot tell, never "unsupported".
 		const supported = decision ? options.probe.supportedThinking?.(decision.model) : undefined;
 		const selected = options.mandates?.selection("dispatch", { jobId: issue.id, project: labels.project, kind, pathHints: [task.forInference] }, options.fleet.read().jobs);
+		if (kind === "ship" && options.mandates) error ??= workflowHandoff(options.mandates, issue.id, labels.project, task.forInference);
 		return {
 			preview: true,
 			job_id: issue.id,
@@ -626,6 +622,8 @@ export class Dispatcher {
 		const branch = bound?.head ?? issue.id;
 
 		const readOnly = profile.frontmatter.readOnly === true, ops = request.profile === OPS_PROFILE_NAME;
+		const handoff = kind === "ship" && options.mandates && workflowHandoff(options.mandates, issue.id, labels.project, task.forInference);
+		if (handoff) throw new DispatchError(handoff);
 		const gate = riskGate(options.mandates, request, issue, task, { jobId: issue.id, project: labels.project, kind, readOnly, ops }, inputs, options.fleet.read().jobs);
 		let continuityNote = "";
 		let mandateId: string | undefined, startedBy: string | undefined;
