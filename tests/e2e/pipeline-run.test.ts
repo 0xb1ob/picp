@@ -422,6 +422,12 @@ test(
 		await b.settle(researchId, "gate", 2);
 		assert.match(b.sent.at(-1)?.content ?? "", /gate attempt 2: pass/);
 
+		const pointer = join(b.home, paths.gateRunDir(researchId, 2), "input-generation");
+		const generation = readFileSync(pointer, "utf8");
+		rmSync(pointer);
+		await assert.rejects(() => b.post.advancePipeline(researchId), /input-generation/);
+		assert.equal(b.post.checkpoints.get(shipId), undefined);
+		writeFileSync(pointer, generation);
 		// --- advance #4: pass -> close research -> authorize -> implement -----
 		const second = await b.post.advancePipeline(researchId);
 		assert.equal(second.gate, undefined, "the verdict was read from disk, not decided here");
@@ -450,6 +456,9 @@ test(
 		// but wrapped in framing that says it is a specification to implement, not
 		// the planner's own instructions.
 		const taskFile = join(b.home, paths.taskFile(shipId));
+		for (const approvedGate of [{ jobId: researchId, digest: "0".repeat(64) }, { jobId: shipId, digest: generation }]) {
+			await assert.rejects(() => b.post.dispatch({ jobId: shipId, taskFile, approvedGate }), /checkpoint source or digest differs/);
+		}
 		const taskFileBody = readFileSync(taskFile, "utf8");
 		assert.ok(taskFileBody.includes(readFileSync(artifactPath, "utf8")), "the artifact body reaches the worker intact");
 		assert.match(taskFileBody, /specification/i);

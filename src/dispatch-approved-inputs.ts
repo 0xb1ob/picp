@@ -18,34 +18,35 @@ export function dispatchInputs(home: string, clone: string, request: DispatchReq
 		return { task: load(), ask: true, note: "", addenda: taskAddendaText(readTaskAddenda(home, request.jobId)) };
 	}
 	const key = requestKey(request.task, request.taskFile && resolve(request.taskFile), request.attachments);
-	let ref = binding(run);
-	if (ref && ref.request !== key) {
+	const bound = binding(run), gate = request.approvedGate;
+	if (bound && (bound.gate?.jobId !== gate?.jobId || bound.gate?.digest !== gate?.digest)) throw new Error(`${request.jobId}: checkpoint source or digest differs from the bound gate`);
+	if (bound && bound.request !== key) {
 		if (live) return { task: load(), note: "", addenda: "", commit: () => { throw new Error(`${request.jobId}: stale dispatch input binding`); } };
 		throw new Error(`${request.jobId}: task or attachments differ from the bound dispatch generation`);
 	}
-	if (!ref) {
-		if (existsSync(join(run, "approved-inputs"))) throw new Error(`${request.jobId}: missing dispatch.json for existing approved inputs`);
-		const task = load();
-		const addenda = taskAddendaText(readTaskAddenda(home, request.jobId));
+	const replay = request.expectedGeneration;
+	if (replay && bound && (bound.initial ?? bound.digest) !== replay) throw new Error(`${request.jobId}: replay generation mismatch`);
+	if (replay && bound && replay !== bound.digest) verifyGeneration(run, replay);
+	const digest = bound?.digest ?? replay;
+	const capture = () => {
+		const task = load(), addenda = taskAddendaText(readTaskAddenda(home, request.jobId));
 		if (!request.taskFile) assertBriefIsSafe(task.forBrief, `task for ${request.jobId}`);
-		if (!request.taskFile && !request.attachments?.length && !addenda) {
-			return { task, note: "", addenda, commit: () => bindGeneration(run, { request: key, digest: publishGeneration(run, [{ name: "task.md", text: task.forInference }]) }) };
-		}
-		const gate = request.approvedGate;
-		const inputs = [{ name: "task.md", text: task.forInference }, ...(addenda ? [{ name: "addenda.md", text: addenda }] : []),
+		return [{ name: "task.md", text: task.forInference }, ...(addenda ? [{ name: "addenda.md", text: addenda }] : []),
 			...captureAttachments(home, clone, request.attachments ?? []), ...(gate ? verifyGeneration(join(home, paths.runDir(gate.jobId)), gate.digest) : [])];
-		ref = { request: key, digest: publishGeneration(run, inputs) };
-		bindGeneration(run, ref);
-	}
-	const files = verifyGeneration(run, ref.digest);
+	};
+	const files = digest ? verifyGeneration(run, digest) : capture();
 	const body = files.find(f => f.name === "task.md");
 	if (!body) throw new Error("missing approved input task.md");
-	const dir = generationDir(run, ref.digest);
-	const note = (request.taskFile || request.attachments?.length) ? `\n\nApproved inputs (${ref.digest}): ${dir}\nRead these frozen files in full (Codex: use read_input by logical name): ${files.map(f => f.name).join(", ")}.` : "";
-	const digest = ref.digest;
+	let staged = digest;
+	const stage = () => staged ??= publishGeneration(run, files);
 	const commit = () => {
-		if (binding(run)?.digest !== digest) throw new Error(`${request.jobId}: approved inputs changed during admission; retry`);
-		verifyGeneration(run, digest);
+		const id = stage();
+		verifyGeneration(run, id);
+		const current = binding(run);
+		if (!current && !bound) bindGeneration(run, { request: key, digest: id, initial: replay ?? id, ...(gate ? { gate } : {}) });
+		else if (current?.digest !== id || current.request !== key || current.gate?.jobId !== gate?.jobId || current.gate?.digest !== gate?.digest) throw new Error(`${request.jobId}: approved inputs changed during admission; retry`);
 	};
-	return { task: { forBrief: request.taskFile ? `Task source: ${resolve(request.taskFile)} (provenance only). Read the frozen task.md.` : body.text, forInference: body.text }, note, commit, addenda: files.find(f => f.name === "addenda.md")?.text ?? "" };
+	request.deferInputs?.(stage, commit);
+	const note = () => (request.taskFile || request.attachments?.length) ? `\n\nApproved inputs (${stage()}): ${generationDir(run, stage())}\nRead these frozen files in full (Codex: use read_input by logical name): ${files.map(f => f.name).join(", ")}.` : "";
+	return { task: { forBrief: request.taskFile ? `Task source: ${resolve(request.taskFile)} (provenance only). Read the frozen task.md.` : body.text, forInference: body.text }, get note() { return note(); }, commit, addenda: files.find(f => f.name === "addenda.md")?.text ?? "" };
 }

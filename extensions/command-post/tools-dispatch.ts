@@ -226,9 +226,12 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 			const queuedAt = post.dispatchQueue.position(params.job_id);
 			if (queuedAt !== undefined) throw new Error(`${params.job_id} is already queued at position ${queuedAt} — it starts when a worker slot frees; the outcome arrives as a wake-up. Do not re-dispatch.`);
 			let result: Awaited<ReturnType<typeof post.dispatch>>;
+			let stage: (() => string) | undefined, commit: (() => void) | undefined;
+			const deferred = () => stage ? { approved_generation: stage() } : {};
 			try {
 				result = await post.dispatch({
 					jobId: params.job_id,
+					deferInputs: (prepare, bind) => { stage = prepare; commit = bind; },
 					...(params.task === undefined ? {} : { task: params.task }),
 					...(params.task_file === undefined ? {} : { taskFile: params.task_file }),
 					...(params.attachments ? { attachments: params.attachments } : {}),
@@ -252,7 +255,8 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 					let armed: { rearmed: boolean };
 					try {
 						checkStoredPick(post.home, params.job_id, params.model, params.operator_quote, params.driver as "pi" | "claude" | "codex" | undefined);
-						armed = post.armedDispatches.arm(params.job_id, request as QueuedDispatchRequest, error.blockers);
+						armed = post.armedDispatches.arm(params.job_id, { ...request, ...deferred() } as QueuedDispatchRequest, error.blockers);
+						commit?.();
 					} catch (armError) {
 						// The blocked refusal stands; why it was not armed is named on it.
 						error.message += ` (not armed: ${(armError as Error).message.split("\n")[0]})`;
@@ -271,7 +275,8 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 				let position: number;
 				try {
 					checkStoredPick(post.home, params.job_id, params.model, params.operator_quote, params.driver as "pi" | "claude" | "codex" | undefined);
-					position = post.dispatchQueue.enqueue(params.job_id, request as QueuedDispatchRequest, waitingDriver(error));
+					position = post.dispatchQueue.enqueue(params.job_id, { ...request, ...deferred() } as QueuedDispatchRequest, waitingDriver(error));
+					commit?.();
 				} catch (queueError) {
 					// Today's refusal stands; the queue failure is named on it.
 					(error as Error).message += ` (not queued: ${(queueError as Error).message.split("\n")[0]})`;

@@ -8,9 +8,9 @@ import { policyFromLegacy } from "../../src/viewer/schedule-policy.ts";
 import { COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, MockProvider, startPiChild, waitFor } from "../harness/index.ts";
 import { dispatchS29 } from "../harness/dispatch-s29.ts";
 import { paths } from "../../src/contracts.ts";
-import { chmodSync } from "node:fs";
+import { chmodSync, existsSync, rmSync } from "node:fs";
 
-for (const corrupt of [false, true]) {
+for (const corrupt of [false, true, "missing"] as const) {
 	test(`S28: restarted dispatch uses the bound task and attachment (corrupt=${corrupt})`, { timeout: 120_000 }, async t => {
 		const b = await dispatchS29(t), model = b.provider.addScript("snapshot", [{ kind: "text", text: "received" }]);
 		const blocker = await b.ledger.create({ title: "first", project: "demo", delivery: "local", kind: "ship" });
@@ -24,14 +24,19 @@ for (const corrupt of [false, true]) {
 		await b.closeParents();
 		const root = join(b.home, paths.runDir(job.id), "approved-inputs");
 		const { digest } = JSON.parse(readFileSync(join(root, "dispatch.json"), "utf8"));
+		const armed = JSON.parse(readFileSync(join(b.home, LAYOUT.armedDispatchFile), "utf8"));
+		assert.equal(armed.entries[0].request.approved_generation, digest);
 		const blob = join(root, digest, "attachment-1-contract.md");
 		writeFileSync(task, "task B"); writeFileSync(file, "unapproved B");
-		if (corrupt) { chmodSync(blob, 0o600); writeFileSync(blob, "corrupt"); }
+		if (corrupt === "missing") rmSync(root, { recursive: true });
+		else if (corrupt) { chmodSync(blob, 0o600); writeFileSync(blob, "corrupt"); }
 		await b.ledger.close(blocker.id, "completed");
-		const outcomes = await b.run(corrupt ? [{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args }] }] : []);
+		const outcomes = await b.run(corrupt === true ? [{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args }] }] : []);
 		if (corrupt) {
-			assert.equal(outcomes[0]?.isError, true);
-			assert.match(JSON.stringify(outcomes[0]?.result), /attachment-1-contract\.md: corrupt approved input/);
+			if (corrupt === true) {
+				assert.equal(outcomes[0]?.isError, true);
+				assert.match(JSON.stringify(outcomes[0]?.result), /attachment-1-contract\.md: corrupt approved input/);
+			} else assert.equal(existsSync(root), false, "missing approved bytes were not recaptured");
 			await waitFor(() => readFileSync(join(b.home, LAYOUT.wakeupsFile), "utf8"), s => s.includes(`armed-dispatch:dropped:${job.id}`), { what: "corrupt replay dropped" });
 			assert.equal(requireBrief(), undefined);
 		} else {

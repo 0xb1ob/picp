@@ -67,7 +67,7 @@ export function publishGeneration(run: string, inputs: ApprovedInput[]): string 
 }
 
 export const bindingFile = (run: string) => join(run, "approved-inputs", "dispatch.json");
-export type Binding = { request: string; digest: string };
+export type Binding = { request: string; digest: string; initial?: string; gate?: { jobId: string; digest: string } };
 export function binding(run: string): Binding | undefined {
 	const path = bindingFile(run);
 	if (!existsSync(path)) return undefined;

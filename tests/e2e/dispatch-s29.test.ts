@@ -263,11 +263,17 @@ test("S29: only explicit attachments inside the three roots enter the generation
 	await b.closeParents();
 	mkdirSync(inputs, { recursive: true });
 	writeFileSync(attachments[2]!, "slice");
-	const denied = [attachments[3]!, outside, "alias.md", ".env.local", "secrets/token", "id_ed25519", "*.md"];
+	const excluded = [".env.local", "secrets/token", "id_ed25519", "*.md"];
+	mkdirSync(join(b.clone, "secrets"));
+	for (const path of excluded) writeFileSync(join(b.clone, path), "readable");
+	writeFileSync(join(b.clone, "oversized.md"), "x".repeat(100_001));
+	const denied = [attachments[3]!, outside, "alias.md", ...excluded, "oversized.md"];
 	const refused = await b.run(denied.map(path => call([...attachments.slice(0, 3), path])));
 	for (const [i, path] of denied.entries()) {
 		assert.equal(refused[i]?.isError, true);
 		assert.ok(JSON.stringify(refused[i]?.result).includes(path));
+		if (excluded.includes(path)) assert.match(JSON.stringify(refused[i]?.result), /excluded name/);
+		if (path === "oversized.md") assert.match(JSON.stringify(refused[i]?.result), /exceeds the byte cap/);
 	}
 	assert.equal(existsSync(join(b.home, LAYOUT.fleetFile)), false);
 	await b.closeParents();
@@ -277,6 +283,20 @@ test("S29: only explicit attachments inside the three roots enter the generation
 	const brief = readFileSync(join(b.home, paths.briefFile(job.id)), "utf8");
 	for (const name of ["attachment-1-README.md", "attachment-2-contract.md", "attachment-3-slice.md", "attachment-4-fourth.md"]) assert.ok(brief.includes(name));
 	assert.ok(!brief.includes("## Referenced material"));
+});
+test("S29: failed preflight does not bind a refused task file", { timeout: 120_000 }, async t => {
+	const b = await dispatchS29(t), model = b.provider.addScript("retry", [{ kind: "text", text: "received" }]);
+	const job = await b.ledger.create({ title: "correct task", project: "demo", delivery: "local", kind: "ship" });
+	const task_file = join(b.home, "task.md"), args = { job_id: job.id, model, task_file };
+	writeFileSync(task_file, "refused A");
+	const refused = await b.run([{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { ...args, base: "missing-base" } }] }]);
+	assert.match(JSON.stringify(refused[0]?.result), /preflight refused/);
+	assert.equal(existsSync(join(b.home, paths.runDir(job.id), "approved-inputs/dispatch.json")), false);
+	await b.closeParents();
+	writeFileSync(task_file, "corrected B");
+	const retry = await b.run([{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args }] }]);
+	assert.equal(retry[0]?.result.details?.state, "dispatched", JSON.stringify(retry));
+	assert.equal(readFileSync(join(b.home, paths.originalTaskFile(job.id)), "utf8"), "corrected B");
 });
 test("S29: relative artifact handover preserves bytes while inline credentials refuse without echo", { timeout: 120_000 }, async (t) => {
 	const b = await dispatchS29(t);

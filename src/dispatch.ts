@@ -263,6 +263,9 @@ export interface DispatchRequest extends PickRequest {
 	attachments?: string[];
 	askQuestion?: true;
 	approvedGate?: { jobId: string; digest: string };
+	expectedGeneration?: string;
+	deferInputs?: (stage: () => string, commit: () => void) => void;
+	observeForeignCi?: () => Promise<{ line: string } | undefined>;
 	scope?: Scope;
 	risk?: Risk;
 	/**
@@ -541,6 +544,8 @@ export class Dispatcher {
 		if (blockers.length > 0) {
 			throw new BlockedDispatchError(`${issue.id} is blocked by ${blockers.join(", ")} — close the blocker or drop the dependency; cp_job ready is the queue`, blockers);
 		}
+		const foreign = await request.observeForeignCi?.();
+		if (foreign) request = { ...request, foreignCi: foreign.line };
 		// picp-d0p: only a ship/pr job binds, and it takes its base from the PR.
 		if (request.pr && (kind !== "ship" || delivery !== "pr" || request.base)) throw new DispatchError(`${issue.id}: pr binds only a kind:ship delivery:pr job and takes its base from the PR — this is kind:${kind} delivery:${delivery}${request.base ? ` with base ${request.base}` : ""}; drop pr (or base)`);
 

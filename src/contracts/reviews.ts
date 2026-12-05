@@ -211,6 +211,7 @@ export const GateVerdictSchema = Type.Object(
 		schema_version: Type.Integer({ minimum: 1 }),
 		job_id: JobIdSchema,
 		attempt: Type.Integer({ minimum: 1 }),
+		input_generation: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
 		verdict: GateVerdictValueSchema,
 		cause: GateCauseSchema,
 		flags: GateFlagsSchema,

@@ -1539,8 +1539,11 @@ export class PipelineRunner {
 
 	async #authorize(record: PipelineRecord, verdict: GateVerdict): Promise<Checkpoint> {
 		const existing = this.checkpoints.get(record.ship_id);
+		const bindingPath = join(this.#options.home, paths.gateRunDir(record.research_id, verdict.attempt), "input-generation");
+		const generation = verdict.input_generation;
+		if ((verdict.schema_version >= 2 || generation) && (!generation || readFileSync(bindingPath, "utf8") !== generation)) throw new PipelineError(`${bindingPath}: missing or mismatched reviewed generation`);
+		if (existing && generation && (existing.research_id !== record.research_id || existing.evidence?.[0] !== `approved inputs: ${generation}`)) throw new PipelineError(`${record.ship_id}: checkpoint differs from the reviewed gate`);
 		if (existing && existing.decision !== "pending") return existing;
-
 		const artifact = this.#options.artifacts.info(record.research_id);
 		const assessment = this.#selfAssessment(record.research_id);
 		// routing T2: the same composition `#dispatchImplementer` will use, so the
@@ -1553,8 +1556,6 @@ export class PipelineRunner {
 		// — never a bare "pass".
 		const flagged = verdict.verdict === "escalate" && verdict.cause === "flagged";
 		const raisedFlags = (Object.keys(verdict.flags) as Array<keyof GateFlags>).filter((flag) => verdict.flags[flag]);
-		const bindingPath = join(this.#options.home, paths.gateRunDir(record.research_id, verdict.attempt), "input-generation");
-		const generation = existsSync(bindingPath) ? readFileSync(bindingPath, "utf8") : undefined;
 		let checkpoint =
 			existing ??
 			this.checkpoints.request({
@@ -1565,7 +1566,7 @@ export class PipelineRunner {
 						`Gate escalated on ${raisedFlags.join(", ")} — the reviewer otherwise found the plan sound.`
 					: `Authorize implementation of ${record.ship_id} (${record.project}, delivery ${record.delivery})?`,
 				evidence: [
-					...(generation ? [`approved inputs: ${generation}`] : []),
+					generation ? `approved inputs: ${generation}` : "legacy gate: no frozen generation",
 					flagged
 						? `gate: escalate (flagged; attempt ${verdict.attempt}, ${verdict.model ?? "unknown model"}) — flags: ${raisedFlags.join(", ")}`
 						: `gate: ${verdict.verdict}${verdict.cause ? ` (${verdict.cause}; operator override)` : ""} (attempt ${verdict.attempt}, ${verdict.model ?? "unknown model"})`,
@@ -1888,17 +1889,14 @@ export class PipelineRunner {
 	}
 
 	/**
-	 * The hand-off: artifact -> task file -> brief, all in code. The artifact
-	 * body reaches the file unmodified, but it is wrapped in framing that says
-	 * what it is (a specification, not the reader's own words) and what this
-	 * ship job's frozen scope is (cp-pipeline-handoff-framing-dz9) — without
-	 * that, the planner's read-only voice reads as the implementer's own
-	 * instructions.
+	 * Rebuild an unbound ship task from its checkpoint for both pipeline and direct retries.
 	 */
-	async #dispatchImplementer(record: PipelineRecord): Promise<DispatchResult> {
+	async prepareHandoff(record: Pick<PipelineRecord, "research_id" | "ship_id">) {
 		const taskFile = join(this.#options.home, paths.taskFile(record.ship_id));
 		const home = this.#options.home;
-		const gen = this.checkpoints.get(record.ship_id)?.evidence?.[0];
+		const checkpoint = this.checkpoints.get(record.ship_id);
+		if (checkpoint?.decision !== "approved" || checkpoint.research_id !== record.research_id) throw new PipelineError(`${record.ship_id}: handoff needs its own approved checkpoint`);
+		const gen = checkpoint.evidence?.[0];
 		const approvedGate = gen?.startsWith("approved inputs: ") ? { jobId: record.research_id, digest: gen.slice("approved inputs: ".length) } : undefined;
 		if (!binding(join(home, paths.runDir(record.ship_id)))) {
 			let body: string;
@@ -1914,23 +1912,16 @@ export class PipelineRunner {
 			mkdirSync(dirname(taskFile), { recursive: true });
 			writeFileSync(taskFile, frameImplementerTask({ researchId: record.research_id, shipId: record.ship_id, scope: await this.#task(record.ship_id), body }));
 		}
-		// cp-rte: the planner measured the plan; routing decides what to spend on it.
-		// A hung planner leaves no envelope at all — which (routing T2) removes the
-		// plan's half of the composition and nothing else: what the task is known to
-		// touch is not a measurement the planner was making.
-		// cp-routing-provenance: these are the planner's measurements, not an
-		// operator's instruction, so they are recorded as `assessed`. routing T2: the
-		// task's own known impact is composed in beside them and can only raise risk,
-		// so each axis carries the provenance of whichever source it actually came
-		// from. An axis neither source names is left for dispatch to infer from the
-		// ship job's own words — never emitted as a confident `low` from here.
-		// riskkw (cp-yxgl review): the ledger's `risk:` label follows the assessed value — never a `defaulted` low.
+		return { taskFile, ...(approvedGate ? { approvedGate } : {}) };
+	}
+
+	async #dispatchImplementer(record: PipelineRecord): Promise<DispatchResult> {
+		const handoff = await this.prepareHandoff(record);
 		const routing = this.#composedRouting(record);
 		await recordAssessedRisk(this.#options.ledger, record.ship_id, routing);
 		return this.#options.dispatcher().dispatch({
 			jobId: record.ship_id,
-			taskFile,
-			...(approvedGate ? { approvedGate } : {}),
+			...handoff,
 			...(record.wall_clock_seconds !== undefined ? { wallClockSeconds: record.wall_clock_seconds } : {}),
 			...(record.implementer_model ? { model: record.implementer_model } : {}),
 			...(routing.scope ? { scope: routing.scope } : {}),

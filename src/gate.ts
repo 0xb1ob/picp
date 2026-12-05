@@ -932,7 +932,7 @@ export class Gate {
 			recorder.close();
 			const { result } = await this.finish({
 				jobId,
-				attempt,
+				attempt, generation,
 				model,
 				prior,
 				outcome: { operational: `reviewer could not run: ${(error as Error).message}` },
@@ -965,7 +965,7 @@ export class Gate {
 				outcome = { operational: `reviewer wait failed: ${(error as Error).message}` };
 			}
 			return (
-				await this.finish({ jobId, attempt, model, prior, outcome, deliverRevise, directive, managedKey: key, recorder })
+				await this.finish({ jobId, attempt, generation, model, prior, outcome, deliverRevise, directive, managedKey: key, recorder })
 			).result;
 		}
 
@@ -982,7 +982,7 @@ export class Gate {
 					(
 						await this.finish({
 							jobId,
-							attempt,
+							attempt, generation,
 							model,
 							prior,
 							outcome,
@@ -1003,6 +1003,7 @@ export class Gate {
 		attempt: number;
 		model: string;
 		prior: PriorAttempts;
+		generation?: string;
 		outcome: { review?: GateReview; operational?: string };
 		spawnFailure?: boolean;
 		deliverRevise: boolean;
@@ -1029,6 +1030,7 @@ export class Gate {
 			...(operational ? { operational } : {}),
 			at: isoTimestamp(now()),
 		});
+		if (input.generation) Object.assign(verdict, { schema_version: 2, input_generation: input.generation });
 		const validated = validate<GateVerdict>(GateVerdictSchema, verdict);
 		if (!validated.ok) {
 			throw new GateError(`gate decision for ${jobId} violates the contract:\n  ${validated.errors.join("\n  ")}`);
@@ -1036,9 +1038,7 @@ export class Gate {
 		const path = join(home, paths.gateFile(jobId, attempt));
 		if (recovery || standing) publishRecoveryFile(path, recoveryJson(verdict));
 		else atomicWriteJson(path, verdict);
-		// Something was too big for the schema and got capped above: the operator
-		// can see THAT from the note in `reasons`, but the full pre-cap decision
-		// still needs to be recoverable, not merely announced as missing (cp-yg2).
+		// Retain the complete reasons when the operator-facing verdict was capped.
 		if (raw) {
 			const rawPath = join(home, paths.gateFileRaw(jobId, attempt));
 			const payload = { ...verdict, reasons: raw.reasons, ...(raw.revisions ? { revisions: raw.revisions } : {}) };
