@@ -2,8 +2,10 @@
  * The standard `*** Begin Patch` envelope (Add/Update/Delete File, `*** Move to:`, `@@` hunks), applied all-or-nothing.
  * Hunk lines match exactly, then ignoring trailing, then surrounding whitespace; matched context keeps the file's bytes.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import {
+	accessSync, chmodSync, constants, existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync,
+} from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { type Role, terminatingToolForRole } from "./contracts.ts";
 
 export const APPLY_PATCH_TOOL = "apply_patch";
@@ -13,7 +15,14 @@ export function reporterTools(role: Role): string[] {
 	return [terminatingToolForRole(role), ...(role === "implementer" ? [APPLY_PATCH_TOOL] : [])];
 }
 
-export class PatchError extends Error {}
+/** `clean` is false only when a rollback could not restore every entry. */
+export class PatchError extends Error {
+	readonly clean: boolean;
+	constructor(message: string, clean = true) {
+		super(message);
+		this.clean = clean;
+	}
+}
 
 interface Line {
 	mark: " " | "-" | "+";
@@ -152,21 +161,31 @@ function applyHunks(content: string, hunks: readonly Hunk[], path: string): stri
 	return lines.length === 0 ? "" : `${lines.join("\n")}\n`;
 }
 
-const UTF8 = new TextDecoder("utf-8", { fatal: true });
+// ignoreBOM keeps a leading BOM in the text, so it is split off here and written back unchanged.
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const BOM = "\uFEFF";
 
 /**
  * Applies `text` under `root`: `refuse` sees every named path before anything is written, and a failed write restores
- * every entry already replaced. Returns the per-file summary; throws a PatchError with the tree unchanged.
+ * every entry already replaced. Returns the per-file summary; throws a PatchError (`clean` when the tree is unchanged).
  */
 export function applyPatch(text: string, root: string, refuse: (path: string) => string | undefined): string {
 	const ops = parsePatch(text);
 	const staged = new Map<string, string | undefined>();
 	const movedFrom = new Map<string, string>();
-	const exists =(abs: string, path: string): boolean => {
+	const exists = (abs: string, path: string): boolean => {
 		if (staged.has(abs)) return staged.get(abs) !== undefined;
 		if (!existsSync(abs)) return false;
 		if (!statSync(abs).isFile()) throw new PatchError(`${path} is not a regular file`);
 		return true;
+	};
+	const writable = (abs: string, path: string): void => {
+		if (staged.has(abs)) return;
+		try {
+			accessSync(abs, constants.W_OK);
+		} catch {
+			throw new PatchError(`${path} is not writable; apply_patch never replaces or deletes a file you cannot write`);
+		}
 	};
 	const textOf = (abs: string, path: string): string => {
 		const known = staged.get(abs);
@@ -192,12 +211,15 @@ export function applyPatch(text: string, root: string, refuse: (path: string) =>
 			continue;
 		}
 		if (!present) throw new PatchError(`${op.kind === "delete" ? "Delete" : "Update"} File: ${op.path} does not exist`);
+		writable(abs, op.path);
 		if (op.kind === "delete") {
 			staged.set(abs, undefined);
 			summary.push(`D ${op.path}`);
 			continue;
 		}
-		const after = applyHunks(textOf(abs, op.path), op.hunks, op.path);
+		const before = textOf(abs, op.path);
+		const bom = before.startsWith(BOM) ? BOM : "";
+		const after = bom + applyHunks(before.slice(bom.length), op.hunks, op.path);
 		const dest = op.moveTo === undefined ? abs : resolve(root, op.moveTo);
 		if (dest !== abs) {
 			if (exists(dest, op.moveTo as string)) throw new PatchError(`Move to: ${op.moveTo} already exists`);
@@ -207,6 +229,11 @@ export function applyPatch(text: string, root: string, refuse: (path: string) =>
 		staged.set(dest, after);
 		summary.push(dest === abs ? `M ${op.path}` : `M ${op.path} -> ${op.moveTo}`);
 	}
+	const files = [...staged].filter(([, content]) => content !== undefined).map(([abs]) => abs);
+	for (const file of files) {
+		const inside = files.find((other) => other.startsWith(`${file}${sep}`));
+		if (inside) throw new PatchError(`${relative(root, file)} would be both a file and the directory of ${relative(root, inside)}`);
+	}
 	const leftovers = commit(staged, movedFrom);
 	return [`Success. Updated the following files:\n${summary.join("\n")}`, ...leftovers.map((file) => `(could not remove backup ${file})`)].join("\n");
 }
@@ -215,21 +242,30 @@ interface Step {
 	abs: string;
 	temp?: string;
 	backup?: string;
-	moved?: boolean;
+	/** The original entry no longer holds `abs`: replaced by the temp, or unlinked. */
+	published?: boolean;
 	placed?: boolean;
 }
 
-/** A free name beside `abs`, so every rename stays within one directory and one filesystem. */
-function sidecar(abs: string, role: string): string {
+/**
+ * Creates the first free `.<name>.apply_patch-<pid>-<role><n>` beside `abs` with `create`, which must fail with EEXIST
+ * on any existing entry (a dangling link included); the name is this patch's only once that call returned.
+ */
+function reserve(abs: string, role: string, create: (candidate: string) => void): string {
 	for (let n = 0; ; n++) {
 		const candidate = join(dirname(abs), `.${basename(abs)}.apply_patch-${process.pid}-${role}${n}`);
-		if (!existsSync(candidate)) return candidate;
+		try {
+			create(candidate);
+			return candidate;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		}
 	}
 }
 
 /**
- * Writes every new body beside its target first, then publishes by rename only: an original moves aside (inode, mode
- * and bytes kept) and the new file takes its name, so a hard link elsewhere is untouched. Returns unremoved backups.
+ * Writes every new body beside its target, then publishes: a hard-link backup keeps the original entry (inode, mode,
+ * bytes) and a rename replaces only the named entry, so other links stay untouched. Returns unremoved backups.
  */
 function commit(staged: ReadonlyMap<string, string | undefined>, movedFrom: ReadonlyMap<string, string>): string[] {
 	const created: string[] = [];
@@ -238,42 +274,38 @@ function commit(staged: ReadonlyMap<string, string | undefined>, movedFrom: Read
 		for (const [abs, content] of staged) {
 			const step: Step = { abs };
 			steps.push(step);
-			const had = existsSync(abs);
-			if (content !== undefined) {
-				const missing: string[] = [];
-				for (let dir = dirname(abs); !existsSync(dir); dir = dirname(dir)) missing.unshift(dir);
-				for (const dir of missing) {
-					mkdirSync(dir);
-					created.push(dir);
-				}
-				step.temp = sidecar(abs, "new");
-				writeFileSync(step.temp, content, { flag: "wx" });
-				const modeSource = had ? abs : movedFrom.get(abs);
-				if (modeSource) chmodSync(step.temp, statSync(modeSource).mode & 0o7777);
+			if (content === undefined) continue;
+			const missing: string[] = [];
+			for (let dir = dirname(abs); !existsSync(dir); dir = dirname(dir)) missing.unshift(dir);
+			for (const dir of missing) {
+				mkdirSync(dir);
+				created.push(dir);
 			}
-			if (had) step.backup = sidecar(abs, "old");
+			step.temp = reserve(abs, "new", (candidate) => writeFileSync(candidate, content, { flag: "wx" }));
+			const modeSource = existsSync(abs) ? abs : movedFrom.get(abs);
+			if (modeSource) chmodSync(step.temp, statSync(modeSource).mode & 0o7777);
 		}
 		for (const step of steps) {
-			if (step.backup) {
-				renameSync(step.abs, step.backup);
-				step.moved = true;
-			}
+			if (existsSync(step.abs)) step.backup = reserve(step.abs, "old", (candidate) => linkSync(step.abs, candidate));
 			if (step.temp) {
 				renameSync(step.temp, step.abs);
 				step.placed = true;
+				step.published = step.backup !== undefined;
+			} else if (step.backup) {
+				unlinkSync(step.abs);
+				step.published = true;
 			}
 		}
 	} catch (error) {
 		const failed = rollback(steps, created);
 		const why = (error as Error).message;
-		throw new PatchError(failed.length === 0
-			? `a write failed (${why}); every change was undone`
-			: `a write failed (${why}) and undoing it failed for ${failed.join(", ")}: those paths may be changed`);
+		if (failed.length === 0) throw new PatchError(`a write failed (${why}); every change was undone`);
+		throw new PatchError(`a write failed (${why}) and undoing it failed for ${failed.join(", ")}: check those paths`, false);
 	}
 	const leftovers: string[] = [];
 	for (const step of steps) {
 		try {
-			if (step.backup) rmSync(step.backup, { force: true });
+			if (step.backup) unlinkSync(step.backup);
 		} catch {
 			leftovers.push(step.backup as string);
 		}
@@ -281,14 +313,15 @@ function commit(staged: ReadonlyMap<string, string | undefined>, movedFrom: Read
 	return leftovers;
 }
 
-/** Undoes published steps newest first and removes only the directories this patch made, and only when empty. */
+/** Undoes published steps newest first; removes only entries this patch made, and its directories only when empty. */
 function rollback(steps: readonly Step[], created: readonly string[]): string[] {
 	const failed: string[] = [];
 	for (const step of [...steps].reverse()) {
 		try {
-			if (step.placed) unlinkSync(step.abs);
-			if (step.moved) renameSync(step.backup as string, step.abs);
-			if (step.temp && !step.placed) rmSync(step.temp, { force: true });
+			if (step.published) renameSync(step.backup as string, step.abs);
+			else if (step.placed) unlinkSync(step.abs);
+			else if (step.backup) unlinkSync(step.backup);
+			if (step.temp && !step.placed) unlinkSync(step.temp);
 		} catch {
 			failed.push(step.abs);
 		}
