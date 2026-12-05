@@ -49,6 +49,8 @@ import {
 import { webEgressRefusal } from "../../src/web-egress.ts";
 import { workflowScopeRefusal } from "../../src/workflow-scope.ts";
 import { workerHostGuard } from "../../src/worker-host-guard.ts";
+import { APPLY_PATCH_TOOL, reporterTools } from "../../src/apply-patch.ts";
+import { registerApplyPatch } from "./apply-patch-tool.ts";
 import { createEditResultEnricher, enrichSilentBashFailure } from "./edit-failures.ts";
 import { registerWorkerCompactionGuard } from "./compaction.ts";
 import { headShaErrors, type ObservedHead, worktreeHead } from "./head.ts";
@@ -515,6 +517,8 @@ export default function (pi: ExtensionAPI): void {
 	const state: ReporterState = { attempts: 0, reported: false };
 	let ciStatusQueries = 0;
 	const enrichEdits = createEditResultEnricher((path) => readFileSync(resolve(process.cwd(), path), "utf8"));
+	const patchTool = reporterTools(context.role).includes(APPLY_PATCH_TOOL);
+	if (patchTool) registerApplyPatch(pi, context);
 
 	// Recursion guard: a worker never dispatches, gates, or tears down.
 	// Same hook, second guard (cp-kzc): a worker never waits for CI either. The
@@ -544,7 +548,10 @@ export default function (pi: ExtensionAPI): void {
 			if (ghAuth) return { block: true, reason: ghAuthStatusRefusal(ghAuth) };
 			const keySearch = typeof command === "string" ? detectCredentialSearch(command) : undefined;
 			if (keySearch) return { block: true, reason: credentialSearchRefusal(keySearch) };
-			if (typeof command === "string" && shellPatchCommand(command)) return { block: true, reason: shellPatchRefusal() };
+			if (typeof command === "string" && shellPatchCommand(command)) {
+				const tool = patchTool ? " Or call the apply_patch tool with the same *** Begin Patch envelope as its input." : "";
+				return { block: true, reason: `${shellPatchRefusal()}${tool}` };
+			}
 			// One CI status snapshot per worker process (revive = new process = one more).
 			if (typeof command === "string" && ciStatusQuery(command)) {
 				if (ciStatusQueries++ >= 1) return { block: true, reason: ciStatusRepeatRefusal() };

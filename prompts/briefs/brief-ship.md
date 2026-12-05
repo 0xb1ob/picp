@@ -8,7 +8,7 @@ the worktree, and do not dispatch or spawn another worker. Teardown is the
 parent's.
 
 Use ast_grep_search for symbols. Search with grep/anchor_grep, find/ls and read; no commands through `bash` to look at source. `anchor_grep` refuses a regex with `.*` between alternatives (E_UNSAFE_REGEX): pass `literal: true` or split the pattern. Bash: git/tests/gh/state changes.
-Edit with read anchors + replace/insert; no shell apply_patch; find/ls before reading a guessed path.
+Edit with read anchors + replace/insert or the apply_patch tool (never shell); find/ls before reading a guessed path.
 
 Freeze the scope to the job below: new scope is a new job, reported and not
 absorbed. If the job names a task file, read that file in full before you plan

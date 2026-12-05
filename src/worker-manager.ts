@@ -30,6 +30,7 @@ import {
 	WORKER_REQUIRED_FLAGS,
 	type WorkerProfile,
 } from "./contracts.ts";
+import { reporterTools } from "./apply-patch.ts";
 import { assertNotDraining } from "./drain.ts";
 import { PARENT_BUILTIN_TOOLS } from "./session-tools.ts";
 import { ASKING_ROLES, type QuestionRelay } from "./questions.ts";
@@ -529,8 +530,7 @@ export class WorkerManager {
 			...request.profile,
 			frontmatter: { ...request.profile.frontmatter, tools: [...new Set([...request.profile.frontmatter.tools, ...(optional.tools ?? [])])] },
 		});
-		const available = new Set([...PARENT_BUILTIN_TOOLS, terminatingToolForRole(request.profile.frontmatter.role), ...(optional.tools ?? [])]);
-		const unresolvedTools = tools.filter((tool) => !available.has(tool));
+		const unresolvedTools = tools.filter((tool) => ![...PARENT_BUILTIN_TOOLS, ...reporterTools(request.profile.frontmatter.role), ...(optional.tools ?? [])].includes(tool));
 		const extraArgs = [...(request.extraArgs ?? []), ...(optional.flags ?? [])];
 		if (request.brief !== undefined) {
 			assertBriefIsSafe(request.brief, `brief for ${request.identity.jobId}`);
