@@ -12,14 +12,20 @@ export function exclusionSources(store: MandateStore, jobId: string, project?: s
 }
 
 export function workflowHandoff(store: MandateStore, jobId: string, project: string, task: string): string | undefined {
-	const paths = task.matchAll(/(?:^|[\s`"'(=:])(?:\.\/)?(\.github\/workflows\/[\w./*-]*)/g);
+	// Preflight recognizes declarations; the worker still checks every actual access regardless of the prose.
+	const action = /\b(?:edit|update|change|modify|create|add|write|remove|delete|rename|check|verify|validate|lint|test|touch)\b|\b(?:files|targets|checks|edits)\s*:/i;
+	const mention = /\b(?:not|don't|never|avoid|skip|leave|exclude|excluding|except|examples?|untouched)\b/i;
 	let sources: ReturnType<typeof exclusionSources> | undefined;
-	for (const [, path] of paths) {
-		if (!path) continue;
-		sources ??= exclusionSources(store, jobId, project, "ship");
-		for (const source of sources) {
-			const needle = source.paths.find((ex) => hitsNeedle(path, ex));
-			if (needle) return `${jobId}: ${path} is excluded by ${source.origin} (${needle}). Split the CI work for operator handoff before dispatching the remaining work.`;
+	for (const clause of task.split(/[;\n]|[.!?]\s+|\b(?:but|instead)\b/i)) {
+		for (const match of clause.matchAll(/(?:^|[\s`"'(=:])(?:\.\/)?(\.github\/workflows\/[\w./*-]*)/g)) {
+			const path = match[1];
+			const prefix = clause.slice(0, match.index);
+			if (!path || !action.test(prefix) || mention.test(prefix)) continue;
+			sources ??= exclusionSources(store, jobId, project, "ship");
+			for (const source of sources) {
+				const needle = source.paths.find((ex) => hitsNeedle(path, ex));
+				if (needle) return `${jobId}: ${path} is excluded by ${source.origin} (${needle}). Split the CI work for operator handoff before dispatching the remaining work.`;
+			}
 		}
 	}
 	return undefined;

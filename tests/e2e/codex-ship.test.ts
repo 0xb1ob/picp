@@ -279,7 +279,7 @@ test("CX-7d: a patch is refused naming the shell remedy; an unasked apply is a b
 	reset(h, { turns: [[{ kind: "patch", path: "p1.txt" }, { kind: "message", text: "Done." }]] });
 	await h.run([hooked.dispatch({ task: "Patch." }), h.waitEvent(hooked.id, RUN, 1)]);
 	assert.equal(existsSync(join(h.worktree(hooked.id), "p1.txt")), false);
-	assert.match(transcript(h, hooked.id), /never applies a patch[^"]*Write files with the shell \(a quoted heredoc/);
+	assert.match(transcript(h, hooked.id), /never applies a patch[^"]*printf '%s' 'literal text' > allowed\/path/);
 	// The parent's settle nudge is a second turn on this worker; it reads the shared cursor.json, so it must be gone.
 	await h.b.closeParents();
 	await workerGone(h, hooked.id);

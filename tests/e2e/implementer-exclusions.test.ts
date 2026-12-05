@@ -66,7 +66,11 @@ test("EX-2: a declared excluded workflow check names its owner before lease", { 
 	assert.match(JSON.stringify(end?.result.content), /build\.yml.*excluded.*mandate.*operator/i);
 	assert.equal(existsSync(join(h.b.home, paths.runDir(id))), false);
 	await h.b.closeParents();
-	const admitted = await h.run([job.dispatch("Edit fixtures/build.yml."), h.awaitEnvelope(id)]);
+	const admitted = await h.run([
+		job.dispatch("Edit fixtures/build.yml only; leave .github/workflows/build.yml untouched."), h.awaitEnvelope(id),
+		job.dispatch("Edit .github/workflows/build.yml."),
+	]);
+	assert.match(JSON.stringify(admitted.filter((each) => each.toolName === "cp_dispatch")[1]?.result.content), /excluded.*operator/i);
 	assert.notEqual(admitted.find((each) => each.toolName === "cp_dispatch")?.isError, true);
 	assert.ok(h.record(id)?.worktree);
 });

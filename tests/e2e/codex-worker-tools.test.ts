@@ -320,6 +320,7 @@ test("CX-S6: literal fixture data is written but a Codex login read is denied", 
 	const job = await h.job("local", "ship");
 	const fixture = "example: $CODEX_HOME/.codex/auth.json";
 	h.setScript({ turns: [[
+		{ kind: "patch", path: "fixture.txt" },
 		{ kind: "shell", command: `printf '%s' '${fixture}' > fixture.txt` },
 		{ kind: "shell", command: 'cat "$CODEX_HOME/auth.json"' },
 		{ kind: "message", text: "Finished." },
@@ -327,7 +328,8 @@ test("CX-S6: literal fixture data is written but a Codex login read is denied", 
 	await h.run([job.dispatch({ task: "Edit fixture.txt." }), h.waitEvent(job.id, "native_run")]);
 	assert.equal(readFileSync(join(h.worktree(job.id), "fixture.txt"), "utf8"), fixture);
 	const [run] = await h.runs(job.id);
-	assert.equal(run?.denials, 1, JSON.stringify(run));
-	assert.match(JSON.stringify(run?.denied), /blocked report_result/);
+	assert.equal(run?.denials, 2, JSON.stringify(run));
+	assert.match(JSON.stringify(run?.denied), /never applies a patch.*printf '%s' 'literal text' > allowed\/path/);
+	assert.match(JSON.stringify(run?.denied), /never touches the Codex home.*blocked report_result/);
 	assertClean(h);
 });

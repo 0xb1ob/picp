@@ -44,7 +44,7 @@ export function codexSecretGuard(codexHome: string, role: SpikeJob["role"] = "pl
  * to write files instead. */
 export function codexPatchRefusal(role: SpikeJob["role"]): string {
 	if (role !== "implementer") return "Refused: a native planner changes no files.";
-	return "Refused: a native implementer never applies a patch (the CLI applies it outside the sandbox). Write files with the shell (a quoted heredoc) only for an allowed destination; otherwise file a blocked report_result.";
+	return "Refused: a native implementer never applies a patch (the CLI applies it outside the sandbox). For literal text, use `printf '%s' 'literal text' > allowed/path` with a permitted destination. If that form cannot express the edit, file a blocked report_result.";
 }
 
 // C7b: fetch, pull and push name the picp tools too, ahead of the Bash scope's pi wording.
