@@ -19,6 +19,7 @@
  */
 import { captureCheckpoint, checkpointRef, deleteCheckpoint } from "./checkpoint-ref.ts";
 import { referencedMaterial } from "./task-references.ts";
+import { recordBaseline } from "./lease-selection.ts";
 import { dispatchInputs } from "./dispatch-approved-inputs.ts";
 import { boundedText } from "./approved-inputs.ts";
 import { repoMap } from "./repo-map.ts";
@@ -241,172 +242,8 @@ function selectProfile(
 export { resolveRoutingInputs } from "./pipeline.ts";
 
 /** R1 D2: `operatorQuote` is the operator's reference; `pick`/`pickSpent` are set only by withOperatorPick. */
-export interface DispatchRequest extends PickRequest {
-	jobId: string;
-	/** The task text substituted into the brief. Use `taskFile` instead to hand over a file. */
-	task?: string;
-	/**
-	 * A file whose contents become the task — the ported `--task-file`, and the
-	 * only sanctioned way to hand a research artifact to an implementer. The
-	 * body never passes through the parent's context (T19), and as of cp-n7w it
-	 * never passes through the *brief* either: the assembled brief names this
-	 * path and tells the worker to read it directly, so the artifact's own text
-	 * (which may legitimately quote credential-shaped environment facts) never
-	 * reaches `assertBriefIsSafe`. The file is read in code only to infer
-	 * scope/risk keywords, never to inline it.
-	 */
-	taskFile?: string;
-	attachments?: string[];
-	askQuestion?: true;
-	approvedGate?: { jobId: string; digest: string };
-	expectedGeneration?: string;
-	deferInputs?: (stage: () => string) => void;
-	observeForeignCi?: () => Promise<{ line: string } | undefined>;
-	scope?: Scope;
-	risk?: Risk;
-	/**
-	 * How to label a supplied `scope`/`risk` (cp-routing-provenance). Defaults to
-	 * `"explicit"` — a human named it. The pipeline passes `"assessed"`, because
-	 * those values are the planner's own `self_assessment`, not an operator's
-	 * instruction, and a reviewer reading the record should be able to tell.
-	 * Axes the caller did NOT supply are unaffected: they are still inferred or
-	 * defaulted on their own.
-	 *
-	 * One word labels both axes; an object labels them separately, which is what
-	 * a pipeline handoff needs — the implementer's `scope` can be the planner's
-	 * measurement while its `risk` is the *task's* known impact, retained from
-	 * `cp_pipeline start` (routing T2).
-	 */
-	inputsFrom?: SuppliedBy;
-	/** H6: a risk the pipeline recorded (`src/pipeline.ts`) that routing is not given; only the risk:high gate reads it. */
-	recordedRisk?: PipelineRecordedRisk;
-	/** N3b: `claude` runs this research job on the native driver when every selection condition holds, or refuses. */
-	driver?: DriverContext["explicit"];
-	/** Explicit model override (still subject to role deny). */
-	model?: string;
-	/**
-	 * Explicit effort override (cp-ot3b). Wins over the rubric row's level and the
-	 * profile's, with or without `model`; a level the model cannot serve is a
-	 * `RoutingError` before the lease, never a substituted level. Absent means
-	 * exactly today's behaviour.
-	 */
-	thinking?: ThinkingLevel;
-	/** Explicit profile; defaults to the profile for the job's kind. */
-	profile?: string;
-	base?: string;
-	/** Skip `git fetch origin` (offline tests). */
-	fetch?: boolean;
-	/** Per-dispatch wall-clock cap in seconds; home/env default otherwise. */
-	wallClockSeconds?: number;
-	/** Per-dispatch tool-start cap; home/env default otherwise. */
-	toolCallCap?: number;
-	/** cp-wlhu S5: the foreign-CI line `CommandPost.dispatch`'s reviewer gate computed; snapshotted into the brief, never stored. */ foreignCi?: string;
-	/** Installed skill names the operator mentioned for THIS worker (src/job-skills.ts); never paths. */
-	skills?: string[];
-	/** Bind to an existing PR (cp_dispatch pr, picp-d0p): a number or url; ship/pr jobs only. */ pr?: string;
-	/** A dispatch-queue replay's entry time, kept on the fleet record as `queued_at`. */ queuedAt?: string;
-}
-export interface DispatchResult {
-	job_id: string;
-	mandate_id?: string;
-	/** Session name of the worker; the job id is the alias, as on the branch. */
-	worker: string;
-	worktree: string;
-	branch: string;
-	state: "dispatched" | "promote";
-	/** `accepted` = pi answered the id-correlated prompt. A fact, not a guess. */
-	receipt: "accepted" | "refused";
-	model?: string; /** R1 D2: the verified pick this attempt honours. */ operator_pick?: OperatorPickRecord;
-	profile?: string;
-	routing?: string;
-	pid?: number;
-	session_id?: string;
-	promote?: PreflightResult["promote"];
-	findings?: PreflightResult["findings"];
-	/** Effective wall-clock bound frozen on the dispatched worker. */
-	wall_clock_seconds?: number;
-	/** H6: an inferred-only risk:high against a recorded low dispatched under ask_on risk:high; one line naming the keywords. */
-	risk_warning?: string;
-	admission_note?: string;
-	/** The skill names the worker was spawned with. */
-	skills?: string[];
-	/** A promote spawns nothing, so the named skills did not reach the live worker. */
-	skills_not_applied?: string[];
-}
-/** A read-only routing projection. Dispatch recomputes authority from live config before taking a lease. */
-export interface DispatchPreview {
-	/** Always true: this record is a projection, never a dispatch receipt. */
-	preview: true;
-	job_id: string;
-	mandate_id?: string;
-	admission_note?: string;
-	project: string;
-	kind: JobKind;
-	delivery: Delivery;
-	profile: string;
-	/** The effective inputs and their per-axis provenance, as the fleet would record them. */
-	routing: JobRouting;
-	/** The decision itself: model, source, rule, effort. Absent when routing refuses. */
-	decision?: RoutingDecision;
-	/** The `source=/model=/rule=` line dispatch would print for it. */
-	line?: string;
-	/** What the probe knows about the resolved model. An absent field is unknown, never "no". */
-	availability?: { available: boolean; supported_thinking?: ThinkingLevel[] };
-	/**
-	 * The routing refusal a dispatch would raise right now, verbatim — an
-	 * unavailable model, a role-deny rejection or an unserviceable effort level.
-	 * Present exactly when `decision` is absent.
-	 */
-	error?: string;
-	/** Where the task came from and how big it is — never what it says. */
-	task: { source: "task" | "task_file"; bytes: number; path?: string };
-	/** Open blockers. Dispatch refuses while any exist; a preview reports them. */
-	blockers?: string[];
-	/** Set (verbatim `"would ask: risk:high"`) when a real dispatch would hit the risk:high gate (cur.2.4); nothing is escalated for a dry run. */
-	mandate_gate?: string;
-	quota_continuation: QuotaEligibility; // P3: the one eligibility answer dispatch would record
-	/** The named skills, resolved exactly as a dispatch would. */
-	skills?: ResolvedSkill[];
-}
-
-export interface DispatcherOptions extends Pick<WorkerObserverOptions, "onUsage"> {
-	capacity?: CapacityReader;
-	home: string;
-	profilesDir: string;
-	briefsDir: string;
-	ledger: Ledger;
-	registry: ProjectRegistry;
-	fleet: FleetStore;
-	preflight: Preflight;
-	leases: LeaseManager;
-	manager: WorkerManager;
-	routing: RoutingConfig;
-	probe: ModelProbe;
-	/** Shared per-job run recorders; one writer per events.jsonl. */
-	runs?: RunRegistry;
-	/** When present, the new worker is watched for its terminating report. */
-	intake?: EnvelopeIntake;
-	/** When present, an observed close without an envelope is classified. */
-	failures?: FailureMonitor;
-	/** When present, a settle with no envelope gets one prompt to report. */
-	settle?: SettleWatcher;
-	bounds?: HardBoundsWatch;
-	/** git runner, injected in tests. */
-	git?: GitRunner;
-	now?: () => Date;
-	promptTimeoutMs?: number;
-	/** When present, a paused/capped mandate covering this job refuses a new spawn. */
-	mandates?: MandateStore;
-	/** node_modules refresh ports (`prepareNodeDeps`), injected in tests: no real npm. */
-	deps?: DepsPorts;
-	/** 4b-1/PR-B: free an idle held author's spawn slot (a release) or, with `driver`, CLI slot (its id); HeldRelease. */
-	makeRoom?: (jobId: string, role: Role, driver?: Parameters<NonNullable<DriverContext["makeNativeRoom"]>>[0]) => Promise<(() => void) | string | undefined>;
-	/** pi's agent dir for skill resolution; tests pass a scratch dir. Defaults to `agentDirFor(process.env)`. */
-	skillAgentDir?: string;
-	/** Reads and gates a `pr` ref; tests inject it. Defaults to `gh pr view` against the project's GitHub origin. */
-	bindPr?: (input: BindPrInput) => Promise<BoundPrFacts>;
-	quota?: { recordEligibility(jobId: string, eligibility: QuotaEligibility): void }; // P3: facts for the arbiter
-}
+export type { DispatchRequest, DispatchResult, DispatchPreview, DispatcherOptions } from "./dispatch-types.ts";
+import type { DispatchRequest, DispatchResult, DispatchPreview, DispatcherOptions } from "./dispatch-types.ts";
 
 export class Dispatcher {
 	readonly #options: DispatcherOptions;
@@ -645,6 +482,8 @@ export class Dispatcher {
 		let branchCreatedHere = false;
 		let boundCheckedOut = false; // picp-d0p: a bound branch is never this call's to delete; the error path only detaches.
 		try {
+			if (kind === "ship" && routing.driver === "codex") await recordBaseline(lease.path, join(options.home, paths.runDir(issue.id)), clone,
+				[...(request.attachments ?? []), ...(request.taskFile ? [request.taskFile] : [])]);
 			boundCheckedOut = bound !== undefined; // set first: a half-done checkout is detached too
 			const salvaged = bound ? (await checkoutBoundBranch({ git: options.git ?? defaultGit, worktree: lease.path, jobId: issue.id, head: bound.head, headSha: bound.headSha, now: now() })).salvaged : undefined;
 			if (!bound) {

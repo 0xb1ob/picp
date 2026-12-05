@@ -113,6 +113,7 @@ for (const base of ["main", "trunk"]) {
 		assert.deepEqual(record.routing?.provenance, { scope: "defaulted", risk: "defaulted" });
 		assert.equal(record.routing?.reasons, undefined);
 		assert.equal(git(record.worktree, "symbolic-ref", "--short", "HEAD"), job.id);
+		assert.equal(git(record.worktree, "status", "--porcelain", "--untracked-files=all"), "");
 		assert.equal(git(record.worktree, "rev-parse", "HEAD"), git(clone, "rev-parse", `origin/${base}`));
 		assert.equal(record.checkpoint_ref, `refs/cp-checkpoints/${job.id}`);
 		assert.equal(git(record.worktree, "rev-parse", record.checkpoint_ref!), git(clone, "rev-parse", `origin/${base}`));

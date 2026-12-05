@@ -79,6 +79,7 @@ test("CX-6a: cp_review on a codex reviews row files pi's verdict.json through re
 	const read = toolResults(h).find((entry) => entry.tool === "read");
 	assert.match(read ? resultText(read) : "", /REVIEWED-CHANGE-LINE/, "the read tool served the packet's diff");
 	assert.ok(toolResults(h).some(entry => entry.tool === "read" && resultText(entry) === "review exact A"));
+	assert.equal(existsSync(join(h.root, `src-${a}`, "approved-inputs", digest, "contract.md")), false);
 	assert.equal(toolResults(h).some((entry) => entry.tool === "report_result"), false, "report_result never reached a handler");
 	assert.equal(existsSync(join(native.run, "envelope.json")), false);
 	await waitFor(() => readFileSync(join(native.run, "events.jsonl"), "utf8"), (body) => body.includes("native_scratch_removed"), { timeoutMs: 60_000, what: "the reviewer's session end" });
