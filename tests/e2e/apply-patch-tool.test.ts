@@ -3,7 +3,7 @@
  * extension, and the outcome is read from the worktree and the run log's tool results.
  */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { paths } from "../../src/contracts.ts";
@@ -22,16 +22,27 @@ const toolEnds = (file: string) => (existsSync(file) ? readFileSync(file, "utf8"
 //   escapes the worktree or the job's exclude_paths.
 test("apply_patch: add/update/delete land; a bad hunk, an escape, an excluded or key path change nothing", { skip: SKIP, timeout: 300_000 }, async (t) => {
 	const f = await packageBench(t);
+	const bash = (command: string): ScriptStep => ({ kind: "tool_calls", calls: [{ name: "bash", args: { command } }] });
 	const steps: ScriptStep[] = [
 		patch("*** Add File: notes/a.txt", "+alpha", "+beta", "+gamma", "*** Add File: notes/b.txt", "+bye",
+			"*** Add File: docs/example.md", "+Example:", "+*** Delete File: README.md", "+end",
+			"*** Add File: src/x.py", "+def f():", "+    if a:", "+        b()", "+    c()",
+			"*** Add File: tool.sh", "+#!/bin/sh", "+echo one",
 			"*** Update File: README.md", "@@", " # demo", "+", "+Patched by apply_patch."),
-		patch("*** Update File: notes/a.txt", "@@", " alpha", "-beta", "+BETA", " gamma", "*** Delete File: notes/b.txt"),
+		bash("ln notes/a.txt notes/link.txt && chmod 755 tool.sh && mkdir locked && printf 'x\\n' > locked/x.txt && chmod 555 locked"),
+		patch("*** Update File: notes/a.txt", "@@", " alpha", "-beta", "+BETA", " gamma", "*** Delete File: notes/b.txt",
+			"*** Update File: tool.sh", "@@", "-echo one", "+echo two"),
+		patch("*** Update File: docs/example.md", "@@", " Example:", " *** Delete File: README.md", "-end", "+END"),
+		patch("*** Update File: src/x.py", "@@", " if a:", "-        b()", "+        d()"),
 		patch("*** Update File: notes/a.txt", "@@", "-alpha", "+ALPHA", "*** Add File: notes/c.txt", "+new",
 			"*** Update File: README.md", "@@", "-this line is not in the file", "+x"),
 		patch("*** Add File: ../escape.txt", "+out"),
 		patch("*** Add File: notes/ok.txt", "+ok", "*** Add File: .env.local", "+TOKEN=x"),
 		patch("*** Add File: id_rsa", "+key"),
-		{ kind: "tool_calls", calls: [{ name: "bash", args: { command: "apply_patch < change.patch" } }] },
+		bash("apply_patch < change.patch"),
+		patch("*** Update File: notes/a.txt", "@@", "-alpha", "+ALPHA", "*** Delete File: tool.sh",
+			"*** Update File: locked/x.txt", "@@", "-x", "+y"),
+		bash("chmod 755 locked"),
 		{ kind: "hang" },
 	];
 	const jobId = await f.job("patch", "ship");
@@ -41,16 +52,26 @@ test("apply_patch: add/update/delete land; a bad hunk, an escape, an excluded or
 	const worktree = f.post.fleet.require(jobId).worktree;
 	const ends = await waitFor(() => toolEnds(join(f.home, paths.eventsFile(jobId))), (rows) => rows.length >= steps.length - 1,
 		{ timeoutMs: 90_000, what: "every apply_patch result" });
-	const [added, updated, rollback, escape, excluded, key, shell] = ends;
+	const [added, setup, updated, example, indent, rollback, escape, excluded, key, shell, failing] = ends;
 	const file = (path: string) => readFileSync(join(worktree, path), "utf8");
+	const mode = (path: string) => statSync(join(worktree, path)).mode & 0o777;
 
 	assert.ok(offeredTools(f.provider.requests("patch")[0]).includes("apply_patch"), "an implementer is offered apply_patch");
 	assert.equal(added?.error, false, added?.text);
 	assert.match(added?.text ?? "", /A notes\/a\.txt.*A notes\/b\.txt.*M README\.md/);
+	assert.equal(setup?.error, false, setup?.text);
 	assert.equal(updated?.error, false, updated?.text);
-	assert.equal(file("README.md"), "# demo\n\nPatched by apply_patch.\n");
 	assert.equal(file("notes/a.txt"), "alpha\nBETA\ngamma\n");
+	assert.equal(file("notes/link.txt"), "alpha\nbeta\ngamma\n", "a hard link to the patched file keeps its bytes");
 	assert.equal(existsSync(join(worktree, "notes/b.txt")), false, "Delete File removes the file it names");
+	assert.deepEqual([file("tool.sh"), mode("tool.sh")], ["#!/bin/sh\necho two\n", 0o755], "an update keeps the file's mode");
+	// A context line that looks like a directive is context: README.md must survive.
+	assert.equal(example?.error, false, example?.text);
+	assert.equal(file("docs/example.md"), "Example:\n*** Delete File: README.md\nEND\n");
+	assert.equal(file("README.md"), "# demo\n\nPatched by apply_patch.\n");
+	// Context that matched only after trimming keeps the file's own indentation.
+	assert.equal(indent?.error, false, indent?.text);
+	assert.equal(file("src/x.py"), "def f():\n    if a:\n        d()\n    c()\n");
 
 	assert.equal(rollback?.error, true);
 	assert.match(rollback?.text ?? "", /no file was changed/);
@@ -70,4 +91,15 @@ test("apply_patch: add/update/delete land; a bad hunk, an escape, an excluded or
 	assert.equal(existsSync(join(worktree, "id_rsa")), false);
 	assert.equal(shell?.tool, "bash");
 	assert.match(shell?.text ?? "", /call the apply_patch tool/, "a shell apply_patch points at the tool");
+
+	// A filesystem failure (a read-only directory) after a valid edit and a delete: nothing changes, no temp file stays.
+	if (process.getuid?.() !== 0) {
+		assert.equal(failing?.error, true, failing?.text);
+		assert.match(failing?.text ?? "", /no file was changed/);
+		assert.equal(file("notes/a.txt"), "alpha\nBETA\ngamma\n");
+		assert.deepEqual([file("tool.sh"), mode("tool.sh")], ["#!/bin/sh\necho two\n", 0o755], "the deleted executable is back as it was");
+		assert.equal(file("locked/x.txt"), "x\n");
+		const strays = ["notes", ".", "locked"].flatMap((dir) => readdirSync(join(worktree, dir)).filter((name) => name.includes(".apply_patch-")));
+		assert.deepEqual(strays, []);
+	}
 });
