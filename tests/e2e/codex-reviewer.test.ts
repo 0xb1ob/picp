@@ -30,15 +30,20 @@ if [ "$1" = run ]; then exec cat "$EVIDENCE_FIXTURE.$3"; fi
 [ "$4" = --json ] && [ "$5" = url,body,baseRefName,headRefOid,statusCheckRollup ] || exit 1
 exec cat "$EVIDENCE_FIXTURE"
 `, { mode: 0o700 });
-	for (const state of ["pending", "stale SHA", "never-run", "fetch failure", "retargeted"]) {
+	for (const state of ["oversized", "pending", "stale SHA", "never-run", "fetch failure", "retargeted"]) {
 		const id = `cp-evidence-${state.split(" ")[0]}`;
 		await h.heldShipJob(id);
 		const git = (...args: string[]) => execFileSync("git", ["-C", h.b.clone, ...args], { encoding: "utf8" }).trim();
 		git("fetch", "origin");
 		const target = git("rev-parse", `origin/${id}`), base = git("rev-parse", `${target}^`);
 		const release = `release-${id}`;
-		git("push", "origin", `${target}:refs/heads/${release}`);
 		git("checkout", "--detach", target);
+		if (state === "oversized") {
+			writeFileSync(join(h.b.clone, "release.txt"), "x".repeat(310_000));
+			git("add", "release.txt");
+			git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-m", "release content");
+		}
+		git("push", "origin", `HEAD:refs/heads/${release}`);
 		writeFileSync(join(h.b.clone, "repair.txt"), "repair-only\n");
 		git("add", "repair.txt");
 		git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-m", "repair");
@@ -55,6 +60,20 @@ exec cat "$EVIDENCE_FIXTURE"
 			statusCheckRollup: state === "never-run" ? [] : [{ status: "IN_PROGRESS", detailsUrl: `${url}123/job/456` },
 				...[`${url}1`, `${url}2`, `${url}3`, `${url}4`, "https://external.example/check"].map(detailsUrl => ({ status: "COMPLETED", conclusion: "SUCCESS", detailsUrl }))] }));
 		const failed = state === "fetch failure";
+		if (state === "oversized") {
+			await h.run([h.review(id)], { EVIDENCE_FIXTURE: `${response}.missing` });
+			const first = JSON.parse(readFileSync(join(h.b.home, paths.reviewFile(id, 1)), "utf8"));
+			assert.deepEqual([first.head_sha, first.diff_stat.truncated, first.cause], [head, true, "operational"]);
+			assert.match(first.reasons.join("\n"), /fetch failure/);
+			await h.b.closeParents();
+			nextTurn(h, [{ kind: "tool", tool: "read", arguments: { path: "diff.md" } },
+				{ kind: "tool", tool: "report_verdict", arguments: verdict(id) }]);
+			await h.run([h.review(id)], { EVIDENCE_FIXTURE: response });
+			const retry = (await h.reviewRun(id, 2)).result;
+			assert.deepEqual([retry.head_sha, retry.diff_stat.truncated, retry.verdict], [head, false, "pass"]);
+			await h.b.closeParents();
+			continue;
+		}
 		nextTurn(h, [{ kind: "tool", tool: "read", arguments: { path: "review-evidence.json" } },
 			{ kind: "tool", tool: "read", arguments: { path: "diff.md" } },
 			{ kind: "tool", tool: "read", arguments: { path: failed ? "diff.md" : "repair-delta.md" } }, { kind: "tool", tool: "report_verdict", arguments: verdict(id) }]);

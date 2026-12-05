@@ -553,13 +553,15 @@ export class DiffReview {
 		// 4. An incomplete subject is decided here, with no model call at all: a stat
 		// overflow, or hunks omitted for bytes. An omitted file is never review evidence.
 		if (!materialized.ok || materialized.truncated) {
-			const capped = capPayload(incompleteSubjectReasons(materialized), undefined);
+			const capped = capPayload(unavailable
+				? [unavailable, "The fallback repair delta exceeds the review budget. Retry when the PR target is available."]
+				: incompleteSubjectReasons(materialized), undefined);
 			const verdict: DiffVerdict = {
 				schema_version: SCHEMA_VERSION,
 				job_id: jobId,
 				attempt,
 				verdict: "escalate",
-				cause: "policy",
+				cause: unavailable ? "operational" : "policy",
 				flags: { ...NO_FLAGS },
 				reasons: capped.reasons,
 				decided_at: isoTimestamp(now()),
