@@ -423,9 +423,7 @@ export class Integrator {
 			});
 		}
 
-		// The PR's *own* base, as GitHub reports it: authoritative, and better than a
-		// repo-wide default that may not be what this PR targets. An explicit
-		// argument still wins, and `main` is only the last resort.
+		// An explicit base wins; otherwise follow the PR's actual target.
 		const base = request.base?.trim() || view.value.baseRefName?.trim() || DEFAULT_BASE;
 
 		const mergeable = (view.value.mergeable ?? "").toUpperCase();
@@ -442,10 +440,7 @@ export class Integrator {
 			});
 		}
 
-		// No blanket freshness gate (item 33): a stale base is not a reason to
-		// rebase. CI and permission are read on the head as pushed, and only
-		// GitHub's own BEHIND, or a readable rule proving an update is required,
-		// triggers the server-side update below.
+		// Update a stale base only when GitHub requires it.
 		if (!head) {
 			return this.#write({
 				jobId,

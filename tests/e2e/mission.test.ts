@@ -124,6 +124,10 @@ if (args[0] === "api" && (args[1] || "").endsWith("pulls/91")) {
   process.stdout.write(JSON.stringify({ number: 91, html_url: prUrl, state: merged() ? "closed" : "open", merged: merged(), head: { sha: head(), ref: branch } }));
   process.exit(0);
 }
+if (args[0] === "api" && args[1] === "graphql" && args.join(" ").includes("requiresStatusChecks")) {
+  console.log(JSON.stringify({ data: { repository: { defaultBranchRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [] } } } } }));
+  process.exit(0);
+}
 if (args[0] === "api" && (args[1] || "").includes("/actions/runs?head_sha=")) {
   const sha = args[1].split("head_sha=")[1].slice(0, 40);
   const runs = sha === head() ? [{ id: 7, run_attempt: 1, head_sha: sha, status: "completed", conclusion: "success", name: "ci" }] : [];
