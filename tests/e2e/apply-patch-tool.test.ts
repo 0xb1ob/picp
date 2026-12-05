@@ -11,6 +11,8 @@ import { routeNamed, type ScriptStep, treehouseAvailable, waitFor } from "../har
 import { offeredTools, packageBench } from "../harness/package-home.ts";
 
 const SKIP = treehouseAvailable() ? false : "apply-patch-tool e2e needs treehouse on PATH";
+// A legal 240-byte name whose `.<name>.apply_patch-<pid>-old0` backup name exceeds the 255-byte NAME_MAX.
+const LONG = `L${"x".repeat(239)}`;
 const patch = (...body: string[]): ScriptStep =>
 	({ kind: "tool_calls", calls: [{ name: "apply_patch", args: { input: ["*** Begin Patch", ...body, "*** End Patch"].join("\n") } }] });
 const toolEnds = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : []).map((line) => JSON.parse(line) as { payload?: Record<string, unknown> })
@@ -29,7 +31,7 @@ test("apply_patch: add/update/delete land; a bad hunk, an escape, an excluded or
 			"*** Add File: src/x.py", "+def f():", "+    if a:", "+        b()", "+    c()",
 			"*** Add File: tool.sh", "+#!/bin/sh", "+echo one",
 			"*** Update File: README.md", "@@", " # demo", "+", "+Patched by apply_patch."),
-		bash("ln notes/a.txt notes/link.txt && chmod 755 tool.sh && mkdir locked && printf 'x\\n' > locked/x.txt && chmod 555 locked"),
+		bash(`ln notes/a.txt notes/link.txt && chmod 755 tool.sh && mkdir locked && printf 'x\\n' > locked/x.txt && chmod 555 locked && mkdir bin && printf '\\377\\376\\000' > bin/tool.bin && chmod 755 bin/tool.bin && printf 'long\\n' > ${LONG}`),
 		patch("*** Update File: notes/a.txt", "@@", " alpha", "-beta", "+BETA", " gamma", "*** Delete File: notes/b.txt",
 			"*** Update File: tool.sh", "@@", "-echo one", "+echo two"),
 		patch("*** Update File: docs/example.md", "@@", " Example:", " *** Delete File: README.md", "-end", "+END"),
@@ -43,6 +45,8 @@ test("apply_patch: add/update/delete land; a bad hunk, an escape, an excluded or
 		patch("*** Update File: notes/a.txt", "@@", "-alpha", "+ALPHA", "*** Delete File: tool.sh",
 			"*** Update File: locked/x.txt", "@@", "-x", "+y"),
 		bash("chmod 755 locked"),
+		patch("*** Update File: notes/a.txt", "@@", "-alpha", "+ALPHA", "*** Add File: fresh/dir/new.txt", "+new",
+			"*** Delete File: bin/tool.bin", `*** Delete File: ${LONG}`),
 		{ kind: "hang" },
 	];
 	const jobId = await f.job("patch", "ship");
@@ -52,7 +56,7 @@ test("apply_patch: add/update/delete land; a bad hunk, an escape, an excluded or
 	const worktree = f.post.fleet.require(jobId).worktree;
 	const ends = await waitFor(() => toolEnds(join(f.home, paths.eventsFile(jobId))), (rows) => rows.length >= steps.length - 1,
 		{ timeoutMs: 90_000, what: "every apply_patch result" });
-	const [added, setup, updated, example, indent, rollback, escape, excluded, key, shell, failing] = ends;
+	const [added, setup, updated, example, indent, rollback, escape, excluded, key, shell, failing, , published] = ends;
 	const file = (path: string) => readFileSync(join(worktree, path), "utf8");
 	const mode = (path: string) => statSync(join(worktree, path)).mode & 0o777;
 
@@ -102,4 +106,18 @@ test("apply_patch: add/update/delete land; a bad hunk, an escape, an excluded or
 		const strays = ["notes", ".", "locked"].flatMap((dir) => readdirSync(join(worktree, dir)).filter((name) => name.includes(".apply_patch-")));
 		assert.deepEqual(strays, []);
 	}
+
+	// A failure while publishing: notes/a.txt is replaced, fresh/dir/new.txt placed and bin/tool.bin moved aside before the
+	//   long name's backup rename fails (ENAMETOOLONG). Rollback must restore the raw bytes and mode and remove only the
+	//   directories the patch made.
+	assert.equal(published?.error, true, published?.text);
+	assert.match(published?.text ?? "", /no file was changed.*every change was undone/);
+	assert.match(published?.text ?? "", /ENAMETOOLONG[^"]*rename/, "the failure is a publish rename, after earlier entries moved");
+	assert.equal(file("notes/a.txt"), "alpha\nBETA\ngamma\n");
+	assert.equal(existsSync(join(worktree, "fresh")), false, "directories the patch made are removed");
+	assert.deepEqual([...readFileSync(join(worktree, "bin/tool.bin"))], [0xff, 0xfe, 0x00], "non-UTF-8 bytes are restored as they were");
+	assert.equal(mode("bin/tool.bin"), 0o755);
+	assert.equal(file(LONG), "long\n");
+	const strays = ["notes", ".", "bin"].flatMap((dir) => readdirSync(join(worktree, dir)).filter((name) => name.includes(".apply_patch-")));
+	assert.deepEqual(strays, [], "no sidecar or backup stays behind");
 });
