@@ -343,7 +343,7 @@ async function checkpointed(last: Turn | undefined): Promise<number> {
 	const unreviewed = named === undefined ? unreviewedPaths() : [];
 	const outcome = named !== undefined ? { error: named } : !Array.isArray(unreviewed) ? unreviewed : await (async () => codexCheckpointCommit(
 		{ job_id: jobId, worktree: env.CP_WORKTREE ?? "", runDir },
-		{ selection: leaseSelection(env.CP_WORKTREE ?? "", runDir), excluded: implementerExclusions(env.CP_HOME ?? "", jobId), env, unreviewed, push: env.CP_DELIVERY !== "local" },
+		{ selection: await leaseSelection(env.CP_WORKTREE ?? "", runDir), excluded: implementerExclusions(env.CP_HOME ?? "", jobId), env, unreviewed, push: env.CP_DELIVERY !== "local" },
 	))().catch((error: Error) => ({ error: error.message }));
 	if (named === undefined) write({ type: "native_checkpoint", ...outcome });
 	for (const answer of checkpointReplies.splice(0)) answer("head" in outcome ? { success: true, data: outcome } : { success: false, ...outcome });

@@ -4,7 +4,7 @@
  * the worker process; `env` is the worker's own, and commit and merge get a credential-free one (`gitEnv`).
  */
 import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { hitsNeedle } from "../mandate.ts";
 import { workflowScopeRefusal } from "../workflow-scope.ts";
@@ -166,10 +166,25 @@ async function gatedPaths(git: (args: string[]) => Promise<{ ok: boolean; out: s
 	return authored.filter((path) => excluded.some((needle) => hitsNeedle(path, needle) || hitsNeedle(`${path}/`, needle)));
 }
 
-type Selection = ReturnType<typeof leaseSelection>;
+type Selection = Awaited<ReturnType<typeof leaseSelection>>;
 type Git = (args: string[]) => Promise<{ ok: boolean; out: string }>;
 
-async function stageSelection(git: Git, paths: string[]) {
+async function stageSelection(git: (args: string[], index?: string) => ReturnType<Git>, paths: string[]) {
+	const index = await git(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+	if (!index.ok) throw new Error(index.out);
+	const lock = `${index.out}.lock`;
+	copyFileSync(index.out, lock, constants.COPYFILE_EXCL);
+	try {
+		const preview = await stageAndPreview(args => git(args, lock), paths);
+		renameSync(lock, index.out);
+		return preview;
+	} catch (error) {
+		unlinkSync(lock);
+		throw error;
+	}
+}
+
+async function stageAndPreview(git: Git, paths: string[]) {
 	const deleted = await git(["diff", "--diff-filter=D", "--no-renames", "--name-only", "-z"]);
 	if (!deleted.ok) throw new Error(deleted.out);
 	const missing = new Set(deleted.out.split("\0"));
@@ -206,11 +221,11 @@ export async function gitCommit(job: ForgeJob, args: { message: string; paths?: 
 		return refuse(`git_commit: ${(error as Error).message}.`);
 	}
 	const env = gitEnv(options.env, identity, workerSigning(options.env, job.worktree).env);
-	const git = (more: string[]) => exec("git", [...(options.hooksOff ? GIT_HOOKS_OFF : []), ...more], job.worktree, env);
+	const git = (more: string[], index?: string) => exec("git", [...(options.hooksOff ? GIT_HOOKS_OFF : []), ...more], job.worktree, index ? { ...env, GIT_INDEX_FILE: index } : env);
 	let preview;
 	try {
 		if (!Array.isArray(args.paths)) throw new Error("supply explicit literal paths");
-		const selection = leaseSelection(job.worktree, job.runDir, args.paths);
+		const selection = await leaseSelection(job.worktree, job.runDir, args.paths);
 		preview = await stageSelection(git, selection.paths);
 	} catch (error) { return refuse(`git_commit: ${(error as Error).message}`); }
 	const hits = await gatedPaths(git, options.excluded);
@@ -309,7 +324,7 @@ export async function codexCheckpointCommit(job: ForgeJob, options: CodexCheckpo
 		return { error: bounded((error as Error).message) };
 	}
 	const env = gitEnv(options.env, identity, workerSigning(options.env, job.worktree).env);
-	const git = (more: string[]) => exec("git", [...GIT_HOOKS_OFF, ...more], job.worktree, env);
+	const git = (more: string[], index?: string) => exec("git", [...GIT_HOOKS_OFF, ...more], job.worktree, index ? { ...env, GIT_INDEX_FILE: index } : env);
 	let preview;
 	try { preview = await stageSelection(git, options.selection.paths); }
 	catch (error) { return { error: bounded((error as Error).message) }; }

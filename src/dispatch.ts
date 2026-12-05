@@ -482,7 +482,7 @@ export class Dispatcher {
 		let branchCreatedHere = false;
 		let boundCheckedOut = false; // picp-d0p: a bound branch is never this call's to delete; the error path only detaches.
 		try {
-			if (kind === "ship" && routing.driver === "codex") recordBaseline(lease.path, join(options.home, paths.runDir(issue.id)), clone,
+			if (kind === "ship" && routing.driver === "codex") await recordBaseline(lease.path, join(options.home, paths.runDir(issue.id)), clone,
 				[...(request.attachments ?? []), ...(request.taskFile ? [request.taskFile] : [])]);
 			boundCheckedOut = bound !== undefined; // set first: a half-done checkout is detached too
 			const salvaged = bound ? (await checkoutBoundBranch({ git: options.git ?? defaultGit, worktree: lease.path, jobId: issue.id, head: bound.head, headSha: bound.headSha, now: now() })).salvaged : undefined;
