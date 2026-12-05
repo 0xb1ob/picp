@@ -365,6 +365,7 @@ for (const [mode, name] of [
 	["freeze", "Bound freeze checkpoints to the existing PR"],
 	["clean", "Bound clean freeze confirms the already-pushed HEAD"],
 	["retarget", "Bound freeze refuses a changed origin without moving either repository's head"],
+	["staged", "Freeze preserves the index and HEAD when an externally staged file also has unstaged edits"],
 ] as const) test(name, { skip, timeout: 300_000 }, async (t) => {
 	const freeze = mode !== "repair";
 	const h = await codexWorkerHome(t, { native: { codex_ship: true }, ship: true });
@@ -381,6 +382,7 @@ for (const [mode, name] of [
 	const initial = git(other, "rev-parse", "refs/heads/repair");
 	const pushLog = join(dir, "push-args");
 	writeFileSync(join(dir, "git"), `#!/bin/sh\ncase "$*" in
+ *"core.fsmonitor=false diff --no-renames --name-only -z") test -z "$CP_SELECTION_SENTINEL" && touch '${dir}/selection-isolated' || exit 1;;
  *"remote get-url origin"|*"remote get-url --push --all origin") echo '${transport}'; exit 0;;
  *" push "*) printf '%s\\n' "$*" >> '${pushLog}'
  # Map the verified fixture URL to its local transport, not to the effective push destination.
@@ -409,7 +411,7 @@ case "$*" in
  *) PATH='${originalGh.path}' exec gh "$@";;
 esac\n`, { mode: 0o755 });
 	writeFileSync(count, "");
-	const env = { PATH: `${dir}:${originalGh.path}` };
+	const env = { PATH: `${dir}:${originalGh.path}`, CP_SELECTION_SENTINEL: "test-only" };
 	if (freeze) {
 		h.setScript({ turns: [[{ kind: "shell", command: "printf 'WIP\\n' > README.md" },
 			...(mode === "clean" ? [tool("git_commit", { message: "already pushed", paths: ["README.md"] }), tool("git_push", {})] : []),
@@ -417,11 +419,22 @@ esac\n`, { mode: 0o755 });
 		const gate = join(h.root, "release-parent");
 		const running = h.run([job.dispatch({ pr: "7" }), h.awaitFile(gate)], env);
 		await waitFor(() => existsSync(join(h.state, "held")), Boolean, { what: "bound worker holding WIP", timeoutMs: 60_000 });
+		if (mode === "staged") {
+			h.git(job.id, "add", "--", "README.md");
+			writeFileSync(join(h.worktree(job.id), "README.md"), "unstaged\n");
+		}
 		await h.b.parents.at(-1)!.prompt("/cp-drain 120 freeze");
 		const checkpoint = await waitFor(() => ofType(h, job.id, "native_checkpoint")[0], Boolean, { what: "bound checkpoint", timeoutMs: 60_000 });
 		writeFileSync(gate, "done");
 		await running;
 		const head = h.git(job.id, "rev-parse", "HEAD");
+		if (mode === "staged") {
+			assert.match(String((checkpoint?.payload as { error?: string }).error), /unexpected staged paths preserved.*README\.md/);
+			assert.equal(h.git(job.id, "show", ":README.md"), "WIP");
+			assert.equal(readFileSync(join(h.worktree(job.id), "README.md"), "utf8"), "unstaged\n");
+			assert.equal(head, initial);
+			return;
+		}
 		if (mode === "retarget") {
 			const payload = checkpoint?.payload as { pushed: boolean; error: string };
 			assert.equal(payload.pushed, false);
@@ -429,6 +442,7 @@ esac\n`, { mode: 0o755 });
 			assert.equal(h.originRefs()["refs/heads/repair"], initial);
 		} else {
 			assert.deepEqual(checkpoint?.payload, { head, pushed: true, type: "native_checkpoint", preserved: [], staged: mode === "clean" ? [] : ["README.md"] });
+			assert.ok(existsSync(join(dir, "selection-isolated")));
 			assert.equal(h.git(job.id, "log", "-1", "--format=%s"), mode === "clean" ? "already pushed" : "WIP: freeze checkpoint");
 			assert.equal(h.originRefs()["refs/heads/repair"], head);
 		}

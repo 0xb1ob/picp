@@ -13,6 +13,8 @@ import { verifyRepair } from "./native-repair.ts";
 import { exec, FORGE_PR_FILE, type ForgeJob, type RecordedPr, recordedPr } from "./native-gh-read.ts";
 import { workerSigning } from "./worker-signing.ts";
 import { leaseSelection } from "../lease-selection.ts";
+import { gitEnv } from "../git-env.ts";
+export { gitEnv } from "../git-env.ts";
 
 export const TITLE_MAX = 256;
 export const BODY_MAX = 60_000;
@@ -141,17 +143,6 @@ export function commitIdentityEnv(worktree: string, env: NodeJS.ProcessEnv = pro
 	return { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
 }
 
-const GIT_ENV_ALLOW = ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ"] as const;
-/** RR2: commit and merge may run a filter the repository's config names, so they get no credential and no HOME;
- * only the host's signing keys and GnuPG home when the host signs (worker-signing.ts). */
-export function gitEnv(
-	env: NodeJS.ProcessEnv, identity: Record<string, string>, signing: Record<string, string> = {},
-): NodeJS.ProcessEnv {
-	const kept: NodeJS.ProcessEnv = {};
-	for (const key of GIT_ENV_ALLOW) if (env[key] !== undefined) kept[key] = env[key];
-	return { ...kept, ...identity, ...signing };
-}
-
 export interface CommitOptions {
 	excluded: readonly string[];
 	/** The worker env: PATH, locale and the identity are taken from it; nothing else reaches git. */
@@ -170,7 +161,8 @@ async function gatedPaths(git: (args: string[]) => Promise<{ ok: boolean; out: s
 	const merging = (await git(["rev-parse", "-q", "--verify", "MERGE_HEAD"])).ok;
 	const theirs = merging ? await names(["MERGE_HEAD"]) : staged;
 	if (typeof theirs === "string") return theirs;
-	const authored = staged.filter((path) => theirs.includes(path));
+	const other = new Set(theirs);
+	const authored = staged.filter((path) => other.has(path));
 	return authored.filter((path) => excluded.some((needle) => hitsNeedle(path, needle) || hitsNeedle(`${path}/`, needle)));
 }
 
@@ -185,7 +177,8 @@ async function stageSelection(git: Git, paths: string[]) {
 	const listed = await git(["diff", "--cached", "--no-renames", "--name-only", "-z"]);
 	if (!listed.ok) throw new Error(listed.out);
 	const preview = listed.out.split("\0").filter(Boolean);
-	if (preview.some(p => !paths.includes(p))) throw new Error(`unexpected staged paths; preserved index: ${JSON.stringify(preview)}`);
+	const selected = new Set(paths);
+	if (preview.some(p => !selected.has(p))) throw new Error(`unexpected staged paths; preserved index: ${JSON.stringify(preview)}`);
 	return preview;
 }
 
@@ -331,8 +324,9 @@ export async function codexCheckpointCommit(job: ForgeJob, options: CodexCheckpo
 	}
 	const head = await git(["rev-parse", "HEAD"]);
 	if (!head.ok) return { error: bounded(head.out) };
+	const omitted = new Set(unstage);
 	const excluded = {
-		preserved: options.selection.preserved, staged: preview.filter(p => !unstage.includes(p)),
+		preserved: options.selection.preserved, staged: preview.filter(p => !omitted.has(p)),
 		...(hits.length > 0 ? { excluded: hits.slice(0, GATE_NAMES_MAX) } : {}), ...(held.length > 0 ? { unreviewed: held.slice(0, GATE_NAMES_MAX) } : {}),
 	};
 	if (!options.push) return { head: head.out, pushed: false, ...excluded };
