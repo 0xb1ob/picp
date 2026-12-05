@@ -3,9 +3,12 @@
  * extension, and the outcome is read from the worktree and the run log's tool results.
  */
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
+import { applyPatch } from "../../src/apply-patch.ts";
 import { LAYOUT, paths } from "../../src/contracts.ts";
 import { SCAFFOLD_MANDATE_DEFAULTS } from "../../src/mandate-defaults.ts";
 import { routeNamed, type ScriptStep, treehouseAvailable, waitFor } from "../harness/index.ts";
@@ -109,6 +112,8 @@ test("apply_patch commit edges: path clashes, read-only files, BOM, squatted sid
 	const user = process.getuid?.() !== 0;
 	let jobId = "";
 	const pid = () => f.post.fleet.require(jobId).worker.pid;
+	// A group the worker belongs to besides its primary one; a single-group runner checks the gid it has.
+	const group = process.getgroups?.().find((gid) => gid !== process.getgid?.()) ?? process.getgid?.() ?? 0;
 	const steps: ScriptStep[] = [
 		patch("*** Add File: scratch/s.txt", "+s", "*** Add File: notes/a.txt", "+alpha", "*** Add File: tool.sh", "+#!/bin/sh",
 			"*** Add File: coll/c.txt", "+c"),
@@ -116,6 +121,8 @@ test("apply_patch commit edges: path clashes, read-only files, BOM, squatted sid
 			"printf '\\357\\273\\277one\\ntwo\\n' > bom.txt && printf 'ro\\n' > ro.txt && chmod 444 ro.txt && chmod 755 tool.sh",
 			"mkdir bin && printf '\\377\\376\\000' > bin/tool.bin && chmod 755 bin/tool.bin",
 			"mkdir locked && printf 'x\\n' > locked/x.txt && chmod 555 locked && printf 'secret\\n' > priv.txt && chmod 600 priv.txt",
+			`printf 'g\\n' > grp.txt && chgrp ${group} grp.txt && chmod 640 grp.txt`,
+			"printf 'm\\n' > mv.sh && chmod 755 mv.sh && printf 'old\\n' > dst.txt && chmod 600 dst.txt",
 			`ln -s /nonexistent scratch/.apply_patch-${pid()}-new0 && ln -s /nonexistent scratch/.apply_patch-${pid()}-old0`,
 		].join(" && ")),
 		patch("*** Add File: cx/f", "+f", "*** Add File: cx", "+c"),
@@ -126,6 +133,8 @@ test("apply_patch commit edges: path clashes, read-only files, BOM, squatted sid
 		{ kind: "tool_calls", calls: [{ name: "apply_patch", args: () =>
 			envelope(["*** Update File: coll/c.txt", "@@", "-c", "+C", `*** Add File: coll/.apply_patch-${pid()}-old0`, "+mine"]) }] },
 		patch("*** Update File: priv.txt", "@@", "-secret", "+SECRET"),
+		patch("*** Update File: grp.txt", "@@", "-g", "+G"),
+		patch("*** Delete File: dst.txt", "*** Update File: mv.sh", "*** Move to: dst.txt", "@@", "-m", "+M"),
 		patch("*** Update File: notes/a.txt", "@@", "-alpha", "+ALPHA", "*** Add File: fresh/dir/new.txt", "+new",
 			"*** Delete File: bin/tool.bin", "*** Delete File: tool.sh", "*** Delete File: locked/x.txt"),
 		bash("chmod 755 locked"),
@@ -138,7 +147,7 @@ test("apply_patch commit edges: path clashes, read-only files, BOM, squatted sid
 	const worktree = f.post.fleet.require(jobId).worktree;
 	const ends = await waitFor(() => toolEnds(join(f.home, paths.eventsFile(jobId))), (rows) => rows.length >= steps.length - 1,
 		{ timeoutMs: 90_000, what: "every apply_patch result" });
-	const [added, setup, clashA, clashB, bom, readOnly, squatted, collide, priv, published] = ends;
+	const [added, setup, clashA, clashB, bom, readOnly, squatted, collide, priv, grouped, moved, published] = ends;
 	const at = (path: string) => join(worktree, path);
 	const text = (path: string) => readFileSync(at(path), "utf8");
 	const sidecars = (dir: string) => sidecarsIn(at(dir));
@@ -171,6 +180,12 @@ test("apply_patch commit edges: path clashes, read-only files, BOM, squatted sid
 	// A private file stays private: its new body is staged 0600 and published with the original mode.
 	assert.equal(priv?.error, false, priv?.text);
 	assert.deepEqual([text("priv.txt"), statSync(at("priv.txt")).mode & 0o777], ["SECRET\n", 0o600]);
+	// The new copy keeps the original's group, so group access neither widens nor narrows.
+	assert.equal(grouped?.error, false, grouped?.text);
+	assert.deepEqual([text("grp.txt"), statSync(at("grp.txt")).gid, statSync(at("grp.txt")).mode & 0o777], ["G\n", group, 0o640]);
+	// A Move onto a path the same patch deletes publishes the source's mode, never the old destination's.
+	assert.equal(moved?.error, false, moved?.text);
+	assert.deepEqual([text("dst.txt"), statSync(at("dst.txt")).mode & 0o777, existsSync(at("mv.sh"))], ["M\n", 0o755, false]);
 	if (user) {
 		// Everything before locked/x.txt is published when its backup link is refused (EACCES).
 		assert.equal(published?.error, true, published?.text);
@@ -210,4 +225,28 @@ test("apply_patch scratch names obey the job's exclude_paths", { skip: SKIP, tim
 	}
 	assert.equal(readFileSync(join(worktree, "README.md"), "utf8"), "# demo\n");
 	assert.deepEqual(sidecarsIn(worktree), [], "no entry was made under an excluded name");
+});
+
+// Scenario: the staged copy of an existing 0644 file is 0600 the moment it is created, before any byte is written; only
+//   the final chmod gives it the original's mode. A spy on fs.openSync records each scratch file's mode at creation.
+test("apply_patch creates an existing file's staged copy at 0600", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "apply-patch-mode-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	writeFileSync(join(root, "shared.txt"), "a\n");
+	chmodSync(join(root, "shared.txt"), 0o644);
+	const open = fs.openSync;
+	const created: number[] = [];
+	mock.method(fs, "openSync", (...args: Parameters<typeof fs.openSync>) => {
+		const fd = open(...args);
+		if (String(args[0]).includes(".apply_patch-")) created.push(fs.fstatSync(fd).mode & 0o777);
+		return fd;
+	});
+	syncBuiltinESMExports();
+	t.after(() => {
+		mock.restoreAll();
+		syncBuiltinESMExports();
+	});
+	applyPatch(envelope(["*** Update File: shared.txt", "@@", "-a", "+b"]).input, root, () => undefined);
+	assert.deepEqual(created, [0o600], "the scratch copy is private from creation");
+	assert.deepEqual([readFileSync(join(root, "shared.txt"), "utf8"), statSync(join(root, "shared.txt")).mode & 0o777], ["b\n", 0o644]);
 });

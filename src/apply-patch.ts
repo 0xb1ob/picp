@@ -3,7 +3,7 @@
  * Hunk lines match exactly, then ignoring trailing, then surrounding whitespace; matched context keeps the file's bytes.
  */
 import {
-	accessSync, closeSync, constants, existsSync, fchmodSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, statSync,
+	accessSync, closeSync, constants, existsSync, fchmodSync, fchownSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, statSync,
 	unlinkSync, writeFileSync,
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -259,6 +259,24 @@ function occupied(path: string): boolean {
 	}
 }
 
+/**
+ * Gives the staged copy `source`'s owner and group, then its mode (chown may clear setgid). A group it cannot take is
+ * refused when the mode grants that group anything: the new file would change who may read or write it.
+ */
+function keepOwnership(fd: number, source: string): void {
+	const original = statSync(source);
+	try {
+		fchownSync(fd, original.uid, original.gid);
+	} catch (error) {
+		if (original.mode & 0o070) {
+			const mode = (original.mode & 0o7777).toString(8).padStart(4, "0");
+			throw new PatchError(`${source} has group ${original.gid} with access (mode ${mode}), and its new copy cannot take that group ` +
+				`(${(error as NodeJS.ErrnoException).code}); refused rather than change who can use it`);
+		}
+	}
+	fchmodSync(fd, original.mode & 0o7777);
+}
+
 type Reserve =<T>(abs: string, role: string, create: (candidate: string) => T) => [string, T];
 
 /**
@@ -307,13 +325,14 @@ function commit(staged: ReadonlyMap<string, string | undefined>, movedFrom: Read
 				mkdirSync(dir);
 				created.push(dir);
 			}
-			const modeSource = existsSync(abs) ? abs : movedFrom.get(abs);
+			// A moved body keeps its source's mode, even over a destination this patch deletes.
+			const modeSource = movedFrom.get(abs) ?? (existsSync(abs) ? abs : undefined);
 			// A body copied from an existing file is private (0600) until written; a new file starts at its final mode.
 			const [temp, fd] = reserve(abs, "new", (candidate) => openSync(candidate, "wx", modeSource ? 0o600 : 0o666));
 			step.temp = temp;
 			try {
 				writeFileSync(fd, content);
-				if (modeSource) fchmodSync(fd, statSync(modeSource).mode & 0o7777);
+				if (modeSource) keepOwnership(fd, modeSource);
 			} finally {
 				closeSync(fd);
 			}
