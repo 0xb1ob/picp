@@ -3,9 +3,10 @@
  * Hunk lines match exactly, then ignoring trailing, then surrounding whitespace; matched context keeps the file's bytes.
  */
 import {
-	accessSync, chmodSync, constants, existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync,
+	accessSync, closeSync, constants, existsSync, fchmodSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, statSync,
+	unlinkSync, writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { type Role, terminatingToolForRole } from "./contracts.ts";
 
 export const APPLY_PATCH_TOOL = "apply_patch";
@@ -248,15 +249,15 @@ interface Step {
 }
 
 /**
- * Creates the first free `.<name>.apply_patch-<pid>-<role><n>` beside `abs` with `create`, which must fail with EEXIST
- * on any existing entry (a dangling link included); the name is this patch's only once that call returned.
+ * Creates the first free, bounded `.apply_patch-<pid>-<role><n>` beside `abs` that no staged path uses, with `create`,
+ * which must fail with EEXIST on any existing entry (a dangling link included); the name is owned once it returns.
  */
-function reserve(abs: string, role: string, create: (candidate: string) => void): string {
+function reserve<T>(abs: string, role: string, taken: (path: string) => boolean, create: (candidate: string) => T): [string, T] {
 	for (let n = 0; ; n++) {
-		const candidate = join(dirname(abs), `.${basename(abs)}.apply_patch-${process.pid}-${role}${n}`);
+		const candidate = join(dirname(abs), `.apply_patch-${process.pid}-${role}${n}`);
+		if (taken(candidate)) continue;
 		try {
-			create(candidate);
-			return candidate;
+			return [candidate, create(candidate)];
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 		}
@@ -270,6 +271,9 @@ function reserve(abs: string, role: string, create: (candidate: string) => void)
 function commit(staged: ReadonlyMap<string, string | undefined>, movedFrom: ReadonlyMap<string, string>): string[] {
 	const created: string[] = [];
 	const steps: Step[] = [];
+	const targets = [...staged.keys()];
+	// A scratch name never lands on a path this patch writes, deletes or needs as a directory.
+	const taken = (path: string) => targets.some((target) => target === path || target.startsWith(`${path}${sep}`));
 	try {
 		for (const [abs, content] of staged) {
 			const step: Step = { abs };
@@ -281,12 +285,18 @@ function commit(staged: ReadonlyMap<string, string | undefined>, movedFrom: Read
 				mkdirSync(dir);
 				created.push(dir);
 			}
-			step.temp = reserve(abs, "new", (candidate) => writeFileSync(candidate, content, { flag: "wx" }));
-			const modeSource = existsSync(abs) ? abs : movedFrom.get(abs);
-			if (modeSource) chmodSync(step.temp, statSync(modeSource).mode & 0o7777);
+			const [temp, fd] = reserve(abs, "new", taken, (candidate) => openSync(candidate, "wx"));
+			step.temp = temp;
+			try {
+				writeFileSync(fd, content);
+				const modeSource = existsSync(abs) ? abs : movedFrom.get(abs);
+				if (modeSource) fchmodSync(fd, statSync(modeSource).mode & 0o7777);
+			} finally {
+				closeSync(fd);
+			}
 		}
 		for (const step of steps) {
-			if (existsSync(step.abs)) step.backup = reserve(step.abs, "old", (candidate) => linkSync(step.abs, candidate));
+			if (existsSync(step.abs)) [step.backup] = reserve(step.abs, "old", taken, (candidate) => linkSync(step.abs, candidate));
 			if (step.temp) {
 				renameSync(step.temp, step.abs);
 				step.placed = true;

@@ -11,27 +11,29 @@ import { routeNamed, type ScriptStep, treehouseAvailable, waitFor } from "../har
 import { offeredTools, packageBench } from "../harness/package-home.ts";
 
 const SKIP = treehouseAvailable() ? false : "apply-patch-tool e2e needs treehouse on PATH";
-// A legal 240-byte name whose `.<name>.apply_patch-<pid>-old0` backup name exceeds the 255-byte NAME_MAX.
+// A legal 240-byte name: scratch names must stay bounded, never grow from it past the 255-byte NAME_MAX.
 const LONG = `L${"x".repeat(239)}`;
-const patch = (...body: string[]): ScriptStep =>
-	({ kind: "tool_calls", calls: [{ name: "apply_patch", args: { input: ["*** Begin Patch", ...body, "*** End Patch"].join("\n") } }] });
+const envelope = (body: string[]) => ({ input: ["*** Begin Patch", ...body, "*** End Patch"].join("\n") });
+const patch = (...body: string[]): ScriptStep => ({ kind: "tool_calls", calls: [{ name: "apply_patch", args: envelope(body) }] });
+const bash = (command: string | (() => string)): ScriptStep =>
+	({ kind: "tool_calls", calls: [{ name: "bash", args: typeof command === "string" ? { command } : () => ({ command: command() }) }] });
 const toolEnds = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : []).map((line) => JSON.parse(line) as { payload?: Record<string, unknown> })
 	.filter((event) => event.payload?.type === "tool_execution_end")
 	.map(({ payload = {} }) => ({ tool: String(payload.toolName), error: payload.isError === true, text: JSON.stringify(payload.result ?? {}) }));
+const sidecarsIn = (dir: string) => readdirSync(dir).filter((name) => name.startsWith(".apply_patch-")).sort();
 
 // Scenario: an implementer adds, updates and deletes files with apply_patch; a patch with one bad hunk, a path outside
 //   the worktree, an excluded path or a key path changes nothing and says why. Catches partial writes and a tool that
 //   escapes the worktree or the job's exclude_paths.
 test("apply_patch: add/update/delete land; a bad hunk, an escape, an excluded or key path change nothing", { skip: SKIP, timeout: 300_000 }, async (t) => {
 	const f = await packageBench(t);
-	const bash = (command: string): ScriptStep => ({ kind: "tool_calls", calls: [{ name: "bash", args: { command } }] });
 	const steps: ScriptStep[] = [
 		patch("*** Add File: notes/a.txt", "+alpha", "+beta", "+gamma", "*** Add File: notes/b.txt", "+bye",
 			"*** Add File: docs/example.md", "+Example:", "+*** Delete File: README.md", "+end",
 			"*** Add File: src/x.py", "+def f():", "+    if a:", "+        b()", "+    c()",
 			"*** Add File: tool.sh", "+#!/bin/sh", "+echo one",
 			"*** Update File: README.md", "@@", " # demo", "+", "+Patched by apply_patch."),
-		bash(`ln notes/a.txt notes/link.txt && chmod 755 tool.sh && mkdir bin && printf '\\377\\376\\000' > bin/tool.bin && chmod 755 bin/tool.bin && printf 'long\\n' > ${LONG}`),
+		bash(`ln notes/a.txt notes/link.txt && chmod 755 tool.sh && printf 'long\\n' > ${LONG}`),
 		patch("*** Update File: notes/a.txt", "@@", " alpha", "-beta", "+BETA", " gamma", "*** Delete File: notes/b.txt",
 			"*** Update File: tool.sh", "@@", "-echo one", "+echo two"),
 		patch("*** Update File: docs/example.md", "@@", " Example:", " *** Delete File: README.md", "-end", "+END"),
@@ -42,8 +44,7 @@ test("apply_patch: add/update/delete land; a bad hunk, an escape, an excluded or
 		patch("*** Add File: notes/ok.txt", "+ok", "*** Add File: .env.local", "+TOKEN=x"),
 		patch("*** Add File: id_rsa", "+key"),
 		bash("apply_patch < change.patch"),
-		patch("*** Update File: notes/a.txt", "@@", "-alpha", "+ALPHA", "*** Add File: fresh/dir/new.txt", "+new",
-			"*** Delete File: bin/tool.bin", `*** Delete File: ${LONG}`),
+		patch(`*** Delete File: ${LONG}`),
 		{ kind: "hang" },
 	];
 	const jobId = await f.job("patch", "ship");
@@ -53,7 +54,7 @@ test("apply_patch: add/update/delete land; a bad hunk, an escape, an excluded or
 	const worktree = f.post.fleet.require(jobId).worktree;
 	const ends = await waitFor(() => toolEnds(join(f.home, paths.eventsFile(jobId))), (rows) => rows.length >= steps.length - 1,
 		{ timeoutMs: 90_000, what: "every apply_patch result" });
-	const [added, setup, updated, example, indent, rollback, escape, excluded, key, shell, published] = ends;
+	const [added, setup, updated, example, indent, rollback, escape, excluded, key, shell, long] = ends;
 	const file = (path: string) => readFileSync(join(worktree, path), "utf8");
 	const mode = (path: string) => statSync(join(worktree, path)).mode & 0o777;
 
@@ -93,45 +94,39 @@ test("apply_patch: add/update/delete land; a bad hunk, an escape, an excluded or
 	assert.equal(shell?.tool, "bash");
 	assert.match(shell?.text ?? "", /call the apply_patch tool/, "a shell apply_patch points at the tool");
 
-	// A failure while publishing: notes/a.txt is replaced, fresh/dir/new.txt placed and bin/tool.bin unlinked before the
-	//   long name's backup link fails (ENAMETOOLONG). Rollback must restore the raw bytes and mode and remove only the
-	//   directories the patch made.
-	assert.equal(published?.error, true, published?.text);
-	assert.match(published?.text ?? "", /no file was changed.*every change was undone/);
-	assert.match(published?.text ?? "", /ENAMETOOLONG[^"]*link/, "the failure is a publish-time backup link, after earlier entries moved");
-	assert.equal(file("notes/a.txt"), "alpha\nBETA\ngamma\n");
-	assert.equal(existsSync(join(worktree, "fresh")), false, "directories the patch made are removed");
-	assert.deepEqual([...readFileSync(join(worktree, "bin/tool.bin"))], [0xff, 0xfe, 0x00], "non-UTF-8 bytes are restored as they were");
-	assert.equal(mode("bin/tool.bin"), 0o755);
-	assert.equal(file(LONG), "long\n");
-	const strays = ["notes", ".", "bin"].flatMap((dir) => readdirSync(join(worktree, dir)).filter((name) => name.includes(".apply_patch-")));
-	assert.deepEqual(strays, [], "no sidecar or backup stays behind");
+	assert.equal(long?.error, false, long?.text);
+	assert.equal(existsSync(join(worktree, LONG)), false, "a legal long name is deletable: scratch names are bounded");
+	assert.deepEqual([...sidecarsIn(worktree), ...sidecarsIn(join(worktree, "notes"))], [], "no sidecar or backup stays behind");
 });
 
 // Scenario: final paths that clash as file and directory (either order), a read-only file, a BOM file, entries squatting
-//   on the sidecar names, and a delete in a read-only directory after an earlier update and delete were published.
-//   Catches a success that strands a file in a backup, widened write access, a lost BOM, a rollback that deletes an entry
-//   it never made, and published entries left behind on a later failure.
+//   on scratch names, an Add aimed at the next backup name, and a delete in a read-only directory after an update, an
+//   add, an executable binary's delete and a script's delete were published. Catches stranded or deleted files, widened
+//   write access, a lost BOM, adopted foreign entries, and published entries left behind on a later failure.
 test("apply_patch commit edges: path clashes, read-only files, BOM, squatted sidecars, a publish-time failure", { skip: SKIP, timeout: 300_000 }, async (t) => {
 	const f = await packageBench(t);
 	const user = process.getuid?.() !== 0;
 	let jobId = "";
-	const squat = () => {
-		const pid = f.post.fleet.require(jobId).worker.pid;
-		return [`ln -s /nonexistent scratch/.s.txt.apply_patch-${pid}-new0`, `ln -s /nonexistent scratch/.s.txt.apply_patch-${pid}-old0`].join(" && ");
-	};
+	const pid = () => f.post.fleet.require(jobId).worker.pid;
 	const steps: ScriptStep[] = [
-		patch("*** Add File: scratch/s.txt", "+s", "*** Add File: notes/a.txt", "+alpha", "*** Add File: tool.sh", "+#!/bin/sh"),
-		{ kind: "tool_calls", calls: [{ name: "bash", args: () => ({ command: [
+		patch("*** Add File: scratch/s.txt", "+s", "*** Add File: notes/a.txt", "+alpha", "*** Add File: tool.sh", "+#!/bin/sh",
+			"*** Add File: coll/c.txt", "+c"),
+		bash(() => [
 			"printf '\\357\\273\\277one\\ntwo\\n' > bom.txt && printf 'ro\\n' > ro.txt && chmod 444 ro.txt && chmod 755 tool.sh",
-			"mkdir locked && printf 'x\\n' > locked/x.txt && chmod 555 locked", squat()].join(" && ") }) }] },
+			"mkdir bin && printf '\\377\\376\\000' > bin/tool.bin && chmod 755 bin/tool.bin",
+			"mkdir locked && printf 'x\\n' > locked/x.txt && chmod 555 locked",
+			`ln -s /nonexistent scratch/.apply_patch-${pid()}-new0 && ln -s /nonexistent scratch/.apply_patch-${pid()}-old0`,
+		].join(" && ")),
 		patch("*** Add File: cx/f", "+f", "*** Add File: cx", "+c"),
 		patch("*** Add File: cy", "+c", "*** Add File: cy/f", "+f"),
 		patch("*** Update File: bom.txt", "@@", "-one", "+ONE", " two"),
 		patch("*** Update File: ro.txt", "@@", "-ro", "+rw"),
 		patch("*** Update File: scratch/s.txt", "@@", "-s", "+S"),
-		patch("*** Update File: notes/a.txt", "@@", "-alpha", "+ALPHA", "*** Delete File: tool.sh", "*** Delete File: locked/x.txt"),
-		{ kind: "tool_calls", calls: [{ name: "bash", args: { command: "chmod 755 locked" } }] },
+		{ kind: "tool_calls", calls: [{ name: "apply_patch", args: () =>
+			envelope(["*** Update File: coll/c.txt", "@@", "-c", "+C", `*** Add File: coll/.apply_patch-${pid()}-old0`, "+mine"]) }] },
+		patch("*** Update File: notes/a.txt", "@@", "-alpha", "+ALPHA", "*** Add File: fresh/dir/new.txt", "+new",
+			"*** Delete File: bin/tool.bin", "*** Delete File: tool.sh", "*** Delete File: locked/x.txt"),
+		bash("chmod 755 locked"),
 		{ kind: "hang" },
 	];
 	jobId = await f.job("edges", "ship");
@@ -141,9 +136,10 @@ test("apply_patch commit edges: path clashes, read-only files, BOM, squatted sid
 	const worktree = f.post.fleet.require(jobId).worktree;
 	const ends = await waitFor(() => toolEnds(join(f.home, paths.eventsFile(jobId))), (rows) => rows.length >= steps.length - 1,
 		{ timeoutMs: 90_000, what: "every apply_patch result" });
-	const [added, setup, clashA, clashB, bom, readOnly, squatted, published] = ends;
+	const [added, setup, clashA, clashB, bom, readOnly, squatted, collide, published] = ends;
 	const at = (path: string) => join(worktree, path);
-	const sidecars = (dir: string) => readdirSync(at(dir)).filter((name) => name.includes(".apply_patch-")).sort();
+	const text = (path: string) => readFileSync(at(path), "utf8");
+	const sidecars = (dir: string) => sidecarsIn(at(dir));
 
 	assert.equal(added?.error, false, added?.text);
 	assert.equal(setup?.error, false, setup?.text);
@@ -158,22 +154,29 @@ test("apply_patch commit edges: path clashes, read-only files, BOM, squatted sid
 	if (user) {
 		assert.equal(readOnly?.error, true, readOnly?.text);
 		assert.match(readOnly?.text ?? "", /ro\.txt is not writable/);
-		assert.equal(readFileSync(at("ro.txt"), "utf8"), "ro\n");
+		assert.equal(text("ro.txt"), "ro\n");
 	}
 	// The squatting dangling links are skipped, never adopted or removed.
 	assert.equal(squatted?.error, false, squatted?.text);
-	assert.equal(readFileSync(at("scratch/s.txt"), "utf8"), "S\n");
-	const pid = f.post.fleet.require(jobId).worker.pid;
-	assert.deepEqual(sidecars("scratch"), [`.s.txt.apply_patch-${pid}-new0`, `.s.txt.apply_patch-${pid}-old0`]);
+	assert.equal(text("scratch/s.txt"), "S\n");
+	assert.deepEqual(sidecars("scratch"), [`.apply_patch-${pid()}-new0`, `.apply_patch-${pid()}-old0`]);
 	for (const name of sidecars("scratch")) assert.ok(lstatSync(at(`scratch/${name}`)).isSymbolicLink(), name);
+	// An Add of the name coll/c.txt's backup would take first: the backup moves on, and both files land.
+	assert.equal(collide?.error, false, collide?.text);
+	assert.equal(text("coll/c.txt"), "C\n");
+	assert.equal(text(`coll/.apply_patch-${pid()}-old0`), "mine\n");
+	assert.deepEqual(sidecars("coll"), [`.apply_patch-${pid()}-old0`], "only the requested file carries a scratch-shaped name");
 	if (user) {
-		// notes/a.txt is replaced and tool.sh unlinked before locked/x.txt's backup link is refused (EACCES).
+		// Everything before locked/x.txt is published when its backup link is refused (EACCES).
 		assert.equal(published?.error, true, published?.text);
 		assert.match(published?.text ?? "", /no file was changed.*EACCES[^"]*link.*every change was undone/);
-		assert.equal(readFileSync(at("notes/a.txt"), "utf8"), "alpha\n");
-		assert.equal(readFileSync(at("tool.sh"), "utf8"), "#!/bin/sh\n");
+		assert.equal(text("notes/a.txt"), "alpha\n");
+		assert.equal(existsSync(at("fresh")), false, "directories the patch made are removed");
+		assert.deepEqual([...readFileSync(at("bin/tool.bin"))], [0xff, 0xfe, 0x00], "non-UTF-8 bytes are restored as they were");
+		assert.equal(statSync(at("bin/tool.bin")).mode & 0o777, 0o755);
+		assert.equal(text("tool.sh"), "#!/bin/sh\n");
 		assert.equal(statSync(at("tool.sh")).mode & 0o777, 0o755);
-		assert.equal(readFileSync(at("locked/x.txt"), "utf8"), "x\n");
-		assert.deepEqual([...sidecars("."), ...sidecars("notes"), ...sidecars("locked")], []);
+		assert.equal(text("locked/x.txt"), "x\n");
+		assert.deepEqual([...sidecars("."), ...sidecars("notes"), ...sidecars("bin"), ...sidecars("locked")], []);
 	}
 });
