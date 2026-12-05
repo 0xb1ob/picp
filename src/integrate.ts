@@ -77,8 +77,9 @@ import { changeRequestObserver, projectForge } from "./forge-runtime.ts";
 import { parseChangeRequestUrl } from "./forge-url.ts";
 import type { ForgeObserver } from "./forges/adapter.ts";
 import { type HandoffPort, reviewThenHandoff } from "./human-handoff.ts";
-import { type CiRun, ghCiRuns, readCiForHead, readReviewPassVerdict, shaMatches } from "./merge-ask.ts";
-import { readOlderBranchRuns, retryTransientRead, statusRunner } from "./actions-ci.ts";
+import { ghCiRuns, readCiForHead, readReviewPassVerdict, shaMatches } from "./merge-ask.ts";
+import { type ActionsRun, readOlderBranchRuns, retryTransientRead, statusRunner } from "./actions-ci.ts";
+import { requiredCheckGate } from "./required-checks.ts";
 import { ciRunRef, formatRunRef } from "./ci-run-ref.ts";
 import { readDrain } from "./drain.ts";
 import { type MainCiScope, mainRedHold, readMainTipRuns } from "./main-ci.ts";
@@ -422,9 +423,7 @@ export class Integrator {
 			});
 		}
 
-		// The PR's *own* base, as GitHub reports it: authoritative, and better than a
-		// repo-wide default that may not be what this PR targets. An explicit
-		// argument still wins, and `main` is only the last resort.
+		// An explicit base wins; otherwise follow the PR's actual target.
 		const base = request.base?.trim() || view.value.baseRefName?.trim() || DEFAULT_BASE;
 
 		const mergeable = (view.value.mergeable ?? "").toUpperCase();
@@ -441,10 +440,7 @@ export class Integrator {
 			});
 		}
 
-		// No blanket freshness gate (item 33): a stale base is not a reason to
-		// rebase. CI and permission are read on the head as pushed, and only
-		// GitHub's own BEHIND, or a readable rule proving an update is required,
-		// triggers the server-side update below.
+		// Update a stale base only when GitHub requires it.
 		if (!head) {
 			return this.#write({
 				jobId,
@@ -457,14 +453,14 @@ export class Integrator {
 			});
 		}
 		const mainCiScope = async (): Promise<MainCiScope> => (await this.#options.mainCiScope?.(record.project)) ?? { enforce: false, reason: "no main-CI scope wired" };
-		let observed: Promise<CiRun[]> | undefined; // one Actions observation of this head per advance
+		let observed: Promise<ActionsRun[]> | undefined;
 		const readRuns = () => (observed ??= retryTransientRead((timeoutMs) => ghCiRuns({ cwd, timeoutMs, exec: statusRunner((dir, bin, args, opts) => this.#run(dir, bin, args, opts)) })(head)));
 		const mainRed = await mainRedHold({ home: this.#options.home, project: record.project, branch, head, ancestry: () => this.#ancestry(cwd, branch, "main"), runs: readRuns, scope: mainCiScope, tip: () => readMainTipRuns(cwd, statusRunner((dir, bin, args, opts) => this.#run(dir, bin, args, opts))) });
 		if (mainRed.fact) facts.push(mainRed.fact); // k52: a red origin/main pauses every merge path below, fix-forward excepted
 		if (mainRed.hold) return this.#write({ jobId, branch, step: "merge", next: "wait", facts: [...facts, mainRed.hold], prUrl, headSha: head, reason: `${jobId}: ${mainRed.hold}` });
 
 		// CI, for the head that would merge: every Actions run and attempt job on exactly that sha.
-		let runsParsed: CiRun[];
+		let runsParsed: ActionsRun[];
 		try {
 			runsParsed = await readRuns();
 		} catch (error) {
@@ -480,17 +476,21 @@ export class Integrator {
 				reason: `${jobId}: could not read CI for ${branch} (${ciReadDenied(detail) ? `${CI_UNREADABLE_LABEL}; needs ${CI_READ_NEEDED}` : detail}). Nothing was merged.`,
 			});
 		}
-		let ci = readCiForHead({ branch, headSha: head, runs: runsParsed });
-		// Main parity: no run yet on a fresh head, but runs on an older sha of the branch, is `superseded` (wait).
+		const gate = await requiredCheckGate(cwd, (dir, bin, args) => this.#run(dir, bin, args), head, runsParsed);
+		if (gate?.next === "wait" || gate?.next === "retry") return this.#write({ jobId, branch, step: "ci", next: gate.next, facts: [...facts, gate.reason], prUrl, headSha: head, reason: `${jobId}: ${gate.reason}. Nothing was merged.` });
+		let ci: ReturnType<typeof readCiForHead> = gate
+			? { action: gate.next === "green" ? "raise" : "refuse", ci: gate.next, head, reason: gate.reason }
+			: readCiForHead({ branch, headSha: head, runs: runsParsed });
 		const older = ci.ci === "unknown" && !runsParsed.length ? await readOlderBranchRuns({ cwd, exec: statusRunner((dir, bin, args, opts) => this.#run(dir, bin, args, opts)), branch, head }).catch((error: Error) => error) : [];
 		if (older instanceof Error) facts.push(`ci: branch runs unreadable — ${older.message.slice(0, 200)}`);
 		else if (older.length) ci = readCiForHead({ branch, headSha: head, runs: older });
-		const runRef = ci.ci === "failed" ? formatRunRef(ciRunRef(runsParsed, head, prUrl)) : "";
+		const failureRuns = gate?.next === "failed" ? gate.runs : runsParsed;
+		const runRef = ci.ci === "failed" ? formatRunRef(ciRunRef(failureRuns, head, prUrl)) : "";
 		facts.push(`ci: ${ci.ci} — ${ci.reason}${runRef}`);
 		/** Set only when the repository itself answered "no workflows" (`src/ci-configured.ts`). */
 		let noCi: CiConfiguredVerdict | undefined;
 		if (ci.ci === "failed") {
-			const rerun = await this.#options.infraRerun?.({ jobId, head, runs: runsParsed, cwd, run: (dir, bin, args, opts) => this.#run(dir, bin, args, opts), project: record.project, prUrl, base });
+			const rerun = await this.#options.infraRerun?.({ jobId, head, runs: failureRuns, cwd, run: (dir, bin, args, opts) => this.#run(dir, bin, args, opts), project: record.project, prUrl, base });
 			if (rerun) facts.push(rerun.fact);
 			if (rerun?.rerun || rerun?.wait) return this.#write({ jobId, branch, step: "ci", next: "wait", facts, prUrl, headSha: head, reason: `${jobId}: ${rerun.fact}. Nothing was merged; the new attempt's CI fact resumes this.` });
 			return this.#resolve({

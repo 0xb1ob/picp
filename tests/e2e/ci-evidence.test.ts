@@ -84,6 +84,7 @@ if (args[0] === "api" && /\\/pulls\\/\\d+$/.test(path)) {
   const hit = Object.entries(state).find(([, job]) => job.number === number);
   if (hit) out({ number, html_url: hit[1].url, state: "open", merged: false, head: { ...(hit[1].omitHead ? {} : { sha: heads[hit[0]] }), ref: hit[0] } });
 }
+if (args[0] === "api" && path === "graphql" && args.join(" ").includes("requiresStatusChecks")) out({ data: { repository: { defaultBranchRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [] } } } } });
 if (args[0] === "api" && path.includes("/actions/runs?head_sha=")) {
   const sha = path.split("head_sha=")[1].slice(0, 40);
   const runs = all.filter((row) => row.head_sha === sha);
