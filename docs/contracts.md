@@ -2697,19 +2697,9 @@ Scoring coverage against that `Goal` is scoring the plan against itself.
 
 So the parent freezes the task and hands it to the reviewer as a second file:
 
-At dispatch, `src/task-references.ts` appends the same **Referenced material**
-section to the worker brief and frozen task: absolute file paths outside the leased
-worktree and the home's `state/` (checked through symlinks), plus the foreign-CI line
-for a foreign PR job. Files carry their text; `external_ref` and ids named in the
-task are never looked up. There are at most 10 unique references, 4 KiB per entry and
-24 KiB total, with explicit truncation notes. Missing/unreadable files become named
-notes, not dispatch failures, and share the same caps.
-Credential-shaped referenced content is withheld with the existing safety guard's
-explicit diagnostic rather than leaked into a brief. With no references there is no
-section.
-The `taskFile` itself remains a pointer in the brief; references are
-discovered from its body, which is still frozen in full. Both reviewer paths copy
-this enriched frozen task, so they see the same reference snapshot as the worker.
+`cp_dispatch` freezes the task and any explicit `attachments` before leasing. Relative attachment paths start in the registered project clone. Absolute paths must be inside that clone, the runtime `state/artifacts/`, or `operator/inputs/`. Dispatch never creates the hand-off directory. Missing, excluded, oversized, or escaping paths refuse by name; paths mentioned in prose are not read. A `task_file` stays out of the brief: the worker reads the verified copy, not its mutable source. Queued and armed dispatches reuse the bound generation, and review receives its files in scratch.
+
+`cp_ask` alone retains the legacy bounded reference snapshots. A foreign PR's observed CI line remains reference data, not an input file.
 
 - **The frozen task.** `Dispatcher.dispatch` writes
   `state/runs/<job-id>/original-task.md` (`paths.originalTaskFile`) beside

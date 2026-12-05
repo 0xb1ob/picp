@@ -1,9 +1,36 @@
-/** Bounded, best-effort dispatch-time snapshots, shared by workers and reviewers. */
+/** Dispatch input capture; only cp_ask retains best-effort references from prose. */
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { LAYOUT } from "./contracts.ts";
 import { assertBriefIsSafe } from "./worker-manager.ts";
 
+import { basename, relative } from "node:path";
+import { statSync } from "node:fs";
+import { runtimeRootFor } from "./contracts/layout.ts";
+import { denied } from "./viewer/explorer.ts";
+import { boundedText, type ApprovedInput } from "./approved-inputs.ts";
+
+export function captureAttachments(home: string, clone: string, attachments: readonly string[]): ApprovedInput[] {
+	if (attachments.length > 32) throw new Error(`${attachments[32]}: at most 32 attachments`);
+	const roots = [clone, join(home, LAYOUT.artifacts), join(runtimeRootFor(home), "operator/inputs")].map(root => resolve(root));
+	return attachments.map((input, i) => {
+		const path = resolve(clone, input), root = roots.find(r => path.startsWith(r + sep));
+		const forbidden = (p: string) => p.split(sep).some(s => denied(s) || /^(?:credentials?(?:[._-].*)?|id_(?:ed25519|ecdsa|dsa).*|\.ssh|\.aws|\.gnupg|\.netrc|\.npmrc|\.git-credentials|.*\.(?:pfx|ppk))$/i.test(s));
+		try {
+			if (!root || input.split(sep).includes("..") || /[*?\[\]{}\x00]/.test(input) || forbidden(relative(root, path)) || realpathSync(root) !== root) throw new Error("outside allowed roots or excluded name");
+			const real = realpathSync(path);
+			if (!real.startsWith(root + sep) || forbidden(relative(root, real))) throw new Error("resolved outside root or to excluded name");
+			const checked = statSync(real);
+			const text = boundedText(real, fd => {
+				const opened = fstatSync(fd), expected = statSync(path);
+				if (realpathSync(path) !== real || opened.dev !== checked.dev || opened.ino !== checked.ino || opened.dev !== expected.dev || opened.ino !== expected.ino) throw new Error("attachment changed during open");
+				if (process.platform === "linux" && realpathSync(`/proc/self/fd/${fd}`) !== real) throw new Error("opened file left approved root");
+			});
+			assertBriefIsSafe(text, `attachment ${input}`);
+			return { name: `attachment-${i + 1}-${basename(path).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 150)}`, text };
+		} catch (error) { throw new Error(`${input}: ${(error as Error).message}`); }
+	});
+}
 const REF_BYTES = 4096;
 const TOTAL_BYTES = 24 * 1024;
 const MAX_REFS = 10;

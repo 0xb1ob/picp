@@ -54,7 +54,7 @@ export interface ScriptDispatchResult {
 }
 
 export function assertScriptRequest(request: DispatchRequest): void {
-	for (const key of ["task", "taskFile", "model", "profile", "thinking", "toolCallCap"] as const) {
+	for (const key of ["task", "taskFile", "attachments", "model", "profile", "thinking", "toolCallCap"] as const) {
 		if (request[key] !== undefined) throw new DispatchError(`${request.jobId}: ${key} is not accepted for script jobs`);
 	}
 	if (request.wallClockSeconds !== undefined && (!Number.isInteger(request.wallClockSeconds) || request.wallClockSeconds < 1)) {

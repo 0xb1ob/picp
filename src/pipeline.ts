@@ -34,6 +34,7 @@ import { recoveryTarget } from "./gate-recovery.ts";
 import { assertHandoffProjectionReady } from "./gate-handoff-store.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { binding, verifyGeneration } from "./approved-inputs.ts";
 import { benignSenseAt, listedAfter, negatedAt, negatedHeadAt } from "./risk-negation.ts";
 import { recordAssessedRisk } from "./ledger-filter.ts";
 import type { ArtifactStore } from "./artifacts.ts";
@@ -1552,6 +1553,8 @@ export class PipelineRunner {
 		// — never a bare "pass".
 		const flagged = verdict.verdict === "escalate" && verdict.cause === "flagged";
 		const raisedFlags = (Object.keys(verdict.flags) as Array<keyof GateFlags>).filter((flag) => verdict.flags[flag]);
+		const bindingPath = join(this.#options.home, paths.gateRunDir(record.research_id, verdict.attempt), "input-generation");
+		const generation = existsSync(bindingPath) ? readFileSync(bindingPath, "utf8") : undefined;
 		let checkpoint =
 			existing ??
 			this.checkpoints.request({
@@ -1562,6 +1565,7 @@ export class PipelineRunner {
 						`Gate escalated on ${raisedFlags.join(", ")} — the reviewer otherwise found the plan sound.`
 					: `Authorize implementation of ${record.ship_id} (${record.project}, delivery ${record.delivery})?`,
 				evidence: [
+					...(generation ? [`approved inputs: ${generation}`] : []),
 					flagged
 						? `gate: escalate (flagged; attempt ${verdict.attempt}, ${verdict.model ?? "unknown model"}) — flags: ${raisedFlags.join(", ")}`
 						: `gate: ${verdict.verdict}${verdict.cause ? ` (${verdict.cause}; operator override)` : ""} (attempt ${verdict.attempt}, ${verdict.model ?? "unknown model"})`,
@@ -1893,13 +1897,23 @@ export class PipelineRunner {
 	 */
 	async #dispatchImplementer(record: PipelineRecord): Promise<DispatchResult> {
 		const taskFile = join(this.#options.home, paths.taskFile(record.ship_id));
-		this.#options.artifacts.get(record.research_id, taskFile);
-		const body = readFileSync(taskFile, "utf8");
-		// The ship job's own description is the scope boundary: it is the frozen
-		// task this job was created for, never the plan's own (possibly larger)
-		// footprint.
-		const scope = await this.#task(record.ship_id);
-		writeFileSync(taskFile, frameImplementerTask({ researchId: record.research_id, shipId: record.ship_id, scope, body }));
+		const home = this.#options.home;
+		const gen = this.checkpoints.get(record.ship_id)?.evidence?.[0];
+		const approvedGate = gen?.startsWith("approved inputs: ") ? { jobId: record.research_id, digest: gen.slice("approved inputs: ".length) } : undefined;
+		if (!binding(join(home, paths.runDir(record.ship_id)))) {
+			let body: string;
+			if (approvedGate) {
+				const files = verifyGeneration(join(home, paths.runDir(record.research_id)), approvedGate.digest);
+				const plan = files.find(f => f.name === "plan.md");
+				if (!plan) throw new PipelineError(`${record.research_id}: missing approved plan.md`);
+				body = plan.text;
+			} else {
+				this.#options.artifacts.get(record.research_id, taskFile);
+				body = readFileSync(taskFile, "utf8");
+			}
+			mkdirSync(dirname(taskFile), { recursive: true });
+			writeFileSync(taskFile, frameImplementerTask({ researchId: record.research_id, shipId: record.ship_id, scope: await this.#task(record.ship_id), body }));
+		}
 		// cp-rte: the planner measured the plan; routing decides what to spend on it.
 		// A hung planner leaves no envelope at all — which (routing T2) removes the
 		// plan's half of the composition and nothing else: what the task is known to
@@ -1916,6 +1930,7 @@ export class PipelineRunner {
 		return this.#options.dispatcher().dispatch({
 			jobId: record.ship_id,
 			taskFile,
+			...(approvedGate ? { approvedGate } : {}),
 			...(record.wall_clock_seconds !== undefined ? { wallClockSeconds: record.wall_clock_seconds } : {}),
 			...(record.implementer_model ? { model: record.implementer_model } : {}),
 			...(routing.scope ? { scope: routing.scope } : {}),

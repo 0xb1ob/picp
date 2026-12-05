@@ -16,6 +16,7 @@ import { FORGE_INPUT_SCHEMAS, type ForgeReply, type ForgeToolName, forgeWrites, 
 import { commentWrites } from "./native-forge-comments.ts";
 import { capped, type ForgeState, GH_READ_INPUT_SCHEMA, ghRead, parseGhReadArgs, processState } from "./native-gh-read.ts";
 import type { NormalizedCall, SpikeGuard, SpikeJob } from "./native-guards.ts";
+import { binding, requestKey, verifyGeneration } from "../approved-inputs.ts";
 import { PACKET_TOOL_NAMES, packetTools } from "./native-packet-tools.ts";
 import { verdictReport } from "./native-verdict.ts";
 
@@ -103,6 +104,7 @@ export function codexToolCall(toolName: string, toolInput: unknown): NormalizedC
 	const args = (toolInput !== null && typeof toolInput === "object" ? toolInput : {}) as Record<string, unknown>;
 	if (toolName === "Bash") return { name: "bash", input: { command: args.command } };
 	if (toolName === REPORT_TOOL) return { name: "report_result", input: args };
+	if (toolName === "read_input") return { name: toolName, input: args };
 	if ((FORGE_TOOL_NAMES as readonly string[]).includes(toolName) || (CODEX_GIT_TOOLS as readonly string[]).includes(toolName)) return { name: toolName, input: args };
 	// C6: the guard vocabulary's own keys (`path`, `pattern`), so reviewerReadGuard checks the raw arguments.
 	if (toolName === VERDICT_TOOL_NAME || (PACKET_TOOL_NAMES as readonly string[]).includes(toolName)) return { name: toolName, input: args };
@@ -263,12 +265,28 @@ function plannerForgeTools(job: SpikeJob, hostEnv: NodeJS.ProcessEnv): CodexDyna
 	return [forgeTool("git_fetch", writes.descriptions.fetch, (args) => writes.fetch(args))];
 }
 
+function approvedReader(job: SpikeJob): CodexDynamicTool[] {
+	const ref = binding(job.runDir);
+	if (!ref) return [];
+	const files = verifyGeneration(job.runDir, ref.digest);
+	if (files.length === 1 && requestKey(files[0]?.text) === ref.request) return [];
+	return [{ spec: { type: "function", name: "read_input", description: `Read an approved input by logical name (${ref.digest}); offset counts Unicode characters from zero.`,
+		inputSchema: { type: "object", properties: { name: { type: "string" }, offset: { type: "integer", minimum: 0 } }, required: ["name"], additionalProperties: false } },
+		async run(args) {
+			const { name, offset = 0 } = (args ?? {}) as { name?: string; offset?: number };
+			const file = files.find(f => f.name === name);
+			if (!file || !Number.isSafeInteger(offset) || offset < 0) return { text: "Unknown input name or invalid offset", success: false };
+			const chars = Array.from(file.text), end = offset + 8192;
+			return { text: chars.slice(offset, end).join("") + (end < chars.length ? `\n[continue with offset ${end}]` : ""), success: true };
+		} }];
+}
 /** Planner: `report_result`, `gh_read` and `git_fetch` (forge writes off). Reviewer (C6): `report_verdict` and the
  * packet reads. Implementer (C7a): `report_result`, `gh_read` and its git, forge and comment writes. */
 export function codexRoleTools(job: SpikeJob, hostEnv: NodeJS.ProcessEnv, report: CodexReportState, forge: ForgeState = processState): CodexDynamicTool[] {
 	if (job.role === "gate-reviewer") return [verdictTool(job, report), ...packetDynamicTools(job.worktree)];
-	if (job.role === "implementer") return [reportTool(job, report), ghReadTool(job, hostEnv, forge), ...implementerForgeTools(job, hostEnv)];
-	return [reportTool(job, report), ghReadTool(job, hostEnv, forge), ...plannerForgeTools(job, hostEnv)];
+	const reads = approvedReader(job);
+	if (job.role === "implementer") return [reportTool(job, report), ...reads, ghReadTool(job, hostEnv, forge), ...implementerForgeTools(job, hostEnv)];
+	return [reportTool(job, report), ...reads, ghReadTool(job, hostEnv, forge), ...plannerForgeTools(job, hostEnv)];
 }
 
 const serverOf = (mcp: CodexMcpServers, toolName: string): string | undefined =>

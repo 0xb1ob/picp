@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { boundedText } from "./approved-inputs.ts";
 import { join } from "node:path";
-import { paths, REVIEW_ORIGINAL_TASK_MAX_BYTES } from "./contracts.ts";
+import { paths } from "./contracts.ts";
 
 /** Full prepared context stays separate from the dispatcher's current task generation. */
 export function plannerInputFiles(home: string, jobId: string): string[] {
@@ -15,9 +16,5 @@ export function plannerInputFiles(home: string, jobId: string): string[] {
 }
 
 export function plannerInputText(files: readonly string[]): string {
-	return files.map((file) => {
-		const text = readFileSync(file, "utf8");
-		if (Buffer.byteLength(text) > REVIEW_ORIGINAL_TASK_MAX_BYTES) throw new Error(`${file}: complete planner input exceeds the byte cap; nothing truncated`);
-		return text;
-	}).join("\n");
+	return files.map(file => boundedText(file)).join("\n");
 }

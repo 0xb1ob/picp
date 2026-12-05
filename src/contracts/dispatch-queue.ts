@@ -15,6 +15,7 @@ export const QueuedDispatchRequestSchema = Type.Object(
 	{
 		task: Type.Optional(Type.String()),
 		task_file: Type.Optional(Type.String({ minLength: 1 })),
+		attachments: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096 }), { maxItems: 32, uniqueItems: true })),
 		scope: Type.Optional(Type.Union([Type.Literal("S"), Type.Literal("M"), Type.Literal("L")])),
 		risk: Type.Optional(Type.Union([Type.Literal("low"), Type.Literal("high")])),
 		model: Type.Optional(Type.String({ minLength: 1 })),

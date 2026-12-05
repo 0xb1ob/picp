@@ -4,7 +4,7 @@
  */
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { gateInputDigest } from "./gate-input.ts";
+import { gateInputDigest, gateInputs } from "./gate-input.ts";
 import { claimRecovery, copyRecoveryTask, publishRecoveryFile, recoveryRecord, recoveryDigest, recoveryFile, recoveryJson, recoveryReplay, recoveryTarget, recoveryStatus, validateRecoveryAuthority } from "./gate-recovery.ts";
 import { claimRecoveryAttempt, finishRecoveryAttempt, recoveryAttemptState, gateRecoveryStatus, validateGateRecoveryFinalization, nextRecoveryGateOrdinal, recoverStandingFinalization, recoverySpawnGuard } from "./gate-recovery-authority.ts";
 import type { CapacityReader } from "./capacity.ts";
@@ -863,10 +863,12 @@ export class Gate {
 		const gateRunDir = join(home, paths.gateRunDir(jobId, attempt));
 		const scratch = join(home, paths.gateScratchDir(jobId, attempt));
 		mkdirSync(scratch, { recursive: true });
-		const inputDigest = gateInputDigest(home, jobId, artifacts, this.#options.mandates);
+		const inputs = gateInputs(home, jobId, artifacts, this.#options.mandates), inputDigest = inputs.digest;
+		if (recoveryArtifact) inputs.inputs.find(file => file.name === "plan.md")!.text = recoveryArtifact.artifact.toString("utf8");
+		const generation = inputs.freeze();
 		const artifactCopy = join(scratch, "artifact.md");
-		if (recoveryArtifact) writeFileSync(artifactCopy, recoveryArtifact.artifact);
-		else artifacts.get(jobId, artifactCopy);
+		writeFileSync(artifactCopy, inputs.inputs.find(file => file.name === "plan.md")!.text);
+		for (const file of inputs.inputs.filter(f => f.name.startsWith("attachment-"))) writeFileSync(join(scratch, file.name), file.text);
 		const taskCopy = recoveryArtifact ? copyRecoveryTask(recoveryArtifact.task, scratch) : copyOriginalTask({ home, jobId, scratch });
 
 		const brief = assembleBrief({
@@ -876,11 +878,12 @@ export class Gate {
 				job_id: jobId,
 				project: record?.project ?? "unregistered",
 				artifact_path: artifactCopy,
-				original_task: originalTaskBlock(taskCopy) + continuityInputsBlock(this.#options.mandates, jobId) + (recoveryArtifact ? "\nAuthorized addenda in the task are governing scope, not scope growth.\n" : taskAddendaBlock({ home, jobId, scratch })),
+				original_task: originalTaskBlock(taskCopy) + continuityInputsBlock(this.#options.mandates, jobId) + (recoveryArtifact ? "\nAuthorized addenda in the task are governing scope, not scope growth.\n" : taskAddendaBlock({ home, jobId, scratch })) + inputs.inputs.filter(f => f.name.startsWith("attachment-")).map(f => `\nRead approved input ${f.name}`).join(""),
 			},
 		});
 		if (gateInputDigest(home, jobId, artifacts, this.#options.mandates) !== inputDigest) throw new GateError(`${jobId}: governing gate input moved during snapshot`);
 		publishRecoveryFile(join(home, paths.gateRunDir(jobId, attempt), "input-digest"), Buffer.from(inputDigest));
+		publishRecoveryFile(join(gateRunDir, "input-generation"), Buffer.from(generation));
 		writeFileSync(join(gateRunDir, "brief.md"), brief);
 
 		const recorder = RunRecorder.open({ home, jobId, dir: gateRunDir });

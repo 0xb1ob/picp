@@ -1,0 +1,1 @@
+- Freeze explicit dispatch inputs before leasing and verify the bound generation on replay and review; Codex can page approved files by logical name.

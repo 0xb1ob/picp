@@ -6,6 +6,7 @@ import { requireOperatorQuote } from "./decide.ts";
 import { durableAppend, queued } from "./json-store.ts";
 import type { Ledger } from "./ledger.ts";
 
+import { bindGeneration, binding, publishGeneration, verifyGeneration } from "./approved-inputs.ts";
 export function readTaskAddenda(home: string, jobId: string): TaskAddendum[] {
 	const file = join(home, paths.taskAddendaFile(jobId));
 	if (!existsSync(file)) return [];
@@ -57,7 +58,11 @@ export async function addTaskAddendum(input: {
 		const line = `${JSON.stringify(record)}\n`;
 		const size = Buffer.byteLength(line, "utf8") + (existsSync(file) ? Buffer.byteLength(readFileSync(file)) : 0);
 		if (size > REVIEW_ORIGINAL_TASK_MAX_BYTES) throw new Error(`task addenda exceed ${REVIEW_ORIGINAL_TASK_MAX_BYTES} bytes; nothing appended`);
+		const run = join(input.ledger.home, paths.runDir(input.jobId)), ref = binding(run);
+		const digest = ref && publishGeneration(run, [...verifyGeneration(run, ref.digest).filter(f => f.name !== "addenda.md"),
+			{ name: "addenda.md", text: taskAddendaText([...prior, record]) }]);
 		durableAppend(file, line);
+		if (ref && digest) bindGeneration(run, { ...ref, digest }, true);
 		return record;
 	});
 }

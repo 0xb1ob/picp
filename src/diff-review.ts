@@ -126,6 +126,7 @@ import type { RunRegistry } from "./runs.ts";
 import type { Sender } from "./send.ts";
 import { ReviewRunsError, type ReviewRuns, type ReviewWait, type ReviewWakeup } from "./review-runs.ts";
 import { taskAddendaBlock } from "./task-addenda.ts";
+import { binding, verifyGeneration } from "./approved-inputs.ts";
 import { materializeReviewContext, reviewContextPointer } from "./review-context.ts";
 import type { WorkerManager } from "./worker-manager.ts";
 
@@ -647,7 +648,14 @@ export class DiffReview {
 		// the materialized diff, the frozen original task it was dispatched with
 		// (do8.4) and the read-only repository context (R2). All are files; none is inlined.
 		const taskCopy = copyOriginalTask({ home, jobId, scratch });
-		const addenda = taskAddendaBlock({ home, jobId, scratch }) + continuityInputsBlock(this.#options.mandates, jobId);
+		const run = join(home, paths.runDir(jobId)), approved = binding(run);
+		if (approved) {
+			const dir = join(scratch, "approved-inputs", approved.digest);
+			const files = verifyGeneration(run, approved.digest);
+			mkdirSync(dir, { recursive: true });
+			for (const file of files) writeFileSync(join(dir, file.name), file.text, { mode: 0o400 });
+		}
+		const addenda = (approved ? `\nRead all approved inputs, including governing addenda, in approved-inputs/${approved.digest}/.` : taskAddendaBlock({ home, jobId, scratch })) + continuityInputsBlock(this.#options.mandates, jobId);
 		const context = await materializeReviewContext({ git, clone, base, branch, headSha, scratch });
 		const profile = profileForRole(this.#options.profilesDir, "gate-reviewer");
 		const selection = selectReviewerModel({ model: request.model, record, registry: this.#options.registry, mandates: this.#options.mandates, now: now() });

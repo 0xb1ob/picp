@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
@@ -246,6 +246,38 @@ for (const capped of [true, false]) {
 	});
 }
 
+test("S29: only explicit attachments inside the three roots enter the generation", { timeout: 120_000 }, async (t) => {
+	const b = await dispatchS29(t), model = b.provider.addScript("inputs", [{ kind: "text", text: "received" }]);
+	const job = await b.ledger.create({ title: "frozen files", project: "demo", delivery: "local", kind: "ship" });
+	const artifacts = join(b.home, LAYOUT.artifacts), inputs = join(artifacts, "../../operator/inputs");
+	mkdirSync(artifacts, { recursive: true });
+	const attachments = ["README.md", join(artifacts, "contract.md"), join(inputs, "slice.md"), join(inputs, "fourth.md")];
+	writeFileSync(attachments[1]!, "contract");
+	const outside = join(b.home, "private.md");
+	writeFileSync(outside, "outside");
+	symlinkSync(outside, join(b.clone, "alias.md"));
+	const call = (files: string[]) => ({ kind: "tool_calls" as const, calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: `Implement the slice. ${outside}`, attachments: files, model } }] });
+	const missingDir = await b.run([call([attachments[2]!])]);
+	assert.equal(missingDir[0]?.isError, true);
+	assert.equal(existsSync(inputs), false);
+	await b.closeParents();
+	mkdirSync(inputs, { recursive: true });
+	writeFileSync(attachments[2]!, "slice");
+	const denied = [attachments[3]!, outside, "alias.md", ".env.local", "secrets/token", "id_ed25519", "*.md"];
+	const refused = await b.run(denied.map(path => call([...attachments.slice(0, 3), path])));
+	for (const [i, path] of denied.entries()) {
+		assert.equal(refused[i]?.isError, true);
+		assert.ok(JSON.stringify(refused[i]?.result).includes(path));
+	}
+	assert.equal(existsSync(join(b.home, LAYOUT.fleetFile)), false);
+	await b.closeParents();
+	writeFileSync(attachments[3]!, "fourth");
+	const accepted = await b.run([call(attachments)]);
+	assert.equal(accepted[0]?.result.details?.state, "dispatched", JSON.stringify(accepted));
+	const brief = readFileSync(join(b.home, paths.briefFile(job.id)), "utf8");
+	for (const name of ["attachment-1-README.md", "attachment-2-contract.md", "attachment-3-slice.md", "attachment-4-fourth.md"]) assert.ok(brief.includes(name));
+	assert.ok(!brief.includes("## Referenced material"));
+});
 test("S29: relative artifact handover preserves bytes while inline credentials refuse without echo", { timeout: 120_000 }, async (t) => {
 	const b = await dispatchS29(t);
 	const secret = "sk-ant-" + "abcdefghijklmnopqrstuvwxyz0123456789";
