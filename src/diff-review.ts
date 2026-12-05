@@ -50,6 +50,7 @@ import { ReviewRunsError, type ReviewRuns, type ReviewWait, type ReviewWakeup } 
 import { taskAddendaBlock } from "./task-addenda.ts";
 import { binding, verifyGeneration } from "./approved-inputs.ts";
 import { repairBinding } from "./repair-binding.ts";
+import { githubReviewEvidence } from "./forges/github.ts";
 import { publishRecoveryFile } from "./gate-recovery.ts";
 import { materializeReviewContext, reviewContextPointer, stageReviewEvidence } from "./review-context.ts";
 import type { WorkerManager } from "./worker-manager.ts";
@@ -484,6 +485,10 @@ export class DiffReview {
 			);
 		}
 		const run = join(home, paths.runDir(jobId)), repair = repairBinding(run);
+		const evidence = await githubReviewEvidence(clone, repair?.url ?? branch, headSha);
+		if (repair && evidence.observed_base !== repair.base) {
+			throw new DiffReviewError(`Canonical diff unavailable: bound PR target ${repair.base}, live target ${evidence.observed_base ?? "unavailable"}.`);
+		}
 		const base = repair?.base ?? await resolveDefaultBase(git, clone);
 		if (repair && (repair.head !== branch || (await git(clone, ["check-ref-format", `refs/heads/${base}`])).status !== 0)) {
 			throw new DiffReviewError("Invalid bound PR target or head; cannot review the canonical diff.");
@@ -589,7 +594,7 @@ export class DiffReview {
 		}
 		const addenda = (approved ? `\nRead all approved inputs, including governing addenda, in approved-inputs/${approved.digest}/.` : taskAddendaBlock({ home, jobId, scratch })) + continuityInputsBlock(this.#options.mandates, jobId);
 		const packet = { git, clone, base, branch, headSha, scratch };
-		await stageReviewEvidence(packet, repair, approved?.digest, deltaFrom);
+		await stageReviewEvidence(packet, evidence, repair, approved?.digest, deltaFrom);
 		const context = await materializeReviewContext(packet);
 		const profile = profileForRole(this.#options.profilesDir, "gate-reviewer");
 		const selection = selectReviewerModel({ model: request.model, record, registry: this.#options.registry, mandates: this.#options.mandates, now: now() });

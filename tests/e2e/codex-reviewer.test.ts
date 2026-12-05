@@ -26,7 +26,7 @@ test("cp_review stages repair evidence from one PR snapshot without treating mis
 	const bin = h.env.PATH.split(":")[0]!;
 	const response = join(h.state, "pr.json");
 	writeFileSync(join(bin, "gh"), '#!/bin/sh\ncase "$1" in run) cat "$EVIDENCE_FIXTURE.$3";; *) cat "$EVIDENCE_FIXTURE";; esac\n', { mode: 0o700 });
-	for (const state of ["pending", "stale SHA", "never-run"]) {
+	for (const state of ["pending", "stale SHA", "never-run", "retargeted"]) {
 		const id = `cp-evidence-${state.split(" ")[0]}`;
 		await h.heldShipJob(id);
 		const git = (...args: string[]) => execFileSync("git", ["-C", h.b.clone, ...args], { encoding: "utf8" }).trim();
@@ -47,12 +47,20 @@ test("cp_review stages repair evidence from one PR snapshot without treating mis
 			writeFileSync(`${response}.${run}`, JSON.stringify({ event, headSha }));
 		}
 		writeFileSync(response, JSON.stringify({ url: "https://github.com/x/y/pull/1", body: "body password=fixture", headRefOid: state === "stale SHA" ? base : head,
+			baseRefName: state === "retargeted" ? "main" : release,
 			statusCheckRollup: state === "never-run" ? [] : [{ status: "IN_PROGRESS", detailsUrl: `${url}123/job/456` },
-				...[`${url}1`, `${url}2`, `${url}3`, "https://external.example/check"].map(detailsUrl => ({ status: "COMPLETED", conclusion: "SUCCESS", detailsUrl }))] }));
+				...[`${url}1`, `${url}2`, `${url}3`, `${url}4`, "https://external.example/check"].map(detailsUrl => ({ status: "COMPLETED", conclusion: "SUCCESS", detailsUrl }))] }));
 		nextTurn(h, [{ kind: "tool", tool: "read", arguments: { path: "review-evidence.json" } },
 			{ kind: "tool", tool: "read", arguments: { path: "diff.md" } },
 			{ kind: "tool", tool: "read", arguments: { path: "repair-delta.md" } }, { kind: "tool", tool: "report_verdict", arguments: verdict(id) }]);
-		await h.run([h.review(id)], { EVIDENCE_FIXTURE: response });
+		const results = await h.run([h.review(id)], { EVIDENCE_FIXTURE: response });
+		if (state === "retargeted") {
+			const refusal = results.find(end => end.toolName === "cp_review");
+			assert.equal(refusal?.isError, true);
+			assert.match(JSON.stringify(refusal.result.content), new RegExp(`bound PR target ${release}, live target main`));
+			assert.equal(existsSync(join(h.b.home, paths.reviewFile(id, 1))), false);
+			break;
+		}
 		await h.reviewRun(id);
 		const [packet, canonical, diff] = toolResults(h).filter(entry => entry.tool === "read").slice(-3);
 		assert.match(resultText(canonical!), /repair-only/);
@@ -66,7 +74,8 @@ test("cp_review stages repair evidence from one PR snapshot without treating mis
 		if (state === "pending") {
 			assert.deepEqual(evidence.ci.map((c: Record<string, unknown>) => [c.id, c.state, c.tested_sha, c.revision]), [
 				["123/job/456", "pending", null, "unknown"], ["1", "SUCCESS", head, "matching"],
-				["2", "unverifiable", base, "different"], ["3", "unverifiable", null, "unknown"], [null, "unverifiable", null, "unknown"],
+				["2", "unverifiable", base, "different"], ["3", "unverifiable", null, "unknown"],
+				["4", "unverifiable", null, "fetch failure"], [null, "unverifiable", null, "unknown"],
 			]);
 		} else assert.equal(evidence.ci, state);
 		await h.b.closeParents();
