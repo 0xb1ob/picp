@@ -489,12 +489,13 @@ export class Integrator {
 		const older = ci.ci === "unknown" && !runsParsed.length ? await readOlderBranchRuns({ cwd, exec: statusRunner((dir, bin, args, opts) => this.#run(dir, bin, args, opts)), branch, head }).catch((error: Error) => error) : [];
 		if (older instanceof Error) facts.push(`ci: branch runs unreadable — ${older.message.slice(0, 200)}`);
 		else if (older.length) ci = readCiForHead({ branch, headSha: head, runs: older });
-		const runRef = !gate && ci.ci === "failed" ? formatRunRef(ciRunRef(runsParsed, head, prUrl)) : "";
+		const failureRuns = gate?.next === "failed" ? gate.runs : runsParsed;
+		const runRef = ci.ci === "failed" ? formatRunRef(ciRunRef(failureRuns, head, prUrl)) : "";
 		facts.push(`ci: ${ci.ci} — ${ci.reason}${runRef}`);
 		/** Set only when the repository itself answered "no workflows" (`src/ci-configured.ts`). */
 		let noCi: CiConfiguredVerdict | undefined;
 		if (ci.ci === "failed") {
-			const rerun = gate ? undefined : await this.#options.infraRerun?.({ jobId, head, runs: runsParsed, cwd, run: (dir, bin, args, opts) => this.#run(dir, bin, args, opts), project: record.project, prUrl, base });
+			const rerun = await this.#options.infraRerun?.({ jobId, head, runs: failureRuns, cwd, run: (dir, bin, args, opts) => this.#run(dir, bin, args, opts), project: record.project, prUrl, base });
 			if (rerun) facts.push(rerun.fact);
 			if (rerun?.rerun || rerun?.wait) return this.#write({ jobId, branch, step: "ci", next: "wait", facts, prUrl, headSha: head, reason: `${jobId}: ${rerun.fact}. Nothing was merged; the new attempt's CI fact resumes this.` });
 			return this.#resolve({

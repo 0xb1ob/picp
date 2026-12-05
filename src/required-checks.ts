@@ -2,40 +2,45 @@ import type { ActionsRun } from "./actions-ci.ts";
 import type { CommandRunner } from "./merges.ts";
 
 const query = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){defaultBranchRef{
-  branchProtectionRule{requiresStatusChecks requiredStatusCheckContexts}
-  rules(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}}
+  branchProtectionRule{requiresStatusChecks requiredStatusChecks{context app{databaseId}}}
+  rules(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}}
 }}}`;
 
 type Gh = (args: string[]) => Promise<unknown>;
-type Check = { name: string; state: string };
+const ACTIONS_APP = 15368;
+type Requirement = { context: string; integrationId?: number | null };
+type Check = { name: string; state: string; app?: number; id?: number };
 
 async function requiredNames(gh: Gh) {
-	const names = new Set<string>();
+	const names: Requirement[] = [];
 	const cursors = new Set<string>();
 	let after: string | undefined;
 	do {
 		const args = ["graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", `query=${query}`];
 		if (after) args.push("-f", `after=${after}`);
 		const page = await gh(args) as { errors?: unknown; data: { repository: { defaultBranchRef: {
-			branchProtectionRule: { requiresStatusChecks: boolean; requiredStatusCheckContexts: string[] } | null;
-			rules: { nodes: { type: string; parameters: { requiredStatusChecks: { context: string }[] } }[]; pageInfo: { hasNextPage: boolean; endCursor?: string } };
+			branchProtectionRule: { requiresStatusChecks: boolean; requiredStatusChecks: { context: string; app: { databaseId: number } | null }[] } | null;
+			rules: { nodes: { type: string; parameters: { requiredStatusChecks: Requirement[] } }[]; pageInfo: { hasNextPage: boolean; endCursor?: string } };
 		} } } };
 		const { branchProtectionRule: classic, rules } = page.data.repository.defaultBranchRef;
 		if (page.errors || !Array.isArray(rules.nodes) || typeof rules.pageInfo.hasNextPage !== "boolean") throw new Error();
-		const add = (contexts: string[]) => {
+		const add = (contexts: Requirement[]) => {
 			if (!Array.isArray(contexts)) throw new Error();
-			for (const context of contexts) {
-				if (typeof context !== "string" || !context.trim()) throw new Error();
-				names.add(context);
+			for (const { context, integrationId } of contexts) {
+				if (typeof context !== "string" || !context.trim() || (integrationId != null && !Number.isSafeInteger(integrationId))) throw new Error();
+				if (!names.some(n => n.context === context && n.integrationId === integrationId)) names.push({ context, integrationId });
 			}
 		};
 		if (classic !== null) {
 			if (typeof classic.requiresStatusChecks !== "boolean") throw new Error();
-			if (classic.requiresStatusChecks) add(classic.requiredStatusCheckContexts);
+			if (classic.requiresStatusChecks) add(classic.requiredStatusChecks.map(({ context, app }) => {
+				if (app !== null && !Number.isSafeInteger(app.databaseId)) throw new Error();
+				return { context, integrationId: app?.databaseId };
+			}));
 		}
 		for (const rule of rules.nodes) {
 			if (typeof rule.type !== "string") throw new Error();
-			if (rule.type === "REQUIRED_STATUS_CHECKS") add(rule.parameters.requiredStatusChecks.map(check => check.context));
+			if (rule.type === "REQUIRED_STATUS_CHECKS") add(rule.parameters.requiredStatusChecks);
 		}
 		if (!rules.pageInfo.hasNextPage) break;
 		after = rules.pageInfo.endCursor;
@@ -58,11 +63,11 @@ async function commitChecks(gh: Gh, head: string, source: "status" | "check-runs
 			if (!Array.isArray(rows)) return undefined;
 			for (const row of rows) {
 				if (!Number.isSafeInteger(row.id) || checks.has(row.id)) return undefined;
-				if (source === "check-runs" && row.head_sha !== head) return undefined;
+				if (source === "check-runs" && (row.head_sha !== head || !Number.isSafeInteger(row.app?.id))) return undefined;
 				const name = source === "status" ? row.context : row.name;
 				const state = source === "status" ? row.state : row.status === "completed" ? row.conclusion : "pending";
 				if (typeof name !== "string" || typeof state !== "string") return undefined;
-				checks.set(row.id, { name, state });
+				checks.set(row.id, { name, state, id: row.id, app: source === "check-runs" ? row.app?.id : undefined });
 			}
 		}
 		return checks.size === total ? [...checks.values()] : undefined;
@@ -75,22 +80,33 @@ export async function requiredCheckGate(cwd: string, run: CommandRunner, head: s
 		if (reply.status !== 0) throw new Error("unreadable forge response");
 		try { return JSON.parse(reply.stdout); } catch { throw new Error("malformed forge response"); }
 	};
-	let names: Set<string>;
+	let names: Requirement[];
 	try { names = await requiredNames(gh); } catch { return { next: "retry", reason: "default branch required checks unreadable" } as const; }
-	if (!names.size) return;
-	const [statuses, checkRuns] = await Promise.all([commitChecks(gh, head, "status"), commitChecks(gh, head, "check-runs")]);
-	const checks = runs.filter(r => r.headSha.toLowerCase() === head).flatMap(r => r.jobs.map(j => ({ name: j.name, state: j.status === "completed" ? j.conclusion : "pending" })));
-	checks.push(...statuses ?? [], ...checkRuns ?? []);
-	let waiting: string | undefined;
-	for (const name of names) {
-		const matches = checks.filter(check => check.name === name);
-		if (matches.some(check => ["failure", "error", "cancelled", "timed_out", "action_required"].includes(check.state ?? ""))) {
-			return { next: "failed", reason: `required check ${name} failed on ${head}` } as const;
+	if (!names.length) return;
+	const [statuses, checkRuns] = names.some(n => n.integrationId !== ACTIONS_APP)
+		? await Promise.all([commitChecks(gh, head, "status"), commitChecks(gh, head, "check-runs")]) : [[], []];
+	const jobs = runs.filter(r => r.headSha.toLowerCase() === head).flatMap(run => run.jobs.map(job => ({ run, job })));
+	const waiting: string[] = [];
+	const failed = new Set<string>();
+	const failedRuns = new Set<ActionsRun>();
+	let externalFailure = false;
+	const red = (state: string | null) => ["failure", "error", "cancelled", "timed_out", "action_required"].includes(state ?? "");
+	for (const { context, integrationId } of names) {
+		if (integrationId !== ACTIONS_APP && (!statuses || !checkRuns)) {
+			waiting.push(`required check ${context} unreadable`);
+			continue;
 		}
-		if (!matches.length || matches.some(check => check.state !== "success")) {
-			const cause = !matches.length && (!statuses || !checkRuns) ? "unreadable" : "not passed";
-			waiting ??= `required check ${name} ${cause} on ${head}`;
+		const actions = jobs.filter(({ job }) => job.name === context && (integrationId == null || integrationId === ACTIONS_APP));
+		const external = integrationId === ACTIONS_APP ? [] : [...statuses ?? [], ...checkRuns ?? []].filter(check => check.name === context && (integrationId == null || check.app === integrationId));
+		const states = actions.map(({ job }) => job.status === "completed" ? job.conclusion : "pending");
+		for (const { run, job } of actions) if (job.status === "completed" && red(job.conclusion)) failedRuns.add(run);
+		for (const check of external) {
+			states.push(check.state);
+			if (red(check.state) && !actions.some(({ job }) => check.app === ACTIONS_APP && check.id === job.id && red(job.conclusion))) externalFailure = true;
 		}
+		if (states.some(red)) failed.add(context);
+		else if (!states.length || states.some(state => state !== "success")) waiting.push(`required check ${context} not passed`);
 	}
-	return waiting ? { next: "wait", reason: waiting } as const : { next: "green", reason: `all required checks passed on ${head}` } as const;
+	if (failed.size) return { next: "failed", reason: `required check ${[...failed].join(", ")} failed on ${head}`, runs: externalFailure ? [] : [...failedRuns] } as const;
+	return waiting.length ? { next: "wait", reason: `${waiting.join("; ")} on ${head}` } as const : { next: "green", reason: `all required checks passed on ${head}` } as const;
 }
