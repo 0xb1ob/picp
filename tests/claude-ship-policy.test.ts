@@ -97,7 +97,7 @@ test("implementer guards: pushes, escapes, secrets, env dumps, .git and exclusio
 		assert.equal(await reason("Bash", { command: "git push" }), "Refused: a native implementer's Bash `git push` (no credentials in this run) is denied; " +
 			"push HEAD to this job's branch with git_push. pi's guards and these scope checks are the only limits; everything else runs.");
 		assert.match(await reason("Bash", { command: "gh pr view 1" }), /`gh` \(no credentials in this run; read GitHub with the gh_read tool\) is denied; open and edit this job's PR with pr_create and pr_edit\./);
-		assert.match(await reason("Bash", { command: "echo x > .github/workflows/x" }), /Bash writing to an excluded path \(.*matches \.github\/workflows\/\) is denied/);
+		assert.match(await reason("Bash", { command: "echo x > .github/workflows/x" }), /Bash writing to an excluded path \(.*matches \.github\/workflows\/; owner: operator\) is denied\. File a blocked report_result if required\./);
 		assert.match(await reason("Bash", { command: "cat *" }), /Bash a secret path \(settings, Claude config, the git signing key, \/proc or \/dev\/fd\) is denied/);
 		assert.match(await reason("Bash", { command: "env" }), /Bash an environment dump \(`env`\) is denied/);
 		assert.match(await reason("Bash", { command: "cd /usr && git commit -m x" }), /Bash running git outside this worktree \(\/usr\) is denied/);
@@ -108,7 +108,7 @@ test("implementer guards: pushes, escapes, secrets, env dumps, .git and exclusio
 		assert.match(await reason("Write", { file_path: "../x" }), /; a path outside the worktree \(\.\.\/x\) is denied\.$/);
 		assert.match(await reason("Write", { file_path: "out/x" }), /a path outside the worktree \(out\/x\)/);
 		assert.match(await reason("Write", { file_path: ".git/hooks/x" }), /a path inside \.git/);
-		assert.match(await reason("Edit", { file_path: ".env" }), /an excluded path \(\.env matches \*\*\/\.env\*\)/);
+		assert.match(await reason("Edit", { file_path: ".env" }), /an excluded path \(\.env matches \*\*\/\.env\*; owner: operator\) is denied\. File a blocked report_result if required\.$/);
 	});
 });
 

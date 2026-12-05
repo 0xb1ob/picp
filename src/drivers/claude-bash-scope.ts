@@ -55,13 +55,13 @@ const within = (path: string, dir: string): boolean => path === dir || path.star
  */
 export function worktreePathRefusal(path: string, worktree: string, excluded: readonly string[] = []): string | undefined {
 	const real = realTarget(resolve(worktree, path));
-	if (real === undefined) return `a dangling symlink (${path})`;
+	if (real === undefined) return `a dangling symlink (${path}) is denied`;
 	const rel = relative(realpathSync(worktree), real);
-	if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return `a path outside the worktree (${path})`;
-	if (rel.split(sep).includes(".git")) return `a path inside .git (${path})`;
+	if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return `a path outside the worktree (${path}) is denied`;
+	if (rel.split(sep).includes(".git")) return `a path inside .git (${path}) is denied`;
 	// `${rel}/` too: a directory destination (`tar -C`, `cp -t`) named by an excluded `dir/` needle is inside it.
 	const needle = excluded.find((ex) => hitsNeedle(rel, ex) || hitsNeedle(`${rel}${sep}`, ex));
-	return needle === undefined ? undefined : `an excluded path (${path} matches ${needle}; owner: operator). File a blocked report_result if required`;
+	return needle === undefined ? undefined : `an excluded path (${path} matches ${needle}; owner: operator) is denied. File a blocked report_result if required`;
 }
 
 /** True when `path` lands strictly inside `root` (which may not exist yet) and outside any `.git`. */
@@ -183,7 +183,7 @@ function destRefusal(word: Word, here: string | undefined, scope: BashScope): st
 	if (scope.role === "implementer") {
 		const why = worktreePathRefusal(path, scope.worktree, scope.excluded);
 		if (why === undefined) return undefined;
-		if (!why.startsWith("a path outside")) return denied(`writing to ${why}`);
+		if (!why.startsWith("a path outside")) return `writing to ${why}`;
 	}
 	if (scope.writeRoots.some((root) => inRoot(path, root))) return undefined;
 	const real = realTarget(path);

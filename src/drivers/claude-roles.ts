@@ -45,7 +45,7 @@ export function reviewerReadGuard(job: SpikeJob): SpikeGuard {
 		for (const path of paths) {
 			if (typeof path !== "string" || path === "") return "Refused: a reviewer's Read/Grep/Glob needs a string path.";
 			const why = resolve(root, path) === root ? undefined : worktreePathRefusal(path, root);
-			if (why !== undefined) return `Refused: a reviewer reads only its scratch dir ${root}; ${why} is denied.`;
+			if (why !== undefined) return `Refused: a reviewer reads only its scratch dir ${root}; ${why}.`;
 		}
 		return undefined;
 	};
@@ -160,6 +160,6 @@ export function writeScopeGuard(job: SpikeJob, secrets: readonly string[], role:
 		if (secretPathIn(path, job.worktree, secrets)) return `${scope}; a secret path (${path}) is denied.`;
 		if (ownArtifact(path)) return undefined;
 		const why = worktreePathRefusal(path, job.worktree, excluded);
-		return why === undefined ? undefined : `${scope}; ${why} is denied.`;
+		return why === undefined ? undefined : `${scope}; ${why}.`;
 	};
 }
