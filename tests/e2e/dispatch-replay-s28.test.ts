@@ -7,10 +7,11 @@ import { ScheduleRunStore } from "../../src/schedule-runs.ts";
 import { policyFromLegacy } from "../../src/viewer/schedule-policy.ts";
 import { COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, MockProvider, startPiChild, waitFor } from "../harness/index.ts";
 import { dispatchS29 } from "../harness/dispatch-s29.ts";
+import { addTaskAddendum } from "../../src/task-addenda.ts";
 import { paths } from "../../src/contracts.ts";
 import { chmodSync, existsSync, rmSync } from "node:fs";
 
-for (const corrupt of [false, true, "missing"] as const) {
+for (const corrupt of [false, true, "missing", "journal"] as const) {
 	test(`S28: restarted dispatch uses the bound task and attachment (corrupt=${corrupt})`, { timeout: 120_000 }, async t => {
 		const b = await dispatchS29(t), model = b.provider.addScript("snapshot", [{ kind: "text", text: "received" }]);
 		const blocker = await b.ledger.create({ title: "first", project: "demo", delivery: "local", kind: "ship" });
@@ -29,15 +30,21 @@ for (const corrupt of [false, true, "missing"] as const) {
 		const blob = join(root, digest, "attachment-1-contract.md");
 		writeFileSync(task, "task B"); writeFileSync(file, "unapproved B");
 		if (corrupt === "missing") rmSync(root, { recursive: true });
+		else if (corrupt === "journal") {
+			const binding = join(root, "dispatch.json"), before = readFileSync(binding);
+			await addTaskAddendum({ ledger: b.ledger, jobId: job.id, text: "Include tests", quote: "Include tests", reason: "scope", operatorTexts: ["Include tests"] });
+			writeFileSync(binding, before); // State left by a crash between journal append and binding replacement.
+		}
 		else if (corrupt) { chmodSync(blob, 0o600); writeFileSync(blob, "corrupt"); }
 		await b.ledger.close(blocker.id, "completed");
-		const outcomes = await b.run(corrupt === true ? [{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args }] }] : []);
+		const outcomes = await b.run(corrupt === true || corrupt === "journal" ? [{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args }] }] : []);
 		if (corrupt) {
 			if (corrupt === true) {
 				assert.equal(outcomes[0]?.isError, true);
 				assert.match(JSON.stringify(outcomes[0]?.result), /attachment-1-contract\.md: corrupt approved input/);
-			} else assert.equal(existsSync(root), false, "missing approved bytes were not recaptured");
+			} else if (corrupt === "missing") assert.equal(existsSync(root), false, "missing approved bytes were not recaptured");
 			await waitFor(() => readFileSync(join(b.home, LAYOUT.wakeupsFile), "utf8"), s => s.includes(`armed-dispatch:dropped:${job.id}`), { what: "corrupt replay dropped" });
+			if (corrupt === "journal") assert.match(JSON.stringify(outcomes[0]?.result), /addenda\.md differs from the authorized amendment journal/);
 			assert.equal(requireBrief(), undefined);
 		} else {
 			await waitFor(requireBrief, s => !!s?.includes(digest), { what: "bound generation in first brief" });

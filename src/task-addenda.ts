@@ -83,6 +83,9 @@ export function taskAddendaText(addenda: readonly TaskAddendum[]): string {
 	].join("\n")).join("\n\n");
 }
 
+export function checkFrozenAddenda(home: string, jobId: string, frozen: string): void {
+	if (taskAddendaText(readTaskAddenda(home, jobId)) !== frozen) throw new Error(`${jobId}: addenda.md differs from the authorized amendment journal; refusing stale inputs`);
+}
 /** Keep bodies and free-form provenance out of the brief's credential scan, like the original task. */
 export function taskAddendaBlock(options: { home: string; jobId: string; scratch: string }): string {
 	const addenda = readTaskAddenda(options.home, options.jobId);

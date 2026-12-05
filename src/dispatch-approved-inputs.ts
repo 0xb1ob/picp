@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { paths } from "./contracts.ts";
 import { bindGeneration, binding, generationDir, publishGeneration, requestKey, verifyGeneration } from "./approved-inputs.ts";
 import { captureAttachments } from "./task-references.ts";
-import { readTaskAddenda, taskAddendaText } from "./task-addenda.ts";
+import { checkFrozenAddenda, readTaskAddenda, taskAddendaText } from "./task-addenda.ts";
 import type { DispatchRequest, ResolvedTask } from "./dispatch.ts";
 import { assertBriefIsSafe } from "./worker-manager.ts";
 
@@ -23,7 +23,7 @@ export function dispatchInputs(home: string, clone: string, request: DispatchReq
 		// The queue already retains inline task bytes; no file generation is needed for an inline-only request.
 		const task = load();
 		assertBriefIsSafe(task.forBrief, `task for ${request.jobId}`);
-		return { task, note: "", addenda: "" };
+		return { task, note: "", addenda: "", commit: () => checkFrozenAddenda(home, request.jobId, "") };
 	}
 	if (bound && (bound.gate?.jobId !== gate?.jobId || bound.gate?.digest !== gate?.digest)) throw new Error(`${request.jobId}: checkpoint source or digest differs from the bound gate`);
 	if (bound && bound.request !== key) {
@@ -35,7 +35,9 @@ export function dispatchInputs(home: string, clone: string, request: DispatchReq
 	if (replay && bound && replay !== bound.digest) verifyGeneration(run, replay);
 	const digest = bound?.digest ?? replay;
 	const capture = () => {
-		const task = load(), addenda = taskAddendaText(readTaskAddenda(home, request.jobId));
+		if (gate && request.framedTask === undefined) throw new Error(`${request.jobId}: missing verified checkpoint task`);
+		const task = request.framedTask === undefined ? load() : { forBrief: "", forInference: request.framedTask };
+		const addenda = taskAddendaText(readTaskAddenda(home, request.jobId));
 		if (!request.taskFile) assertBriefIsSafe(task.forBrief, `task for ${request.jobId}`);
 		return [{ name: "task.md", text: task.forInference }, ...(addenda ? [{ name: "addenda.md", text: addenda }] : []),
 			...captureAttachments(home, clone, request.attachments ?? []), ...(gate ? verifyGeneration(join(home, paths.runDir(gate.jobId)), gate.digest) : [])];
@@ -44,15 +46,21 @@ export function dispatchInputs(home: string, clone: string, request: DispatchReq
 	const body = files.find(f => f.name === "task.md");
 	if (!body) throw new Error("missing approved input task.md");
 	let staged = digest;
-	const stage = () => staged ??= publishGeneration(run, files);
+	const addenda = files.find(f => f.name === "addenda.md")?.text ?? "";
+	checkFrozenAddenda(home, request.jobId, addenda);
+	const stage = () => {
+		checkFrozenAddenda(home, request.jobId, addenda);
+		return staged ??= publishGeneration(run, files);
+	};
 	const commit = () => {
 		const id = stage();
 		verifyGeneration(run, id);
 		const current = binding(run);
 		if (!current && !bound) bindGeneration(run, { request: key, digest: id, initial: replay ?? id, ...(gate ? { gate } : {}) });
 		else if (current?.digest !== id || current.request !== key || current.gate?.jobId !== gate?.jobId || current.gate?.digest !== gate?.digest) throw new Error(`${request.jobId}: approved inputs changed during admission; retry`);
+		checkFrozenAddenda(home, request.jobId, addenda);
 	};
 	request.deferInputs?.(stage, commit);
 	const note = () => (request.taskFile || request.attachments?.length) ? `\n\nApproved inputs (${stage()}): ${generationDir(run, stage())}\nRead these frozen files in full (Codex: use read_input by logical name): ${files.map(f => f.name).join(", ")}.` : "";
-	return { task: { forBrief: request.taskFile ? `Task source: ${resolve(request.taskFile)} (provenance only). Read the frozen task.md.` : body.text, forInference: body.text }, get note() { return note(); }, commit, addenda: files.find(f => f.name === "addenda.md")?.text ?? "" };
+	return { task: { forBrief: request.taskFile ? `Task source: ${resolve(request.taskFile)} (provenance only). Read the frozen task.md.` : body.text, forInference: body.text }, get note() { return note(); }, commit, addenda };
 }

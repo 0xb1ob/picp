@@ -1898,6 +1898,7 @@ export class PipelineRunner {
 		if (checkpoint?.decision !== "approved" || checkpoint.research_id !== record.research_id) throw new PipelineError(`${record.ship_id}: handoff needs its own approved checkpoint`);
 		const gen = checkpoint.evidence?.[0];
 		const approvedGate = gen?.startsWith("approved inputs: ") ? { jobId: record.research_id, digest: gen.slice("approved inputs: ".length) } : undefined;
+		let framedTask: string | undefined;
 		if (!binding(join(home, paths.runDir(record.ship_id)))) {
 			let body: string;
 			if (approvedGate) {
@@ -1910,9 +1911,10 @@ export class PipelineRunner {
 				body = readFileSync(taskFile, "utf8");
 			}
 			mkdirSync(dirname(taskFile), { recursive: true });
-			writeFileSync(taskFile, frameImplementerTask({ researchId: record.research_id, shipId: record.ship_id, scope: await this.#task(record.ship_id), body }));
+			framedTask = frameImplementerTask({ researchId: record.research_id, shipId: record.ship_id, scope: await this.#task(record.ship_id), body });
+			writeFileSync(taskFile, framedTask);
 		}
-		return { taskFile, ...(approvedGate ? { approvedGate } : {}) };
+		return { taskFile, framedTask, ...(approvedGate ? { approvedGate } : {}) };
 	}
 
 	async #dispatchImplementer(record: PipelineRecord): Promise<DispatchResult> {

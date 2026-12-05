@@ -228,6 +228,11 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 			let result: Awaited<ReturnType<typeof post.dispatch>>;
 			let stage: (() => string) | undefined, commit: (() => void) | undefined;
 			const deferred = () => stage ? { approved_generation: stage() } : {};
+			const finishDeferred = () => {
+				try { commit?.(); }
+				catch (error) { return `; request retained with its approved generation; binding deferred to replay: ${(error as Error).message}`; }
+				return "";
+			};
 			try {
 				result = await post.dispatch({
 					jobId: params.job_id,
@@ -259,7 +264,6 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 					try {
 						checkStoredPick(post.home, params.job_id, params.model, params.operator_quote, params.driver as "pi" | "claude" | "codex" | undefined);
 						armed = post.armedDispatches.arm(params.job_id, { ...request, ...deferred() } as QueuedDispatchRequest, error.blockers);
-						commit?.();
 					} catch (armError) {
 						// The blocked refusal stands; why it was not armed is named on it.
 						error.message += ` (not armed: ${(armError as Error).message.split("\n")[0]})`;
@@ -267,7 +271,7 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 					}
 					tc.refresh();
 					return {
-						content: [{ type: "text", text: `${armed.rearmed ? "re-armed" : "armed"}: ${error.blockers.length > 0 ? `${params.job_id} starts when ${error.blockers.join(", ")} land(s)` : error.message}; every gate re-runs then, and the outcome arrives as a wake-up — do not re-dispatch` }],
+						content: [{ type: "text", text: `${armed.rearmed ? "re-armed" : "armed"}: ${error.blockers.length > 0 ? `${params.job_id} starts when ${error.blockers.join(", ")} land(s)` : error.message}; every gate re-runs then, and the outcome arrives as a wake-up — do not re-dispatch${finishDeferred()}` }],
 						details: { state: "armed", job_id: params.job_id, blockers: error.blockers, rearmed: armed.rearmed },
 					};
 				}
@@ -279,7 +283,6 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 				try {
 					checkStoredPick(post.home, params.job_id, params.model, params.operator_quote, params.driver as "pi" | "claude" | "codex" | undefined);
 					position = post.dispatchQueue.enqueue(params.job_id, { ...request, ...deferred() } as QueuedDispatchRequest, waitingDriver(error));
-					commit?.();
 				} catch (queueError) {
 					// Today's refusal stands; the queue failure is named on it.
 					(error as Error).message += ` (not queued: ${(queueError as Error).message.split("\n")[0]})`;
@@ -288,7 +291,7 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 				tc.refresh();
 				const waiting = waitingLabel(error) ?? "waiting for a worker slot";
 				return {
-					content: [{ type: "text", text: `queued (position ${position}): ${params.job_id} ${waiting}; it starts when a slot frees, on the same CLI, and the outcome arrives as a wake-up — do not re-dispatch` }],
+					content: [{ type: "text", text: `queued (position ${position}): ${params.job_id} ${waiting}; it starts when a slot frees, on the same CLI, and the outcome arrives as a wake-up — do not re-dispatch${finishDeferred()}` }],
 					details: { state: "queued", position, job_id: params.job_id, waiting },
 				};
 			}

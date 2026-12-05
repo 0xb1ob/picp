@@ -1,13 +1,6 @@
 /**
- * Diff review — materialization (Stage A) plus the reviewer-spawn
- * orchestrator (Stage B1) of cp-diffgate-redo-hxb.
- *
- * `materializeDiff()` is a bounded, three-dot diff capture against the
- * canonical clone, per Constraints §2 of the design this implements.
- * `DiffReview` is the orchestrator around it, structurally parallel to `Gate`
- * (`src/gate.ts`):
- *
- *   reviewer OBSERVES  ->  parent DECIDES
+ * DiffReview captures a bounded three-dot diff from the canonical clone and asks a reviewer to assess it.
+ * The reviewer observes; the parent decides.
  *
  * The subject is the only difference. `Gate` reviews a filed research
  * artifact before any code exists; `DiffReview` reviews the diff a pushed
@@ -125,7 +118,7 @@ import { RunRecorder } from "./run-artifacts.ts";
 import type { RunRegistry } from "./runs.ts";
 import type { Sender } from "./send.ts";
 import { ReviewRunsError, type ReviewRuns, type ReviewWait, type ReviewWakeup } from "./review-runs.ts";
-import { taskAddendaBlock } from "./task-addenda.ts";
+import { checkFrozenAddenda, taskAddendaBlock } from "./task-addenda.ts";
 import { binding, verifyGeneration } from "./approved-inputs.ts";
 import { publishRecoveryFile } from "./gate-recovery.ts";
 import { materializeReviewContext, reviewContextPointer } from "./review-context.ts";
@@ -653,6 +646,7 @@ export class DiffReview {
 		if (approved) {
 			const dir = join(scratch, "approved-inputs", approved.digest);
 			const files = verifyGeneration(run, approved.digest);
+			checkFrozenAddenda(home, jobId, files.find(f => f.name === "addenda.md")?.text ?? "");
 			mkdirSync(dir, { recursive: true });
 			for (const file of files) {
 				const path = join(dir, file.name);
