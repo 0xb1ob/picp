@@ -3,6 +3,7 @@
  * tests/fixtures/fake-codex.ts and the fake `systemd-run` at the boundary; each case checks the Codex home untouched.
  */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -18,6 +19,38 @@ import { readRunEvents, REPO_ROOT, treehouseAvailable, waitFor } from "../harnes
 const skip = treehouseAvailable() ? false : "needs treehouse on PATH";
 type H = Awaited<ReturnType<typeof codexWorkerHome>>;
 const FLAGS = { destructive_scope: false, scope_growth: false, blocking_unknowns: false };
+
+test("cp_review stages repair evidence from one PR snapshot without treating missing or stale checks as passes", { skip, timeout: 300_000 }, async (t) => {
+	const h = await codexWorkerHome(t, { native: { codex_review: true } });
+	h.reviewsRow(h.b.provider.addScript("evidence-pi", [{ kind: "text", text: "unused" }]));
+	const bin = h.env.PATH.split(":")[0]!;
+	const response = join(h.state, "pr.json");
+	writeFileSync(join(bin, "gh"), '#!/bin/sh\ncat "$EVIDENCE_FIXTURE"\n', { mode: 0o700 });
+	for (const state of ["pending", "stale SHA", "never-run"]) {
+		const id = `cp-evidence-${state.split(" ")[0]}`;
+		await h.heldShipJob(id);
+		const git = (...args: string[]) => execFileSync("git", ["-C", h.b.clone, ...args], { encoding: "utf8" }).trim();
+		git("fetch", "origin");
+		const head = git("rev-parse", `origin/${id}`), base = git("rev-parse", `${head}^`);
+		const { saveRepairBinding } = await import("../../src/repair-binding.ts");
+		saveRepairBinding(join(h.b.home, paths.runDir(id)), { head: id, base: "main", headSha: base, repo: "x/y", number: 1, url: "https://github.com/x/y/pull/1" });
+		writeFileSync(response, JSON.stringify({ body: "body password=fixture", headRefOid: state === "stale SHA" ? base : head,
+			statusCheckRollup: state === "never-run" ? [] : [{ status: state === "pending" ? "IN_PROGRESS" : "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://github.com/x/y/actions/runs/123/job/456" }] }));
+		nextTurn(h, [{ kind: "tool", tool: "read", arguments: { path: "review-evidence.json" } },
+			{ kind: "tool", tool: "read", arguments: { path: "repair-delta.md" } }, { kind: "tool", tool: "report_verdict", arguments: verdict(id) }]);
+		await h.run([h.review(id)], { EVIDENCE_FIXTURE: response });
+		await h.reviewRun(id);
+		const [packet, diff] = toolResults(h).filter(entry => entry.tool === "read").slice(-2);
+		const evidence = JSON.parse(resultText(packet!));
+		assert.equal(evidence.expected_repair_base, base);
+		assert.equal(evidence.untrusted_pr_body, "body •••");
+		assert.equal(evidence.canonical_diff, "diff.md");
+		assert.equal(evidence.repair_delta, "repair-delta.md");
+		assert.match(resultText(diff!), /REVIEWED-CHANGE-LINE/);
+		assert.deepEqual(evidence.ci, state === "pending" ? [{ id: "123/job/456", name: "unnamed", state }] : state);
+		await h.b.closeParents();
+	}
+});
 const verdict = (jobId: string, value = "pass") => ({ job_id: jobId, verdict: value, flags: FLAGS, reasons: ["reviewed the packet"] });
 
 /** The Codex home is untouched, and no host OPENAI_/CODEX_ key but CODEX_HOME reached an app-server. */
@@ -63,6 +96,7 @@ test("CX-6a: cp_review on a codex reviews row files pi's verdict.json through re
 	h.reviewsRow(piModel);
 	h.setScript({ turns: [[
 		{ kind: "tool", tool: "read", arguments: { path: "diff.md" } },
+		{ kind: "tool", tool: "read", arguments: { path: "review-evidence.json" } },
 		{ kind: "tool", tool: "read", arguments: { path: `approved-inputs/${digest}/contract.md` } },
 		{ kind: "tool", tool: "report_result", arguments: h.report(a) },
 		{ kind: "tool", tool: "report_verdict", arguments: verdict("cp-someone-else") },
@@ -79,6 +113,10 @@ test("CX-6a: cp_review on a codex reviews row files pi's verdict.json through re
 	const read = toolResults(h).find((entry) => entry.tool === "read");
 	assert.match(read ? resultText(read) : "", /REVIEWED-CHANGE-LINE/, "the read tool served the packet's diff");
 	assert.ok(toolResults(h).some(entry => entry.tool === "read" && resultText(entry) === "review exact A"));
+	const evidence = JSON.parse(resultText(toolResults(h).find(entry => resultText(entry).includes('"canonical_diff"'))!));
+	assert.equal(evidence.frozen_requirements, `approved-inputs/${digest}/`);
+	assert.equal(evidence.canonical_diff, "diff.md");
+	assert.equal(evidence.ci, "fetch failure");
 	assert.equal(toolResults(h).some((entry) => entry.tool === "report_result"), false, "report_result never reached a handler");
 	assert.equal(existsSync(join(native.run, "envelope.json")), false);
 	await waitFor(() => readFileSync(join(native.run, "events.jsonl"), "utf8"), (body) => body.includes("native_scratch_removed"), { timeoutMs: 60_000, what: "the reviewer's session end" });

@@ -3,6 +3,9 @@
  * MergeStore unchanged: the same command, the same fields, the same runner.
  */
 
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { redactSecrets } from "../redact-secrets.ts";
 import { parseChangeRequestUrl } from "../forge-url.ts";
 import type { CommandRunner } from "../merges.ts";
 import type { ChangeRequestState, ForgeObserver } from "./adapter.ts";
@@ -37,6 +40,27 @@ export async function readGhPr(run: CommandRunner, cwd: string, pr: string): Pro
 }
 
 const STATES: Readonly<Record<string, ChangeRequestState>> = { OPEN: "open", CLOSED: "closed", MERGED: "merged" };
+
+export async function githubReviewEvidence(cwd: string, pr: string, head: string) {
+	try {
+		const { stdout } = await promisify(execFile)("gh", ["pr", "view", pr, "--json", "body,headRefOid,statusCheckRollup"],
+			{ cwd, timeout: 15_000, maxBuffer: 512_000 });
+		const view = JSON.parse(stdout);
+		if (!/^[a-f0-9]{40}$/.test(view.headRefOid) || typeof view.body !== "string" || !Array.isArray(view.statusCheckRollup)) {
+			throw new Error("invalid PR evidence");
+		}
+		const body = redactSecrets(view.body);
+		const checks = view.statusCheckRollup.map((check: Record<string, string>) => ({
+			id: (check.detailsUrl ?? check.targetUrl ?? "").match(/\/actions\/runs\/(\d+(?:\/job\/\d+)?)/)?.[1] ?? null,
+			name: redactSecrets(check.name ?? check.context ?? "unnamed").slice(0, 200),
+			state: check.status === "COMPLETED" ? check.conclusion || "unknown" : check.state || "pending",
+		}));
+		return { observed_head: view.headRefOid, untrusted_pr_body: body.slice(0, 16000), truncated: body.length > 16000,
+			ci: head !== view.headRefOid ? "stale SHA" : checks.length ? checks : "never-run" };
+	} catch {
+		return { ci: "fetch failure" };
+	}
+}
 
 export function githubObserver(run: CommandRunner, cwd: string): ForgeObserver {
 	return {
