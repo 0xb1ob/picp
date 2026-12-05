@@ -33,7 +33,7 @@ export async function recordBaseline(cwd: string, run: string, clone: string, so
 	writeFileSync(file(run), JSON.stringify([...(await names(cwd, "ls-files", "--others", "-z")), ...(await staged(cwd)), ...inputs]), { mode: 0o600 });
 }
 
-const artifact = /(?:^|\/)\.cp-|\.tar\.|\.(?:log|patch|diff|zip|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|tzst|7z|rar|jar|war|whl|lz4|lzma|cab|cpio|ar|deb|rpm|pax)$|(?:transcript|proof|evidence)/i;
+const artifact = /(?:^|\/)\.cp-|\.tar\.|\.(?:log|patch|diff|zip|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|tzst|tlz|7z|rar|jar|war|whl|lz4|lzma|cab|cpio|ar|deb|rpm|pax)$|(?:transcript|proof|evidence)/i;
 
 export async function leaseSelection(cwd: string, run: string, requested?: string[]) {
 	const baseline: unknown = JSON.parse(readFileSync(file(run), "utf8"));
