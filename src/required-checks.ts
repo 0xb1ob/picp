@@ -83,8 +83,7 @@ export async function requiredCheckGate(cwd: string, run: CommandRunner, head: s
 	let names: Requirement[];
 	try { names = await requiredNames(gh); } catch { return { next: "retry", reason: "default branch required checks unreadable" } as const; }
 	if (!names.length) return;
-	const [statuses, checkRuns] = names.some(n => n.integrationId !== ACTIONS_APP)
-		? await Promise.all([commitChecks(gh, head, "status"), commitChecks(gh, head, "check-runs")]) : [[], []];
+	const [statuses, checkRuns] = await Promise.all([commitChecks(gh, head, "status"), commitChecks(gh, head, "check-runs")]);
 	const jobs = runs.filter(r => r.headSha.toLowerCase() === head).flatMap(run => run.jobs.map(job => ({ run, job })));
 	const waiting: string[] = [];
 	const failed = new Set<string>();
@@ -92,7 +91,7 @@ export async function requiredCheckGate(cwd: string, run: CommandRunner, head: s
 	let externalFailure = false;
 	const red = (state: string | null) => ["failure", "error", "cancelled", "timed_out", "action_required"].includes(state ?? "");
 	for (const { context, integrationId } of names) {
-		if (integrationId !== ACTIONS_APP && (!statuses || !checkRuns)) {
+		if (!statuses || (integrationId !== ACTIONS_APP && !checkRuns)) {
 			waiting.push(`required check ${context} unreadable`);
 			continue;
 		}
@@ -105,6 +104,7 @@ export async function requiredCheckGate(cwd: string, run: CommandRunner, head: s
 			if (red(check.state) && !actions.some(({ job }) => check.app === ACTIONS_APP && check.id === job.id && red(job.conclusion))) externalFailure = true;
 		}
 		if (states.some(red)) failed.add(context);
+		else if (integrationId === ACTIONS_APP && statuses.some(s => s.name === context && s.state !== "success")) waiting.push(`required check ${context} has a non-passing commit status`);
 		else if (!states.length || states.some(state => state !== "success")) waiting.push(`required check ${context} not passed`);
 	}
 	if (failed.size) return { next: "failed", reason: `required check ${[...failed].join(", ")} failed on ${head}`, runs: externalFailure ? [] : [...failedRuns] } as const;

@@ -59,23 +59,27 @@ test("landing: only successful required jobs on the pushed head permit integrati
 	}
 });
 
-test("landing: a GitHub Actions binding ignores denied reads and same-name commit statuses", { skip: SKIP, timeout: 180_000 }, async (t) => {
-	for (const denied of [true, false]) await t.test(denied ? "external reads denied" : "conflicting status", async t => {
-		const s = await startStack(t);
-		const live = await s.held("Actions-bound CI", 913);
-		writeWindowPass(s.home, live.jobId, live.head, "2026-01-01T00:00:00Z");
-		const requiredStatusChecks = [{ context: "test", integrationId: 15368 }, ...(denied ? [] : [{ context: "external" }])];
-		const policy = { branchProtectionRule: null, rules: { nodes: [{ type: "REQUIRED_STATUS_CHECKS", parameters: { requiredStatusChecks } }], pageInfo: { hasNextPage: false } } };
-		const statuses = [{ id: 1, context: "test", state: "failure" }, { id: 2, context: "external", state: "success" }];
-		const forbidden = { code: 1, stderr: "HTTP 403" };
+test("landing: an Actions binding requires readable commit statuses but not readable check runs", { skip: SKIP, timeout: 180_000 }, async t => {
+	const s = await startStack(t);
+	const live = await s.held("Actions-bound CI", 913);
+	writeWindowPass(s.home, live.jobId, live.head, "2026-01-01T00:00:00Z");
+	const requiredStatusChecks = [{ context: "test", integrationId: 15368 }];
+	const policy = { branchProtectionRule: null, rules: { nodes: [{ type: "REQUIRED_STATUS_CHECKS", parameters: { requiredStatusChecks } }], pageInfo: { hasNextPage: false } } };
+	const forbidden = { code: 1, stderr: "HTTP 403" };
+	for (const state of ["denied", "pending", "failure", "success"]) {
+		const statuses = [{ id: 1, context: "test", state }];
 		s.setGh({ integration: true, runs: [run(913, live.head, "completed", "success")], routes: [
 			{ match: "api graphql", replies: [json({ data: { repository: { defaultBranchRef: policy } } })] },
-			{ match: `/commits/${live.head}/status?`, replies: [denied ? forbidden : json([{ sha: live.head, total_count: 2, statuses }])] },
-			{ match: `/commits/${live.head}/check-runs?`, replies: [denied ? forbidden : json([{ total_count: 0, check_runs: [] }])] },
+			{ match: `/commits/${live.head}/status?`, replies: [state === "denied" ? forbidden : json([{ sha: live.head, total_count: 1, statuses }])] },
+			{ match: `/commits/${live.head}/check-runs?`, replies: [forbidden] },
 		] });
 		const result = await s.integrate(live.jobId);
-		assert.equal(mergedCalls(result.calls).length, 1, result.text);
-	});
+		if (state === "success") assert.equal(mergedCalls(result.calls).length, 1, result.text);
+		else {
+			assert.match(result.text, /required check test/);
+			assert.deepEqual(result.calls.filter(call => /^pr (ready|merge) /.test(call)), [], result.text);
+		}
+	}
 });
 
 test("landing S16: automatic green CI reviews use the current mandate reviewer", { skip: SKIP, timeout: 180_000 }, async (t) => {
