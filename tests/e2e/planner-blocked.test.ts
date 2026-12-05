@@ -294,7 +294,7 @@ test("P11b-plan-followup: plan follow-ups reach a live planner as briefs, and ev
 	new CheckpointStore(home.path).decide(ship.id, true, { by: "mandate:test" });
 	const shipModel = provider.addScript("followup-ship", [{ kind: "text", text: "ok" }], { onExhausted: "repeat" });
 	routeNamed(home.path, [shipModel]);
-	await post.dispatch({ jobId: ship.id, task: "Ship the cache.", model: shipModel, fetch: false });
+	await post.dispatch({ jobId: ship.id, taskFile: join(home.path, paths.taskFile(ship.id)), model: shipModel, fetch: false });
 	const implemented = await refusal(`revise the plan for job ${jobId}: split step 3`);
 	assert.match(implemented, new RegExp(`plan checkpoint for ${ship.id} is already approved and the implementer has been dispatched`));
 	assert.match(implemented, new RegExp(`start a new research job, or steer the implementer with cp_send ${ship.id}`));
