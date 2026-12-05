@@ -51,11 +51,19 @@ test("CX-6a: cp_review on a codex reviews row files pi's verdict.json through re
 	const h = await codexWorkerHome(t, { native: { codex_review: true } });
 	const [a, b] = ["cp-cx6a-a", "cp-cx6a-b"];
 	await h.heldShipJob(a);
+	const { bindGeneration, publishGeneration } = await import("../../src/approved-inputs.ts");
+	const runDir = join(h.b.home, paths.runDir(a));
+	const original = join(h.b.home, "approved-contract.md");
+	writeFileSync(original, "review exact A");
+	const digest = publishGeneration(runDir, [{ name: "contract.md", text: readFileSync(original, "utf8") }]);
+	bindGeneration(runDir, { digest, request: "a".repeat(64) });
+	writeFileSync(original, "different B");
 	await h.heldShipJob(b);
 	const piModel = h.b.provider.addScript("cx6a-pi", [{ kind: "tool_calls", calls: [{ name: "report_verdict", args: verdict(b) }] }]);
 	h.reviewsRow(piModel);
 	h.setScript({ turns: [[
 		{ kind: "tool", tool: "read", arguments: { path: "diff.md" } },
+		{ kind: "tool", tool: "read", arguments: { path: `approved-inputs/${digest}/contract.md` } },
 		{ kind: "tool", tool: "report_result", arguments: h.report(a) },
 		{ kind: "tool", tool: "report_verdict", arguments: verdict("cp-someone-else") },
 		{ kind: "tool", tool: "report_verdict", arguments: verdict(a) },
@@ -70,6 +78,7 @@ test("CX-6a: cp_review on a codex reviews row files pi's verdict.json through re
 	assert.equal(native.result.verdict, "pass", JSON.stringify(native.result));
 	const read = toolResults(h).find((entry) => entry.tool === "read");
 	assert.match(read ? resultText(read) : "", /REVIEWED-CHANGE-LINE/, "the read tool served the packet's diff");
+	assert.ok(toolResults(h).some(entry => entry.tool === "read" && resultText(entry) === "review exact A"));
 	assert.equal(toolResults(h).some((entry) => entry.tool === "report_result"), false, "report_result never reached a handler");
 	assert.equal(existsSync(join(native.run, "envelope.json")), false);
 	await waitFor(() => readFileSync(join(native.run, "events.jsonl"), "utf8"), (body) => body.includes("native_scratch_removed"), { timeoutMs: 60_000, what: "the reviewer's session end" });

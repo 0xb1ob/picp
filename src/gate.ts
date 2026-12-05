@@ -4,7 +4,7 @@
  */
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { gateInputDigest } from "./gate-input.ts";
+import { gateInputDigest, gateInputs } from "./gate-input.ts";
 import { claimRecovery, copyRecoveryTask, publishRecoveryFile, recoveryRecord, recoveryDigest, recoveryFile, recoveryJson, recoveryReplay, recoveryTarget, recoveryStatus, validateRecoveryAuthority } from "./gate-recovery.ts";
 import { claimRecoveryAttempt, finishRecoveryAttempt, recoveryAttemptState, gateRecoveryStatus, validateGateRecoveryFinalization, nextRecoveryGateOrdinal, recoverStandingFinalization, recoverySpawnGuard } from "./gate-recovery-authority.ts";
 import type { CapacityReader } from "./capacity.ts";
@@ -863,10 +863,12 @@ export class Gate {
 		const gateRunDir = join(home, paths.gateRunDir(jobId, attempt));
 		const scratch = join(home, paths.gateScratchDir(jobId, attempt));
 		mkdirSync(scratch, { recursive: true });
-		const inputDigest = gateInputDigest(home, jobId, artifacts, this.#options.mandates);
+		const inputs = gateInputs(home, jobId, artifacts, this.#options.mandates), inputDigest = inputs.digest;
+		if (recoveryArtifact) inputs.inputs.find(file => file.name === "plan.md")!.text = recoveryArtifact.artifact.toString("utf8");
+		const generation = inputs.freeze();
 		const artifactCopy = join(scratch, "artifact.md");
-		if (recoveryArtifact) writeFileSync(artifactCopy, recoveryArtifact.artifact);
-		else artifacts.get(jobId, artifactCopy);
+		writeFileSync(artifactCopy, inputs.inputs.find(file => file.name === "plan.md")!.text);
+		for (const file of inputs.inputs.filter(f => f.name.startsWith("attachment-"))) writeFileSync(join(scratch, file.name), file.text);
 		const taskCopy = recoveryArtifact ? copyRecoveryTask(recoveryArtifact.task, scratch) : copyOriginalTask({ home, jobId, scratch });
 
 		const brief = assembleBrief({
@@ -876,11 +878,12 @@ export class Gate {
 				job_id: jobId,
 				project: record?.project ?? "unregistered",
 				artifact_path: artifactCopy,
-				original_task: originalTaskBlock(taskCopy) + continuityInputsBlock(this.#options.mandates, jobId) + (recoveryArtifact ? "\nAuthorized addenda in the task are governing scope, not scope growth.\n" : taskAddendaBlock({ home, jobId, scratch })),
+				original_task: originalTaskBlock(taskCopy) + continuityInputsBlock(this.#options.mandates, jobId) + (recoveryArtifact ? "\nAuthorized addenda in the task are governing scope, not scope growth.\n" : taskAddendaBlock({ home, jobId, scratch })) + inputs.inputs.filter(f => f.name.startsWith("attachment-")).map(f => `\nRead approved input ${f.name}`).join(""),
 			},
 		});
 		if (gateInputDigest(home, jobId, artifacts, this.#options.mandates) !== inputDigest) throw new GateError(`${jobId}: governing gate input moved during snapshot`);
 		publishRecoveryFile(join(home, paths.gateRunDir(jobId, attempt), "input-digest"), Buffer.from(inputDigest));
+		publishRecoveryFile(join(gateRunDir, "input-generation"), Buffer.from(generation));
 		writeFileSync(join(gateRunDir, "brief.md"), brief);
 
 		const recorder = RunRecorder.open({ home, jobId, dir: gateRunDir });
@@ -929,7 +932,7 @@ export class Gate {
 			recorder.close();
 			const { result } = await this.finish({
 				jobId,
-				attempt,
+				attempt, generation,
 				model,
 				prior,
 				outcome: { operational: `reviewer could not run: ${(error as Error).message}` },
@@ -962,7 +965,7 @@ export class Gate {
 				outcome = { operational: `reviewer wait failed: ${(error as Error).message}` };
 			}
 			return (
-				await this.finish({ jobId, attempt, model, prior, outcome, deliverRevise, directive, managedKey: key, recorder })
+				await this.finish({ jobId, attempt, generation, model, prior, outcome, deliverRevise, directive, managedKey: key, recorder })
 			).result;
 		}
 
@@ -979,7 +982,7 @@ export class Gate {
 					(
 						await this.finish({
 							jobId,
-							attempt,
+							attempt, generation,
 							model,
 							prior,
 							outcome,
@@ -1000,6 +1003,7 @@ export class Gate {
 		attempt: number;
 		model: string;
 		prior: PriorAttempts;
+		generation?: string;
 		outcome: { review?: GateReview; operational?: string };
 		spawnFailure?: boolean;
 		deliverRevise: boolean;
@@ -1026,6 +1030,7 @@ export class Gate {
 			...(operational ? { operational } : {}),
 			at: isoTimestamp(now()),
 		});
+		if (input.generation) Object.assign(verdict, { schema_version: 2, input_generation: input.generation });
 		const validated = validate<GateVerdict>(GateVerdictSchema, verdict);
 		if (!validated.ok) {
 			throw new GateError(`gate decision for ${jobId} violates the contract:\n  ${validated.errors.join("\n  ")}`);
@@ -1033,9 +1038,7 @@ export class Gate {
 		const path = join(home, paths.gateFile(jobId, attempt));
 		if (recovery || standing) publishRecoveryFile(path, recoveryJson(verdict));
 		else atomicWriteJson(path, verdict);
-		// Something was too big for the schema and got capped above: the operator
-		// can see THAT from the note in `reasons`, but the full pre-cap decision
-		// still needs to be recoverable, not merely announced as missing (cp-yg2).
+		// Retain the complete reasons when the operator-facing verdict was capped.
 		if (raw) {
 			const rawPath = join(home, paths.gateFileRaw(jobId, attempt));
 			const payload = { ...verdict, reasons: raw.reasons, ...(raw.revisions ? { revisions: raw.revisions } : {}) };

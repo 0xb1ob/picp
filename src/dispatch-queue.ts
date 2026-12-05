@@ -79,6 +79,8 @@ export function toDispatchRequest(entry: Replayed): DispatchRequest {
 		...(entry.queued_at ? { queuedAt: entry.queued_at } : {}),
 		...(r.task === undefined ? {} : { task: r.task }),
 		...(r.task_file === undefined ? {} : { taskFile: r.task_file }),
+		...(r.attachments ? { attachments: r.attachments } : {}),
+		...(r.approved_generation ? { expectedGeneration: r.approved_generation } : {}),
 		...(r.scope ? { scope: r.scope } : {}),
 		...(r.risk ? { risk: r.risk } : {}),
 		...(r.model ? { model: r.model } : {}),

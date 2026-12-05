@@ -1,85 +1,7 @@
-/**
- * Diff review — materialization (Stage A) plus the reviewer-spawn
- * orchestrator (Stage B1) of cp-diffgate-redo-hxb.
- *
- * `materializeDiff()` is a bounded, three-dot diff capture against the
- * canonical clone, per Constraints §2 of the design this implements.
- * `DiffReview` is the orchestrator around it, structurally parallel to `Gate`
- * (`src/gate.ts`):
- *
- *   reviewer OBSERVES  ->  parent DECIDES
- *
- * The subject is the only difference. `Gate` reviews a filed research
- * artifact before any code exists; `DiffReview` reviews the diff a pushed
- * ship branch actually introduces. Everything after the observation — a veto
- * flag is reported (`vetoFlags: []`; none force escalate), a revise with no
- * high/high finding is downgraded to pass (`highOnlyBar`), an exhausted revise budget is escalate/policy, no-verdict is operational then
- * operational_persistent, `cause` decides what happens next — is the same
- * policy, and it is the same code: `decideGate`, `nextAction`, `capPayload`,
- * `readPriorAttempts` and `awaitVerdict` are imported from `src/gate.ts`
- * verbatim (Constraints §3). This module defines no verdict ladder of its own,
- * and adding one here would be the fork the design exists to prevent.
- *
- * One thing about the *subject* changes how long the ladder runs, and it is
- * passed into the shared code rather than reimplemented beside it: a plan gate
- * spends one revise per artifact (`GATE_MAX_REVISE`), while a ship branch is
- * reviewed until a review comes back with no blocking high/high finding, bounded at
- * `REVIEW_MAX_ATTEMPTS` reviews per branch (`reviewCapExhausted` is handed to
- * `readPriorAttempts`; the cap's wording is handed to `decideGate`). The last
- * permitted review never delivers another revise, and a review past the cap is
- * refused before any diff is materialized.
- *
- * What is genuinely different, and therefore lives here:
- *
- *  - the subject is a git fact, not `artifacts.has(jobId)`: the preconditions
- *    are a dispatch record, `kind:ship`, and `origin/<branch>` resolving in
- *    the canonical clone;
- *  - the diff is regenerated per attempt from `projects/<name>` — never the
- *    leased worktree, which teardown recycles the instant it is returned;
- *  - a `stat_overflow` is decided by the orchestrator with no model call at
- *    all (`escalate`/`policy`);
- *  - a `revise` promotes the live **implementer** for a fix commit on the
- *    same branch, never a second PR;
- *  - the persisted decision is a `DiffVerdict` (`head_sha` + `diff_stat`), so
- *    "has the code changed since this verdict" is answerable later.
- *
- * The diff body never leaves this module: the verdict is the interface. No
- * result field, run-log payload or promote message carries diff text — only
- * paths, counts and the reviewer's own bounded reasons.
- *
- * Source of the diff: the caller's `cwd` — the canonical project clone
- * (`projects/<name>`), fetched fresh for `branch` by the caller before this
- * runs, never the ephemeral worktree (the worktree is a lease recycled the
- * instant `cp_teardown` returns it).
- *
- * Diff shape: three-dot (merge-base), matching what a PR view shows —
- * `git diff origin/<base>...origin/<branch>` — never the two-dot form
- * `Teardown.#mergedAndAbsorbed` uses for its own, different question ("does
- * base already contain this content").
- *
- * `<base>` is re-derived with `resolveDefaultBase` (the same rule
- * `Teardown`/`Preflight` already use), not read from any persisted field:
- * neither `FleetRecordSchema` nor `PipelineRecordSchema` carries a `base`,
- * and `Project.base_branch` is genuinely decorative today (only
- * `formatProjects()` reads it) — see the design's Constraints §2 for why.
- *
- * Bounding, in this exact order:
- *  1. `git diff --name-status <range>` captured first, always, in full.
- *     Counted against `maxStatFiles` (default `DIFF_REVIEW_MAX_STAT_FILES`)
- *     BEFORE any hunk is captured. Over the cap: no diff is written and no
- *     reviewer should be spawned — the caller gets `{ ok: false, reason:
- *     "stat_overflow" }` and is expected to record that as an orchestrator-
- *     decided `escalate`/`policy`, never a model call.
- *  2. Within the cap: the full `--stat` block (never truncated) plus the
- *     full hunks for as many files as fit within `maxBytes` (default
- *     `DIFF_REVIEW_MAX_BYTES`), accumulated file-by-file in the order git
- *     reports them, never mid-hunk. Anything that does not fit is named,
- *     by path, in an explicit "Omitted" section — nothing is silently
- *     hidden.
- */
+/** Review the pushed three-dot diff; packet bounds and verdict policy are documented in docs/contracts.md. */
 
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { diffReviseMessage, REVIEWER_RAW_FILE } from "./diff-revise-message.ts";
 import type { CapacityReader } from "./capacity.ts";
 import { dirname, join } from "node:path";
@@ -126,6 +48,8 @@ import type { RunRegistry } from "./runs.ts";
 import type { Sender } from "./send.ts";
 import { ReviewRunsError, type ReviewRuns, type ReviewWait, type ReviewWakeup } from "./review-runs.ts";
 import { taskAddendaBlock } from "./task-addenda.ts";
+import { binding, verifyGeneration } from "./approved-inputs.ts";
+import { publishRecoveryFile } from "./gate-recovery.ts";
 import { materializeReviewContext, reviewContextPointer } from "./review-context.ts";
 import type { WorkerManager } from "./worker-manager.ts";
 
@@ -647,7 +571,18 @@ export class DiffReview {
 		// the materialized diff, the frozen original task it was dispatched with
 		// (do8.4) and the read-only repository context (R2). All are files; none is inlined.
 		const taskCopy = copyOriginalTask({ home, jobId, scratch });
-		const addenda = taskAddendaBlock({ home, jobId, scratch }) + continuityInputsBlock(this.#options.mandates, jobId);
+		const run = join(home, paths.runDir(jobId)), approved = binding(run);
+		if (approved) {
+			const dir = join(scratch, "approved-inputs", approved.digest);
+			const files = verifyGeneration(run, approved.digest);
+			mkdirSync(dir, { recursive: true });
+			for (const file of files) {
+				const path = join(dir, file.name);
+				publishRecoveryFile(path, Buffer.from(file.text));
+				chmodSync(path, 0o400);
+			}
+		}
+		const addenda = (approved ? `\nRead all approved inputs, including governing addenda, in approved-inputs/${approved.digest}/.` : taskAddendaBlock({ home, jobId, scratch })) + continuityInputsBlock(this.#options.mandates, jobId);
 		const context = await materializeReviewContext({ git, clone, base, branch, headSha, scratch });
 		const profile = profileForRole(this.#options.profilesDir, "gate-reviewer");
 		const selection = selectReviewerModel({ model: request.model, record, registry: this.#options.registry, mandates: this.#options.mandates, now: now() });

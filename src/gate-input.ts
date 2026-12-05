@@ -1,14 +1,25 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { paths } from "./contracts.ts";
+import { binding, boundedText, publishGeneration, verifyGeneration } from "./approved-inputs.ts";
 import type { ArtifactStore } from "./artifacts.ts";
 import type { MandateStore } from "./mandate.ts";
-import { plannerInputFiles, plannerInputText } from "./planner-inputs.ts";
+import { plannerInputFiles } from "./planner-inputs.ts";
 
-export function gateInputDigest(home: string, jobId: string, artifacts: ArtifactStore, mandates?: MandateStore): string {
+export function gateInputs(home: string, jobId: string, artifacts: ArtifactStore, mandates?: MandateStore) {
 	const grants = mandates?.list() ?? [];
 	const aliases = grants.flatMap((grant) => grant.same_work_replacements ?? []).filter((entry) => entry.replacement_job_id === jobId);
 	const governing = grants.flatMap((grant) => grant.continuity?.admissions.some((entry) => entry.continuation_work !== false && (entry.job_id === jobId || aliases.some((alias) => alias.source_grant_id === grant.id && alias.work_id === entry.job_id))) ? grant.continuity.governing_input_refs : []);
 	const files = [...new Set([artifacts.file(jobId), ...plannerInputFiles(home, jobId), ...governing, ...aliases.flatMap((entry) => entry.prior_findings_refs)])].sort();
-	plannerInputText(files);
-	return createHash("sha256").update(JSON.stringify(files.map((file) => [file, readFileSync(file, "utf8")]))).digest("hex");
+	const entries = files.map(file => [file, boundedText(file)] as const);
+	const run = join(home, paths.runDir(jobId)), ref = binding(run);
+	const attachments = ref ? verifyGeneration(run, ref.digest).filter(file => file.name.startsWith("attachment-")) : [];
+	const inputs = [...entries.map(([file, text], index) => ({
+		name: file === artifacts.file(jobId) ? "plan.md" : `gate-${index}-${basename(file).replace(/[^\w.-]/g, "_")}`, text,
+	})), ...attachments];
+	return { digest: createHash("sha256").update(JSON.stringify([...entries, ...attachments.map(f => [f.name, f.text])])).digest("hex"),
+		inputs, freeze: () => publishGeneration(run, inputs) };
+}
+export function gateInputDigest(home: string, jobId: string, artifacts: ArtifactStore, mandates?: MandateStore): string {
+	return gateInputs(home, jobId, artifacts, mandates).digest;
 }

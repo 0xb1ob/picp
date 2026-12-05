@@ -5,7 +5,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { AnswerCardOutbox, type AnswerCardDueOptions, type AnswerCardSink } from "./answer-delivery.ts";
 import { AnsweredOutbox, isSelfAnswered } from "./answered.ts";
 import { boundedCauseId, boundedWakeupId, type DurableWakeupInput, DurableWakeupOutbox } from "./wakeup-outbox.ts";
@@ -1158,18 +1158,16 @@ export class CommandPost {
 		const dispatcher = this.dispatcher();
 		const job = await this.ledger().show(request.jobId);
 		if (job.script) return dispatcher.dispatchScript(request);
+		const checkpoint = this.checkpoints.get(job.id);
+		if (checkpoint?.research_id) {
+			if (request.task !== undefined || !request.taskFile || resolve(request.taskFile) !== join(this.home, paths.taskFile(job.id))) throw new Error(`${job.id}: task source differs from checkpoint handoff`);
+			if (!request.approvedGate) request = { ...request, ...await this.pipeline().prepareHandoff({ research_id: checkpoint.research_id, ship_id: job.id }) };
+		}
 		// cp-wlhu S5: a cp-pr-review reviewer waits (armed) for its PR's CI, bounded; open blockers are reported first.
-		const gate = (await this.ledger().blockersOf(job.id)).length > 0 ? undefined : await this.foreignCi.gate(job);
-		return dispatcher.dispatch(gate ? { ...request, foreignCi: gate.line } : request);
+		return dispatcher.dispatch({ ...request, observeForeignCi: () => this.foreignCi.gate(job) });
 	}
 
-	/**
-	 * The route this request would take, taking nothing (routing T5). Built by
-	 * `dispatcher()` like a real dispatch, so the config and the probe are the
-	 * live ones and a preview can never answer from a stale policy — and, for the
-	 * same reason, the dispatch that follows re-reads both rather than trusting
-	 * what a preview said.
-	 */
+	/** Preview live routing and inputs without reserving a lease or authorizing dispatch. */
 	async previewDispatch(request: DispatchRequest & { task: string }): Promise<DispatchPreview>;
 	async previewDispatch(request: DispatchRequest & { taskFile: string }): Promise<DispatchPreview>;
 	async previewDispatch(request: DispatchRequest): Promise<DispatchPreview | ScriptPreview>;

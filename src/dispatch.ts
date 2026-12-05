@@ -19,7 +19,8 @@
  */
 import { captureCheckpoint, checkpointRef, deleteCheckpoint } from "./checkpoint-ref.ts";
 import { referencedMaterial } from "./task-references.ts";
-import { readTaskAddenda, taskAddendaText } from "./task-addenda.ts";
+import { dispatchInputs } from "./dispatch-approved-inputs.ts";
+import { boundedText } from "./approved-inputs.ts";
 import { repoMap } from "./repo-map.ts";
 import type { CommandRunner } from "./merge-ask.ts";
 import type { CapacityReader } from "./capacity.ts";
@@ -155,20 +156,7 @@ export function attachWorkerObservers(options: WorkerObserverOptions): void {
 }
 
 /**
- * The resolved task: what goes into the assembled brief's `${task}` slot, and
- * (separately) the full text used only for the parent's own in-process
- * scope/risk inference — which reads bytes without ever putting them in a
- * model's context, the same distinction `cp_artifact get` already draws.
- *
- * `forBrief` and `forInference` diverge exactly when `taskFile` was given
- * (cp-n7w): the artifact's body is entitled to be read by the worker that was
- * handed it, but it must never be *inlined* into the brief text the
- * credential guard (`assertBriefIsSafe`) scans, because a plan legitimately
- * documenting credential-shaped environment facts (a measured `gh` rate-limit
- * line, a redacted-looking example) would then trip a guard the parent has no
- * sanctioned way to resolve — it cannot read the artifact to redact, excerpt
- * or judge the match. Naming the file instead keeps the guard scanning only
- * hand-typed brief text, where it is supposed to fire.
+ * Routing uses the full task text; a task-file body stays out of the credential-scanned brief.
  */
 export interface ResolvedTask {
 	/** Substituted into the brief. Never the raw body of a `taskFile`. */
@@ -207,7 +195,7 @@ export function readTask(request: TaskInput): ResolvedTask {
 		if (!existsSync(path)) {
 			throw new DispatchError(`${request.jobId}: task file ${path} does not exist`);
 		}
-		const text = readFileSync(path, "utf8");
+		const text = boundedText(path);
 		if (text.trim().length === 0) {
 			throw new DispatchError(`${request.jobId}: task file ${path} is empty`);
 		}
@@ -268,6 +256,12 @@ export interface DispatchRequest extends PickRequest {
 	 * scope/risk keywords, never to inline it.
 	 */
 	taskFile?: string;
+	attachments?: string[];
+	askQuestion?: true;
+	approvedGate?: { jobId: string; digest: string };
+	expectedGeneration?: string;
+	deferInputs?: (stage: () => string) => void;
+	observeForeignCi?: () => Promise<{ line: string } | undefined>;
 	scope?: Scope;
 	risk?: Risk;
 	/**
@@ -529,17 +523,21 @@ export class Dispatcher {
 		const issue = await options.ledger.show(request.jobId);
 		assertPipelineProjectionReady(options.home, issue.id);
 		if (issue.script) throw new DispatchError(`${issue.id}: script jobs use CommandPost.dispatch`);
-		const task = readTask(request);
 		// --- 1. the ledger decides what this job is -------------------------
 		assertDispatchable(issue);
 		const labels = requireJobLabels(issue);
 		const kind: JobKind = labels.kind ?? "ship";
 		const delivery: Delivery = labels.delivery;
+		if (request.attachments?.length) options.registry.require(labels.project);
+		const frozen = dispatchInputs(options.home, options.registry.pathOf(labels.project), request, () => readTask(request), options.fleet.get(issue.id)?.phase === "waiting", issue.description?.trim() || issue.title);
+		const task = frozen.task;
 		request = withOperatorPick(options.home, request.model, withRunExecution(opsRequest(request, issue, kind, delivery), options.mandates?.scheduleRuns, kind), options.routing);
 		const blockers = await options.ledger.blockersOf(issue.id);
 		if (blockers.length > 0) {
 			throw new BlockedDispatchError(`${issue.id} is blocked by ${blockers.join(", ")} — close the blocker or drop the dependency; cp_job ready is the queue`, blockers);
 		}
+		const foreign = await request.observeForeignCi?.();
+		if (foreign) request = { ...request, foreignCi: foreign.line };
 		const ownership = kind === "ship" && options.mandates ? workflowHandoff(options.mandates, issue.id, labels.project, task.forInference) : {};
 		if (ownership.refusal) throw new DispatchError(ownership.refusal);
 		// picp-d0p: only a ship/pr job binds, and it takes its base from the PR.
@@ -638,6 +636,7 @@ export class Dispatcher {
 			throw (error instanceof MandateError && error.code) || (error instanceof ScheduleAuthorityError && error.code === "parallelism_full") ? error : new DispatchError((error as Error).message); // coded: dispatch queue
 		}
 
+		frozen.commit?.();
 		// --- 4. lease, then everything that can fail must clean up -----------
 		const lease = await options.leases.acquire(clone, { holder: issue.id, project: labels.project });
 		let recorder: RunRecorder | undefined;
@@ -675,7 +674,7 @@ export class Dispatcher {
 			const deps = await prepareNodeDeps(lease.path, options.deps);
 
 			// --- 5. brief and shared reference snapshot ----------------------
-			const references = await referencedMaterial({ task: task.forInference, worktree: lease.path, home: options.home,
+			const references = await referencedMaterial({ task: frozen.ask ? task.forInference : "", worktree: lease.path, home: options.home,
 				...(request.foreignCi ? { foreignCi: request.foreignCi } : {}) });
 			const boundNote = bound ? `\n\n> ${boundPrNote(bound)}\n` : "";
 			const originalTask = task.forInference + references + boundNote + continuityNote;
@@ -694,10 +693,10 @@ export class Dispatcher {
 					project: labels.project,
 					kind,
 					delivery,
-					task: task.forBrief + references + continuityNote + (ownership.note ? `\n\n${ownership.note}` : ""),
+					task: task.forBrief + frozen.note + references + continuityNote + (ownership.note ? `\n\n${ownership.note}` : ""),
 					artifact_path: artifactPath,
 				},
-			}) + taskAddendaText(readTaskAddenda(options.home, issue.id)) + boundNote + (deps.note ? `\n\n> ${deps.note}\n` : "") + (startedBy ? `\n\n> ${startedBy}\n` : "") + (skills.length ? `\n\n> ${skillsBriefNote(skills, overridden)}\n` : "") + await repoMap({ home: options.home, project: labels.project, worktree: lease.path, git: options.git ?? defaultGit });
+			}) + frozen.addenda + boundNote + (deps.note ? `\n\n> ${deps.note}\n` : "") + (startedBy ? `\n\n> ${startedBy}\n` : "") + (skills.length ? `\n\n> ${skillsBriefNote(skills, overridden)}\n` : "") + await repoMap({ home: options.home, project: labels.project, worktree: lease.path, git: options.git ?? defaultGit });
 			writeFileSync(join(options.home, paths.briefFile(issue.id)), brief);
 			// Freeze parent input for reviewer coverage, never worker-authored text; taskFile stays out of the brief.
 			const originalTaskFile = join(options.home, paths.originalTaskFile(issue.id));

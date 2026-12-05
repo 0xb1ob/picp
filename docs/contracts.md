@@ -2697,19 +2697,9 @@ Scoring coverage against that `Goal` is scoring the plan against itself.
 
 So the parent freezes the task and hands it to the reviewer as a second file:
 
-At dispatch, `src/task-references.ts` appends the same **Referenced material**
-section to the worker brief and frozen task: absolute file paths outside the leased
-worktree and the home's `state/` (checked through symlinks), plus the foreign-CI line
-for a foreign PR job. Files carry their text; `external_ref` and ids named in the
-task are never looked up. There are at most 10 unique references, 4 KiB per entry and
-24 KiB total, with explicit truncation notes. Missing/unreadable files become named
-notes, not dispatch failures, and share the same caps.
-Credential-shaped referenced content is withheld with the existing safety guard's
-explicit diagnostic rather than leaked into a brief. With no references there is no
-section.
-The `taskFile` itself remains a pointer in the brief; references are
-discovered from its body, which is still frozen in full. Both reviewer paths copy
-this enriched frozen task, so they see the same reference snapshot as the worker.
+`cp_dispatch` freezes the task and any explicit `attachments` before leasing. Relative attachment paths start in the registered project clone. Absolute paths must be inside that clone, the runtime `state/artifacts/`, or `operator/inputs/`. Dispatch never creates the hand-off directory. Missing, excluded, oversized, or escaping paths refuse by name; paths mentioned in prose are not read. A `task_file` stays out of the brief: the worker reads the verified copy, not its mutable source. Queued and armed dispatches reuse the bound generation, and review receives its files in scratch.
+
+`cp_ask` alone retains the legacy bounded reference snapshots. A foreign PR's observed CI line remains reference data, not an input file.
 
 - **The frozen task.** `Dispatcher.dispatch` writes
   `state/runs/<job-id>/original-task.md` (`paths.originalTaskFile`) beside
@@ -2745,6 +2735,19 @@ this enriched frozen task, so they see the same reference snapshot as the worker
   fixable by the same promote.
 
 ## Diff review
+
+The packet is regenerated for each attempt from the canonical clone, not the recyclable lease.
+The pushed branch must belong to a dispatched ship job. Resolve its base with the default-base
+rule and compare `origin/<base>...origin/<branch>` (merge base), not the two-dot comparison
+teardown uses to prove that changes landed. Count the full name-status list before reading hunks:
+`stat_overflow` goes straight to a policy escalation without spending a reviewer call. Within the
+file cap, keep the full stat and include whole files in git order up to the byte budget. List
+every omitted path. The diff stays in the packet; only paths, counts and bounded reasons travel.
+
+Diff review shares the plan gate's verdict and operational-failure handling. Flags alone do not veto;
+only a high-severity, high-confidence finding calls for revision. Attempts are bounded per branch,
+not per artifact. Record the pushed SHA and diff statistics with the verdict. A revision goes to
+the existing implementer on the same PR, subject to the final-fix rules at the attempt cap.
 
 A post-implementation review of the diff a pushed branch introduces, distinct from the gate above (which reviews a research *plan* before any code exists). Like the gate, a diff review runs with a **scratch cwd and a fresh-context reviewer worker**, spawned against the canonical project clone once the implementer has reported. The subject is a three-dot diff (merge-base diff, matching a PR view: `git diff origin/<base>...origin/<branch>`), never a two-dot form. Reuses the gate's verdict/cause vocabulary verbatim (`GateFlagsSchema`, `GateCauseSchema`, `GATE_CAUSES`, `GateVerdictValueSchema`, `GATE_VERDICTS`) rather than forking it; only the persisted shape differs (`DiffVerdictSchema` vs `GateVerdictSchema`), because a diff verdict needs two fields (`head_sha`, `diff_stat`) that the gate never needs and must not grow just to carry.
 

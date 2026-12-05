@@ -6,6 +6,52 @@ import { isoTimestamp, LAYOUT } from "../../src/contracts.ts";
 import { ScheduleRunStore } from "../../src/schedule-runs.ts";
 import { policyFromLegacy } from "../../src/viewer/schedule-policy.ts";
 import { COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, MockProvider, startPiChild, waitFor } from "../harness/index.ts";
+import { dispatchS29 } from "../harness/dispatch-s29.ts";
+import { addTaskAddendum } from "../../src/task-addenda.ts";
+import { paths } from "../../src/contracts.ts";
+import { chmodSync, existsSync, rmSync } from "node:fs";
+
+for (const corrupt of [false, true, "missing"] as const) {
+	test(`S28: restarted dispatch uses the bound task and attachment (corrupt=${corrupt})`, { timeout: 120_000 }, async t => {
+		const b = await dispatchS29(t), model = b.provider.addScript("snapshot", [{ kind: "text", text: "received" }]);
+		const blocker = await b.ledger.create({ title: "first", project: "demo", delivery: "local", kind: "ship" });
+		const job = await b.ledger.create({ title: "next", project: "demo", delivery: "local", kind: "ship" });
+		await b.ledger.addDep(job.id, blocker.id);
+		const task = join(b.home, "task.md"), file = join(b.clone, "contract.md");
+		writeFileSync(task, "task A"); writeFileSync(file, "approved A");
+		const args = { job_id: job.id, task_file: task, attachments: [file], model };
+		const amend = (text: string) => addTaskAddendum({ ledger: b.ledger, jobId: job.id, text, quote: text, reason: "scope", operatorTexts: [text] });
+		if (!corrupt) await amend("Approved at admission");
+		const first = await b.run([{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args }] }]);
+		assert.equal(first[0]?.result.details?.state, "armed", JSON.stringify(first));
+		await b.closeParents();
+		const root = join(b.home, paths.runDir(job.id), "approved-inputs");
+		const armed = JSON.parse(readFileSync(join(b.home, LAYOUT.armedDispatchFile), "utf8"));
+		const digest = armed.entries[0].request.approved_generation;
+		assert.match(digest, /^[a-f0-9]{64}$/);
+		const blob = join(root, digest, "attachment-1-contract.md");
+		writeFileSync(task, "task B"); writeFileSync(file, "unapproved B");
+		if (!corrupt) await amend("Later journal addition");
+		if (corrupt === "missing") rmSync(root, { recursive: true });
+		else if (corrupt) { chmodSync(blob, 0o600); writeFileSync(blob, "corrupt"); }
+		await b.ledger.close(blocker.id, "completed");
+		await b.run([]);
+		if (corrupt) {
+			if (corrupt === true) await waitFor(() => JSON.stringify(b.provider.requests("s29-parent-1")), s => s.includes("attachment-1-contract.md: corrupt approved input"), { what: "replay refusal names the corrupt attachment" });
+			else assert.equal(existsSync(root), false, "missing approved bytes were not recaptured");
+			await waitFor(() => readFileSync(join(b.home, LAYOUT.wakeupsFile), "utf8"), s => s.includes(`armed-dispatch:dropped:${job.id}`), { what: "corrupt replay dropped" });
+			assert.equal(requireBrief(), undefined);
+		} else {
+			await waitFor(requireBrief, s => !!s?.includes(digest), { what: "bound generation in first brief" });
+			assert.equal(readFileSync(join(b.home, paths.originalTaskFile(job.id)), "utf8"), "task A");
+			assert.equal(readFileSync(blob, "utf8"), "approved A");
+			const frozen = readFileSync(join(root, digest, "addenda.md"), "utf8");
+			assert.match(frozen, /Approved at admission/);
+			assert.doesNotMatch(frozen, /Later journal addition/);
+		}
+		function requireBrief() { try { return readFileSync(join(b.home, paths.briefFile(job.id)), "utf8"); } catch { return undefined; } }
+	});
+}
 
 for (const [kind, variant, title] of [
 	["queue", "stale", "S28: queue startup drops stale requests"],

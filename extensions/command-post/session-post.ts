@@ -442,6 +442,7 @@ export function createSessionPost(pi: ExtensionAPI, s: SessionState, wakeups: Wa
 			dispatch = await post.dispatch({
 				jobId: issue.id,
 				task: question,
+				askQuestion: true,
 				scope: "S",
 				risk: "low",
 				...(request.model ? { model: request.model } : {}),

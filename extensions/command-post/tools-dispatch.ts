@@ -124,6 +124,8 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 						"A ship cut from a synthesis or board report is a short fix list you write (that item's acceptance, files, constraints and test plan, verbatim from the approved slice) — never the previous synthesis or report.md, and never a reason to raise the compact threshold.",
 				}),
 			),
+			attachments: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096 }), { maxItems: 32, uniqueItems: true,
+				description: "Explicit files frozen before lease. Relative paths start in the project clone; absolute paths may also name state/artifacts or operator/inputs. No globbing, secrets or traversal." })),
 			scope: Type.Optional(StringEnum([...SCOPES], { description: SCOPE_CRITERIA })),
 			risk: Type.Optional(StringEnum([...RISKS], { description: RISK_CRITERIA })),
 			model: Type.Optional(Type.String({ description: "Omit: routing decides (data/routing.json). An explicit model must already be named there, else refused." })),
@@ -201,6 +203,7 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 					jobId: params.job_id,
 					...(params.task === undefined ? {} : { task: params.task }),
 					...(params.task_file === undefined ? {} : { taskFile: params.task_file }),
+					...(params.attachments ? { attachments: params.attachments } : {}),
 					...(params.scope ? { scope: params.scope as "S" | "M" | "L" } : {}),
 					...(params.risk ? { risk: params.risk as "low" | "high" } : {}),
 					...(params.model ? { model: params.model } : {}),
@@ -223,11 +226,15 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 			const queuedAt = post.dispatchQueue.position(params.job_id);
 			if (queuedAt !== undefined) throw new Error(`${params.job_id} is already queued at position ${queuedAt} — it starts when a worker slot frees; the outcome arrives as a wake-up. Do not re-dispatch.`);
 			let result: Awaited<ReturnType<typeof post.dispatch>>;
+			let stage: (() => string) | undefined;
+			const deferred = () => stage ? { approved_generation: stage() } : {};
 			try {
 				result = await post.dispatch({
 					jobId: params.job_id,
+					deferInputs: prepare => { stage = prepare; },
 					...(params.task === undefined ? {} : { task: params.task }),
 					...(params.task_file === undefined ? {} : { taskFile: params.task_file }),
+					...(params.attachments ? { attachments: params.attachments } : {}),
 					...(params.scope ? { scope: params.scope as "S" | "M" | "L" } : {}),
 					...(params.risk ? { risk: params.risk as "low" | "high" } : {}),
 					...(params.model ? { model: params.model } : {}),
@@ -248,7 +255,7 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 					let armed: { rearmed: boolean };
 					try {
 						checkStoredPick(post.home, params.job_id, params.model, params.operator_quote, params.driver as "pi" | "claude" | "codex" | undefined);
-						armed = post.armedDispatches.arm(params.job_id, request as QueuedDispatchRequest, error.blockers);
+						armed = post.armedDispatches.arm(params.job_id, { ...request, ...deferred() } as QueuedDispatchRequest, error.blockers);
 					} catch (armError) {
 						// The blocked refusal stands; why it was not armed is named on it.
 						error.message += ` (not armed: ${(armError as Error).message.split("\n")[0]})`;
@@ -267,7 +274,7 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 				let position: number;
 				try {
 					checkStoredPick(post.home, params.job_id, params.model, params.operator_quote, params.driver as "pi" | "claude" | "codex" | undefined);
-					position = post.dispatchQueue.enqueue(params.job_id, request as QueuedDispatchRequest, waitingDriver(error));
+					position = post.dispatchQueue.enqueue(params.job_id, { ...request, ...deferred() } as QueuedDispatchRequest, waitingDriver(error));
 				} catch (queueError) {
 					// Today's refusal stands; the queue failure is named on it.
 					(error as Error).message += ` (not queued: ${(queueError as Error).message.split("\n")[0]})`;
