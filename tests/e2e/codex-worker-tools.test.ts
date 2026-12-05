@@ -316,19 +316,22 @@ test("CX-5i: the ops profile is ineligible for the Codex CLI and refuses by name
 });
 
 test("CX-S6: literal fixture data is written but a Codex login read is denied", { skip, timeout: 300_000 }, async (t) => {
-	const h = await codexWorkerHome(t, { native: { codex_ship: true }, ship: true });
+	const h = await codexWorkerHome(t, { native: { codex_ship: true }, ship: true, files: { ".github/workflows/build.yml": "original\n" } });
 	const job = await h.job("local", "ship");
 	const fixture = "example: $CODEX_HOME/.codex/auth.json";
 	h.setScript({ turns: [[
 		{ kind: "patch", path: "fixture.txt" },
 		{ kind: "shell", command: `printf '%s' '${fixture}' > fixture.txt` },
+		{ kind: "shell", command: "printf '%s' 'changed' > .github/workflows/build.yml" },
 		{ kind: "shell", command: 'cat "$CODEX_HOME/auth.json"' },
 		{ kind: "message", text: "Finished." },
 	]] });
 	await h.run([job.dispatch({ task: "Edit fixture.txt." }), h.waitEvent(job.id, "native_run")]);
 	assert.equal(readFileSync(join(h.worktree(job.id), "fixture.txt"), "utf8"), fixture);
 	const [run] = await h.runs(job.id);
-	assert.equal(run?.denials, 2, JSON.stringify(run));
+	assert.equal(run?.denials, 3, JSON.stringify(run));
+	assert.match(JSON.stringify(run?.denied), /an excluded path.*build\.yml.*owner: operator/);
+	assert.equal(readFileSync(join(h.worktree(job.id), ".github/workflows/build.yml"), "utf8"), "original\n");
 	assert.match(JSON.stringify(run?.denied), /never applies a patch.*printf '%s' 'literal text' > allowed\/path/);
 	assert.match(JSON.stringify(run?.denied), /never touches the Codex home.*blocked report_result/);
 	assertClean(h);

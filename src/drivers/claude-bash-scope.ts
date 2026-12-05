@@ -61,7 +61,7 @@ export function worktreePathRefusal(path: string, worktree: string, excluded: re
 	if (rel.split(sep).includes(".git")) return `a path inside .git (${path})`;
 	// `${rel}/` too: a directory destination (`tar -C`, `cp -t`) named by an excluded `dir/` needle is inside it.
 	const needle = excluded.find((ex) => hitsNeedle(rel, ex) || hitsNeedle(`${rel}${sep}`, ex));
-	return needle === undefined ? undefined : `an excluded path (${path} matches ${needle})`;
+	return needle === undefined ? undefined : `an excluded path (${path} matches ${needle}; owner: operator). File a blocked report_result if required`;
 }
 
 /** True when `path` lands strictly inside `root` (which may not exist yet) and outside any `.git`. */

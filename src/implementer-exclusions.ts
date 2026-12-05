@@ -11,22 +11,40 @@ export function exclusionSources(store: MandateStore, jobId: string, project?: s
 	];
 }
 
-export function workflowHandoff(store: MandateStore, jobId: string, project: string, task: string): string | undefined {
-	// Preflight recognizes declarations; the worker still checks every actual access regardless of the prose.
-	const action = /\b(?:edit|update|change|modify|create|add|write|remove|delete|rename|check|verify|validate|lint|test|touch)\b|\b(?:files|targets|checks|edits)\s*:/i;
-	const mention = /\b(?:not|don't|never|avoid|skip|leave|exclude|excluding|except|examples?|untouched)\b/i;
-	let sources: ReturnType<typeof exclusionSources> | undefined;
-	for (const clause of task.split(/[;\n]|[.!?]\s+|\b(?:but|instead)\b/i)) {
-		for (const match of clause.matchAll(/(?:^|[\s`"'(=:])(?:\.\/)?(\.github\/workflows\/[\w./*-]*)/g)) {
-			const path = match[1];
-			const prefix = clause.slice(0, match.index);
-			if (!path || !action.test(prefix) || mention.test(prefix)) continue;
-			sources ??= exclusionSources(store, jobId, project, "ship");
-			for (const source of sources) {
-				const needle = source.paths.find((ex) => hitsNeedle(path, ex));
-				if (needle) return `${jobId}: ${path} is excluded by ${source.origin} (${needle}). Split the CI work for operator handoff before dispatching the remaining work.`;
-			}
+function* declaredTargets(task: string): Generator<string> {
+	let list = false;
+	for (const line of task.split(/\r?\n/)) {
+		const text = line.trim();
+		const heading = /^(?:files|edits|targets|checks):\s*(.*)$/i.exec(text);
+		if (heading) list = true;
+		else if (!text || /^(?:#+\s|[\w ][\w -]*:)/.test(text)) list = false;
+		const items = heading?.[1] ?? (list ? /^(?:[-*+]|\d+[.)])\s+(.+)$/.exec(text)?.[1] : undefined);
+		if (!items) continue;
+		for (const item of items.split(",")) {
+			const path = /^(?:([`'"])(.+)\1|([^\s`'"]+))$/.exec(item.trim());
+			if (path) yield (path[2] ?? path[3]!).replace(/^\.\//, "");
 		}
 	}
-	return undefined;
+}
+
+export function workflowHandoff(store: MandateStore, jobId: string, project: string, task: string): { refusal?: string; note?: string } {
+	let sources: ReturnType<typeof exclusionSources> | undefined;
+	function exclusion(path: string): string | undefined {
+		sources ??= exclusionSources(store, jobId, project, "ship");
+		for (const source of sources) {
+			const needle = source.paths.find((ex) => hitsNeedle(path, ex) || hitsNeedle(`${path}/`, ex));
+			if (needle) return `${path} is excluded by ${source.origin} (${needle}); owner: operator.`;
+		}
+		return undefined;
+	}
+	for (const path of declaredTargets(task)) {
+		const why = exclusion(path);
+		if (why) return { refusal: `${jobId}: ${why} Split the work for operator handoff before dispatching the remaining work.` };
+	}
+	const notes = new Set<string>();
+	for (const match of task.matchAll(/(?:^|[\s`"'(=:])(?:\.\/)?(\.github\/workflows\/[\w./*-]*)/g)) {
+		const why = exclusion(match[1]!);
+		if (why) notes.add(why);
+	}
+	return notes.size ? { note: `${[...notes].join(" ")} If this work is required, file a blocked report_result rather than attempt it.` } : {};
 }

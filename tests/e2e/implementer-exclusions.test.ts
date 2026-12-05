@@ -60,17 +60,23 @@ test("EX-2: a declared excluded workflow check names its owner before lease", { 
 	id = job.id;
 	const ends = await h.run([
 		{ kind: "tool_calls", calls: [{ name: "cp_mandate", args: { action: "issue", projects: ["demo"], objective: job.id, job_ids: [job.id], exclude_paths: [".github/workflows/"] } }] },
-		job.dispatch("Check `.github/workflows/build.yml` as part of acceptance."),
+		job.dispatch("Files: fixtures/build.yml, .github/workflows/build.yml"),
+		job.dispatch("Checks:\n- fixtures/build.yml\n- `.github/workflows/build.yml`"),
 	]);
-	const end = ends.find((each) => each.toolName === "cp_dispatch");
-	assert.match(JSON.stringify(end?.result.content), /build\.yml.*excluded.*mandate.*operator/i);
+	const denied = ends.filter((each) => each.toolName === "cp_dispatch");
+	assert.equal(denied.length, 2);
+	for (const end of denied) assert.match(JSON.stringify(end.result.content), /\.github\/workflows\/build\.yml is excluded by mandate md-.*\(\.github\/workflows\/\).*operator/i);
 	assert.equal(existsSync(join(h.b.home, paths.runDir(id))), false);
 	await h.b.closeParents();
 	const admitted = await h.run([
-		job.dispatch("Edit fixtures/build.yml only; leave .github/workflows/build.yml untouched."), h.awaitEnvelope(id),
-		job.dispatch("Edit .github/workflows/build.yml."),
+		job.dispatch("Edit fixtures/build.yml to contain the string '.github/workflows/build.yml'; leave .github/workflows/build.yml untouched."), h.awaitEnvelope(id),
+		job.dispatch("Edits: .github/workflows/build.yml"),
 	]);
 	assert.match(JSON.stringify(admitted.filter((each) => each.toolName === "cp_dispatch")[1]?.result.content), /excluded.*operator/i);
 	assert.notEqual(admitted.find((each) => each.toolName === "cp_dispatch")?.isError, true);
+	const note = admitted.find((each) => each.toolName === "cp_dispatch")?.result.details?.admission_note;
+	assert.equal(typeof note, "string");
+	assert.match(String(note), /build\.yml is excluded by mandate md-.*owner: operator.*file a blocked/i);
+	assert.ok(readFileSync(join(h.b.home, paths.briefFile(id)), "utf8").includes(String(note)));
 	assert.ok(h.record(id)?.worktree);
 });
