@@ -226,7 +226,7 @@ function forgeTool(
  * credential-free env. WP8: `issue_comment` for every delivery.
  */
 function implementerForgeTools(job: SpikeJob, hostEnv: NodeJS.ProcessEnv): CodexDynamicTool[] {
-	const writes = forgeWrites(job, hostEnv, { hooksOff: true });
+	const writes = forgeWrites(job, hostEnv, { hooksOff: true, prDelivery: job.delivery === "pr" });
 	const comments = commentWrites(job, hostEnv);
 	const base = hostEnv.CP_BASE_BRANCH?.trim() || "main";
 	const tools = [

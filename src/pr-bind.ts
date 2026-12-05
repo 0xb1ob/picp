@@ -16,6 +16,7 @@ import { type CommandRunner, MERGE_ASK_QUERY_TIMEOUT_MS, runCommand } from "./me
 
 /** What dispatch needs to know about the bound PR, read from gh, never from the caller. */
 export interface BoundPrFacts {
+	repo: string;
 	number: number;
 	url: string;
 	draft: boolean;
@@ -81,12 +82,16 @@ export async function readBoundPr(input: BindPrInput & { ownerRepo: string | und
 	const str = (key: string): string => (typeof row[key] === "string" ? (row[key] as string).trim() : "");
 	const [url, state, head, headSha, base] = [str("url"), str("state"), str("headRefName"), str("headRefOid"), str("baseRefName")];
 	if (!url || !state || !head || !headSha || !base) return refuse(`gh's answer for ${input.ownerRepo}#${parsed.number} is not a readable PR`, "check `gh pr view` and dispatch again");
+	if (row.number !== parsed.number || url.toLowerCase() !== `https://github.com/${input.ownerRepo}/pull/${parsed.number}`.toLowerCase() || !/^[a-f0-9]{40}$/.test(headSha)) {
+		return refuse("forge identity or head did not match the requested PR", "hand off to the operator");
+	}
 	if (state !== "OPEN") return refuse(`${url} is ${state}`, "a merged or closed PR is not finishable; open a new job without pr");
 	if (row.isCrossRepository !== false) {
 		return refuse(`${url} comes from a fork (isCrossRepository)`, "push the fork branch to origin under a new name and dispatch without pr, or have a human finish it");
 	}
 	if (base !== input.base) return refuse(`${url} targets ${base}, not the project's default base ${input.base}`, "stacked PRs are not bound; retarget it to the default base or have a human finish it");
-	return { number: parsed.number, url, draft: row.isDraft === true, head, headSha, base };
+	if (["main", input.base].includes(head)) return refuse(`protected head ${head}`, "hand off to the operator");
+	return { repo: input.ownerRepo, number: parsed.number, url, draft: row.isDraft === true, head, headSha, base };
 }
 
 /** The default binder: `owner/repo` from the project's origin remote, then `readBoundPr`. */
@@ -127,7 +132,10 @@ export async function checkoutBoundBranch(input: { git: GitRunner; worktree: str
 			throw new DispatchError(`cannot bind branch ${head}: it is checked out in another worktree (${path}) — finish or cp_teardown the job that leased it`);
 		}
 	}
-	await run(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${head}`], `origin/${head} lookup (fetch first)`);
+	const originTip = await run(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${head}`], `origin/${head} lookup`);
+	if (originTip !== input.headSha) {
+		throw new DispatchError(`origin/${head} is at ${originTip.slice(0, 12)}, not the PR head ${input.headSha.slice(0, 12)}: PR moved while dispatching; hand off to the operator`);
+	}
 	const local = await git(worktree, ["rev-parse", "--verify", "--quiet", `refs/heads/${head}`]);
 	let salvaged: string | undefined;
 	if (local.status !== 0) {

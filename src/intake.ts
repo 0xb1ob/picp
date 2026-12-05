@@ -63,6 +63,8 @@ import type { WorkerEvent, WorkerProcess } from "./worker-process.ts";
 import { githubRepoFromCloneUrl } from "./mandate.ts";
 import type { CommandRunner } from "./merge-ask.ts";
 import { type PrResolution, resolvePr } from "./pr-resolve.ts";
+import { readBoundPr } from "./pr-bind.ts";
+import { repairBinding } from "./repair-binding.ts";
 import { projectGitlabObserver } from "./forge-runtime.ts";
 import type { ForgeObserver } from "./forges/adapter.ts";
 
@@ -465,13 +467,31 @@ export class EnvelopeIntake {
 		if (record.kind !== "ship" || record.delivery !== "pr" || envelope.status !== "done") return undefined;
 		const origin = this.#options.originUrl?.(record.project);
 		const ownerRepo = origin ? githubRepoFromCloneUrl(origin) : undefined;
+		if (record.bound_pr) {
+			try {
+				const binding = repairBinding(join(this.#options.home, paths.runDir(record.job_id)));
+				const { url, base, number } = record.bound_pr;
+				if (url !== envelope.pr_url) throw new Error(`reported URL is not the bound PR ${url}`);
+				if ((envelope.branch && envelope.branch !== record.branch) ||
+					(binding && (binding.url !== url || binding.head !== record.branch || binding.repo.toLowerCase() !== ownerRepo?.toLowerCase()))) {
+					throw new Error("report does not match the dispatched PR binding");
+				}
+				const pr = await readBoundPr({ ref: String(number), project: record.project, clone: record.worktree, base, ownerRepo, exec: this.#options.prExec });
+				if (pr.head !== record.branch) throw new Error(`bound PR head is "${pr.head}", not this job's branch "${record.branch}"`);
+				if (pr.url !== url || pr.headSha !== envelope.head_sha || (record.worker?.driver === "codex" && binding?.pushed !== pr.headSha)) {
+					throw new Error("reported SHA is not the verified pushed head of the bound PR");
+				}
+				return { status: "verified", url, number };
+			} catch (error) {
+				return { status: "refused", reason: `${(error as Error).message}; hand off to the operator` };
+			}
+		}
 		const gitlab = (this.#options.gitlabObserver ?? ((project) => projectGitlabObserver(this.#options.home, project)))(record.project);
 		return resolvePr(
 			{
 				branch: record.branch,
 				cwd: record.worktree,
 				...(envelope.pr_url ? { given: envelope.pr_url } : {}),
-				...(record.bound_pr ? { bound: { number: record.bound_pr.number, url: record.bound_pr.url } } : {}),
 			},
 			{
 				...(ownerRepo ? { ownerRepo } : {}),

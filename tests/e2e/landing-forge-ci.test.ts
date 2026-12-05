@@ -26,15 +26,31 @@ test("landing: only successful required jobs on the pushed head permit integrati
 	const parent = git(s.post.registry.pathOf("demo"), "rev-parse", "main");
 	assert.notEqual(parent, live.head);
 	const rule = { type: "REQUIRED_STATUS_CHECKS", parameters: { requiredStatusChecks: [{ context: "test" }] } };
-	const policy = { branchProtectionRule: { requiresStatusChecks: true, requiredStatusCheckContexts: ["lint"] }, rules: { nodes: [rule], pageInfo: { hasNextPage: false } } };
-	for (const scenario of ["unreadable", "missing", "skipped", "parent", "head"]) {
+	const page = (nodes: unknown[], more: boolean) => json({ data: { repository: { defaultBranchRef: {
+		branchProtectionRule: { requiresStatusChecks: true, requiredStatusCheckContexts: ["lint"] },
+		rules: { nodes, pageInfo: { hasNextPage: more, endCursor: more ? "page2" : null } },
+	} } } });
+	for (const scenario of ["unreadable", "missing", "skipped", "parent-actions", "parent", "denied", "head"]) {
+		const sha = scenario === "parent" ? parent : live.head;
+		const status = { id: 1, context: "external/status", state: "success" };
+		const external = { id: 2, head_sha: sha, name: "external/check", status: "completed", conclusion: "success" };
 		const jobs = ["lint", ...(scenario === "missing" ? [] : ["test"])].map((name, id) => ({ id: id + 1, name, status: "completed", conclusion: scenario === "skipped" && name === "test" ? "skipped" : "success" }));
-		s.setGh({ integration: true, runs: [run(911, scenario === "parent" ? parent : live.head, "completed", "success")], jobs: { 911: jobs }, routes: [{ match: "api graphql", replies: [scenario === "unreadable" ? json({ errors: [{}] }) : json({ data: { repository: { defaultBranchRef: policy } } })] }] });
+		const externalRule = { type: rule.type, parameters: { requiredStatusChecks: [{ context: status.context }, { context: external.name }] } };
+		const runs = [run(911, scenario === "parent-actions" ? parent : live.head, "completed", "success")];
+		if (scenario === "head") runs.push(run(912, live.head, "completed", "failure"));
+		s.setGh({ integration: true, runs, jobs: { 911: jobs, 912: [{ id: 7, name: "optional", status: "completed", conclusion: "failure" }] }, routes: [
+			{ match: "after=page2", replies: [page([externalRule], false)] },
+			{ match: "api graphql", replies: [scenario === "unreadable" ? json({ errors: [{}] }) : page([rule], true)] },
+			{ match: `/commits/${live.head}/status?`, replies: [json([{ sha, total_count: 1, statuses: [status] }])] },
+			{ match: `/commits/${live.head}/check-runs?`, replies: [scenario === "denied" ? { code: 1, stderr: "HTTP 403" } : json([{ total_count: 1, check_runs: [external] }])] },
+		] });
 		const result = await s.integrate(live.jobId);
 		if (scenario === "head") assert.equal(mergedCalls(result.calls).length, 1, result.text);
 		else {
 			assert.equal(result.record.next, scenario === "unreadable" ? "retry" : "wait", result.text);
 			assert.deepEqual(result.calls.filter(call => /^pr (ready|merge) /.test(call)), []);
+			if (scenario === "denied") assert.match(result.text, /required check external\/check unreadable/);
+			if (scenario === "parent") assert.match(result.text, /required check external\/status unreadable/);
 		}
 	}
 });
