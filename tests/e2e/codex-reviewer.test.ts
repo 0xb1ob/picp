@@ -25,8 +25,12 @@ test("cp_review stages repair evidence from one PR snapshot without treating mis
 	h.reviewsRow(h.b.provider.addScript("evidence-pi", [{ kind: "text", text: "unused" }]));
 	const bin = h.env.PATH.split(":")[0]!;
 	const response = join(h.state, "pr.json");
-	writeFileSync(join(bin, "gh"), '#!/bin/sh\ncase "$1" in run) cat "$EVIDENCE_FIXTURE.$3";; *) cat "$EVIDENCE_FIXTURE";; esac\n', { mode: 0o700 });
-	for (const state of ["pending", "stale SHA", "never-run", "retargeted"]) {
+	writeFileSync(join(bin, "gh"), `#!/bin/sh
+if [ "$1" = run ]; then exec cat "$EVIDENCE_FIXTURE.$3"; fi
+[ "$4" = --json ] && [ "$5" = url,body,baseRefName,headRefOid,statusCheckRollup ] || exit 1
+exec cat "$EVIDENCE_FIXTURE"
+`, { mode: 0o700 });
+	for (const state of ["pending", "stale SHA", "never-run", "fetch failure", "retargeted"]) {
 		const id = `cp-evidence-${state.split(" ")[0]}`;
 		await h.heldShipJob(id);
 		const git = (...args: string[]) => execFileSync("git", ["-C", h.b.clone, ...args], { encoding: "utf8" }).trim();
@@ -50,10 +54,11 @@ test("cp_review stages repair evidence from one PR snapshot without treating mis
 			baseRefName: state === "retargeted" ? "main" : release,
 			statusCheckRollup: state === "never-run" ? [] : [{ status: "IN_PROGRESS", detailsUrl: `${url}123/job/456` },
 				...[`${url}1`, `${url}2`, `${url}3`, `${url}4`, "https://external.example/check"].map(detailsUrl => ({ status: "COMPLETED", conclusion: "SUCCESS", detailsUrl }))] }));
+		const failed = state === "fetch failure";
 		nextTurn(h, [{ kind: "tool", tool: "read", arguments: { path: "review-evidence.json" } },
 			{ kind: "tool", tool: "read", arguments: { path: "diff.md" } },
-			{ kind: "tool", tool: "read", arguments: { path: "repair-delta.md" } }, { kind: "tool", tool: "report_verdict", arguments: verdict(id) }]);
-		const results = await h.run([h.review(id)], { EVIDENCE_FIXTURE: response });
+			{ kind: "tool", tool: "read", arguments: { path: failed ? "diff.md" : "repair-delta.md" } }, { kind: "tool", tool: "report_verdict", arguments: verdict(id) }]);
+		const results = await h.run([h.review(id)], { EVIDENCE_FIXTURE: failed ? `${response}.missing` : response });
 		if (state === "retargeted") {
 			const refusal = results.find(end => end.toolName === "cp_review");
 			assert.equal(refusal?.isError, true);
@@ -61,15 +66,16 @@ test("cp_review stages repair evidence from one PR snapshot without treating mis
 			assert.equal(existsSync(join(h.b.home, paths.reviewFile(id, 1))), false);
 			break;
 		}
-		await h.reviewRun(id);
+		const attempt = await h.reviewRun(id);
 		const [packet, canonical, diff] = toolResults(h).filter(entry => entry.tool === "read").slice(-3);
 		assert.match(resultText(canonical!), /repair-only/);
-		assert.doesNotMatch(resultText(canonical!), /REVIEWED-CHANGE-LINE/);
+		if (!failed) assert.doesNotMatch(resultText(canonical!), /REVIEWED-CHANGE-LINE/);
 		const evidence = JSON.parse(resultText(packet!));
 		assert.equal(evidence.expected_repair_base, base);
-		assert.equal(evidence.untrusted_pr_body, "body •••");
-		assert.equal(evidence.canonical_diff, "diff.md");
-		assert.equal(evidence.repair_delta, "repair-delta.md");
+		assert.equal(evidence.untrusted_pr_body, failed ? undefined : "body •••");
+		assert.equal(evidence.canonical_diff, failed ? "unavailable" : "diff.md");
+		assert.equal(evidence.repair_delta, failed ? "diff.md" : "repair-delta.md");
+		if (failed) assert.equal(attempt.result.cause, "operational");
 		assert.match(resultText(diff!), /REVIEWED-CHANGE-LINE/);
 		if (state === "pending") {
 			assert.deepEqual(evidence.ci.map((c: Record<string, unknown>) => [c.id, c.state, c.tested_sha, c.revision]), [
