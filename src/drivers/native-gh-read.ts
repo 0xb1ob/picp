@@ -37,7 +37,7 @@ export async function exec(file: "git" | "gh", args: string[], cwd: string, env:
 	try {
 		const options = { cwd, env: { ...env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" }, timeout: EXEC_TIMEOUT_MS, maxBuffer: 8 << 20, encoding: "utf8" as const };
 		const { stdout, stderr } = await run(file, args, options);
-		return { ok: true, out: `${stdout}${stderr}`.trim() };
+		return { ok: true, out: file === "git" && args.includes("-z") ? stdout : `${stdout}${stderr}`.trim() };
 	} catch (error) {
 		const e = error as { stdout?: string; stderr?: string; message: string };
 		return { ok: false, out: `${e.stdout ?? ""}${e.stderr ?? ""}`.trim() || e.message };

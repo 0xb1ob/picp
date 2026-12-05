@@ -63,7 +63,7 @@ test("CS-1: a signing host gets a signed git_commit and freeze checkpoint", { sk
 	const job = await h.job("pr", "ship");
 	h.setScript({ turns: [[
 		{ kind: "shell", command: "printf 'one\\n' > one.txt" },
-		{ kind: "tool", tool: "git_commit", arguments: { message: "cs1 commit" } },
+		{ kind: "tool", tool: "git_commit", arguments: { message: "cs1 commit", paths: ["one.txt"] } },
 		{ kind: "shell", command: "printf 'half done\\n' > wip.txt" },
 		{ kind: "hold", marker: "held" },
 	]] });
@@ -106,7 +106,7 @@ test("CS-2: a non-signing host leaves git_commit and gitEnv unchanged", { skip, 
 	const job = await h.job("local", "ship");
 	h.setScript({ turns: [[
 		{ kind: "shell", command: "printf 'two\\n' > two.txt" },
-		{ kind: "tool", tool: "git_commit", arguments: { message: "cs2" } },
+		{ kind: "tool", tool: "git_commit", arguments: { message: "cs2", paths: ["two.txt"] } },
 		{ kind: "tool", tool: "report_result", arguments: h.shipReport(job.id, "local") },
 		{ kind: "message", text: "Reported." },
 	]] });
@@ -128,7 +128,7 @@ test("CS-3: an unreachable signing key fails Codex git_commit by name", { skip, 
 	const over = { status: "blocked", summary: "Signing unavailable.", blockers: ["the e2e ends here"] };
 	h.setScript({ turns: [[
 		{ kind: "shell", command: "printf 'three\\n' > three.txt" },
-		{ kind: "tool", tool: "git_commit", arguments: { message: "cs3" } },
+		{ kind: "tool", tool: "git_commit", arguments: { message: "cs3", paths: ["three.txt"] } },
 		{ kind: "tool", tool: "report_result", arguments: h.shipReport(job.id, "local", over) },
 		{ kind: "message", text: "Reported." },
 	]] });
@@ -152,7 +152,7 @@ test("CS-4: an agent key signs git_commit; the shell env gets no agent",{ skip, 
 	h.setScript({ turns: [[
 		{ kind: "shell", command: "printf 'four\\n' > four.txt" },
 		{ kind: "shell", command: `cat ${file}` },
-		{ kind: "tool", tool: "git_commit", arguments: { message: "cs4" } },
+		{ kind: "tool", tool: "git_commit", arguments: { message: "cs4", paths: ["four.txt"] } },
 		{ kind: "tool", tool: "report_result", arguments: h.shipReport(job.id, "local") },
 		{ kind: "message", text: "Reported." },
 	]] });

@@ -9,6 +9,7 @@ import { COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratc
 import { dispatchS29 } from "../harness/dispatch-s29.ts";
 import { addTaskAddendum } from "../../src/task-addenda.ts";
 import { paths } from "../../src/contracts.ts";
+import { FleetStore } from "../../src/fleet.ts";
 import { chmodSync, existsSync, rmSync } from "node:fs";
 
 for (const corrupt of [false, true, "missing"] as const) {
@@ -45,6 +46,8 @@ for (const corrupt of [false, true, "missing"] as const) {
 			await waitFor(requireBrief, s => !!s?.includes(digest), { what: "bound generation in first brief" });
 			assert.equal(readFileSync(join(b.home, paths.originalTaskFile(job.id)), "utf8"), "task A");
 			assert.equal(readFileSync(blob, "utf8"), "approved A");
+			const lease = await waitFor(() => new FleetStore({ home: b.home }).get(job.id)?.worktree, Boolean, { what: "replayed lease" });
+			assert.equal(existsSync(join(lease!, "contract.md")), false);
 			const frozen = readFileSync(join(root, digest, "addenda.md"), "utf8");
 			assert.match(frozen, /Approved at admission/);
 			assert.doesNotMatch(frozen, /Later journal addition/);

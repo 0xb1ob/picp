@@ -203,7 +203,7 @@ test(CXF2, { skip, timeout: 420_000 }, async (t) => {
 	h.setScript({ turns: [[
 		{ kind: "hold", marker: "held" },
 		{ kind: "shell", command: "mkdir -p src && printf 'export const cxf2 = true;\\n' > src/cxf2.ts" },
-		tool("git_commit", { message: "cxf2" }), tool("git_push", {}),
+		tool("git_commit", { message: "cxf2", paths: ["src/cxf2.ts"] }), tool("git_push", {}),
 		tool("pr_create", { title: "Fix the parser", body: "Closes #13" }),
 		tool("gh_read", { verb: "pr threads" }), reply(101), reply(202), reply(303),
 		resolve("PRRT_a"), resolve("PRRT_b"), resolve("x y"),
@@ -317,9 +317,14 @@ test(CXF4, { skip, timeout: 420_000 }, async (t) => {
 		+ "`.github/workflows/ci.yml` without `workflow` scope";
 	mkdirSync(join(bare, "hooks"), { recursive: true });
 	writeFileSync(join(bare, "hooks", "pre-receive"), `#!/bin/sh\necho '${refusal}' >&2\nexit 1\n`, { mode: 0o755 });
+	const hooks = join(h.root, "lease-hooks");
+	mkdirSync(hooks);
+	writeFileSync(join(hooks, "post-checkout"), "#!/bin/sh\nprintf 'keep me' > legacy.txt\n", { mode: 0o755 });
+	git(h.b.clone, "config", "core.hooksPath", hooks);
+	git(h.b.clone, "config", "status.showUntrackedFiles", "no");
 	h.setScript({ turns: [[
 		{ kind: "shell", command: "printf 'name: ci2\\n' > .github/workflows/ci.yml" },
-		tool("git_commit", { message: "ci" }), tool("git_push", {}),
+		tool("git_commit", { message: "ci", paths: [".github/workflows/ci.yml"] }), tool("git_push", {}),
 		{ kind: "shell", command: "printf 'half done\\n' > wip.txt" }, { kind: "hold", marker: "held" },
 	]] });
 	const gate = join(h.root, "parent-gate");
@@ -342,11 +347,15 @@ test(CXF4, { skip, timeout: 420_000 }, async (t) => {
 	const named = "^workflow_scope_missing: GitHub refused the push: the token cannot create or update workflow "
 		+ "`\\.github\\/workflows\\/ci\\.yml`\\. .*Nothing was pushed\\.";
 	assert.match(push?.text ?? "", new RegExp(named));
-	type Checkpoint = { head?: string; pushed?: boolean; error?: string } | undefined;
+	type Checkpoint = { head?: string; pushed?: boolean; error?: string; preserved?: string[]; staged?: string[] } | undefined;
 	const checkpoint = ofType(h, job.id, "native_checkpoint")[0]?.payload as Checkpoint;
 	const head = h.git(job.id, "rev-parse", "HEAD");
 	assert.deepEqual([checkpoint?.head, checkpoint?.pushed], [head, false], JSON.stringify(checkpoint));
 	assert.match(checkpoint?.error ?? "", /^workflow_scope_missing: /, JSON.stringify(checkpoint));
+	assert.deepEqual(checkpoint?.preserved, ["legacy.txt"]);
+	assert.deepEqual(checkpoint?.staged, ["wip.txt"]);
+	assert.equal(h.git(job.id, "ls-files", "--", "legacy.txt"), "");
+	assert.equal(readFileSync(join(h.worktree(job.id), "legacy.txt"), "utf8"), "keep me");
 	assert.equal(h.git(job.id, "log", "-1", "--format=%s"), "WIP: freeze checkpoint");
 	assert.equal(h.originRefs()[`refs/heads/${job.id}`], undefined, "nothing was pushed");
 });
@@ -403,7 +412,7 @@ esac\n`, { mode: 0o755 });
 	const env = { PATH: `${dir}:${originalGh.path}` };
 	if (freeze) {
 		h.setScript({ turns: [[{ kind: "shell", command: "printf 'WIP\\n' > README.md" },
-			...(mode === "clean" ? [tool("git_commit", { message: "already pushed" }), tool("git_push", {})] : []),
+			...(mode === "clean" ? [tool("git_commit", { message: "already pushed", paths: ["README.md"] }), tool("git_push", {})] : []),
 			{ kind: "hold", marker: "held" }]] });
 		const gate = join(h.root, "release-parent");
 		const running = h.run([job.dispatch({ pr: "7" }), h.awaitFile(gate)], env);
@@ -419,7 +428,7 @@ esac\n`, { mode: 0o755 });
 			assert.match(payload.error, /Bound push destination changed/);
 			assert.equal(h.originRefs()["refs/heads/repair"], initial);
 		} else {
-			assert.deepEqual(checkpoint?.payload, { head, pushed: true, type: "native_checkpoint" });
+			assert.deepEqual(checkpoint?.payload, { head, pushed: true, type: "native_checkpoint", preserved: [], staged: mode === "clean" ? [] : ["README.md"] });
 			assert.equal(h.git(job.id, "log", "-1", "--format=%s"), mode === "clean" ? "already pushed" : "WIP: freeze checkpoint");
 			assert.equal(h.originRefs()["refs/heads/repair"], head);
 		}
@@ -428,7 +437,7 @@ esac\n`, { mode: 0o755 });
 		return;
 	}
 	h.setScript({ turns: [[
-		{ kind: "shell", command: "printf 'fixed\\n' > README.md" }, tool("git_commit", { message: "repair" }),
+		{ kind: "shell", command: "printf 'fixed\\n' > README.md" }, tool("git_commit", { message: "repair", paths: ["README.md"] }),
 		...Array.from({ length: 4 }, () => tool("git_push", {})), tool("pr_create", { title: "repair", body: "done" }),
 		tool("report_result", h.shipReport(job.id, "pr", { pr_url: url, branch: "repair" })), { kind: "message", text: "Reported." },
 	]] });

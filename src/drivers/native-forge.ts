@@ -12,6 +12,7 @@ import { repairBinding } from "../repair-binding.ts";
 import { verifyRepair } from "./native-repair.ts";
 import { exec, FORGE_PR_FILE, type ForgeJob, type RecordedPr, recordedPr } from "./native-gh-read.ts";
 import { workerSigning } from "./worker-signing.ts";
+import { leaseSelection } from "../lease-selection.ts";
 
 export const TITLE_MAX = 256;
 export const BODY_MAX = 60_000;
@@ -173,8 +174,22 @@ async function gatedPaths(git: (args: string[]) => Promise<{ ok: boolean; out: s
 	return authored.filter((path) => excluded.some((needle) => hitsNeedle(path, needle) || hitsNeedle(`${path}/`, needle)));
 }
 
-/** Codex's `git_commit`: `git add -A`, the staged-path gate over `exclude_paths`, then `git commit`; never a hook. */
-export async function gitCommit(job: ForgeJob, args: { message: string }, options: CommitOptions): Promise<ForgeReply> {
+type Selection = ReturnType<typeof leaseSelection>;
+type Git = (args: string[]) => Promise<{ ok: boolean; out: string }>;
+
+async function stageSelection(git: Git, paths: string[]) {
+	for (let i = 0; i < paths.length; i += 128) {
+		const added = await git(["--literal-pathspecs", "add", "--", ...paths.slice(i, i + 128)]);
+		if (!added.ok) throw new Error(added.out);
+	}
+	const listed = await git(["diff", "--cached", "--no-renames", "--name-only", "-z"]);
+	if (!listed.ok) throw new Error(listed.out);
+	const preview = listed.out.split("\0").filter(Boolean);
+	if (preview.some(p => !paths.includes(p))) throw new Error(`unexpected staged paths; preserved index: ${JSON.stringify(preview)}`);
+	return preview;
+}
+
+export async function gitCommit(job: ForgeJob, args: { message: string; paths?: string[] }, options: CommitOptions): Promise<ForgeReply> {
 	if (options.hooksOff) {
 		const binding = repairBinding(job.runDir, options.env.CP_DELIVERY === "pr");
 		if (binding) {
@@ -190,8 +205,12 @@ export async function gitCommit(job: ForgeJob, args: { message: string }, option
 	}
 	const env = gitEnv(options.env, identity, workerSigning(options.env, job.worktree).env);
 	const git = (more: string[]) => exec("git", [...(options.hooksOff ? GIT_HOOKS_OFF : []), ...more], job.worktree, env);
-	const added = await git(["add", "-A"]);
-	if (!added.ok) return reply(`git_commit failed at git add -A:\n${added.out}`, true);
+	let preview;
+	try {
+		if (!Array.isArray(args.paths)) throw new Error("supply explicit literal paths");
+		const selection = leaseSelection(job.worktree, job.runDir, args.paths);
+		preview = await stageSelection(git, selection.paths);
+	} catch (error) { return refuse(`git_commit: ${(error as Error).message}`); }
 	const hits = await gatedPaths(git, options.excluded);
 	if (typeof hits === "string") return reply(`git_commit failed:\n${hits}`, true);
 	if (hits.length > 0) {
@@ -205,7 +224,7 @@ export async function gitCommit(job: ForgeJob, args: { message: string }, option
 	const committed = await git(["commit", "-q", "-m", args.message]);
 	if (!committed.ok) return reply(`git_commit failed:\n${committed.out}`, true);
 	const head = await git(["rev-parse", "HEAD"]);
-	return reply(head.ok ? `Committed ${head.out}.` : `Committed; reading HEAD failed:\n${head.out}`, !head.ok);
+	return reply(head.ok ? `Committed ${head.out}. Staged paths: ${JSON.stringify(preview)}` : `Committed; reading HEAD failed:\n${head.out}`, !head.ok);
 }
 
 /** Codex's `git_merge`: only `origin/<job>` or `origin/<base>` (base `CP_BASE_BRANCH`, else main); never a hook. */
@@ -261,6 +280,7 @@ export function checkpointCommit(worktree: string, branch: string, env: NodeJS.P
 const UNSTAGE_BATCH = 500;
 
 export interface CodexCheckpointOptions extends Omit<CommitOptions, "hooksOff"> {
+	selection: Selection;
 	/** C1: paths a lockdown-killed run left that the revive named; never WIP-committed, named in `unreviewed`. */
 	unreviewed?: readonly string[];
 	/** False for delivery local: the WIP commit stays local, as every other local-delivery write does. */
@@ -288,8 +308,9 @@ export async function codexCheckpointCommit(job: ForgeJob, options: CodexCheckpo
 	}
 	const env = gitEnv(options.env, identity, workerSigning(options.env, job.worktree).env);
 	const git = (more: string[]) => exec("git", [...GIT_HOOKS_OFF, ...more], job.worktree, env);
-	const added = await git(["add", "-A"]);
-	if (!added.ok) return { error: bounded(added.out) };
+	let preview;
+	try { preview = await stageSelection(git, options.selection.paths); }
+	catch (error) { return { error: bounded((error as Error).message) }; }
 	const hits = await gatedPaths(git, options.excluded);
 	if (typeof hits === "string") return { error: bounded(hits) };
 	const staged = await git(["diff", "--cached", "--name-only", "--no-renames", "-z"]);
@@ -300,7 +321,7 @@ export async function codexCheckpointCommit(job: ForgeJob, options: CodexCheckpo
 	// C8 (c): batched, so thousands of named paths never overflow one argv.
 	const unstage = [...hits, ...held];
 	for (let at = 0; at < unstage.length; at += UNSTAGE_BATCH) {
-		const unstaged = await git(["reset", "-q", "--", ...unstage.slice(at, at + UNSTAGE_BATCH)]);
+		const unstaged = await git(["--literal-pathspecs", "reset", "-q", "--", ...unstage.slice(at, at + UNSTAGE_BATCH)]);
 		if (!unstaged.ok) return { error: bounded(`unstaging the excluded or unreviewed paths failed: ${unstaged.out}`) };
 	}
 	const merging = (await git(["rev-parse", "-q", "--verify", "MERGE_HEAD"])).ok;
@@ -311,6 +332,7 @@ export async function codexCheckpointCommit(job: ForgeJob, options: CodexCheckpo
 	const head = await git(["rev-parse", "HEAD"]);
 	if (!head.ok) return { error: bounded(head.out) };
 	const excluded = {
+		preserved: options.selection.preserved, staged: preview.filter(p => !unstage.includes(p)),
 		...(hits.length > 0 ? { excluded: hits.slice(0, GATE_NAMES_MAX) } : {}), ...(held.length > 0 ? { unreviewed: held.slice(0, GATE_NAMES_MAX) } : {}),
 	};
 	if (!options.push) return { head: head.out, pushed: false, ...excluded };
@@ -340,7 +362,7 @@ export const FORGE_INPUT_SCHEMAS = {
 		properties: { pr: { type: "integer" }, title: { type: "string", minLength: 1, maxLength: TITLE_MAX }, body: { type: "string", maxLength: BODY_MAX } },
 		additionalProperties: false,
 	},
-	git_commit: { type: "object", properties: { message: { type: "string", minLength: 1, maxLength: COMMIT_MESSAGE_MAX } }, required: ["message"], additionalProperties: false },
+	git_commit: { type: "object", properties: { message: { type: "string", minLength: 1, maxLength: COMMIT_MESSAGE_MAX }, paths: { type: "array", items: { type: "string", minLength: 1 } } }, required: ["message", "paths"], additionalProperties: false },
 	git_merge: { type: "object", properties: { ref: { type: "string", minLength: 1 } }, required: ["ref"], additionalProperties: false },
 	issue_comment: {
 		type: "object", properties: { issue: { type: "integer", minimum: 1 }, body: COMMENT_BODY },

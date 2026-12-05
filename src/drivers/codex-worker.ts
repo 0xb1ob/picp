@@ -25,6 +25,7 @@ import { nativeDenials } from "./claude-usage.ts";
 import { OBSERVATION_EVENT } from "./claude-observation.ts";
 import { codexDoorRefusal, codexPersistRefusal, READ_ROOTS_ENV, SKILL_DIRS_ENV } from "./codex.ts";
 import { codexCheckpointCommit } from "./native-forge.ts";
+import { leaseSelection } from "../lease-selection.ts";
 import { workerSigning } from "./worker-signing.ts";
 import { codexErrorCode, codexLimit, USAGE_LIMIT } from "./codex-observation.ts";
 import type { ItemNotification, TokenUsageUpdatedNotification } from "./codex-protocol.ts";
@@ -340,10 +341,10 @@ async function checkpointed(last: Turn | undefined): Promise<number> {
 	freezing = false;
 	const named = last?.stopped ? `the turn ended on a named stop (${last.stop}); nothing was checkpointed` : undefined;
 	const unreviewed = named === undefined ? unreviewedPaths() : [];
-	const outcome = named !== undefined ? { error: named } : !Array.isArray(unreviewed) ? unreviewed : await codexCheckpointCommit(
+	const outcome = named !== undefined ? { error: named } : !Array.isArray(unreviewed) ? unreviewed : await (async () => codexCheckpointCommit(
 		{ job_id: jobId, worktree: env.CP_WORKTREE ?? "", runDir },
-		{ excluded: implementerExclusions(env.CP_HOME ?? "", jobId), env, unreviewed, push: env.CP_DELIVERY !== "local" },
-	);
+		{ selection: leaseSelection(env.CP_WORKTREE ?? "", runDir), excluded: implementerExclusions(env.CP_HOME ?? "", jobId), env, unreviewed, push: env.CP_DELIVERY !== "local" },
+	))().catch((error: Error) => ({ error: error.message }));
 	if (named === undefined) write({ type: "native_checkpoint", ...outcome });
 	for (const answer of checkpointReplies.splice(0)) answer("head" in outcome ? { success: true, data: outcome } : { success: false, ...outcome });
 	if (named !== undefined) return last?.code ?? 1;

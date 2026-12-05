@@ -392,13 +392,13 @@ export class Teardown {
 				},
 			};
 		}
-		const dirty = await this.#git(worktree, ["status", "--porcelain"]);
+		const dirty = await this.#git(worktree, ["status", "--porcelain", "--untracked-files=all"]);
 		if (dirty.stdout.trim().length > 0) {
 			return {
 				ok: false,
 				failure: {
 					code: "dirty",
-					message: `dirty worktree ${worktree}`,
+					message: `dirty worktree ${worktree}; preserved paths:\n${dirty.stdout.trimEnd()}`,
 					fix: "keep the lease; commit or clean the tree, then retry teardown",
 				},
 			};

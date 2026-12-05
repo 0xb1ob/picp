@@ -71,7 +71,7 @@ test("CX-7a: a codex ship job commits, pushes only its branch, opens a draft PR,
 	h.setScript({ turns: [[
 		{ kind: "shell", command: "PATH=empty; command -v node || printf 'node unavailable\\n'" },
 		{ kind: "shell", command: "mkdir -p src && printf 'x\\n' > src/x.txt" },
-		{ kind: "tool", tool: "git_commit", arguments: { message: "Add src/x.txt" } },
+		{ kind: "tool", tool: "git_commit", arguments: { message: "Add src/x.txt", paths: ["src/x.txt"] } },
 		{ kind: "tool", tool: "git_push", arguments: {} },
 		{ kind: "tool", tool: "pr_create", arguments: { title: "Ship x", body: "Codex ship e2e." } },
 		{ kind: "tool", tool: "report_result", arguments: h.shipReport(job.id, "pr", { summary: "npm run typecheck: local checks not run: missing executable; delegated to required CI on {{HEAD}}" }) },
@@ -165,7 +165,7 @@ test("CX-7b: writes outside the profile, git and gh writes in the shell, and out
 		{ kind: "tool", tool: "git_push", arguments: { force: true } },
 		{ kind: "tool", tool: "git_merge", arguments: { ref: "origin/other" } },
 		{ kind: "shell", command: "printf 'ok\\n' > ok.txt" },
-		{ kind: "tool", tool: "git_commit", arguments: { message: "ok" } },
+		{ kind: "tool", tool: "git_commit", arguments: { message: "ok", paths: ["ok.txt"] } },
 		{ kind: "tool", tool: "git_push", arguments: {} },
 		{ kind: "tool", tool: "report_result", arguments: h.shipReport(job.id) },
 		{ kind: "message", text: "Reported." },
@@ -208,9 +208,9 @@ test(CX7O, { skip, timeout: 300_000 }, async (t) => {
 	h.setScript({ turns: [[
 		{ kind: "shell", command: "printf 'name: ci2\\n' > .github/workflows/ci.yml" },
 		{ kind: "shell", command: `node -e "${envLocal}"` },
-		{ kind: "tool", tool: "git_commit", arguments: { message: "ci and env" } },
+		{ kind: "tool", tool: "git_commit", arguments: { message: "ci and env", paths: [".github/workflows/ci.yml", "a/.env.local"] } },
 		{ kind: "shell", command: "rm -r a" },
-		{ kind: "tool", tool: "git_commit", arguments: { message: "ci" } },
+		{ kind: "tool", tool: "git_commit", arguments: { message: "ci", paths: [".github/workflows/ci.yml"] } },
 		{ kind: "tool", tool: "git_push", arguments: {} },
 		{ kind: "tool", tool: "report_result", arguments: h.shipReport(job.id) },
 		{ kind: "message", text: "Reported." },
@@ -337,10 +337,10 @@ test("CX-7e: git_commit refuses a later-created excluded path by name and commit
 	h.setScript({ turns: [[
 		{ kind: "shell", command: "node -e \"const f=require('fs');f.mkdirSync('a',{recursive:true});f.writeFileSync('a/.e'+'nv.local','X=1')\"" },
 		{ kind: "shell", command: "printf 'ok\\n' > ok.txt" },
-		{ kind: "tool", tool: "git_commit", arguments: { message: "first" } },
+		{ kind: "tool", tool: "git_commit", arguments: { message: "first", paths: ["a/.env.local", "ok.txt"] } },
 		{ kind: "shell", command: "git status --porcelain --untracked-files=all" },
 		{ kind: "shell", command: "rm -r a" },
-		{ kind: "tool", tool: "git_commit", arguments: { message: "second" } },
+		{ kind: "tool", tool: "git_commit", arguments: { message: "second", paths: ["ok.txt"] } },
 		{ kind: "tool", tool: "report_result", arguments: h.shipReport(job.id, "local") },
 		{ kind: "message", text: "Reported." },
 	]] });
@@ -446,12 +446,12 @@ test("CX-7h: cp_send to a held codex ship job resumes its thread, merges origin/
 	const moveMain = `cd '${work}' && printf 'base\\n' > base.txt && git add -A && git -c user.name=b -c user.email=b@test.invalid commit -q -m base-moved && git push -q origin HEAD:main`;
 	h.setScript({ turns: [
 		[
-			{ kind: "shell", command: "printf 'x\\n' > x.txt" }, { kind: "tool", tool: "git_commit", arguments: { message: "x" } }, { kind: "tool", tool: "git_push", arguments: {} },
+			{ kind: "shell", command: "printf 'x\\n' > x.txt" }, { kind: "tool", tool: "git_commit", arguments: { message: "x", paths: ["x.txt"] } }, { kind: "tool", tool: "git_push", arguments: {} },
 			{ kind: "tool", tool: "pr_create", arguments: { title: "x", body: "y" } }, { kind: "tool", tool: "report_result", arguments: h.shipReport(job.id) }, { kind: "message", text: "Reported." },
 		],
 		[
 			{ kind: "tool", tool: "git_fetch", arguments: {} }, { kind: "tool", tool: "git_merge", arguments: { ref: "origin/main" } },
-			{ kind: "tool", tool: "git_commit", arguments: { message: "nothing left" } }, { kind: "tool", tool: "git_push", arguments: {} },
+			{ kind: "tool", tool: "git_commit", arguments: { message: "nothing left", paths: [] } }, { kind: "tool", tool: "git_push", arguments: {} },
 			{ kind: "tool", tool: "report_result", arguments: h.shipReport(job.id, "pr", { summary: "Merged the base." }) }, { kind: "message", text: "Repaired." },
 		],
 	] });
@@ -517,7 +517,7 @@ test("CX-7j: a local codex ship job has no git_push: origin unchanged, head_sha 
 	const job = await h.job("local", "ship");
 	const before = h.originRefs();
 	h.setScript({ turns: [[
-		{ kind: "shell", command: "printf 'l\\n' > l.txt" }, { kind: "tool", tool: "git_commit", arguments: { message: "local" } },
+		{ kind: "shell", command: "printf 'l\\n' > l.txt" }, { kind: "tool", tool: "git_commit", arguments: { message: "local", paths: ["l.txt"] } },
 		{ kind: "tool", tool: "git_push", arguments: {} }, { kind: "tool", tool: "report_result", arguments: h.shipReport(job.id, "local") }, { kind: "message", text: "Reported." },
 	]] });
 	await h.run([job.dispatch({ task: "Add l.txt." }), h.awaitEnvelope(job.id), h.pause(2)]);
