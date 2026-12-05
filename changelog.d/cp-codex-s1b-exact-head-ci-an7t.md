@@ -1,0 +1,1 @@
+- Require every default-branch required check to pass on the pushed PR head before integration; Codex PR workers can delegate unavailable Node/npm checks to CI.

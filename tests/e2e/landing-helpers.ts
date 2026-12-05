@@ -174,13 +174,16 @@ const reply = (r) => {
 };
 const out = (value) => reply({ stdout: JSON.stringify(value) });
 const line = args.join(" ");
-const counts = existsSync(${JSON.stringify(countsFile)}) ? JSON.parse(readFileSync(${JSON.stringify(countsFile)}, "utf8")) : {};
 for (const [index, route] of (state.routes || []).entries()) {
   if (!line.includes(route.match)) continue;
-  const n = counts[index] || 0;
-  counts[index] = n + 1;
-  writeFileSync(${JSON.stringify(countsFile)}, JSON.stringify(counts));
-  const answer = route.replies[Math.min(n, route.replies.length - 1)];
+  let answer = route.replies[0];
+  if (route.replies.length > 1) {
+    const counts = existsSync(${JSON.stringify(countsFile)}) ? JSON.parse(readFileSync(${JSON.stringify(countsFile)}, "utf8")) : {};
+    const n = counts[index] || 0;
+    counts[index] = n + 1;
+    writeFileSync(${JSON.stringify(countsFile)}, JSON.stringify(counts));
+    answer = route.replies[Math.min(n, route.replies.length - 1)];
+  }
   while (answer.untilFile && !existsSync(answer.untilFile)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
   if (answer.pass) break;
   reply(answer);
@@ -213,6 +216,7 @@ if (args[0] === "pr" && args[1] === "view") {
   if (branch) out({ number: state.prs[branch].number, url: state.prs[branch].url, state: "OPEN", mergeable: "MERGEABLE", mergeStateStatus: state.permission === null ? undefined : state.permission || "CLEAN",
     headRefName: branch, headRefOid: heads()[branch], baseRefName: "main", isDraft: false, autoMergeRequest: null });
 }
+if (args[0] === "api" && path === "graphql" && line.includes("requiresStatusChecks")) out({ data: { repository: { defaultBranchRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [] } } } } });
 if (state.integration && args[0] === "api" && path.includes("/rules/branches/")) out([]);
 if (state.integration && args[0] === "pr" && args[1] === "update-branch") {
   const branch = branchOf[args[args.length - 1]];

@@ -515,9 +515,9 @@ async function runStep(step: Exclude<Step, { kind: "rateLimits" | "fail" }>, tur
 /** C7b: a `"{{HEAD}}"` value becomes the worktree's HEAD at the call, as a model reads it with `git rev-parse HEAD`. */
 function withHead(value: unknown): unknown {
 	const json = JSON.stringify(value ?? null);
-	if (!json.includes('"{{HEAD}}"')) return value;
+	if (!json.includes("{{HEAD}}")) return value;
 	const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: thread?.cwd, encoding: "utf8" }).stdout.trim();
-	return JSON.parse(json.split('"{{HEAD}}"').join(JSON.stringify(head)));
+	return JSON.parse(json.replaceAll("{{HEAD}}", head));
 }
 
 function addUsage(t: Thread, turnId: string, last: Totals): void {

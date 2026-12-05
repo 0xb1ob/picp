@@ -41,6 +41,10 @@ if (readFileSync(${JSON.stringify(stateFile)}, "utf8").trim() === "offline") {
   process.stderr.write("S20 gh api failed: 500\\n");
   process.exit(1);
 }
+if (args[0] === "api" && args[1] === "graphql" && args.join(" ").includes("requiresStatusChecks")) {
+  console.log(JSON.stringify({ data: { repository: { defaultBranchRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [] } } } } }));
+  process.exit(0);
+}
 if (args[0] === "api" && (args[1] || "").includes("/actions/runs?head_sha=")) {
   const [state, delay] = readFileSync(${JSON.stringify(stateFile)}, "utf8").trim().split(":");
   appendFileSync(${JSON.stringify(`${logFile}.states`)}, JSON.stringify({ state, at: Date.now() }) + "\\n");

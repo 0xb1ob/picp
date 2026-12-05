@@ -19,6 +19,69 @@ import { routeNamed, argOf, captureSpawns, advanceBase, git, readRunEvents, reba
 import { writeWindowPass } from "../harness/review-window.ts";
 import { SKIP, CANARY, type RunRow, type Reply, type Route, run, json, runsBody, setupJob, mergeAndDeleteHead, type GitlabReply, startFakeGitlab, landOnOrigin, startStack, mergedCalls, MERGE, deployJobs, afterMergeRecord } from "./landing-helpers.ts";
 
+test("landing: only successful required jobs on the pushed head permit integration", { skip: SKIP, timeout: 180_000 }, async (t) => {
+	const s = await startStack(t);
+	const live = await s.held("required CI", 911);
+	writeWindowPass(s.home, live.jobId, live.head, "2026-01-01T00:00:00Z");
+	const parent = git(s.post.registry.pathOf("demo"), "rev-parse", "main");
+	assert.notEqual(parent, live.head);
+	const rule = { type: "REQUIRED_STATUS_CHECKS", parameters: { requiredStatusChecks: [{ context: "test" }] } };
+	const page = (nodes: unknown[], more: boolean) => json({ data: { repository: { defaultBranchRef: {
+		branchProtectionRule: { requiresStatusChecks: true, requiredStatusChecks: [{ context: "lint", app: { databaseId: 15368 } }] },
+		rules: { nodes, pageInfo: { hasNextPage: more, endCursor: more ? "page2" : null } },
+	} } } });
+	for (const scenario of ["unreadable", "missing", "skipped", "parent-actions", "parent", "denied", "status-denied", "checks-denied", "infra", "head"]) {
+		const sha = scenario === "parent" ? parent : live.head;
+		const status = { id: 1, context: "external/status", state: "success" };
+		const external = { id: 2, head_sha: sha, app: { id: 123 }, name: "external/check", status: "completed", conclusion: "success" };
+		const jobs = ["lint", ...(scenario === "missing" ? [] : ["test"])].map((name, id) => ({ id: id + 1, name, status: "completed", conclusion: scenario === "skipped" && name === "test" ? "skipped" : "success" }));
+		const externalRule = { type: rule.type, parameters: { requiredStatusChecks: [{ context: status.context }, { context: external.name }] } };
+		const infra = scenario === "infra";
+		const runs = [run(911, scenario === "parent-actions" ? parent : live.head, "completed", infra ? "failure" : "success")];
+		if (scenario === "head" || infra) runs.push(run(912, live.head, "completed", "failure"));
+		const requiredJobs = infra ? [{ ...setupJob("Checkout"), id: 9, name: "test" }, jobs[0]!] : jobs;
+		s.setGh({ integration: true, runs, jobs: { 911: requiredJobs, 912: [{ id: 7, name: "optional", status: "completed", conclusion: "failure" }] }, routes: [
+			{ match: "after=page2", replies: [page(scenario.endsWith("-denied") ? [] : [externalRule], false)] },
+			{ match: "api graphql", replies: [scenario === "unreadable" ? json({ errors: [{}] }) : page([rule], true)] },
+			{ match: `/commits/${live.head}/status?`, replies: [scenario === "status-denied" ? { code: 1, stderr: "HTTP 403" } : json([{ sha, total_count: 1, statuses: [status] }])] },
+			{ match: `/commits/${live.head}/check-runs?`, replies: [scenario === "denied" || scenario === "checks-denied" ? { code: 1, stderr: "HTTP 403" } : json([{ total_count: 1, check_runs: [external] }])] },
+		] });
+		const result = await s.integrate(live.jobId);
+		if (scenario === "head") assert.equal(mergedCalls(result.calls).length, 1, result.text);
+		else {
+			assert.equal(result.record.next, scenario === "unreadable" ? "retry" : "wait", result.text);
+			assert.deepEqual(result.calls.filter(call => /^pr (ready|merge) /.test(call)), []);
+			if (scenario === "denied") assert.match(result.text, /required check external\/check unreadable/);
+			if (scenario === "parent") assert.match(result.text, /required check external\/status unreadable/);
+			if (scenario.endsWith("-denied")) assert.match(result.text, /test.*unreadable|unreadable.*test/);
+			if (infra) assert.deepEqual(result.calls.filter(call => call.startsWith("run rerun")), ["run rerun 911 --failed"]);
+		}
+	}
+});
+
+test("landing: an Actions binding requires readable commit statuses but not readable check runs", { skip: SKIP, timeout: 180_000 }, async t => {
+	const s = await startStack(t);
+	const live = await s.held("Actions-bound CI", 913);
+	writeWindowPass(s.home, live.jobId, live.head, "2026-01-01T00:00:00Z");
+	const requiredStatusChecks = [{ context: "test", integrationId: 15368 }];
+	const policy = { branchProtectionRule: null, rules: { nodes: [{ type: "REQUIRED_STATUS_CHECKS", parameters: { requiredStatusChecks } }], pageInfo: { hasNextPage: false } } };
+	const forbidden = { code: 1, stderr: "HTTP 403" };
+	for (const state of ["denied", "pending", "failure", "success"]) {
+		const statuses = [{ id: 1, context: "test", state }];
+		s.setGh({ integration: true, runs: [run(913, live.head, "completed", "success")], routes: [
+			{ match: "api graphql", replies: [json({ data: { repository: { defaultBranchRef: policy } } })] },
+			{ match: `/commits/${live.head}/status?`, replies: [state === "denied" ? forbidden : json([{ sha: live.head, total_count: 1, statuses }])] },
+			{ match: `/commits/${live.head}/check-runs?`, replies: [forbidden] },
+		] });
+		const result = await s.integrate(live.jobId);
+		if (state === "success") assert.equal(mergedCalls(result.calls).length, 1, result.text);
+		else {
+			assert.match(result.text, /required check test/);
+			assert.deepEqual(result.calls.filter(call => /^pr (ready|merge) /.test(call)), [], result.text);
+		}
+	}
+});
+
 test("landing S16: automatic green CI reviews use the current mandate reviewer", { skip: SKIP, timeout: 180_000 }, async (t) => {
  const s = await startStack(t, { continuation: true });
  const live = await s.held("S16 automatic reviewer", 916);

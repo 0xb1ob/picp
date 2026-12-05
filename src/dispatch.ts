@@ -66,6 +66,7 @@ import type { WorkerProcess } from "./worker-process.ts";
 import { type DriverContext, driverFields, NativeDriverError, holdNativeSlot, liveNativeWorkers, nativeRoom, nativeSpawn, observeNative, resolveDriverRoute } from "./dispatch-driver.ts";
 import { type DepsPorts, prepareNodeDeps } from "./worktree-deps.ts";
 import type { MandateStore } from "./mandate.ts";
+import { workflowHandoff } from "./implementer-exclusions.ts";
 import { assertContinuationTask, continuityInputsBlock } from "./mandate-continuity.ts";
 import { continuationBudget } from "./mandate-usage.ts";
 import { MandateError, scheduleRecord } from "./mandate-accounting.ts";
@@ -164,13 +165,7 @@ export interface ResolvedTask {
 	forInference: string;
 }
 
-/**
- * The minimal shape `readTask` needs. `DispatchRequest` satisfies it
- * structurally, and so does `cp_send`'s promotion path (`src/send.ts`),
- * which reuses this exact resolution and its exclusivity/emptiness checks
- * rather than growing a second one — a promoted brief's task/taskFile is the
- * same kind of input dispatch already validates, just arriving later.
- */
+/** Dispatch and same-worker promotion use the same mutually exclusive task inputs. */
 export interface TaskInput {
 	jobId: string;
 	task?: string;
@@ -332,26 +327,19 @@ export interface DispatchResult {
 	wall_clock_seconds?: number;
 	/** H6: an inferred-only risk:high against a recorded low dispatched under ask_on risk:high; one line naming the keywords. */
 	risk_warning?: string;
+	admission_note?: string;
 	/** The skill names the worker was spawned with. */
 	skills?: string[];
 	/** A promote spawns nothing, so the named skills did not reach the live worker. */
 	skills_not_applied?: string[];
 }
-/**
- * What `cp_dispatch dry_run` answers (routing T5): the route this request would
- * take, resolved by the same code a real dispatch runs and with **nothing
- * taken**.
- *
- * A preview carries task-file bytes and a path, never its body or credentials. It holds no lease,
- * creates no branch or job, spawns nothing, writes no routing record and refreshes no auth.
- * Dispatch recomputes from live config, so a preview authorizes nothing and can never be the
- * reason a later dispatch chose a model.
- */
+/** A read-only routing projection. Dispatch recomputes authority from live config before taking a lease. */
 export interface DispatchPreview {
 	/** Always true: this record is a projection, never a dispatch receipt. */
 	preview: true;
 	job_id: string;
 	mandate_id?: string;
+	admission_note?: string;
 	project: string;
 	kind: JobKind;
 	delivery: Delivery;
@@ -494,10 +482,13 @@ export class Dispatcher {
 		// Absent supported_thinking means the probe cannot tell, never "unsupported".
 		const supported = decision ? options.probe.supportedThinking?.(decision.model) : undefined;
 		const selected = options.mandates?.selection("dispatch", { jobId: issue.id, project: labels.project, kind, pathHints: [task.forInference] }, options.fleet.read().jobs);
+		const ownership = kind === "ship" && options.mandates ? workflowHandoff(options.mandates, issue.id, labels.project, task.forInference) : {};
+		error ??= ownership.refusal;
 		return {
 			preview: true,
 			job_id: issue.id,
 			...(selected ? { mandate_id: selected.grant.id } : {}),
+			...(ownership.note ? { admission_note: ownership.note } : {}),
 			project: labels.project,
 			kind,
 			delivery,
@@ -547,6 +538,8 @@ export class Dispatcher {
 		}
 		const foreign = await request.observeForeignCi?.();
 		if (foreign) request = { ...request, foreignCi: foreign.line };
+		const ownership = kind === "ship" && options.mandates ? workflowHandoff(options.mandates, issue.id, labels.project, task.forInference) : {};
+		if (ownership.refusal) throw new DispatchError(ownership.refusal);
 		// picp-d0p: only a ship/pr job binds, and it takes its base from the PR.
 		if (request.pr && (kind !== "ship" || delivery !== "pr" || request.base)) throw new DispatchError(`${issue.id}: pr binds only a kind:ship delivery:pr job and takes its base from the PR — this is kind:${kind} delivery:${delivery}${request.base ? ` with base ${request.base}` : ""}; drop pr (or base)`);
 
@@ -606,6 +599,7 @@ export class Dispatcher {
 				receipt: "refused",
 				promote: pre.promote,
 				findings: pre.findings,
+				...(ownership.note ? { admission_note: ownership.note } : {}),
 				...(skills.length ? { skills_not_applied: skillNames } : {}),
 			};
 		}
@@ -699,7 +693,7 @@ export class Dispatcher {
 					project: labels.project,
 					kind,
 					delivery,
-					task: task.forBrief + frozen.note + references + continuityNote,
+					task: task.forBrief + frozen.note + references + continuityNote + (ownership.note ? `\n\n${ownership.note}` : ""),
 					artifact_path: artifactPath,
 				},
 			}) + frozen.addenda + boundNote + (deps.note ? `\n\n> ${deps.note}\n` : "") + (startedBy ? `\n\n> ${startedBy}\n` : "") + (skills.length ? `\n\n> ${skillsBriefNote(skills, overridden)}\n` : "") + await repoMap({ home: options.home, project: labels.project, worktree: lease.path, git: options.git ?? defaultGit });
@@ -842,6 +836,7 @@ export class Dispatcher {
 				session_id: record.worker.session_id,
 				wall_clock_seconds: hardBounds.wall_clock_seconds,
 				...(gate.warning ? { risk_warning: gate.warning } : {}),
+				...(ownership.note ? { admission_note: ownership.note } : {}),
 				...(skills.length ? { skills: skillNames } : {}),
 			};
 		} catch (error) {

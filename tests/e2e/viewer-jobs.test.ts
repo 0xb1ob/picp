@@ -507,7 +507,7 @@ test("P18-parked: a human_handoff PR parks through cp_integrate, shows With the 
 	const pr = (over: object) => ({ url: live.prUrl, number: 181, state: "OPEN", headRefOid: live.head, headRefName: live.jobId, baseRefName: "main", mergedAt: null, mergeCommit: null, latestOpinionatedReviews: { nodes: [] }, comments: page, reviews: page, ...over });
 	const answer = (over: object, runs = [ciRun(181, live.head, "completed", "success")]) => s.setGh({ integration: true, runs, routes: [
 		{ match: "api user --jq .login", replies: [{ stdout: "e2e" }] },
-		{ match: "api graphql", replies: [json({ data: { rateLimit: { remaining: 5000 }, p0: { pullRequest: pr(over), stacked: { nodes: [] } } } })] },
+		{ match: "latestOpinionatedReviews(", replies: [json({ data: { rateLimit: { remaining: 5000 }, p0: { pullRequest: pr(over), stacked: { nodes: [] } } } })] },
 	] });
 	const after = isoTimestamp(new Date(Date.parse(record.awaiting_merge!.handed_at) + 1_000));
 	await waitFor(() => Date.now(), (now) => now > Date.parse(after) + 1_000, { timeoutMs: 5_000, what: "a review time after the handoff, in the past" });
