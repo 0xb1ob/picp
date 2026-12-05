@@ -471,12 +471,14 @@ export class EnvelopeIntake {
 			try {
 				const binding = repairBinding(join(this.#options.home, paths.runDir(record.job_id)));
 				const { url, base, number } = record.bound_pr;
-				if (url !== envelope.pr_url || (envelope.branch && envelope.branch !== record.branch) ||
+				if (url !== envelope.pr_url) throw new Error(`reported URL is not the bound PR ${url}`);
+				if ((envelope.branch && envelope.branch !== record.branch) ||
 					(binding && (binding.url !== url || binding.head !== record.branch || binding.repo.toLowerCase() !== ownerRepo?.toLowerCase()))) {
 					throw new Error("report does not match the dispatched PR binding");
 				}
 				const pr = await readBoundPr({ ref: String(number), project: record.project, clone: record.worktree, base, ownerRepo, exec: this.#options.prExec });
-				if (pr.head !== record.branch || pr.url !== url || pr.headSha !== envelope.head_sha || (record.worker?.driver === "codex" && binding?.pushed !== pr.headSha)) {
+				if (pr.head !== record.branch) throw new Error(`bound PR head is "${pr.head}", not this job's branch "${record.branch}"`);
+				if (pr.url !== url || pr.headSha !== envelope.head_sha || (record.worker?.driver === "codex" && binding?.pushed !== pr.headSha)) {
 					throw new Error("reported SHA is not the verified pushed head of the bound PR");
 				}
 				return { status: "verified", url, number };
