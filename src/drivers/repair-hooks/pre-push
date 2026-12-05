@@ -1,5 +1,8 @@
 #!/bin/sh
 # Git sends its advertised old OID in the update; refuse any other ref, tip, or extra update.
-IFS=' ' read -r local_ref new remote_ref old || exit 1
-[ "$1" = origin ] && [ "$new" = "$CP_REPAIR_NEW" ] && [ "$remote_ref" = "$CP_REPAIR_REF" ] &&
+[ "$1" = origin ] && [ "$2" = "${CP_REPAIR_URL:?}" ] || { echo 'Bound push destination changed' >&2; exit 1; }
+if ! IFS=' ' read -r local_ref new remote_ref old; then
+    [ "${CP_REPAIR_NEW:?}" = "${CP_REPAIR_OLD:?}" ]; exit $?
+fi
+[ "$new" = "$CP_REPAIR_NEW" ] && [ "$remote_ref" = "$CP_REPAIR_REF" ] &&
     [ "$old" = "$CP_REPAIR_OLD" ] && ! IFS= read -r extra

@@ -32,7 +32,7 @@ export async function verifyRepair(job: ForgeJob, binding: RepairBinding, env: N
 		accessSync(`${hooks}pre-push`, constants.X_OK);
 		await run("git", ["-c", `core.hooksPath=${hooks}`, "-c", "remote.origin.mirror=false", "-c", "push.followTags=false",
 			"push", "--recurse-submodules=no", "--", "origin", `${sha}:${ref}`],
-			{ ...env, CP_REPAIR_NEW: sha, CP_REPAIR_REF: ref, CP_REPAIR_OLD: old });
+			{ ...env, CP_REPAIR_URL: target, CP_REPAIR_NEW: sha, CP_REPAIR_REF: ref, CP_REPAIR_OLD: old });
 		saveRepairBinding(job.runDir, { ...binding, pushed: sha });
 	}
 	return sha;

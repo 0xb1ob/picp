@@ -351,7 +351,13 @@ test(CXF4, { skip, timeout: 420_000 }, async (t) => {
 	assert.equal(h.originRefs()[`refs/heads/${job.id}`], undefined, "nothing was pushed");
 });
 
-for (const freeze of [false, true]) test(freeze ? "Bound freeze checkpoints to the existing PR" : "Bound repair refuses stale, forked and protected heads, then delivers on the existing PR", { skip, timeout: 300_000 }, async (t) => {
+for (const [mode, name] of [
+	["repair", "Bound repair refuses stale, forked and protected heads, then delivers on the existing PR"],
+	["freeze", "Bound freeze checkpoints to the existing PR"],
+	["clean", "Bound clean freeze confirms the already-pushed HEAD"],
+	["retarget", "Bound freeze refuses a changed origin without moving either repository's head"],
+] as const) test(name, { skip, timeout: 300_000 }, async (t) => {
+	const freeze = mode !== "repair";
 	const h = await codexWorkerHome(t, { native: { codex_ship: true }, ship: true });
 	const job = await h.job("pr", "ship");
 	const bare = git(h.b.clone, "remote", "get-url", "origin");
@@ -367,13 +373,18 @@ for (const freeze of [false, true]) test(freeze ? "Bound freeze checkpoints to t
 	const pushLog = join(dir, "push-args");
 	writeFileSync(join(dir, "git"), `#!/bin/sh\ncase "$*" in
  *"remote get-url origin"|*"remote get-url --push --all origin") echo '${transport}'; exit 0;;
- *" push "*) printf '%s\\n' "$*" >> '${pushLog}';;
+ *" push "*) printf '%s\\n' "$*" >> '${pushLog}'
+ # Map the verified fixture URL to its local transport, not to the effective push destination.
+ [ "$CP_REPAIR_URL" != '${transport}' ] || export CP_REPAIR_URL='${bare}'
+ if [ '${mode}' = retarget ]; then exec '${realGit}' -c 'remote.origin.pushurl=${other}' "$@"; fi;;
 esac\nexec '${realGit}' -c 'url.${other}.insteadOf=${transport}' "$@"\n`, { mode: 0o755 });
 	const assertPush = () => {
 		const calls = readFileSync(pushLog, "utf8").trim().split("\n");
-		assert.equal(calls.length, 1);
-		assert.match(calls[0]!, / push --recurse-submodules=no -- origin [a-f0-9]{40}:refs\/heads\/repair$/);
-		assert.doesNotMatch(calls[0]!, /(?:^|\s)(?:--force\S*|-f|\+\S+)/);
+		assert.equal(calls.length, mode === "clean" ? 2 : 1);
+		for (const call of calls) {
+			assert.match(call, / push --recurse-submodules=no -- origin [a-f0-9]{40}:refs\/heads\/repair$/);
+			assert.doesNotMatch(call, /(?:^|\s)(?:--force\S*|-f|\+\S+)/);
+		}
 		assert.equal(git(other, "rev-parse", "refs/heads/repair"), initial);
 	};
 	const originalGh = forgeGh(t, h);
@@ -391,7 +402,9 @@ esac\n`, { mode: 0o755 });
 	writeFileSync(count, "");
 	const env = { PATH: `${dir}:${originalGh.path}` };
 	if (freeze) {
-		h.setScript({ turns: [[{ kind: "shell", command: "printf 'WIP\\n' > README.md" }, { kind: "hold", marker: "held" }]] });
+		h.setScript({ turns: [[{ kind: "shell", command: "printf 'WIP\\n' > README.md" },
+			...(mode === "clean" ? [tool("git_commit", { message: "already pushed" }), tool("git_push", {})] : []),
+			{ kind: "hold", marker: "held" }]] });
 		const gate = join(h.root, "release-parent");
 		const running = h.run([job.dispatch({ pr: "7" }), h.awaitFile(gate)], env);
 		await waitFor(() => existsSync(join(h.state, "held")), Boolean, { what: "bound worker holding WIP", timeoutMs: 60_000 });
@@ -400,9 +413,16 @@ esac\n`, { mode: 0o755 });
 		writeFileSync(gate, "done");
 		await running;
 		const head = h.git(job.id, "rev-parse", "HEAD");
-		assert.deepEqual(checkpoint?.payload, { head, pushed: true, type: "native_checkpoint" });
-		assert.equal(h.git(job.id, "log", "-1", "--format=%s"), "WIP: freeze checkpoint");
-		assert.equal(h.originRefs()["refs/heads/repair"], head);
+		if (mode === "retarget") {
+			const payload = checkpoint?.payload as { pushed: boolean; error: string };
+			assert.equal(payload.pushed, false);
+			assert.match(payload.error, /Bound push destination changed/);
+			assert.equal(h.originRefs()["refs/heads/repair"], initial);
+		} else {
+			assert.deepEqual(checkpoint?.payload, { head, pushed: true, type: "native_checkpoint" });
+			assert.equal(h.git(job.id, "log", "-1", "--format=%s"), mode === "clean" ? "already pushed" : "WIP: freeze checkpoint");
+			assert.equal(h.originRefs()["refs/heads/repair"], head);
+		}
 		assert.equal(h.originRefs()[`refs/heads/${job.id}`], undefined);
 		assertPush();
 		return;
