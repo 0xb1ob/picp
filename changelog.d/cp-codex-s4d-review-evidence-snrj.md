@@ -1,0 +1,1 @@
+- Diff reviewers can read head-bound PR and check evidence alongside frozen requirements and the repair delta.

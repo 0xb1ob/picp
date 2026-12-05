@@ -16,6 +16,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { GitRunner } from "./default-base.ts";
+import type { githubReviewEvidence } from "./forges/github.ts";
+import type { RepairBinding } from "./repair-binding.ts";
 
 export const REVIEW_CONTEXT_MAX_BYTES = 300_000;
 export const REVIEW_CONTEXT_FILE = "context.md";
@@ -33,6 +35,22 @@ const TEST_PATH = /(?:^|\/)(?:tests?|__tests__)\/|\.(?:test|spec)\.[^/]+$/;
 /** Large fixtures and data files fill the budget only after every other candidate (cp-c1ur N11). */
 const DATA_PATH = /(?:^|\/)(?:fixtures?|__fixtures__|testdata|data)\/|\.(?:jsonl?|ndjson|csv|tsv|txt|log|xml|ya?ml|snap)$/i;
 const LARGE_DATA_BYTES = 32_000;
+
+export async function stageReviewEvidence(req: ReviewContextRequest, evidence: Awaited<ReturnType<typeof githubReviewEvidence>>,
+	repair?: RepairBinding, digest?: string, delta?: string) {
+	const unavailable = repair && !evidence.observed_base;
+	let repairDelta = repair && (delta || unavailable) ? "diff.md" : "not applicable";
+	if (!unavailable && repair && repair.headSha !== delta) {
+		const diff = await read(req.git, req.clone, ["diff", repair.headSha, req.headSha]);
+		repairDelta = diff.ok && Buffer.byteLength(diff.out) <= REVIEW_CONTEXT_MAX_BYTES ? "repair-delta.md" : "unavailable";
+		if (diff.ok && repairDelta === "repair-delta.md") writeFileSync(join(req.scratch, repairDelta), diff.out);
+	}
+	writeFileSync(join(req.scratch, "review-evidence.json"), JSON.stringify({
+		reviewed_head: req.headSha, frozen_requirements: digest ? `approved-inputs/${digest}/` : TASK_FILES,
+		expected_repair_base: repair?.headSha ?? null, canonical_diff: unavailable ? "unavailable" : delta ? "full-diff.md" : "diff.md",
+		repair_delta: repairDelta, ...evidence,
+	}, null, 2));
+}
 
 export type ReviewContextSide = "fork" | "head";
 export type ReviewContextReason = "task-named" | "changed" | "invariant" | "consumer";
