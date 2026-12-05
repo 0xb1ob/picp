@@ -361,7 +361,21 @@ for (const freeze of [false, true]) test(freeze ? "Bound freeze checkpoints to t
 	await new ProjectRegistry({ home: h.b.home }).update("demo", { clone_url: transport });
 	const dir = mkdtempSync(join(h.root, "bound-forge-"));
 	const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
-	writeFileSync(join(dir, "git"), `#!/bin/sh\ncase "$*" in *"remote get-url origin"|*"remote get-url --push --all origin") echo '${transport}'; exit 0;; esac\nexec '${realGit}' -c 'url.${bare}.insteadOf=${transport}' "$@"\n`, { mode: 0o755 });
+	const other = join(dir, "other.git");
+	git(h.b.clone, "clone", "--bare", bare, other);
+	const initial = git(other, "rev-parse", "refs/heads/repair");
+	const pushLog = join(dir, "push-args");
+	writeFileSync(join(dir, "git"), `#!/bin/sh\ncase "$*" in
+ *"remote get-url origin"|*"remote get-url --push --all origin") echo '${transport}'; exit 0;;
+ *" push "*) printf '%s\\n' "$*" >> '${pushLog}';;
+esac\nexec '${realGit}' -c 'url.${other}.insteadOf=${transport}' "$@"\n`, { mode: 0o755 });
+	const assertPush = () => {
+		const calls = readFileSync(pushLog, "utf8").trim().split("\n");
+		assert.equal(calls.length, 1);
+		assert.match(calls[0]!, / push --recurse-submodules=no -- origin [a-f0-9]{40}:refs\/heads\/repair$/);
+		assert.doesNotMatch(calls[0]!, /(?:^|\s)(?:--force\S*|-f|\+\S+)/);
+		assert.equal(git(other, "rev-parse", "refs/heads/repair"), initial);
+	};
 	const originalGh = forgeGh(t, h);
 	const count = join(dir, "observations");
 	writeFileSync(join(dir, "gh"), `#!/bin/sh
@@ -390,6 +404,7 @@ esac\n`, { mode: 0o755 });
 		assert.equal(h.git(job.id, "log", "-1", "--format=%s"), "WIP: freeze checkpoint");
 		assert.equal(h.originRefs()["refs/heads/repair"], head);
 		assert.equal(h.originRefs()[`refs/heads/${job.id}`], undefined);
+		assertPush();
 		return;
 	}
 	h.setScript({ turns: [[
@@ -407,4 +422,5 @@ esac\n`, { mode: 0o755 });
 	assert.match(results(h, "pr_create")[0]!.text, /Bound to existing PR/);
 	assert.equal(originalGh.calls().some((line) => line.startsWith("pr create")), false);
 	assert.equal(h.record(job.id)?.receipts?.find((r) => r.kind === "pr")?.url, url);
+	assertPush();
 });

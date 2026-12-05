@@ -1,0 +1,5 @@
+#!/bin/sh
+# Git sends its advertised old OID in the update; refuse any other ref, tip, or extra update.
+IFS=' ' read -r local_ref new remote_ref old || exit 1
+[ "$1" = origin ] && [ "$new" = "$CP_REPAIR_NEW" ] && [ "$remote_ref" = "$CP_REPAIR_REF" ] &&
+    [ "$old" = "$CP_REPAIR_OLD" ] && ! IFS= read -r extra

@@ -1,10 +1,12 @@
+import { accessSync, constants } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { githubRepoFromCloneUrl } from "../mandate.ts";
 import { type RepairBinding, saveRepairBinding } from "../repair-binding.ts";
 import { exec, type ForgeJob } from "./native-gh-read.ts";
 
 export async function verifyRepair(job: ForgeJob, binding: RepairBinding, env: NodeJS.ProcessEnv, push = false): Promise<string> {
-	const run = async (file: "gh" | "git", args: string[]) => {
-		const result = await exec(file, file === "git" ? ["--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args] : args, job.worktree, env);
+	const run = async (file: "gh" | "git", args: string[], commandEnv = env) => {
+		const result = await exec(file, file === "git" ? ["--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args] : args, job.worktree, commandEnv);
 		if (!result.ok) throw new Error(`${file} ${args[0]} failed: ${result.out}`);
 		return result.out;
 	};
@@ -25,8 +27,12 @@ export async function verifyRepair(job: ForgeJob, binding: RepairBinding, env: N
 	await run("git", ["merge-base", "--is-ancestor", old, sha]);
 	if (push) {
 		const ref = `refs/heads/${head}`;
-		// The explicit lease compares old atomically; the immutable source SHA above proves this can only fast-forward.
-		await run("git", ["-c", "push.followTags=false", "push", "--recurse-submodules=no", `--force-with-lease=${ref}:${old}`, "--", target, `${sha}:${ref}`]);
+		const hooks = fileURLToPath(new URL("./repair-hooks/", import.meta.url));
+		// Git silently skips a missing or non-executable hook; the advertised-tip check is mandatory.
+		accessSync(`${hooks}pre-push`, constants.X_OK);
+		await run("git", ["-c", `core.hooksPath=${hooks}`, "-c", "remote.origin.mirror=false", "-c", "push.followTags=false",
+			"push", "--recurse-submodules=no", "--", "origin", `${sha}:${ref}`],
+			{ ...env, CP_REPAIR_NEW: sha, CP_REPAIR_REF: ref, CP_REPAIR_OLD: old });
 		saveRepairBinding(job.runDir, { ...binding, pushed: sha });
 	}
 	return sha;
