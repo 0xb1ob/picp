@@ -308,7 +308,8 @@ test(CXF3, { skip, timeout: 300_000 }, async (t) => {
 //   both the push and the checkpoint answer the named workflow_scope_missing error and origin has no job branch.
 const CXF4 = "CXF-4: a codex git_push and freeze checkpoint refused for the workflow scope name workflow_scope_missing";
 test(CXF4, { skip, timeout: 420_000 }, async (t) => {
-	const files = { ".github/workflows/ci.yml": "name: ci\n" };
+	const files = { ".github/workflows/ci.yml": "name: ci\n", ".gitignore": "ignored.tmp\n", "inputs.md": "reference" };
+	const preserved = ["attachment-1-inputs.md", "inputs.md", "build.log", "fix.patch", "task.diff", "bundle.tar.gz", ".cp-state", "transcript.txt", "proof.md", "evidence.json"];
 	const options = { native: { codex_ship: true }, files, ship: true, mandateDefaults: "scaffold" as const };
 	const h = await codexWorkerHome(t, options);
 	const job = await h.job("pr", "ship");
@@ -325,18 +326,21 @@ test(CXF4, { skip, timeout: 420_000 }, async (t) => {
 	h.setScript({ turns: [[
 		{ kind: "shell", command: "printf 'name: ci2\\n' > .github/workflows/ci.yml" },
 		tool("git_commit", { message: "ci", paths: [".github/workflows/ci.yml"] }), tool("git_push", {}),
+		{ kind: "shell", command: `touch ignored.tmp wip-two.txt ${preserved.filter(p => p !== "inputs.md").join(" ")}` },
+		{ kind: "shell", command: "echo changed >> inputs.md" },
 		{ kind: "shell", command: "printf 'half done\\n' > wip.txt" }, { kind: "hold", marker: "held" },
 	]] });
 	const gate = join(h.root, "parent-gate");
 	const wait = `for i in $(seq 1500); do [ -f "${gate}" ] && break; sleep 0.2; done`;
-	const running = h.run([job.dispatch({ task: "Rename the CI workflow." }), step("bash", { command: wait })]);
+	const running = h.run([job.dispatch({ task: "Rename the CI workflow.", attachments: ["inputs.md"] }), step("bash", { command: wait })]);
 	const midTurn = "the codex implementer is mid-turn";
 	await waitFor(() => existsSync(join(h.state, "held")), Boolean, { timeoutMs: 120_000, what: midTurn });
 	const parent = h.b.parents.at(-1)!;
 	const records = parent.records().length;
 	await parent.prompt("/cp-drain 120 freeze");
-	await parent.waitFor((r) => parent.records().indexOf(r) >= records && r.type === "extension_ui_request"
+	const drain = await parent.waitFor((r) => parent.records().indexOf(r) >= records && r.type === "extension_ui_request"
 		&& String(r.message).startsWith("DRAIN:"), 60_000);
+	assert.match(String(drain.message), /committed untracked: \["wip-two.txt","wip.txt"\]/);
 	const settledIdle = "the frozen worker settles idle";
 	const settled = () => ofType(h, job.id, "agent_settled").length > 0;
 	await waitFor(settled, Boolean, { timeoutMs: 60_000, what: settledIdle });
@@ -347,13 +351,16 @@ test(CXF4, { skip, timeout: 420_000 }, async (t) => {
 	const named = "^workflow_scope_missing: GitHub refused the push: the token cannot create or update workflow "
 		+ "`\\.github\\/workflows\\/ci\\.yml`\\. .*Nothing was pushed\\.";
 	assert.match(push?.text ?? "", new RegExp(named));
-	type Checkpoint = { head?: string; pushed?: boolean; error?: string; preserved?: string[]; staged?: string[] } | undefined;
+	type Checkpoint = { head?: string; pushed?: boolean; error?: string; preserved?: string[]; staged?: string[]; untracked?: string[] } | undefined;
 	const checkpoint = ofType(h, job.id, "native_checkpoint")[0]?.payload as Checkpoint;
 	const head = h.git(job.id, "rev-parse", "HEAD");
 	assert.deepEqual([checkpoint?.head, checkpoint?.pushed], [head, false], JSON.stringify(checkpoint));
 	assert.match(checkpoint?.error ?? "", /^workflow_scope_missing: /, JSON.stringify(checkpoint));
-	assert.deepEqual(checkpoint?.preserved, ["legacy.txt"]);
-	assert.deepEqual(checkpoint?.staged, ["wip.txt"]);
+	assert.deepEqual(checkpoint?.preserved?.sort(), [...preserved, "legacy.txt"].sort());
+	assert.deepEqual(checkpoint?.staged, ["wip-two.txt", "wip.txt"]);
+	assert.deepEqual(checkpoint?.untracked, checkpoint?.staged);
+	assert.deepEqual(h.git(job.id, "diff", "--name-only", "HEAD^", "HEAD").split("\n"), checkpoint?.staged);
+	for (const name of [...preserved, "ignored.tmp"]) assert.ok(existsSync(join(h.worktree(job.id), name)), name);
 	assert.equal(h.git(job.id, "ls-files", "--", "legacy.txt"), "");
 	assert.equal(readFileSync(join(h.worktree(job.id), "legacy.txt"), "utf8"), "keep me");
 	assert.equal(h.git(job.id, "log", "-1", "--format=%s"), "WIP: freeze checkpoint");
@@ -441,7 +448,7 @@ esac\n`, { mode: 0o755 });
 			assert.match(payload.error, /Bound push destination changed/);
 			assert.equal(h.originRefs()["refs/heads/repair"], initial);
 		} else {
-			assert.deepEqual(checkpoint?.payload, { head, pushed: true, type: "native_checkpoint", preserved: [], staged: mode === "clean" ? [] : ["README.md"] });
+			assert.deepEqual(checkpoint?.payload, { head, pushed: true, type: "native_checkpoint", preserved: [], untracked: [], staged: mode === "clean" ? [] : ["README.md"] });
 			assert.ok(existsSync(join(dir, "selection-isolated")));
 			assert.equal(h.git(job.id, "log", "-1", "--format=%s"), mode === "clean" ? "already pushed" : "WIP: freeze checkpoint");
 			assert.equal(h.originRefs()["refs/heads/repair"], head);

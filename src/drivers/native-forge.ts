@@ -325,8 +325,9 @@ export async function codexCheckpointCommit(job: ForgeJob, options: CodexCheckpo
 	const head = await git(["rev-parse", "HEAD"]);
 	if (!head.ok) return { error: bounded(head.out) };
 	const omitted = new Set(unstage);
+	const committedPaths = preview.filter(p => !omitted.has(p));
 	const excluded = {
-		preserved: options.selection.preserved, staged: preview.filter(p => !omitted.has(p)),
+		preserved: options.selection.preserved, staged: committedPaths, untracked: committedPaths.filter(p => options.selection.fresh.has(p)),
 		...(hits.length > 0 ? { excluded: hits.slice(0, GATE_NAMES_MAX) } : {}), ...(held.length > 0 ? { unreviewed: held.slice(0, GATE_NAMES_MAX) } : {}),
 	};
 	if (!options.push) return { head: head.out, pushed: false, ...excluded };
