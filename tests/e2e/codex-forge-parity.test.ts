@@ -309,7 +309,11 @@ test(CXF3, { skip, timeout: 300_000 }, async (t) => {
 const CXF4 = "CXF-4: a codex git_push and freeze checkpoint refused for the workflow scope name workflow_scope_missing";
 test(CXF4, { skip, timeout: 420_000 }, async (t) => {
 	const files = { ".github/workflows/ci.yml": "name: ci\n", ".gitignore": "*.cache\nignored.tmp\n*.localcfg\nbuild.log\n", "inputs.md": "reference", "replaced": "old file" };
-	const preserved = ["attachment-1-inputs.md", "inputs.md", "build.log", "fix.patch", "task.diff", "bundle.tar.gz", "backup.tar.lz", "backup.tlz", "bundle.cpio", "bundle.whl", ".cp-state", "transcript.txt", "proof.md", "evidence.json"];
+	const archives = [
+		..."tar cpio zip 7z rar gz tgz bz2 xz lz lzma lzo zst br z".split(" ").flatMap(ext => [`x.${ext}`, `x.${ext}.backup`]),
+		"x.tar.lz", "x.tar.zst", "x.cpio.gz", "backup.tlz", "bundle.whl",
+	];
+	const preserved = ["attachment-1-inputs.md", "inputs.md", "build.log", "fix.patch", "task.diff", ...archives, ".cp-state", "transcript.txt", "proof.md", "evidence.json"];
 	const options = { native: { codex_ship: true }, files, ship: true, mandateDefaults: "scaffold" as const };
 	const h = await codexWorkerHome(t, options);
 	const job = await h.job("pr", "ship");
@@ -372,7 +376,11 @@ if (!fs.existsSync('${last}')) {
 	assert.deepEqual(checkpoint?.preserved?.sort(), [...preserved, last, "legacy.txt", "old.localcfg", "replaced/trace.log"].sort());
 	assert.deepEqual(checkpoint?.staged, [".gitignore", "new.localcfg", "replaced", "wip-two.txt", "wip.txt"]);
 	assert.deepEqual(checkpoint?.untracked, ["new.localcfg", "wip-two.txt", "wip.txt"]);
-	assert.deepEqual(h.git(job.id, "diff", "--name-only", "HEAD^", "HEAD").split("\n"), checkpoint?.staged);
+	const committed = h.git(job.id, "diff", "--name-only", "HEAD^", "HEAD").split("\n");
+	assert.deepEqual(committed, checkpoint?.staged);
+	for (const name of archives) {
+		assert.deepEqual([checkpoint?.preserved?.includes(name), existsSync(join(h.worktree(job.id), name)), committed.includes(name)], [true, true, false], name);
+	}
 	for (const name of [...preserved, "ignored.tmp", "old.localcfg", "replaced/trace.log"]) assert.ok(existsSync(join(h.worktree(job.id), name)), name);
 	assert.equal(h.git(job.id, "diff", "--cached", "--name-only"), "");
 	assert.equal(h.git(job.id, "ls-files", "--", "legacy.txt"), "");

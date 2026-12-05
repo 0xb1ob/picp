@@ -33,7 +33,11 @@ export async function recordBaseline(cwd: string, run: string, clone: string, so
 	writeFileSync(file(run), JSON.stringify([...(await names(cwd, "ls-files", "--others", "-z")), ...(await staged(cwd)), ...inputs]), { mode: 0o600 });
 }
 
-const artifact = /(?:^|\/)\.cp-|\.tar\.|\.(?:log|patch|diff|zip|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|tzst|tlz|7z|rar|jar|war|whl|lz4|lzma|cab|cpio|ar|deb|rpm|pax)$|(?:transcript|proof|evidence)/i;
+const archiveSuffixes = new Set("tar cpio zip 7z rar gz tgz bz2 xz lz lzma lzo zst br z tbz tbz2 txz tzst tlz jar war whl lz4 cab ar deb rpm pax".split(" "));
+function artifact(path: string): boolean {
+	return /(?:^|\/)\.cp-|\.(?:log|patch|diff)$|transcript|proof|evidence/i.test(path)
+		|| basename(path).toLowerCase().split(".").slice(1).some(suffix => archiveSuffixes.has(suffix));
+}
 
 export async function leaseSelection(cwd: string, run: string, requested?: string[]) {
 	const baseline: unknown = JSON.parse(readFileSync(file(run), "utf8"));
@@ -41,7 +45,7 @@ export async function leaseSelection(cwd: string, run: string, requested?: strin
 	const held = new Set(baseline), index = new Set(await staged(cwd));
 	const ref = binding(run);
 	const logical = new Set(ref ? verifyGeneration(run, ref.digest).map(f => f.name) : []);
-	const preserve = (p: string) => held.has(p) || logical.has(basename(p)) || artifact.test(p) || p.split("/").includes("approved-inputs");
+	const preserve = (p: string) => held.has(p) || logical.has(basename(p)) || artifact(p) || p.split("/").includes("approved-inputs");
 	const explicit = new Set(requested);
 	const unexpected = [...index].filter(p => !explicit.has(p) || preserve(p));
 	if (unexpected.length) throw new Error(`unexpected staged paths preserved: ${JSON.stringify(unexpected)}`);
@@ -49,7 +53,7 @@ export async function leaseSelection(cwd: string, run: string, requested?: strin
 	const changed = new Set([...(await names(cwd, "diff", "--no-renames", "--name-only", "-z")), ...fresh]);
 	const preserved = [...changed].filter(preserve);
 	if (!requested) for (const p of await names(cwd, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")) {
-		if (artifact.test(p) || logical.has(basename(p))) preserved.push(p);
+		if (artifact(p) || logical.has(basename(p))) preserved.push(p);
 	}
 	const paths = requested ?? [...changed].filter(p => !preserve(p));
 	for (const p of paths) if (preserve(p) || (!changed.has(p) && !index.has(p))) throw new Error(`not a selectable changed path: ${JSON.stringify(p)}`);
