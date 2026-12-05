@@ -2736,6 +2736,19 @@ So the parent freezes the task and hands it to the reviewer as a second file:
 
 ## Diff review
 
+The packet is regenerated for each attempt from the canonical clone, not the recyclable lease.
+The pushed branch must belong to a dispatched ship job. Resolve its base with the default-base
+rule and compare `origin/<base>...origin/<branch>` (merge base), not the two-dot comparison
+teardown uses to prove that changes landed. Count the full name-status list before reading hunks:
+`stat_overflow` goes straight to a policy escalation without spending a reviewer call. Within the
+file cap, keep the full stat and include whole files in git order up to the byte budget. List
+every omitted path. The diff stays in the packet; only paths, counts and bounded reasons travel.
+
+Diff review shares the plan gate's verdict and operational-failure handling. Flags alone do not veto;
+only a high-severity, high-confidence finding calls for revision. Attempts are bounded per branch,
+not per artifact. Record the pushed SHA and diff statistics with the verdict. A revision goes to
+the existing implementer on the same PR, subject to the final-fix rules at the attempt cap.
+
 A post-implementation review of the diff a pushed branch introduces, distinct from the gate above (which reviews a research *plan* before any code exists). Like the gate, a diff review runs with a **scratch cwd and a fresh-context reviewer worker**, spawned against the canonical project clone once the implementer has reported. The subject is a three-dot diff (merge-base diff, matching a PR view: `git diff origin/<base>...origin/<branch>`), never a two-dot form. Reuses the gate's verdict/cause vocabulary verbatim (`GateFlagsSchema`, `GateCauseSchema`, `GATE_CAUSES`, `GateVerdictValueSchema`, `GATE_VERDICTS`) rather than forking it; only the persisted shape differs (`DiffVerdictSchema` vs `GateVerdictSchema`), because a diff verdict needs two fields (`head_sha`, `diff_stat`) that the gate never needs and must not grow just to carry.
 
 Implemented in [`src/diff-review.ts`](../src/diff-review.ts) (`DiffReview`, orchestrator, and `materializeDiff`, the bounded diff capture). `cp_review` is always callable as a tool for any `kind:ship` job whose branch is on origin, and **the standing rule is that every `kind:ship` `delivery:pr` job gets one** (§Diff review is mandatory for a PR). `PipelineRecord.review.enabled` is not that rule: it is the narrower question of whether `PipelineRunner.advance()` runs the review *for* the parent inside a pipeline. When opted in at pipeline start, a `flagged` diff escalate — where the reviewer found the diff sound and only `destructive_scope` and/or `blocking_unknowns` forced the escalate — is an answerable authorization (`state/checkpoints/<ship-id>.diff.json`, the second checkpoint), exactly like a `flagged` gate escalate.

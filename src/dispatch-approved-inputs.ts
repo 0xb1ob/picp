@@ -3,11 +3,13 @@ import { join, resolve } from "node:path";
 import { paths } from "./contracts.ts";
 import { bindGeneration, binding, generationDir, publishGeneration, requestKey, verifyGeneration } from "./approved-inputs.ts";
 import { captureAttachments } from "./task-references.ts";
-import { checkFrozenAddenda, readTaskAddenda, taskAddendaText } from "./task-addenda.ts";
+import { checkFrozenAddenda, readTaskAddenda, taskAddendaText, withInputLock } from "./task-addenda.ts";
+import { CheckpointStore } from "./checkpoint.ts";
+import { frameImplementerTask } from "./pipeline.ts";
 import type { DispatchRequest, ResolvedTask } from "./dispatch.ts";
 import { assertBriefIsSafe } from "./worker-manager.ts";
 
-export function dispatchInputs(home: string, clone: string, request: DispatchRequest, load: () => ResolvedTask, live: boolean) {
+export function dispatchInputs(home: string, clone: string, request: DispatchRequest, load: () => ResolvedTask, live: boolean, scope: string) {
 	const run = join(home, paths.runDir(request.jobId));
 	const ask = join(run, "ask-question");
 	if (request.askQuestion) {
@@ -35,12 +37,20 @@ export function dispatchInputs(home: string, clone: string, request: DispatchReq
 	if (replay && bound && replay !== bound.digest) verifyGeneration(run, replay);
 	const digest = bound?.digest ?? replay;
 	const capture = () => {
-		if (gate && request.framedTask === undefined) throw new Error(`${request.jobId}: missing verified checkpoint task`);
-		const task = request.framedTask === undefined ? load() : { forBrief: "", forInference: request.framedTask };
+		let gateFiles: ReturnType<typeof verifyGeneration> = [];
+		let task: ResolvedTask;
+		if (gate) {
+			const checkpoint = new CheckpointStore(home).get(request.jobId);
+			if (checkpoint?.decision !== "approved" || checkpoint.research_id !== gate.jobId || checkpoint.evidence?.[0] !== `approved inputs: ${gate.digest}`) throw new Error(`${request.jobId}: handoff differs from approved checkpoint`);
+			gateFiles = verifyGeneration(join(home, paths.runDir(gate.jobId)), gate.digest);
+			const plan = gateFiles.find(file => file.name === "plan.md");
+			if (!plan) throw new Error(`${gate.jobId}: missing approved plan.md`);
+			task = { forBrief: "", forInference: frameImplementerTask({ researchId: gate.jobId, shipId: request.jobId, scope, body: plan.text }) };
+		} else task = load();
 		const addenda = taskAddendaText(readTaskAddenda(home, request.jobId));
 		if (!request.taskFile) assertBriefIsSafe(task.forBrief, `task for ${request.jobId}`);
 		return [{ name: "task.md", text: task.forInference }, ...(addenda ? [{ name: "addenda.md", text: addenda }] : []),
-			...captureAttachments(home, clone, request.attachments ?? []), ...(gate ? verifyGeneration(join(home, paths.runDir(gate.jobId)), gate.digest) : [])];
+			...captureAttachments(home, clone, request.attachments ?? []), ...gateFiles];
 	};
 	const files = digest ? verifyGeneration(run, digest) : capture();
 	const body = files.find(f => f.name === "task.md");
@@ -52,14 +62,13 @@ export function dispatchInputs(home: string, clone: string, request: DispatchReq
 		checkFrozenAddenda(home, request.jobId, addenda);
 		return staged ??= publishGeneration(run, files);
 	};
-	const commit = () => {
+	const commit = () => withInputLock(run, () => {
 		const id = stage();
 		verifyGeneration(run, id);
 		const current = binding(run);
 		if (!current && !bound) bindGeneration(run, { request: key, digest: id, initial: replay ?? id, ...(gate ? { gate } : {}) });
 		else if (current?.digest !== id || current.request !== key || current.gate?.jobId !== gate?.jobId || current.gate?.digest !== gate?.digest) throw new Error(`${request.jobId}: approved inputs changed during admission; retry`);
-		checkFrozenAddenda(home, request.jobId, addenda);
-	};
+	});
 	request.deferInputs?.(stage, commit);
 	const note = () => (request.taskFile || request.attachments?.length) ? `\n\nApproved inputs (${stage()}): ${generationDir(run, stage())}\nRead these frozen files in full (Codex: use read_input by logical name): ${files.map(f => f.name).join(", ")}.` : "";
 	return { task: { forBrief: request.taskFile ? `Task source: ${resolve(request.taskFile)} (provenance only). Read the frozen task.md.` : body.text, forInference: body.text }, get note() { return note(); }, commit, addenda };

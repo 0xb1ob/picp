@@ -8,6 +8,7 @@ import { policyFromLegacy } from "../../src/viewer/schedule-policy.ts";
 import { COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, MockProvider, startPiChild, waitFor } from "../harness/index.ts";
 import { dispatchS29 } from "../harness/dispatch-s29.ts";
 import { addTaskAddendum } from "../../src/task-addenda.ts";
+import { acquireLockAt } from "../../src/settings-lock.ts";
 import { paths } from "../../src/contracts.ts";
 import { chmodSync, existsSync, rmSync } from "node:fs";
 
@@ -54,6 +55,34 @@ for (const corrupt of [false, true, "missing", "journal"] as const) {
 		function requireBrief() { try { return readFileSync(join(b.home, paths.briefFile(job.id)), "utf8"); } catch { return undefined; } }
 	});
 }
+
+test("S28: first binding and amendment contend on one job lock across processes before replay", { timeout: 120_000 }, async t => {
+	const b = await dispatchS29(t), model = b.provider.addScript("locked", [{ kind: "text", text: "received" }]);
+	const create = (title: string) => b.ledger.create({ title, project: "demo", kind: "ship", delivery: "local" });
+	const job = await create("dependent"), blocker = await create("first");
+	await b.ledger.addDep(job.id, blocker.id);
+	const run = join(b.home, paths.runDir(job.id)), task = join(b.home, "task.md");
+	writeFileSync(task, "approved task");
+	const call = { name: "cp_dispatch", args: { job_id: job.id, task_file: task, model } };
+	const lock = acquireLockAt(join(run, "approved-inputs.lock"));
+	assert.ok(lock.ok);
+	try {
+		const [armed, amend] = await b.run([{ kind: "tool_calls", calls: [call] }, { kind: "tool_calls", calls: [{ name: "cp_job", args: { action: "amend", job_id: job.id, text: "Include tests", quote: "Include tests", reason: "scope" } }] }], {}, "Include tests");
+		assert.equal(armed?.result.details?.state, "armed");
+		assert.match(JSON.stringify(armed?.result), /binding deferred to replay/);
+		assert.match(JSON.stringify(amend?.result), /approved-inputs.lock/);
+		assert.equal(existsSync(join(run, "approved-inputs", "dispatch.json")), false);
+		assert.equal(existsSync(join(b.home, paths.taskAddendaFile(job.id))), false);
+	} finally { lock.release(); }
+	await b.closeParents();
+	await b.run([{ kind: "tool_calls", calls: [call] }]);
+	await b.closeParents();
+	await addTaskAddendum({ ledger: b.ledger, jobId: job.id, text: "Include tests", quote: "Include tests", reason: "scope", operatorTexts: ["Include tests"] });
+	await b.ledger.close(blocker.id, "completed");
+	await b.run([]);
+	await waitFor(() => existsSync(join(b.home, paths.briefFile(job.id))), Boolean, { what: "replayed worker brief" });
+	assert.match(readFileSync(join(b.home, paths.briefFile(job.id)), "utf8"), /Include tests/);
+});
 
 for (const [kind, variant, title] of [
 	["queue", "stale", "S28: queue startup drops stale requests"],

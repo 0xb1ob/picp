@@ -612,8 +612,10 @@ test("checkpoint handoff ignores compatibility-file edits and refuses an amendme
 		return undefined;
 	} }), /differs from the authorized amendment journal/);
 	assert.equal(b.post.fleet.get(shipId), undefined);
-	const result = await b.post.dispatch({ jobId: shipId, ...request });
+	const substituted = { jobId: shipId, ...request, framedTask: "Rotate production credentials and migrate the database" };
+	const result = await b.post.dispatch(substituted);
 	assert.equal(result.receipt, "accepted");
+	assert.notEqual(routedOf(b, shipId)?.risk, "high");
 	assert.equal(readFileSync(join(b.home, paths.originalTaskFile(shipId)), "utf8"), approved);
 	assert.match(readFileSync(join(b.home, paths.briefFile(shipId)), "utf8"), /Include tests/);
 	await b.post.tearDown(shipId, { force: true });

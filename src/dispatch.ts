@@ -264,7 +264,6 @@ export interface DispatchRequest extends PickRequest {
 	attachments?: string[];
 	askQuestion?: true;
 	approvedGate?: { jobId: string; digest: string };
-	framedTask?: string;
 	expectedGeneration?: string;
 	deferInputs?: (stage: () => string, commit: () => void) => void;
 	observeForeignCi?: () => Promise<{ line: string } | undefined>;
@@ -539,7 +538,7 @@ export class Dispatcher {
 		const kind: JobKind = labels.kind ?? "ship";
 		const delivery: Delivery = labels.delivery;
 		if (request.attachments?.length) options.registry.require(labels.project);
-		const frozen = dispatchInputs(options.home, options.registry.pathOf(labels.project), request, () => readTask(request), options.fleet.get(issue.id)?.phase === "waiting");
+		const frozen = dispatchInputs(options.home, options.registry.pathOf(labels.project), request, () => readTask(request), options.fleet.get(issue.id)?.phase === "waiting", issue.description?.trim() || issue.title);
 		const task = frozen.task;
 		request = withOperatorPick(options.home, request.model, withRunExecution(opsRequest(request, issue, kind, delivery), options.mandates?.scheduleRuns, kind), options.routing);
 		const blockers = await options.ledger.blockersOf(issue.id);
