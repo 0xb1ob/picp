@@ -326,7 +326,12 @@ test("CX-S6: literal fixture data is written but a Codex login read is denied", 
 		{ kind: "shell", command: 'cat "$CODEX_HOME/auth.json"' },
 		{ kind: "message", text: "Finished." },
 	]] });
-	await h.run([job.dispatch({ task: "Edit fixture.txt." }), h.waitEvent(job.id, "native_run")]);
+	const ends = await h.run([job.dispatch({ task: "Check .github/workflows/build.yml" }), h.waitEvent(job.id, "native_run")]);
+	const admission = ends.find((each) => each.toolName === "cp_dispatch");
+	assert.notEqual(admission?.isError, true, text(admission));
+	const note = admission?.result.details?.admission_note;
+	assert.match(String(note), /build\.yml is excluded by home mandate defaults.*owner: operator.*file a blocked/i);
+	assert.ok(fakePrompts(h.state)[0]?.text.includes(String(note)));
 	assert.equal(readFileSync(join(h.worktree(job.id), "fixture.txt"), "utf8"), fixture);
 	const [run] = await h.runs(job.id);
 	assert.equal(run?.denials, 3, JSON.stringify(run));

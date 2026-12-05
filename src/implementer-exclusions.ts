@@ -13,8 +13,15 @@ export function exclusionSources(store: MandateStore, jobId: string, project?: s
 
 function* declaredTargets(task: string): Generator<string> {
 	let list = false;
+	let fence: string | undefined;
 	for (const line of task.split(/\r?\n/)) {
 		const text = line.trim();
+		const marker = /^(?:`{3,}|~{3,})/.exec(text)?.[0];
+		if (fence) {
+			if (marker === text && marker.startsWith(fence)) fence = undefined;
+			continue;
+		}
+		if (marker) { fence = marker; continue; }
 		const heading = /^(?:files|edits|targets|checks):\s*(.*)$/i.exec(text);
 		if (heading) list = true;
 		else if (!text || /^(?:#+\s|[\w ][\w -]*:)/.test(text)) list = false;

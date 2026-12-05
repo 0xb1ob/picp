@@ -80,3 +80,20 @@ test("EX-2: a declared excluded workflow check names its owner before lease", { 
 	assert.ok(readFileSync(join(h.b.home, paths.briefFile(id)), "utf8").includes(String(note)));
 	assert.ok(h.record(id)?.worktree);
 });
+
+test("EX-3: a fenced Checks line is fixture data, not a dispatch target", { skip: NATIVE, timeout: 300_000 }, async (t) => {
+	let id = "";
+	const h = await nativeWorkerHome(t, [
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => blocked(id) } as ClaudeToolUse] },
+		{ kind: "text", text: "Reported." },
+	]);
+	const job = await h.job("ship");
+	id = job.id;
+	const fixture = "Write fixture.txt with this literal body:\n```text\nChecks: .github/workflows/build.yml\n```";
+	const ends = await h.run([job.dispatch(fixture), h.awaitEnvelope(id)]);
+	const admission = ends.find((each) => each.toolName === "cp_dispatch");
+	assert.notEqual(admission?.isError, true, JSON.stringify(admission?.result.content));
+	const note = admission?.result.details?.admission_note;
+	assert.match(String(note), /build\.yml is excluded by home mandate defaults.*owner: operator.*file a blocked/i);
+	assert.ok(readFileSync(join(h.b.home, paths.briefFile(id)), "utf8").includes(String(note)));
+});
