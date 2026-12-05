@@ -62,14 +62,16 @@ test("EX-2: a declared excluded workflow check names its owner before lease", { 
 		{ kind: "tool_calls", calls: [{ name: "cp_mandate", args: { action: "issue", projects: ["demo"], objective: job.id, job_ids: [job.id], exclude_paths: [".github/workflows/"] } }] },
 		job.dispatch("Files: fixtures/build.yml, .github/workflows/build.yml"),
 		job.dispatch("Checks:\n- fixtures/build.yml\n- `.github/workflows/build.yml`"),
+		job.dispatch("Checks:\n- fixtures/build.yml\n\n- .github/workflows/build.yml"),
+		job.dispatch("```inline example```\nChecks: .github/workflows/build.yml"),
 	]);
 	const denied = ends.filter((each) => each.toolName === "cp_dispatch");
-	assert.equal(denied.length, 2);
+	assert.equal(denied.length, 4);
 	for (const end of denied) assert.match(JSON.stringify(end.result.content), /\.github\/workflows\/build\.yml is excluded by mandate md-.*\(\.github\/workflows\/\).*operator/i);
 	assert.equal(existsSync(join(h.b.home, paths.runDir(id))), false);
 	await h.b.closeParents();
 	const admitted = await h.run([
-		job.dispatch("Edit fixtures/build.yml to contain the string '.github/workflows/build.yml'; leave .github/workflows/build.yml untouched."), h.awaitEnvelope(id),
+		job.dispatch("Checks:\n- fixtures/build.yml\n\nEdit fixtures/build.yml to contain the string '.github/workflows/build.yml'; leave the following path untouched:\n- .github/workflows/build.yml"), h.awaitEnvelope(id),
 		job.dispatch("Edits: .github/workflows/build.yml"),
 	]);
 	assert.match(JSON.stringify(admitted.filter((each) => each.toolName === "cp_dispatch")[1]?.result.content), /excluded.*operator/i);

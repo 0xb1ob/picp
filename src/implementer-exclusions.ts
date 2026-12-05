@@ -21,11 +21,17 @@ function* declaredTargets(task: string): Generator<string> {
 			if (marker === text && marker.startsWith(fence)) fence = undefined;
 			continue;
 		}
-		if (marker) { fence = marker; continue; }
+		if (!text) continue;
+		if (marker && !(marker.startsWith("`") && text.includes("`", marker.length))) {
+			list = false;
+			fence = marker;
+			continue;
+		}
 		const heading = /^(?:files|edits|targets|checks):\s*(.*)$/i.exec(text);
-		if (heading) list = true;
-		else if (!text || /^(?:#+\s|[\w ][\w -]*:)/.test(text)) list = false;
-		const items = heading?.[1] ?? (list ? /^(?:[-*+]|\d+[.)])\s+(.+)$/.exec(text)?.[1] : undefined);
+		const bullet = /^(?:[-*+]|\d+[.)])\s+(.+)$/.exec(text);
+		list = Boolean(heading || (list && bullet));
+		if (!list) continue;
+		const items = heading?.[1] ?? bullet?.[1];
 		if (!items) continue;
 		for (const item of items.split(",")) {
 			const path = /^(?:([`'"])(.+)\1|([^\s`'"]+))$/.exec(item.trim());
