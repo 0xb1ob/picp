@@ -3,10 +3,11 @@
  * extension, and the outcome is read from the worktree and the run log's tool results.
  */
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { paths } from "../../src/contracts.ts";
+import { LAYOUT, paths } from "../../src/contracts.ts";
+import { SCAFFOLD_MANDATE_DEFAULTS } from "../../src/mandate-defaults.ts";
 import { routeNamed, type ScriptStep, treehouseAvailable, waitFor } from "../harness/index.ts";
 import { offeredTools, packageBench } from "../harness/package-home.ts";
 
@@ -114,7 +115,7 @@ test("apply_patch commit edges: path clashes, read-only files, BOM, squatted sid
 		bash(() => [
 			"printf '\\357\\273\\277one\\ntwo\\n' > bom.txt && printf 'ro\\n' > ro.txt && chmod 444 ro.txt && chmod 755 tool.sh",
 			"mkdir bin && printf '\\377\\376\\000' > bin/tool.bin && chmod 755 bin/tool.bin",
-			"mkdir locked && printf 'x\\n' > locked/x.txt && chmod 555 locked",
+			"mkdir locked && printf 'x\\n' > locked/x.txt && chmod 555 locked && printf 'secret\\n' > priv.txt && chmod 600 priv.txt",
 			`ln -s /nonexistent scratch/.apply_patch-${pid()}-new0 && ln -s /nonexistent scratch/.apply_patch-${pid()}-old0`,
 		].join(" && ")),
 		patch("*** Add File: cx/f", "+f", "*** Add File: cx", "+c"),
@@ -124,6 +125,7 @@ test("apply_patch commit edges: path clashes, read-only files, BOM, squatted sid
 		patch("*** Update File: scratch/s.txt", "@@", "-s", "+S"),
 		{ kind: "tool_calls", calls: [{ name: "apply_patch", args: () =>
 			envelope(["*** Update File: coll/c.txt", "@@", "-c", "+C", `*** Add File: coll/.apply_patch-${pid()}-old0`, "+mine"]) }] },
+		patch("*** Update File: priv.txt", "@@", "-secret", "+SECRET"),
 		patch("*** Update File: notes/a.txt", "@@", "-alpha", "+ALPHA", "*** Add File: fresh/dir/new.txt", "+new",
 			"*** Delete File: bin/tool.bin", "*** Delete File: tool.sh", "*** Delete File: locked/x.txt"),
 		bash("chmod 755 locked"),
@@ -136,7 +138,7 @@ test("apply_patch commit edges: path clashes, read-only files, BOM, squatted sid
 	const worktree = f.post.fleet.require(jobId).worktree;
 	const ends = await waitFor(() => toolEnds(join(f.home, paths.eventsFile(jobId))), (rows) => rows.length >= steps.length - 1,
 		{ timeoutMs: 90_000, what: "every apply_patch result" });
-	const [added, setup, clashA, clashB, bom, readOnly, squatted, collide, published] = ends;
+	const [added, setup, clashA, clashB, bom, readOnly, squatted, collide, priv, published] = ends;
 	const at = (path: string) => join(worktree, path);
 	const text = (path: string) => readFileSync(at(path), "utf8");
 	const sidecars = (dir: string) => sidecarsIn(at(dir));
@@ -166,6 +168,9 @@ test("apply_patch commit edges: path clashes, read-only files, BOM, squatted sid
 	assert.equal(text("coll/c.txt"), "C\n");
 	assert.equal(text(`coll/.apply_patch-${pid()}-old0`), "mine\n");
 	assert.deepEqual(sidecars("coll"), [`.apply_patch-${pid()}-old0`], "only the requested file carries a scratch-shaped name");
+	// A private file stays private: its new body is staged 0600 and published with the original mode.
+	assert.equal(priv?.error, false, priv?.text);
+	assert.deepEqual([text("priv.txt"), statSync(at("priv.txt")).mode & 0o777], ["SECRET\n", 0o600]);
 	if (user) {
 		// Everything before locked/x.txt is published when its backup link is refused (EACCES).
 		assert.equal(published?.error, true, published?.text);
@@ -179,4 +184,30 @@ test("apply_patch commit edges: path clashes, read-only files, BOM, squatted sid
 		assert.equal(text("locked/x.txt"), "x\n");
 		assert.deepEqual([...sidecars("."), ...sidecars("notes"), ...sidecars("bin"), ...sidecars("locked")], []);
 	}
+});
+
+// Scenario: the job's exclude_paths cover the scratch names (**/.apply_patch-*). Updating or deleting an allowed file
+//   needs a scratch file beside it, so the patch is refused before any entry is made under an excluded name.
+test("apply_patch scratch names obey the job's exclude_paths", { skip: SKIP, timeout: 300_000 }, async (t) => {
+	const f = await packageBench(t);
+	const defaults = { ...SCAFFOLD_MANDATE_DEFAULTS, exclude_paths: [...SCAFFOLD_MANDATE_DEFAULTS.exclude_paths, "**/.apply_patch-*"] };
+	writeFileSync(join(f.home, LAYOUT.mandateDefaultsFile), `${JSON.stringify(defaults, null, 2)}\n`);
+	const steps: ScriptStep[] = [
+		patch("*** Update File: README.md", "@@", "-# demo", "+# changed"),
+		patch("*** Delete File: README.md"),
+		{ kind: "hang" },
+	];
+	const jobId = await f.job("excluded", "ship");
+	const model = f.script("excluded", steps);
+	routeNamed(f.home, [model]);
+	await f.post.dispatch({ jobId, task: "Edit with apply_patch.", model, fetch: false });
+	const worktree = f.post.fleet.require(jobId).worktree;
+	const ends = await waitFor(() => toolEnds(join(f.home, paths.eventsFile(jobId))), (rows) => rows.length >= steps.length - 1,
+		{ timeoutMs: 90_000, what: "every apply_patch result" });
+	for (const end of ends) {
+		assert.equal(end.error, true, end.text);
+		assert.match(end.text, /no file was changed.*scratch file [^ ]*\.apply_patch-[^ ]* beside [^ ]*README\.md is refused: an excluded path/);
+	}
+	assert.equal(readFileSync(join(worktree, "README.md"), "utf8"), "# demo\n");
+	assert.deepEqual(sidecarsIn(worktree), [], "no entry was made under an excluded name");
 });
