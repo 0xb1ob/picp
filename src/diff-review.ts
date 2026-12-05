@@ -79,7 +79,7 @@
  */
 
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { diffReviseMessage, REVIEWER_RAW_FILE } from "./diff-revise-message.ts";
 import type { CapacityReader } from "./capacity.ts";
 import { dirname, join } from "node:path";
@@ -127,6 +127,7 @@ import type { Sender } from "./send.ts";
 import { ReviewRunsError, type ReviewRuns, type ReviewWait, type ReviewWakeup } from "./review-runs.ts";
 import { taskAddendaBlock } from "./task-addenda.ts";
 import { binding, verifyGeneration } from "./approved-inputs.ts";
+import { publishRecoveryFile } from "./gate-recovery.ts";
 import { materializeReviewContext, reviewContextPointer } from "./review-context.ts";
 import type { WorkerManager } from "./worker-manager.ts";
 
@@ -653,7 +654,11 @@ export class DiffReview {
 			const dir = join(scratch, "approved-inputs", approved.digest);
 			const files = verifyGeneration(run, approved.digest);
 			mkdirSync(dir, { recursive: true });
-			for (const file of files) writeFileSync(join(dir, file.name), file.text, { mode: 0o400 });
+			for (const file of files) {
+				const path = join(dir, file.name);
+				publishRecoveryFile(path, Buffer.from(file.text));
+				chmodSync(path, 0o400);
+			}
 		}
 		const addenda = (approved ? `\nRead all approved inputs, including governing addenda, in approved-inputs/${approved.digest}/.` : taskAddendaBlock({ home, jobId, scratch })) + continuityInputsBlock(this.#options.mandates, jobId);
 		const context = await materializeReviewContext({ git, clone, base, branch, headSha, scratch });

@@ -37,7 +37,9 @@ test("armed dispatch dropped at release wakes the parent and leaves no stub stat
 	const ends = first.eventsOfType("tool_execution_end") as Array<{ toolName?: string; isError?: boolean; result?: unknown }>;
 	assert.match(JSON.stringify(ends.find((end) => end.toolName === "cp_dispatch")?.result), /"state":"armed"/);
 
-	rmSync(taskFile);
+	const root = join(home.path, paths.runDir(armed.id), "approved-inputs");
+	const { digest } = JSON.parse(readFileSync(join(root, "dispatch.json"), "utf8"));
+	rmSync(join(root, digest, "task.md"));
 	const closer = new CommandPost({ home: home.path, packageRoot: REPO_ROOT });
 	await closer.ledger().close(blocker.id, "done");
 	await closer.shutdown();
@@ -45,7 +47,7 @@ test("armed dispatch dropped at release wakes the parent and leaves no stub stat
 	t.after(() => second.close());
 	const seen = () => JSON.stringify(provider.requests("armed-wake-watch").map((r) => r.body.messages));
 	await waitFor(seen, (body) => body.includes("ARMED DISPATCH DROPPED"), { timeoutMs: 60_000, what: "the DROPPED notice in a provider request" });
-	assert.match(seen(), new RegExp(`does not exist[^"]*— ${armed.id}`));
+	assert.match(seen(), new RegExp(`ENOENT[^\"]*task\\.md[^\"]*— ${armed.id}`));
 	const suppressed = existsSync(join(home.path, paths.eventsFile(armed.id))) && readRunEvents(home.path, armed.id).some((event) => event.type === "wakeup_suppressed");
 	assert.equal(suppressed, false);
 	assert.equal(existsSync(join(home.path, paths.statusFile(armed.id))), false);

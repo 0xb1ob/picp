@@ -1166,13 +1166,7 @@ export class CommandPost {
 		return dispatcher.dispatch({ ...request, observeForeignCi: () => this.foreignCi.gate(job) });
 	}
 
-	/**
-	 * The route this request would take, taking nothing (routing T5). Built by
-	 * `dispatcher()` like a real dispatch, so the config and the probe are the
-	 * live ones and a preview can never answer from a stale policy — and, for the
-	 * same reason, the dispatch that follows re-reads both rather than trusting
-	 * what a preview said.
-	 */
+	/** Preview live routing and inputs without reserving a lease or authorizing dispatch. */
 	async previewDispatch(request: DispatchRequest & { task: string }): Promise<DispatchPreview>;
 	async previewDispatch(request: DispatchRequest & { taskFile: string }): Promise<DispatchPreview>;
 	async previewDispatch(request: DispatchRequest): Promise<DispatchPreview | ScriptPreview>;

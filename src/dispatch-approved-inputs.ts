@@ -19,6 +19,12 @@ export function dispatchInputs(home: string, clone: string, request: DispatchReq
 	}
 	const key = requestKey(request.task, request.taskFile && resolve(request.taskFile), request.attachments);
 	const bound = binding(run), gate = request.approvedGate;
+	if (!bound && !gate && !request.expectedGeneration && !request.taskFile && !request.attachments?.length && !existsSync(join(home, paths.taskAddendaFile(request.jobId)))) {
+		// The queue already retains inline task bytes; no file generation is needed for an inline-only request.
+		const task = load();
+		assertBriefIsSafe(task.forBrief, `task for ${request.jobId}`);
+		return { task, note: "", addenda: "" };
+	}
 	if (bound && (bound.gate?.jobId !== gate?.jobId || bound.gate?.digest !== gate?.digest)) throw new Error(`${request.jobId}: checkpoint source or digest differs from the bound gate`);
 	if (bound && bound.request !== key) {
 		if (live) return { task: load(), note: "", addenda: "", commit: () => { throw new Error(`${request.jobId}: stale dispatch input binding`); } };

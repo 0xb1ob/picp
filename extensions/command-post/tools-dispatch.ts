@@ -231,7 +231,10 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 			try {
 				result = await post.dispatch({
 					jobId: params.job_id,
-					deferInputs: (prepare, bind) => { stage = prepare; commit = bind; },
+					deferInputs: (prepare, bind) => {
+						stage = prepare;
+						commit = bind;
+					},
 					...(params.task === undefined ? {} : { task: params.task }),
 					...(params.task_file === undefined ? {} : { taskFile: params.task_file }),
 					...(params.attachments ? { attachments: params.attachments } : {}),
