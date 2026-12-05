@@ -31,9 +31,12 @@ const who = (role: SpikeJob["role"]): string => (role === "implementer" ? "imple
 export function codexSecretGuard(codexHome: string, role: SpikeJob["role"] = "planner"): SpikeGuard {
 	return (call) => {
 		if (call.name !== "bash" || typeof call.input.command !== "string") return undefined;
-		const command = call.input.command;
+		// Only a single fixed-format printf has an unambiguous data operand; keep its redirect under every guard.
+		const command = role === "implementer"
+			? call.input.command.replace(/^printf '%s' '[^']*' (>>? [\w./-]+)$/, "printf '%s' '' $1")
+			: call.input.command;
 		const hit = /\$\{?(?:OPENAI|CODEX)_\w*/.exec(command)?.[0] ?? (command.includes(codexHome) ? codexHome : undefined) ?? /(?<![\w.-])\.codex(?![\w-])/.exec(command)?.[0];
-		return hit === undefined ? undefined : `Refused: a native ${who(role)}'s Bash never touches the Codex home, its login or an OPENAI_/CODEX_ variable (${hit}).`;
+		return hit === undefined ? undefined : `Refused: a native ${who(role)}'s Bash never touches the Codex home, its login or an OPENAI_/CODEX_ variable (${hit}). File a blocked report_result if this access is required.`;
 	};
 }
 
@@ -41,7 +44,7 @@ export function codexSecretGuard(codexHome: string, role: SpikeJob["role"] = "pl
  * to write files instead. */
 export function codexPatchRefusal(role: SpikeJob["role"]): string {
 	if (role !== "implementer") return "Refused: a native planner changes no files.";
-	return "Refused: a native implementer never applies a patch (the CLI applies it outside the sandbox). Write files with the shell (a quoted heredoc, `sed -i`, a script); restore one with `git show HEAD:<path> > <path>`.";
+	return "Refused: a native implementer never applies a patch (the CLI applies it outside the sandbox). For literal text, use `printf '%s' 'literal text' > allowed/path` with a permitted destination. If that form cannot express the edit, file a blocked report_result.";
 }
 
 // C7b: fetch, pull and push name the picp tools too, ahead of the Bash scope's pi wording.

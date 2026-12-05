@@ -1,0 +1,1 @@
+- Dispatch names the owner of an excluded CI workflow before leasing a worktree. Codex distinguishes literal fixture text from secret access and names the blocked-report remedy.
