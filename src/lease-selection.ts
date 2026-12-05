@@ -18,10 +18,10 @@ export function recordBaseline(cwd: string, run: string, clone: string, sources:
 		const path = relative(clone, resolve(clone, source));
 		return path.startsWith("../") ? basename(source) : path;
 	});
-	writeFileSync(file(run), JSON.stringify([...untracked(cwd), ...staged(cwd), ...inputs]), { mode: 0o600 });
+	writeFileSync(file(run), JSON.stringify([...names(cwd, "ls-files", "--others", "-z"), ...staged(cwd), ...inputs]), { mode: 0o600 });
 }
 
-const artifact = /(?:^|\/)\.cp-|\.(?:log|patch|diff|zip|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|tzst|7z|rar|jar|war|lz4|lzma|cab)$|(?:transcript|proof|evidence)/i;
+const artifact = /(?:^|\/)\.cp-|\.(?:log|patch|diff|zip|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|tzst|7z|rar|jar|war|lz4|lzma|cab|cpio|ar|deb|rpm|pax)$|(?:transcript|proof|evidence)/i;
 
 export function leaseSelection(cwd: string, run: string, requested?: string[]) {
 	const baseline: unknown = JSON.parse(readFileSync(file(run), "utf8"));
@@ -36,6 +36,7 @@ export function leaseSelection(cwd: string, run: string, requested?: string[]) {
 	const fresh = new Set(untracked(cwd));
 	const changed = new Set([...names(cwd, "diff", "--no-renames", "--name-only", "-z"), ...fresh]);
 	const preserved = [...changed].filter(preserve);
+	if (!requested) preserved.push(...names(cwd, "ls-files", "--others", "--ignored", "--exclude-standard", "-z").filter(p => artifact.test(p) || logical.has(basename(p))));
 	const paths = requested ?? [...changed].filter(p => !preserve(p));
 	for (const p of paths) if (preserve(p) || (!changed.has(p) && !index.has(p))) throw new Error(`not a selectable changed path: ${JSON.stringify(p)}`);
 	return { paths, preserved, fresh };

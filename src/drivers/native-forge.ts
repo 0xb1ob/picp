@@ -170,9 +170,18 @@ type Selection = ReturnType<typeof leaseSelection>;
 type Git = (args: string[]) => Promise<{ ok: boolean; out: string }>;
 
 async function stageSelection(git: Git, paths: string[]) {
-	for (let i = 0; i < paths.length; i += 128) {
-		const added = await git(["--literal-pathspecs", "add", "--", ...paths.slice(i, i + 128)]);
-		if (!added.ok) throw new Error(added.out);
+	const deleted = await git(["diff", "--diff-filter=D", "--no-renames", "--name-only", "-z"]);
+	if (!deleted.ok) throw new Error(deleted.out);
+	const missing = new Set(deleted.out.split("\0"));
+	// A deleted file can now be a directory. Remove only its old index entry, not its new descendants.
+	for (const [batch, command] of [
+		[paths.filter(p => missing.has(p)), ["update-index", "--force-remove"]],
+		[paths.filter(p => !missing.has(p)), ["add"]],
+	] as const) {
+		for (let i = 0; i < batch.length; i += 128) {
+			const added = await git(["--literal-pathspecs", ...command, "--", ...batch.slice(i, i + 128)]);
+			if (!added.ok) throw new Error(added.out);
+		}
 	}
 	const listed = await git(["diff", "--cached", "--no-renames", "--name-only", "-z"]);
 	if (!listed.ok) throw new Error(listed.out);

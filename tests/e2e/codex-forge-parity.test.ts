@@ -308,8 +308,8 @@ test(CXF3, { skip, timeout: 300_000 }, async (t) => {
 //   both the push and the checkpoint answer the named workflow_scope_missing error and origin has no job branch.
 const CXF4 = "CXF-4: a codex git_push and freeze checkpoint refused for the workflow scope name workflow_scope_missing";
 test(CXF4, { skip, timeout: 420_000 }, async (t) => {
-	const files = { ".github/workflows/ci.yml": "name: ci\n", ".gitignore": "ignored.tmp\n", "inputs.md": "reference" };
-	const preserved = ["attachment-1-inputs.md", "inputs.md", "build.log", "fix.patch", "task.diff", "bundle.tar.gz", ".cp-state", "transcript.txt", "proof.md", "evidence.json"];
+	const files = { ".github/workflows/ci.yml": "name: ci\n", ".gitignore": "ignored.tmp\n*.localcfg\nbuild.log\n", "inputs.md": "reference", "replaced": "old file" };
+	const preserved = ["attachment-1-inputs.md", "inputs.md", "build.log", "fix.patch", "task.diff", "bundle.tar.gz", "bundle.cpio", ".cp-state", "transcript.txt", "proof.md", "evidence.json"];
 	const options = { native: { codex_ship: true }, files, ship: true, mandateDefaults: "scaffold" as const };
 	const h = await codexWorkerHome(t, options);
 	const job = await h.job("pr", "ship");
@@ -320,7 +320,7 @@ test(CXF4, { skip, timeout: 420_000 }, async (t) => {
 	writeFileSync(join(bare, "hooks", "pre-receive"), `#!/bin/sh\necho '${refusal}' >&2\nexit 1\n`, { mode: 0o755 });
 	const hooks = join(h.root, "lease-hooks");
 	mkdirSync(hooks);
-	writeFileSync(join(hooks, "post-checkout"), "#!/bin/sh\nprintf 'keep me' > legacy.txt\n", { mode: 0o755 });
+	writeFileSync(join(hooks, "post-checkout"), "#!/bin/sh\nprintf 'keep me' > legacy.txt\ntouch old.localcfg\n", { mode: 0o755 });
 	git(h.b.clone, "config", "core.hooksPath", hooks);
 	git(h.b.clone, "config", "status.showUntrackedFiles", "no");
 	h.setScript({ turns: [[
@@ -328,6 +328,8 @@ test(CXF4, { skip, timeout: 420_000 }, async (t) => {
 		tool("git_commit", { message: "ci", paths: [".github/workflows/ci.yml"] }), tool("git_push", {}),
 		{ kind: "shell", command: `touch ignored.tmp wip-two.txt ${preserved.filter(p => p !== "inputs.md").join(" ")}` },
 		{ kind: "shell", command: "echo changed >> inputs.md" },
+		{ kind: "shell", command: "printf 'ignored.tmp\\nbuild.log\\n' > .gitignore && touch new.localcfg" },
+		{ kind: "shell", command: "rm replaced && mkdir replaced && touch replaced/trace.log" },
 		{ kind: "shell", command: "printf 'half done\\n' > wip.txt" }, { kind: "hold", marker: "held" },
 	]] });
 	const gate = join(h.root, "parent-gate");
@@ -340,7 +342,7 @@ test(CXF4, { skip, timeout: 420_000 }, async (t) => {
 	await parent.prompt("/cp-drain 120 freeze");
 	const drain = await parent.waitFor((r) => parent.records().indexOf(r) >= records && r.type === "extension_ui_request"
 		&& String(r.message).startsWith("DRAIN:"), 60_000);
-	assert.match(String(drain.message), /committed untracked: \["wip-two.txt","wip.txt"\]/);
+	assert.match(String(drain.message), /committed untracked: \["new.localcfg","wip-two.txt","wip.txt"\]/);
 	const settledIdle = "the frozen worker settles idle";
 	const settled = () => ofType(h, job.id, "agent_settled").length > 0;
 	await waitFor(settled, Boolean, { timeoutMs: 60_000, what: settledIdle });
@@ -356,11 +358,12 @@ test(CXF4, { skip, timeout: 420_000 }, async (t) => {
 	const head = h.git(job.id, "rev-parse", "HEAD");
 	assert.deepEqual([checkpoint?.head, checkpoint?.pushed], [head, false], JSON.stringify(checkpoint));
 	assert.match(checkpoint?.error ?? "", /^workflow_scope_missing: /, JSON.stringify(checkpoint));
-	assert.deepEqual(checkpoint?.preserved?.sort(), [...preserved, "legacy.txt"].sort());
-	assert.deepEqual(checkpoint?.staged, ["wip-two.txt", "wip.txt"]);
-	assert.deepEqual(checkpoint?.untracked, checkpoint?.staged);
+	assert.deepEqual(checkpoint?.preserved?.sort(), [...preserved, "legacy.txt", "old.localcfg", "replaced/trace.log"].sort());
+	assert.deepEqual(checkpoint?.staged, [".gitignore", "new.localcfg", "replaced", "wip-two.txt", "wip.txt"]);
+	assert.deepEqual(checkpoint?.untracked, ["new.localcfg", "wip-two.txt", "wip.txt"]);
 	assert.deepEqual(h.git(job.id, "diff", "--name-only", "HEAD^", "HEAD").split("\n"), checkpoint?.staged);
-	for (const name of [...preserved, "ignored.tmp"]) assert.ok(existsSync(join(h.worktree(job.id), name)), name);
+	for (const name of [...preserved, "ignored.tmp", "old.localcfg", "replaced/trace.log"]) assert.ok(existsSync(join(h.worktree(job.id), name)), name);
+	assert.equal(h.git(job.id, "diff", "--cached", "--name-only"), "");
 	assert.equal(h.git(job.id, "ls-files", "--", "legacy.txt"), "");
 	assert.equal(readFileSync(join(h.worktree(job.id), "legacy.txt"), "utf8"), "keep me");
 	assert.equal(h.git(job.id, "log", "-1", "--format=%s"), "WIP: freeze checkpoint");
