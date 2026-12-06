@@ -48,7 +48,7 @@ export const NOT_RESUMED = "Nothing was resumed.";
 
 /**
  * An idle prompt (`worker.send` skips send.ts admission): a resumed turn passes `admit` first, then `start` runs.
- * Only picp's own nudges arrive unadmitted (cp_send and cp_revive passed the hold already), so the hold is skipped.
+ * Only picp's own nudges arrive unadmitted (cp_send and cp_revive passed admission already).
  */
 export async function startIdlePrompt(
 	input: { home: string; jobId: string; resumed: boolean },
@@ -57,7 +57,7 @@ export async function startIdlePrompt(
 ): Promise<string | undefined> {
 	if (input.resumed) {
 		try {
-			await admit({ home: input.home, jobId: input.jobId, what: "resume", ownPrompt: true });
+			await admit({ home: input.home, jobId: input.jobId, what: "resume" });
 		} catch (error) {
 			return `${(error as Error).message}. ${NOT_RESUMED}`;
 		}

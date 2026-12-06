@@ -16,18 +16,18 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { configureLayout, type FleetRecord, isoTimestamp, LAYOUT, type Mode, type RunPhase } from "./contracts.ts";
+import { configureLayout, type FleetRecord, isoTimestamp, LAYOUT, type Mode } from "./contracts.ts";
 import type { DurableWakeupEntry } from "./contracts/wakeups.ts";
 import { FleetStore, isPidAlive } from "./fleet.ts";
 import { atomicWriteJson } from "./json-store.ts";
 import { PARENT_CONTROL_BUSY } from "./parent-diagnostics.ts";
+import { IN_FLIGHT, updateActivity } from "./restart-activity.ts";
 import { assertNoUpdatePending } from "./update-hold.ts";
 
 export const DRAIN_DEFAULT_TIMEOUT_S = 600;
 export const DRAIN_MAX_TIMEOUT_S = 3600;
 /** Every drain message starts with this; the bridge relays the ones the parent receives. */
 export const DRAIN_PREFIX = "DRAIN: ";
-const IN_FLIGHT = ["launching", "waiting", "held"];
 
 /** Drains this process wrote (`home` + `started_at`): the gate self-heal never touches them. */
 const created = new Set<string>();
@@ -154,10 +154,10 @@ export function assertNotDraining(home: string, what: string): void {
 	if (drain) throw new DrainError(`refused: the parent is draining for a restart (since ${drain.started_at}, ${drain.state}${why ? `; ${why}` : ""}); no ${what} starts until the parent restarts or /cp-drain cancel withdraws it (${drainFile(home)})`);
 }
 
-/** A fresh dispatch's gate: the drain, then the update-pending hold (#396). */
+/** A fresh dispatch's gate: the drain, then the update-pending hold (#396) while a worker is live and mid-turn. */
 export function assertDispatchOpen(home: string, what: string): void {
 	assertNotDraining(home, what);
-	assertNoUpdatePending(home, what);
+	assertNoUpdatePending(home, what, () => updateActivity(home));
 }
 
 export function inFlightJobs(records: readonly FleetRecord[], head: (jobId: string) => string | undefined): DrainJob[] {
@@ -568,24 +568,6 @@ export function liveWorkerJobs(records: readonly FleetRecord[]): string[] {
 		const pid = record.worker ? (record.worker.exited_at ? undefined : record.worker.pid) : record.script_process?.pid;
 		return IN_FLIGHT.includes(record.phase) && pid !== undefined && isPidAlive(pid);
 	}).map((record) => record.job_id);
-}
-
-/**
- * What blocks an auto-update restart (cp-ccm0): live script pids — a drain never waits for them — and live
- * workers whose run is not `idle` (absent/unreadable status fails closed as working). An idle held/waiting
- * worker is what a drain leaves revivable, so it blocks nothing.
- */
-export function restartActivity(records: readonly FleetRecord[], runPhase: (jobId: string) => RunPhase | undefined): { working: string[]; scripts: string[] } {
-	const working: string[] = [];
-	const scripts: string[] = [];
-	for (const record of records) {
-		if (!IN_FLIGHT.includes(record.phase)) continue;
-		if (!record.worker) {
-			const pid = record.script_process?.pid;
-			if (pid !== undefined && !record.script_process?.exited_at && isPidAlive(pid)) scripts.push(record.job_id);
-		} else if (!record.worker.exited_at && isPidAlive(record.worker.pid) && runPhase(record.job_id) !== "idle") working.push(record.job_id);
-	}
-	return { working, scripts };
 }
 
 /**
