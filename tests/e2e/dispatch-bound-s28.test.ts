@@ -38,6 +38,28 @@ for (const [kind, title] of [["queue", "S28: queued bound PR replays onto its ex
 	});
 }
 
+// S3/S4: a torn-down job with an open PR re-enters on its own branch; its leftover local job branch is no branch_exists.
+test("S28: same-id pr redispatch after teardown resumes on the PR head", { skip: !treehouseAvailable(), timeout: 240_000 }, async (t) => {
+	const f = await startStack(t, { github: true });
+	const { jobId, head, prUrl } = await f.held("bound re-entry", 171);
+	assert.equal((await f.post.tearDown(jobId, { force: true })).torn_down, true);
+	const clone = f.post.registry.pathOf("demo");
+	assert.equal(git(clone, "rev-parse", `refs/heads/${jobId}`), head, "teardown leaves the job branch in the clone");
+	const remedy = `its PR ${prUrl} is recorded: cp_dispatch ${jobId} pr 171 resumes it on the PR head`;
+	const plan = await f.post.revivePlan(jobId);
+	assert.ok(!plan.ok && plan.message.includes(remedy), JSON.stringify(plan));
+	await assert.rejects(f.post.send({ jobId, message: "carry on" }), (error: Error) => error.message.includes(remedy));
+	f.setGh({ routes: [{ match: "pr view 171", replies: [json({ number: 171, url: prUrl, state: "OPEN", isDraft: true, isCrossRepository: false, headRefName: jobId, headRefOid: head, baseRefName: "main" })] }] });
+	const worker = f.provider.addScript("bound-reentry-worker", [{ kind: "hang" }]);
+	routeNamed(f.home, [worker]);
+	f.agentDir.writeModels(f.provider);
+	const dispatched = await f.post.dispatch({ jobId, task: "Finish the open PR.", pr: "171", model: worker, fetch: false });
+	assert.equal(dispatched.receipt, "accepted", JSON.stringify(dispatched));
+	const record = readFleet(f.home).jobs.find((entry) => entry.job_id === jobId);
+	assert.deepEqual([record?.branch, record?.bound_pr?.number], [jobId, 171]);
+	assert.deepEqual([git(record!.worktree, "branch", "--show-current"), git(record!.worktree, "rev-parse", "HEAD")], [jobId, head]);
+});
+
 test("S28: manual dispatch supersedes its armed request after removing the blocker", { skip: !treehouseAvailable(), timeout: 120_000 }, async (t) => {
 	const f = await startStack(t);
 	const blocker = await f.post.ledger().create({ title: "blocker", project: "demo", kind: "ship", delivery: "local" });
