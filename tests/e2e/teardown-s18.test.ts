@@ -144,9 +144,9 @@ for (const [delivery, title] of [
 }
 
 // S10: teardown left worker-less rows in_progress for every kind but reported research. Each mode tears down one kind
-// and pins the ledger row the public consumer reads; only a ship with a recorded PR stays open, naming its re-entry.
+// and pins its ledger row: a PR ship names its re-entry, a blocked ship keeps its row for the same-id retry.
 for (const [mode, title] of [
- ["blocked", "S18: a forced teardown closes a blocked ship that opened no PR"],
+ ["blocked", "S18: a forced teardown keeps a blocked ship's row open for its same-id retry"],
  ["local", "S18: a local ship teardown closes its ledger row"],
  ["pr", "S18: a ship with a recorded PR stays open and names its re-entry"],
  ["board", "S18: an unreported board research teardown closes its ledger row"],
@@ -173,15 +173,11 @@ for (const [mode, title] of [
   const result = await s.post.tearDown(live.jobId, mode === "blocked" ? { force: true, authorization: { by: "operator-quote", quote: "Close it." } } : {});
   assert.deepEqual([result.torn_down, result.lease_returned, result.ledger_close_error], [true, true, undefined]);
   const row = await s.post.ledger().show(live.jobId);
-  if (mode === "pr") {
-   assert.equal(row.status, "in_progress");
-   assert.equal(result.reentry, `cp_dispatch ${live.jobId} pr 984`);
-   assert.match(formatTeardown(result), new RegExp(`re-entry: cp_dispatch ${live.jobId} pr 984`));
-   return;
-  }
-  assert.equal(result.reentry, undefined);
+  assert.equal(result.reentry, mode === "pr" ? `cp_dispatch ${live.jobId} pr 984` : undefined);
+  if (mode === "pr") assert.match(formatTeardown(result), new RegExp(`re-entry: cp_dispatch ${live.jobId} pr 984`));
+  if (mode === "pr" || mode === "blocked") return assert.equal(row.status, "in_progress");
   assert.equal(row.status, "closed");
-  assert.equal(row.close_reason, { blocked: "torn down unlanded: blocked — CI needs a token.", local: "torn down unlanded: done — Opened a PR.", board: "torn down unreported" }[mode]);
+  assert.equal(row.close_reason, { local: "torn down unlanded: done — Opened a PR.", board: "torn down unreported" }[mode]);
  });
 }
 

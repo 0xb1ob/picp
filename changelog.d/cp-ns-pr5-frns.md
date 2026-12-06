@@ -1,3 +1,3 @@
-- A teardown no longer leaves a worker-less ledger row in_progress (S10): every kind closes at the teardown event
-  (`torn down unreported` for unreported research, `torn down unlanded: <status> — <summary>` for a ship without a PR,
-  board and scripts included); a ship with a recorded PR stays open and the result names `reentry: cp_dispatch <id> pr <n>`.
+- Teardown now closes more worker-less ledger rows (S10): unreported research (board included) closes as
+  `torn down unreported`, and a ship or script that reported done with no PR closes as `torn down unlanded: done — <summary>`.
+  A ship with a recorded PR stays open, and the result names `reentry: cp_dispatch <id> pr <n>`.

@@ -146,18 +146,18 @@ export function closeResearchLedgers(home: string, records: readonly FleetRecord
 }
 
 /**
- * S10: the teardown event's own close, every kind. Research as above, else `torn down unreported`; a ship with a recorded
- * PR stays open; any other ship (scripts included) closes `torn down <landed reason|unlanded>: <status> — <summary>`.
+ * S10: the teardown event's own close. Research as above, else `torn down unreported`; a ship (scripts included) that
+ * reported done with no recorded PR closes `torn down <landed reason|unlanded>: done — <summary>`. Any other ship stays
+ * open: a recorded PR is its re-entry, and a blocked or unreported ship's recovery is a same-id re-dispatch.
  */
 export function closeTornDownLedgers(home: string, record: FleetRecord, getLedger: (() => TeardownLedger) | undefined,
 	journal: ((input: DurableWakeupInput) => void) | undefined, ship: { prRecorded: boolean; landed?: string }): Promise<LedgerCloseOutcome> {
 	return closeLedgers([record], getLedger, journal, (r) => {
 		if (r.kind === "research") return researchCloseReason(home, r) ?? "torn down unreported";
-		if (ship.prRecorded) return undefined;
 		const envelope = readFiledEnvelope(home, r.job_id);
-		const detail = envelope ? `${envelope.status} — ${headline(envelope.summary).slice(0, 200)}`
-			: isScriptFleetRecord(r) && r.reported_at ? (r.failure ? `failed — ${r.failure.message.slice(0, 200)}` : "done") : "no report";
-		return `torn down ${ship.landed ?? "unlanded"}: ${detail}`;
+		const done = r.reported_at !== undefined && (envelope ? envelope.status === "done" : isScriptFleetRecord(r) && !r.failure);
+		if (ship.prRecorded || !done) return undefined;
+		return `torn down ${ship.landed ?? "unlanded"}: done — ${envelope ? headline(envelope.summary).slice(0, 200) : "script exited 0"}`;
 	});
 }
 

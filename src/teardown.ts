@@ -39,7 +39,7 @@
  * claim; an unknown proof is `landing_unverified`. `force` still claims nothing.
  *
  * Order matters: gates → graceful worker shutdown with an **observed** close →
- * lease return → fleet `done` → ledger close (every kind; a ship with a recorded PR stays open) → artifact cleanup.
+ * lease return → fleet `done` → ledger close (research, or a done ship with no PR) → artifact cleanup.
  *
  * T17 amendment to the ported order (which returned the lease first): the
  * worker's cwd *is* the worktree, and `treehouse return` terminates lingering

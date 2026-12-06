@@ -187,7 +187,7 @@ test("H1-H3, H5-H8, H15: a withdrawn, torn-down, denied policy hold refuses cove
 	first.failed("forged", /quote not found/);
 	first.ok("withdraw");
 	await b.post.tearDown(policy.research_id, { force: true });
-	await b.post.ledger().close(policy.research_id, "superseded by a replan");
+	assert.equal((await b.post.ledger().show(policy.research_id)).close_reason, "torn down unreported", "S10: teardown closes the planner");
 	const store = () => new EscalationStore({ home: b.home });
 	assert.deepEqual([store().get(es)?.status, store().get(es)?.authority_hold], ["withdrawn", policy.held.authority_hold], "A4: withdrawal keeps the evidence");
 
@@ -265,7 +265,7 @@ test("H9-H10, H6, H16: a schedule-run ship a real policy gate holds refuses befo
 	const es = policy.held.id;
 	const other = await b.ship("other member");
 	await b.post.tearDown(policy.research_id, { force: true });
-	await b.post.ledger().close(policy.research_id, "planner closed");
+	assert.equal((await b.post.ledger().show(policy.research_id)).close_reason, "torn down unreported", "S10: teardown closes the planner");
 	const runs = new ScheduleRunStore({ home: b.home });
 	const at = isoTimestamp(new Date(Date.now() - 600_000));
 	const schedule = policyFromLegacy({ id: "sch-123456", name: "Nightly work", project: "demo", mandate_id: "md-123456", enabled: true, created_at: at, trigger: { type: "manual" }, job: { title: "Nightly work", kind: "ship", delivery: "local" } }, {

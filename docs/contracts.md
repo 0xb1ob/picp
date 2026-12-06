@@ -3344,12 +3344,12 @@ of the done job (`ledger_closed: true`; no lease or worker is touched) and once
 per parent startup (`CommandPost.reconcile`). `cp_job close` remains the path for dropping
 work.
 
-S10: the teardown itself leaves no worker-less row in_progress. At that event only (never the done re-run or the
-startup sweep, so legacy rows stay as they are), research with no such reason closes as `torn down unreported`. A ship
-with a recorded PR (binding, filed `pr_url`, PR receipt or the run's forge file) stays open for `cp_integrate`, and the
-result carries `reentry: "cp_dispatch <id> pr <n>"` unless that exact head merged. Any other ship, scripts included,
-closes as `torn down <merged|merged_head_deleted|landed_by_git|unlanded>: <envelope status> — <summary headline>`,
-or `…: no report`.
+S10: at the teardown event only (never the done re-run or the startup sweep, so legacy rows stay as they are),
+research with no such reason closes as `torn down unreported`, and a ship (scripts included) that reported `done` with
+no recorded PR closes as `torn down <merged|merged_head_deleted|landed_by_git|unlanded>: done — <summary headline>`.
+A ship with a recorded PR (binding, filed `pr_url`, PR receipt or the run's forge file) stays open for `cp_integrate`,
+and the result carries `reentry: "cp_dispatch <id> pr <n>"` unless that exact head merged. A blocked or unreported
+ship without a PR stays open: its recovery is a same-id re-dispatch (operator retry, `cp_pipeline recover`).
 
 Order: gates → **worker shutdown (observed close)** → lease return → fleet
 `done` → ledger close → optional artifact cleanup. T17 amendment to the ported order (lease
