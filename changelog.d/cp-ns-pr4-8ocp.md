@@ -1,0 +1,1 @@
+- Never-stuck PR4 (S6): an affirmative answer on any authority hold in a plan's lineage (gate replacement or pipeline reanchor) now releases the hold for the ships the releasing hold lists, when it postdates the held record and no later deny, replan or drop follows; a `cp_escalate action:replace` replacement offers the original's `override` next to approve/deny.
