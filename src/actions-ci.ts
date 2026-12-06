@@ -46,7 +46,7 @@ export interface ActionsRun extends CiRun {
 	jobs: ActionsJob[];
 }
 
-/** One Actions check's identity, `<workflow file>#<job name>`: what slice 1's C1 command-to-check mapping will name. */
+/** One Actions check's identity, `<workflow file>#<job name>`: the form a C1 `required_commands[].check` names. */
 export function actionsCheckIdentity(workflowPath: string, jobName: string): string {
 	return `${workflowPath}#${jobName}`;
 }

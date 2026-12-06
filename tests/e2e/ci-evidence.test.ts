@@ -272,13 +272,19 @@ const DEPS_CASES = {
 	digest: { installed: { ...PINNED, integrity: "sha512-other" }, dir: true, names: "node_modules/x 2.0.0 installed with an integrity digest the lock does not pin" },
 	"no digest": { installed: { version: "2.0.0" }, dir: true, names: "node_modules/x 2.0.0 installed without the integrity digest the lock pins" },
 	removed: { installed: PINNED, dir: false, names: "node_modules/x 2.0.0 recorded as installed but its package directory is missing" },
-	absent: { installed: undefined, dir: false, names: "node_modules missing: node_modules/x 2.0.0 pinned but not installed" },
+	"absent, partly mapped": { installed: undefined, dir: false, names: "node_modules missing: node_modules/x 2.0.0 pinned but not installed", mapped: "partly" },
+	"absent, fully mapped": { installed: undefined, dir: false, names: "node_modules missing: node_modules/x 2.0.0 pinned but not installed", mapped: "fully" },
 } as const;
+const CHECK = { workflow: ".github/workflows/ci.yml", workflow_revision: "a".repeat(40), app_id: 15368, job: "checks" };
+const TYPECHECK = { argv: ["npm", "run", "typecheck"], cwd: ".", check: CHECK };
 
 for (const [name, c] of Object.entries(DEPS_CASES)) {
-	test(`deps ${name}: a failed install names the pin and hands off with no CI stand-in`, { skip: SKIP, timeout: 180_000 }, async t => {
+	test(`deps ${name}: a failed install names the pin and hands off per the C1 mapping`, { skip: SKIP, timeout: 180_000 }, async t => {
 		const lock = JSON.stringify({ packages: { "": {}, "node_modules/x": PINNED } });
 		const s = await startStack(t, false, { ".gitignore": "node_modules/\n", "package-lock.json": lock });
+		const mapped = "mapped" in c ? c.mapped : undefined;
+		const commands = mapped === "fully" ? [TYPECHECK] : [TYPECHECK, { argv: ["npm", "test"], cwd: "." }];
+		if (mapped) await s.post.registry.update("demo", { required_commands: commands });
 		const bin = process.env.PATH!.split(":")[0]!;
 		const log = join(bin, "npm-calls");
 		writeFileSync(join(bin, "npm"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\necho 'npm ERR! failed' >&2\nexit 1\n`, { mode: 0o700 });
@@ -292,19 +298,31 @@ for (const [name, c] of Object.entries(DEPS_CASES)) {
 		assert.equal(readFileSync(log, "utf8"), "ci\n", "an unsatisfied pin must not count as current");
 		const brief = readFileSync(join(s.post.home, paths.briefFile(jobId)), "utf8");
 		assert.ok(brief.includes(c.names), brief);
-		assert.ok(brief.includes(`hand off at once, reporting status blocked with ${c.names.replace("node_modules missing: ", "")} as the missing prerequisite`), brief);
-		assert.match(brief, /the parent owns CI verification/);
+		const blocked = `hand off at once, reporting status blocked with ${c.names.replace("node_modules missing: ", "")} as the missing prerequisite`;
+		assert.match(brief, /The parent owns CI verification on your exact pushed head/);
 		assert.doesNotMatch(brief, /required CI|must pass/);
-		if (c.installed) return;
-		// actions-ci tells same-named jobs apart by workflow file, yet with no approved mapping the brief names neither.
+		assert.deepEqual(JSON.parse(readFileSync(join(s.post.home, paths.requiredCommandsFile(jobId)), "utf8")), mapped ? commands : null);
+		if (!mapped) {
+			assert.ok(brief.includes(`No approved command-to-check mapping exists for this project: ${blocked}`), brief);
+			return;
+		}
+		// The brief's stand-in is the identity actions-ci reads off the head's pending runs, not lint.yml's same-named job.
 		const head = s.remoteHead(jobId);
-		const at = (id: number, path: string) => ({ ...run(id, head, "in_progress", null), path, job: "fixture" });
-		s.setGh(jobId, { number: 93, url, runs: [at(31, ".github/workflows/ci.yml"), at(32, ".github/workflows/lint.yml")] });
+		const at = (id: number, path: string) => ({ ...run(id, head, "in_progress", null), path, job: CHECK.job });
+		s.setGh(jobId, { number: 93, url, runs: [at(31, CHECK.workflow), at(32, ".github/workflows/lint.yml")] });
 		const exec = async (command: string, args: readonly string[], options: { cwd: string }) => execFileSync(command, args, { cwd: options.cwd, encoding: "utf8" });
 		const runs = await readActionsCi({ cwd: s.post.fleet.require(jobId).worktree, exec, sha: head });
-		const ids = runs.flatMap(r => r.jobs.map(j => actionsCheckIdentity(r.workflowPath ?? "", j.name)));
-		assert.deepEqual(ids.sort(), [".github/workflows/ci.yml#fixture", ".github/workflows/lint.yml#fixture"]);
-		for (const id of ids) assert.ok(!brief.includes(id), `${id} must not stand in without an approved mapping`);
+		const ids = runs.flatMap(r => r.jobs.map(j => actionsCheckIdentity(r.workflowPath ?? "", j.name))).sort();
+		assert.deepEqual(ids, [".github/workflows/ci.yml#checks", ".github/workflows/lint.yml#checks"]);
+		assert.ok(brief.includes(`["npm","run","typecheck"] in .: CI check ${ids[0]} (app 15368, workflow blob ${CHECK.workflow_revision})`), brief);
+		assert.ok(!brief.includes(ids[1]!), "a same-named job in another workflow is not the approved check");
+		if (mapped === "partly") {
+			assert.ok(brief.includes(`["npm","test"] in .: no approved CI stand-in`), brief);
+			assert.ok(brief.includes(`A command without a stand-in cannot be proven: ${blocked}`), brief);
+		} else {
+			assert.match(brief, /Push and report without waiting on those checks: a pending run is handed off to parent integration/);
+			assert.doesNotMatch(brief, /status blocked/);
+		}
 	});
 }
 

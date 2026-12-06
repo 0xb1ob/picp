@@ -9,6 +9,8 @@ import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { actionsCheckIdentity } from "./actions-ci.ts";
+import type { Project } from "./contracts.ts";
 
 export interface DepsPorts {
 	/** File text, or undefined when absent. */
@@ -45,7 +47,10 @@ export const defaultDepsPorts: DepsPorts = {
 	},
 };
 
-export async function prepareNodeDeps(worktree: string, ports: DepsPorts = defaultDepsPorts): Promise<DepsOutcome> {
+/** A ship job's C1 `required_commands` as dispatch freezes them (host registry only); null when the project names none. */
+export type RequiredCommands = NonNullable<Project["required_commands"]> | null;
+
+export async function prepareNodeDeps(worktree: string, ports: DepsPorts = defaultDepsPorts, commands: RequiredCommands = null): Promise<DepsOutcome> {
 	const lock = ports.read(join(worktree, "package-lock.json"));
 	if (lock === undefined) return { outcome: "skipped", detail: "no package-lock.json" };
 	const installed = ports.read(join(worktree, "node_modules/.package-lock.json"));
@@ -56,13 +61,21 @@ export async function prepareNodeDeps(worktree: string, ports: DepsPorts = defau
 	const result = await ports.npmCi(worktree);
 	if (result.ok) return { outcome: "installed", detail: `npm ci (${why})` };
 	const detail = `npm ci failed (${why}): ${result.error ?? "unknown error"}`;
-	// No approved command-to-check mapping exists, so no CI check may stand in: the worker hands off, the parent verifies.
+	const blocked = `hand off at once, reporting status blocked with ${differs ?? "the package-lock.json install"} as the missing prerequisite.`;
+	const mapped = (commands ?? []).map(({ argv, cwd, check }) => `${JSON.stringify(argv)} in ${cwd}: ` + (check
+		? `CI check ${actionsCheckIdentity(check.workflow, check.job)} (app ${check.app_id}, workflow blob ${check.workflow_revision})`
+		: "no approved CI stand-in"));
+	// Only the operator's C1 mapping lets a CI check stand in; the parent, never the worker, verifies it on the pushed head.
+	const handoff = !commands?.length
+		? `No approved command-to-check mapping exists for this project: ${blocked}`
+		: `This project's required commands and their approved stand-ins: ${mapped.join("; ")}. ` + (commands.some((c) => !c.check)
+			? `A command without a stand-in cannot be proven: ${blocked}`
+			: "Push and report without waiting on those checks: a pending run is handed off to parent integration.");
 	return {
 		outcome: "failed",
 		detail,
 		note: `Dependencies in this worktree may be stale: ${detail}. Run \`npm ci\` yourself before trusting typecheck or tests. ` +
-			`If it still fails, a local run proves nothing and no CI check is authorized to stand in: hand off at once, reporting ` +
-			`status blocked with ${differs ?? "the package-lock.json install"} as the missing prerequisite; the parent owns CI verification.`,
+			`If it still fails, a local run proves nothing. ${handoff} The parent owns CI verification on your exact pushed head.`,
 	};
 }
 
