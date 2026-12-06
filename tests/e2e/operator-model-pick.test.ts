@@ -3,6 +3,7 @@
  * with a persisted session, then honoured once by a real CommandPost dispatch over the mock provider.
  */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
@@ -150,6 +151,36 @@ test("D2-pick: the bridge issues a pick only from the human's own words; the par
 	assert.equal((await post.tearDown(other, { force: true })).torn_down, true);
 	assert.match(await refusal({ jobId: queued, task: "tidy", model: picked, operatorQuote: free }), /operator_pick_consumed: proof \S+ was already used/);
 	assert.match(await refusal({ jobId: ship, task: "tidy", model: picked, operatorQuote: queuedRef }), /operator_pick_consumed: \S+ already had its one operator pick/);
+	// A legacy retry record (no operator_pick) and no attempt snapshot: the picked CLI and effort cannot be recovered, so
+	// a retry is refused before admission, whatever CLI or effort it asks. Negative control: today's defaults spawn it.
+	await post.fleet.mutate((jobs) => void delete jobs.find((job) => job.job_id === ship)!.routing!.operator_pick);
+	const legacy = () => [JSON.stringify(post.fleet.require(ship)), claims(), b.provider.requests("d2-picked").length, existsSync(join(b.home, LAYOUT.runs, ship, "attempts"))];
+	const unspawned = legacy();
+	for (const over of [{ thinking: "high" as const }, { driver: "codex" as const }, {}]) {
+		assert.match(await refusal({ jobId: ship, task: "tidy", fetch: false, ...over }), /operator_pick_consumed: .*attempt's CLI and effort are not on record.*refusing rather than guessing/);
+	}
+	assert.deepEqual([...legacy(), post.manager.get(ship)], [...unspawned, undefined], "nothing spawned, reserved, spent or rewritten");
+	// A snapshot counts only when it matches the backed claim: matching ids around an empty worker and no routing are
+	// refused before admission. Negative control: the unchecked snapshot replays on pi with no saved effort and spawns.
+	const attemptId = record.routing!.operator_pick!.attempt_id;
+	execFileSync("git", ["-C", b.clone, "branch", "-D", ship], { stdio: "ignore" });
+	mkdirSync(join(b.home, LAYOUT.runs, ship, "attempts"), { recursive: true });
+	writeFileSync(join(b.home, LAYOUT.runs, ship, "attempts", `${attemptId}.json`), JSON.stringify({ version: 1, job_id: ship, attempt_id: attemptId, worker: {} }));
+	const unsnapped = legacy();
+	assert.match(await refusal({ jobId: ship, task: "tidy", fetch: false }), /operator_pick_consumed: .*does not match its claim\); refusing rather than guessing: dispatch a new job id/);
+	assert.deepEqual([...legacy(), post.manager.get(ship)], [...unsnapped, undefined], "the incomplete snapshot spawned, reserved or spent nothing");
+	// A picked record with no saved thinking level: today's profile (medium) is no evidence, so even an explicit medium is
+	// refused; without one the retry runs at the profile's level, flagged. Negative control: medium passes as if saved.
+	await post.fleet.mutate((jobs) => {
+		const job = jobs.find((each) => each.job_id === ship)!;
+		job.routing = { ...job.routing!, operator_pick: record.routing!.operator_pick! };
+		delete job.routing.thinking;
+	});
+	assert.match(await refusal({ jobId: ship, task: "tidy", thinking: "medium", fetch: false }), /operator_pick_consumed: .*not thinking medium \(the attempt saved no thinking level\)/);
+	assert.equal(await refusal({ jobId: ship, task: "tidy", fetch: false }), "accepted");
+	const retried = readRunEvents(b.home, ship).filter((event) => event.type === "routing_resolved").at(-1)?.payload as Record<string, unknown> | undefined;
+	assert.deepEqual([retried?.model, retried?.replayed_pick, retried?.effort_source], [picked, attemptId, "profile"]);
+	assert.equal((await post.tearDown(ship, { force: true })).torn_down, true);
 
 	// Queued admission re-verifies: the human's entry edited after enqueue drops the entry, spending and spawning nothing.
 	await post.previewDispatch({ jobId: queued, task: "tidy", model: picked, operatorQuote: queuedRef });

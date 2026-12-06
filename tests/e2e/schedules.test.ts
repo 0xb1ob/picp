@@ -1547,16 +1547,16 @@ if (worker) child.stdout.setEncoding("utf8").on("data", (chunk) => {
 	assert.equal(readFileSync(batches, "utf8").split("\n").filter(Boolean).length, 7, "every reader and S1 reported in one batched read");
 });
 
-// R1 D2: a native run's pin is validated, then yields to the operator's pick for that one dispatch; the run's policy
-// never stores the pick, a same-job retry routes on the rubric despite the pin, and another run keeps its own pin.
+// R1 D2: a native run's pin is validated, then yields to the operator's pick; the run's policy never stores the pick,
+// a same-job retry replays it (claiming nothing) despite the pin, and another run keeps its own pin.
 // Negative controls: saving the pick into the run (isolation fails), overlaying the pin on the retry (spawn fails).
-test("D2-schedule: a pinned native run honours a pick once, never stores it, and continues on the rubric", { timeout: 300_000 }, async (t) => {
+test("D2-schedule: a pinned native run honours a pick, never stores it, and its same-job retry replays it", { timeout: 300_000 }, async (t) => {
 	const h = await schedulesHome(t);
 	const rubric = h.model("rubric", [{ kind: "text", text: "rubric worker" }]);
 	const pin = h.model("pin", [{ kind: "text", text: "pinned worker" }]);
 	const job = (name: string) => h.runs().openRun(h.idOf(name))!.anchor_job_id!;
 	const picked = h.model("picked", [{ kind: "tool_calls", calls: [{ name: "report_result", args: () => ({
-		job_id: job("pr-run"), kind: "ship", status: "blocked", summary: "Waiting on a human.", blockers: ["a human must pick the API"] }) }] }, { kind: "text", text: "filed" }]);
+		job_id: job("pr-run"), kind: "ship", status: "blocked", summary: "Waiting on a human.", blockers: ["a human must pick the API"] }) }] }, { kind: "text", text: "filed" }, { kind: "text", text: "retried" }]);
 	writeFileSync(join(h.home, LAYOUT.routingFile), JSON.stringify({ schema_version: SCHEMA_VERSION, allow: [`${MOCK_PROVIDER_ID}/*`], rubric: [
 		{ id: "implementer", role: "implementer", model: rubric }, { id: "pins", role: "implementer", project: "__pins__", model: pin }] }));
 	const quote = seedOperatorPick(h.home, picked);
@@ -1591,6 +1591,6 @@ test("D2-schedule: a pinned native run honours a pick once, never stores it, and
 	assertCall(ends(again), "retry", "ok", /cp-/);
 	const retried = fleet().find((entry) => entry.job_id === prJob)!;
 	const event = readRunEvents(h.home, prJob).findLast((entry) => entry.type === "routing_resolved")?.payload as Record<string, unknown>;
-	assert.deepEqual([retried.worker.model, retried.routing?.operator_pick, event.source, event.prior_pick_attempt], [rubric, undefined, "rubric", honoured.routing?.operator_pick?.attempt_id]);
+	assert.deepEqual([retried.worker.model, retried.routing?.operator_pick, event.source, event.replayed_pick], [picked, honoured.routing?.operator_pick, "override", honoured.routing?.operator_pick?.attempt_id]);
 	assert.equal(h.runs().openRun(h.idOf("pr-run"))?.execution?.effective.model, pin, "the run keeps its own pin");
 });
