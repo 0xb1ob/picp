@@ -54,6 +54,7 @@ import { assertContinuationTask, continueForJob } from "./mandate-continuity.ts"
 import { workIdentity } from "./mandate-accounting.ts";
 import { decidePlanSend, recordPlanRevise, vetoedReviseRefusal } from "./plan-followup.ts";
 import { inferScopeAndRisk } from "./pipeline.ts";
+import { recordedPrReentry } from "./pr-bind.ts";
 import { LIVE_PHASES } from "./preflight.ts";
 import { assertNotDraining } from "./drain.ts";
 import { inferredRiskGate, recordedProvenance, recordedRisk } from "./risk-warning.ts";
@@ -253,7 +254,8 @@ export class Sender {
 		if (!LIVE_PHASES.includes(record.phase) && !parked) {
 			throw new SendError(
 				`${request.jobId} is ${record.phase}; there is nothing to promote. A finished job is teardown + fresh dispatch ` +
-					`(cp_teardown ${request.jobId}, then cp_dispatch a new job id), never a brief to a closed envelope slot.`,
+					`(cp_teardown ${request.jobId}, then cp_dispatch a new job id), never a brief to a closed envelope slot` +
+					`${record.phase === "done" ? recordedPrReentry(home, record) : ""}.`,
 			);
 		}
 

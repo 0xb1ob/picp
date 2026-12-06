@@ -3061,7 +3061,8 @@ Checks, in order, all fail-closed:
    names contention, not a broken remote), `origin/<base>`
    exists (`base_missing`), primary checkout on the base branch
    (`primary_detached`, `primary_off_base`), and, when no worktree is named
-   yet, no leftover `refs/heads/<job-id>` (`branch_exists`);
+   yet, no leftover `refs/heads/<job-id>` (`branch_exists`; skipped for a `cp_dispatch <id> pr <n>` bind,
+   which checks out the PR head and fast-forwards or salvages a leftover local branch, never deletes it);
 3. **target worktree** — a linked worktree of *this* clone (`worktree_missing`,
    `worktree_foreign`), not the primary checkout (`worktree_is_primary`), and
    clean before the worker starts (`worktree_dirty`);

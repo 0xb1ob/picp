@@ -98,6 +98,8 @@ export interface PreflightRequest {
 	base?: string;
 	/** Run `git fetch origin` first. Default true; tests and offline runs skip. */
 	fetch?: boolean;
+	/** A `cp_dispatch pr` bind: the job checks out the PR head, so a leftover `<jobId>` branch is no conflict. */
+	pr?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -365,15 +367,15 @@ export class Preflight {
 		// 3. the target worktree, when one was named
 		if (request.worktree) {
 			await this.#checkWorktree(request.worktree, clone, findings);
-		} else {
-			// A leftover branch would make the lease step fail after taking a lease.
+		} else if (!request.pr) {
+			// A leftover branch would make the lease step fail after taking a lease; a bound dispatch never creates it.
 			const existing = await this.#git(clone, ["rev-parse", "--verify", "--quiet", `refs/heads/${request.jobId}`]);
 			if (existing.status === 0) {
 				findings.push({
 					code: "branch_exists",
 					level: "fail",
 					message: `branch ${request.jobId} already exists in ${clone}`,
-					fix: "pick a new job id or delete the leftover branch; a job branch is always the job id",
+					fix: "pick a new job id, or re-dispatch with pr <n> when this branch is an open PR's head; a job branch is always the job id",
 				});
 			}
 		}
