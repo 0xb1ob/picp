@@ -418,7 +418,8 @@ test("update hold: a queued follow-up to a mid-turn native worker is delivered w
 	const hold = async () => {
 		writeFileSync(join(h.b.home, LAYOUT.data, "update.json"), JSON.stringify({ enabled: true }));
 		writeFileSync(updateFile(), JSON.stringify({ last_result: "skipped_busy", busy_since: new Date().toISOString(), to: "cc2833047290" }));
-		await sleep(6_000);
+		// The turn ends on cp_send's queue receipt (follow_up_sent); the bound only matters on main, where it is refused.
+		await waitFor(() => readRunEvents(h.b.home, ids[0]!), (events) => events.some((event) => event.type === "follow_up_sent"), { timeoutMs: 60_000, what: "the queued follow-up's receipt" }).catch(() => undefined);
 	};
 	const h = await nativeHome(t, [
 		{ kind: "tool_use", calls: [{ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(ids[0]!)), content: "# native\n" }) }], beforeAnswer: hold },
