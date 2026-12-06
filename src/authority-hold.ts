@@ -90,38 +90,61 @@ class HoldIndex {
 	readonly #stale = new Map<string, string | undefined>();
 	readonly #answered: Escalation[];
 	readonly #home: string;
+	readonly #jobId: string;
 	readonly #staleness: (hold: EscalationAuthorityHold) => string | undefined;
+	readonly #ownRelease = new Map<string, Escalation>();
+	readonly #fresh = new Map<string, Escalation[]>();
 	readonly items: readonly Escalation[];
 	#lineages: Map<string, Lineage> | undefined;
 
-	constructor(home: string, items: readonly Escalation[], project: string, staleness: (hold: EscalationAuthorityHold) => string | undefined) {
+	constructor(home: string, items: readonly Escalation[], job: { jobId: string; project: string }, staleness: (hold: EscalationAuthorityHold) => string | undefined) {
 		this.#home = home;
+		this.#jobId = job.jobId;
 		this.#staleness = staleness;
 		this.items = items;
 		items.forEach((entry, index) => { this.#roots.set(entry.id, holdRoot(items, entry)); this.#position.set(entry.id, index); });
-		this.#answered = items.filter((entry) => entry.authority_hold?.project === project && entry.status === "answered");
+		this.#answered = items.filter((entry) => entry.authority_hold?.project === job.project && entry.status === "answered");
 	}
 
 	root(entry: Escalation): string { return this.#roots.get(entry.id)!; }
 	position(entry: Escalation): number { return this.#position.get(entry.id)!; }
 
+	#head(entry: Escalation): string {
+		const source = entry.authority_hold!.source_job_id;
+		if (!this.#heads.has(source)) this.#heads.set(source, lineageHead(this.#home, source));
+		return this.#heads.get(source)!;
+	}
+
 	/** The answered holds sharing `entry`'s lineage head; heads are read only once some answer releases. */
 	lineage(entry: Escalation): Lineage {
 		if (!this.#answered.some(releasesHold)) return { releasing: [], negatives: [] };
-		const head = (of: Escalation) => {
-			const source = of.authority_hold!.source_job_id;
-			if (!this.#heads.has(source)) this.#heads.set(source, lineageHead(this.#home, source));
-			return this.#heads.get(source)!;
-		};
 		if (!this.#lineages) {
 			this.#lineages = new Map();
 			for (const answer of this.#answered) {
-				const group = this.#lineages.get(head(answer)) ?? { releasing: [], negatives: [] };
+				const group = this.#lineages.get(this.#head(answer)) ?? { releasing: [], negatives: [] };
 				(releasesHold(answer) ? group.releasing : group.negatives).push(answer);
-				this.#lineages.set(head(answer), group);
+				this.#lineages.set(this.#head(answer), group);
+				// A released chain takes no further record, so each chain has at most one releasing answer.
+				if (releasesHold(answer) && !this.#ownRelease.has(this.root(answer))) this.#ownRelease.set(this.root(answer), answer);
 			}
 		}
-		return this.#lineages.get(head(entry)) ?? { releasing: [], negatives: [] };
+		return this.#lineages.get(this.#head(entry)) ?? { releasing: [], negatives: [] };
+	}
+
+	/** Whether a fresh, unblocked answer releases `item` (ruling es-3fdb82); per lineage the scan runs once. */
+	releases(item: Escalation): boolean {
+		if (!this.lineage(item).releasing.length) return false;
+		const own = this.#ownRelease.get(this.root(item));
+		// Own chain: the answer names this hold, so journal order decides (ruling on review 2).
+		if (own && this.position(own) >= this.position(item) && !this.later(own) && !this.stale(own)) return true;
+		const head = this.#head(item);
+		if (!this.#fresh.has(head)) {
+			this.#fresh.set(head, this.lineage(item).releasing.filter((entry) => entry.authority_hold!.ship_job_ids?.includes(this.#jobId) && !this.later(entry) && !this.stale(entry))
+				.sort((a, b) => b.answered_at!.localeCompare(a.answered_at!)));
+		}
+		// Across chains the ship must be listed and the answer strictly later; the latest other-chain one decides.
+		const cross = this.#fresh.get(head)!.find((entry) => this.root(entry) !== this.root(item));
+		return Boolean(cross && cross.answered_at! > item.created_at);
 	}
 
 	/** A non-releasing answer on another chain of the lineage at or after `releaser`'s. */
@@ -221,7 +244,7 @@ export function assertNoAuthorityHold(store: MandateStore, job: { jobId: string;
 	const items = new EscalationStore({ home: store.home }).list();
 	const scope = store.scheduleOf(job.jobId);
 	const grants = store.list();
-	const index = new HoldIndex(store.home, items, job.project, (hold) => staleConsent(store, hold));
+	const index = new HoldIndex(store.home, items, job, (hold) => staleConsent(store, hold));
 	for (const item of items) {
 		const hold = item.authority_hold;
 		if (!hold || hold.project !== job.project) continue;
@@ -229,10 +252,10 @@ export function assertNoAuthorityHold(store: MandateStore, job: { jobId: string;
 		// A recorded mandate that no longer exists is missing evidence: hold the whole project.
 		const covered = hold.mandate_id !== undefined && (!grant || covers(grant, { jobId: job.jobId, project: job.project, jobKind: job.kind ?? "ship", ...(job.pathHints ? { pathHints: job.pathHints } : {}), ...scope }));
 		if (!covered && !hold.ship_job_ids?.includes(job.jobId)) continue;
+		if (index.releases(item)) continue;
+		// Refused: the full scan only words why; every qualifying answer here is stale or later denied.
 		const { releasers, blocked } = holdRelease(index, item, job.jobId);
 		const refused = `${job.jobId}: refused before lease — authority hold ${item.id}`, mandate = `mandate ${hold.mandate_id ?? "none"}`;
-		// One stale consent never hides a fresh one: any qualifying answer whose plan still applies admits.
-		if (releasers.some((releaser) => !index.stale(releaser))) continue;
 		const last = releasers.at(-1);
 		if (last) throw new MandateError(`${refused} (${mandate}) was released${index.root(last) === index.root(item) ? "" : ` by ${last.id}`}, but ${index.stale(last)}`);
 		const later = blocked && index.later(blocked);
