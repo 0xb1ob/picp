@@ -13,7 +13,8 @@ import { initJobsDocument } from "../../src/ledger.ts";
 import { AnsweredOutbox } from "../../src/answered.ts";
 import { DurableWakeupOutbox } from "../../src/wakeup-outbox.ts";
 import { frameBatch } from "../../src/parent-outbox.ts";
-import { REPO_ROOT, readRunEvents, waitFor, wakeTrail } from "../harness/index.ts";
+import { REPO_ROOT, readRunEvents, routeNamed, waitFor, wakeTrail } from "../harness/index.ts";
+import { isGateWait } from "../../src/gate.ts";
 import { FAILURE_CLASSES, type FleetRecord } from "../../src/contracts.ts";
 import { checkWakeup, wakeupFacts } from "../../src/wakeups.ts";
 import { dirname } from "node:path";
@@ -752,6 +753,13 @@ test("S21: host failure events survive restart with distinct CI causes and one a
 			assert.equal((await post.failures.evaluate(jobId))?.class, cls);
 		} else await post.fail(jobId, { class: cls, message: `S21_FAILURE_${cls}`, at: isoTimestamp() });
 	}
+	const reported = "cp-reported-zero-exit";
+	await post.fleet.add({ job_id: reported, project: "demo", kind: "ship", delivery: "local", origin: "terminal", phase: "waiting",
+		branch: reported, worktree: join(home.path, reported), dispatched_at: isoTimestamp(), usage: EMPTY_USAGE,
+		worker: { pid: 2147483647, session_id: "legacy", session_file: join(home.path, "missing.jsonl"), profile: "implementer", role: "implementer", model, started_at: isoTimestamp() } });
+	for (const [type, payload] of [["spawned", {}], ["envelope_received", {}], ["process_exit", { code: 0 }]] as const) post.runs.open(reported).cp(type, payload);
+	assert.equal(await post.failures.evaluate(reported), undefined, "a report followed by a zero exit is not a crash");
+	await post.fleet.remove(reported);
 	const prefix = "watch cause ".repeat(20);
 	post.ciWatchFailed(new Error(`${prefix}HTTP 403`));
 	post.ciWatchFailed(new Error(`${prefix}HTTP 502`));
@@ -788,6 +796,67 @@ test("S21: host failure events survive restart with distinct CI causes and one a
 	assert.doesNotMatch(JSON.stringify(provider.requests(script).slice(before).map((r) => r.body.messages)), /S21_FAILURE_/);
 });
 
+
+// Scenario: a cp-verdict the previous parent sent but never saw arrive survives the restart
+//   Given a decided gate verdict handed to a transport whose parent died before the message reached its context
+//   When a new parent starts, and later a third one starts after the replay arrived
+//   Then the verdict reaches the model once with one journaled arrival, and the third parent never receives it again
+test("S11: a verdict sent before a parent restart is replayed once and deduplicated after arrival", { timeout: 120_000 }, async (t) => {
+	const home = createScratchHome();
+	const provider = await MockProvider.start();
+	const agent = createAgentDir({ provider });
+	const children: ReturnType<typeof startPiChild>[] = [];
+	initJobsDocument(home.path, "cp");
+	const post = new CommandPost({ home: home.path, packageRoot: REPO_ROOT, holdsParentLock: () => true, parentEnv: { ...process.env, ...agent.env } });
+	t.after(async () => {
+		for (const child of children) await child.close();
+		await post.shutdown();
+		agent.cleanup();
+		await provider.stop();
+		home.cleanup();
+	});
+	await post.registry.register({ name: "demo", clone_url: "https://github.com/o/demo.git" });
+	const jobId = "cp-s11-verdict";
+	writeFileSync(post.artifacts.path(jobId), "# Goal\nship it\n");
+	const now = isoTimestamp();
+	await post.fleet.add({ job_id: jobId, project: "demo", kind: "research", delivery: "pipeline", origin: DEFAULT_ORIGIN, phase: "held",
+		reported_at: now, worktree: home.path, branch: jobId, dispatched_at: now, usage: EMPTY_USAGE,
+		worker: { pid: 4242, session_id: "s", session_file: join(home.path, "s.jsonl"), profile: "planner", role: "planner",
+			model: "mock/planner", started_at: now, exited_at: now, exit_code: 0 } });
+	const reviewer = provider.addScript("s11-reviewer", [{ kind: "tool_calls", calls: [{ name: "report_verdict", args: {
+		job_id: jobId, verdict: "pass", flags: { destructive_scope: false, scope_growth: false, blocking_unknowns: false }, reasons: ["S11 replay"] } }] }]);
+	const parentModel = provider.addScript("s11-parent", [{ kind: "text", text: "Verdict read." }], { onExhausted: "repeat" });
+	agent.writeModels(provider);
+	routeNamed(home.path, [reviewer]);
+	post.reviewRuns.wakeupPort = () => true;
+	const started = await post.gate({ jobId, model: reviewer });
+	assert.ok(isGateWait(started), JSON.stringify(started));
+	post.reviewRuns.handBack(started.key);
+	await post.reviewRuns.settled(started.key);
+	await post.shutdown();
+	const delivered = () => readRunEvents(home.path, jobId).filter((event) => event.type === "verdict_wakeup_delivered");
+	const requests = () => provider.requests("s11-parent");
+	const verdicts = (rows: ReturnType<typeof requests>) => JSON.stringify(rows.map((r) => r.body.messages)).split("gate attempt 1: pass").length - 1;
+	const launch = () => {
+		const child = startPiChild({ cwd: home.path, model: parentModel, env: { ...agent.env, CP_HOME: home.path }, extensions: [COMMAND_POST_EXTENSION] });
+		children.push(child);
+		return child;
+	};
+	const first = launch();
+	await waitFor(() => delivered().length, (n) => n > 0, { timeoutMs: 30_000, what: "the replayed verdict arriving in the new parent" });
+	await first.waitFor((r) => r.type === "message_end" && JSON.stringify(r).includes("Verdict read."), 30_000);
+	assert.equal(verdicts(requests().slice(-1)), 1, "one effective verdict wake after the restart");
+	await first.close();
+	const before = requests().length;
+	const second = launch();
+	second.send({ id: "ready", type: "get_commands" });
+	await second.waitFor((r) => r.type === "response" && r.id === "ready", 30_000);
+	await second.prompt("S11 restart inspection");
+	await second.waitForSettled(60_000);
+	assert.ok(requests().length > before);
+	assert.equal(verdicts(requests().slice(before)), 0, "an acknowledged verdict is never replayed");
+	assert.equal(delivered().length, 1);
+});
 
 test("S21: forty failed reconcile candidates retain distinct bounded notices through RPC restart", { timeout: 110_000 }, async (t) => {
 	const provider = await MockProvider.start();

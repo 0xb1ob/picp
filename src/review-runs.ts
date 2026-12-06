@@ -35,9 +35,11 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
 	isoTimestamp,
+	isSafeJobId,
 	PENDING_REVIEW_FILE,
 	type PendingReview,
 	paths,
+	REVIEW_SURFACES,
 	type ReviewSurface,
 	SCHEMA_VERSION,
 	validatePendingReview,
@@ -219,6 +221,36 @@ function attemptOfDirName(name: string): { surface: ReviewSurface; attempt: numb
 	return undefined;
 }
 
+/** A sent cp-verdict whose arrival nobody has observed: deleted on arrival, replayed by the next parent's sweep. */
+const UNACKED_VERDICT_FILE = "verdict-unacked.json";
+type AttemptRef = Pick<ReviewWakeup, "jobId" | "surface" | "attempt">;
+
+function unackedFile(home: string, at: AttemptRef): string {
+	return join(home, paths.reviewAttemptDir(at.jobId, at.surface, at.attempt), UNACKED_VERDICT_FILE);
+}
+
+/** The unacknowledged verdict stored for this attempt, when one is readable and names it. */
+function readUnacked(home: string, at: AttemptRef): ReviewWakeup | undefined {
+	try {
+		const stored = JSON.parse(readFileSync(unackedFile(home, at), "utf8")) as ReviewWakeup;
+		const same = stored.jobId === at.jobId && stored.surface === at.surface && stored.attempt === at.attempt;
+		return same && typeof stored.content === "string" ? stored : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Every unacknowledged verdict a job's attempt directories hold, files only. */
+function listUnacked(home: string, jobId: string): ReviewWakeup[] {
+	const runDir = join(home, paths.runDir(jobId));
+	if (!existsSync(runDir)) return [];
+	return readdirSync(runDir, { withFileTypes: true }).flatMap((entry) => {
+		const located = entry.isDirectory() ? attemptOfDirName(entry.name) : undefined;
+		const stored = located && readUnacked(home, { jobId, ...located });
+		return stored ? [stored] : [];
+	});
+}
+
 /** Does the attempt's decision file exist? The surface's own file names, read by shape. */
 export function decisionExists(home: string, pending: PendingReview): boolean {
 	switch (pending.surface) {
@@ -269,8 +301,9 @@ export class ReviewRuns {
 		return `${jobId}#${surface}-${attempt}`;
 	}
 
-	static deliveryKey(wakeup: Pick<ReviewWakeup, "jobId" | "surface" | "attempt">): string {
-		return `${wakeup.jobId}|${wakeup.surface}|${wakeup.attempt}`;
+	/** `${job}|${surface}|${attempt}`, plus `|${head}` for a diff review: what one arrival acknowledges. */
+	static deliveryKey(wakeup: Pick<ReviewWakeup, "jobId" | "surface" | "attempt" | "headSha">): string {
+		return `${wakeup.jobId}|${wakeup.surface}|${wakeup.attempt}${wakeup.headSha ? `|${wakeup.headSha}` : ""}`;
 	}
 
 	#now(): Date {
@@ -506,6 +539,12 @@ export class ReviewRuns {
 	}
 
 	#send(wakeup: ReviewWakeup, resend = false): void {
+		try {
+			// On disk before the transport: a parent that dies before the arrival leaves it for the next one to replay.
+			if (!resend) atomicWriteJson(unackedFile(this.#options.home, wakeup), wakeup);
+		} catch {
+			// The in-memory delivery below still runs; only a restart before arrival could lose this copy.
+		}
 		let sent = false;
 		try {
 			sent = (this.#port ?? this.#options.wakeup)?.(wakeup) ?? false;
@@ -537,11 +576,17 @@ export class ReviewRuns {
 		});
 	}
 
-	/** The message reached the parent: these keys are delivered. Returns the ones that were still in flight. */
+	/** The message reached the parent: these keys are delivered. Returns the ones still in flight or unacknowledged. */
 	confirm(keys: readonly string[]): string[] {
 		const fresh: string[] = [];
 		for (const key of keys) {
-			if (this.#inFlight.delete(key)) fresh.push(key);
+			const [jobId = "", surface = "", attempt] = key.split("|");
+			const at = { jobId, surface: surface as ReviewSurface, attempt: Number(attempt) };
+			const valid = isSafeJobId(jobId) && (REVIEW_SURFACES as readonly string[]).includes(surface) && Number.isInteger(at.attempt);
+			const stored = valid ? readUnacked(this.#options.home, at) : undefined;
+			const acked = stored !== undefined && ReviewRuns.deliveryKey(stored) === key;
+			if (acked) rmSync(unackedFile(this.#options.home, at), { force: true });
+			if (this.#inFlight.delete(key) || acked) fresh.push(key);
 		}
 		return fresh;
 	}
@@ -567,8 +612,11 @@ export class ReviewRuns {
 			const expired = !entry.resent && now.getTime() - entry.firstSentAt >= reviewSuppressionMs();
 			if (entry.resent || expired) {
 				this.#inFlight.delete(key);
-				// A dropped verdict must not look like nothing: the expiry is a run-log fact.
-				if (expired) this.#record(entry.wakeup.jobId, "verdict_wakeup_expired", { surface: entry.wakeup.surface, attempt: entry.wakeup.attempt });
+				// A dropped verdict must not look like nothing: the expiry is a run-log fact, and no restart revives it.
+				if (expired) {
+					this.#record(entry.wakeup.jobId, "verdict_wakeup_expired", { surface: entry.wakeup.surface, attempt: entry.wakeup.attempt });
+					rmSync(unackedFile(this.#options.home, entry.wakeup), { force: true });
+				}
 				continue;
 			}
 			if (now.getTime() - entry.sentAt < verdictDeliveryRetryMs()) continue;
@@ -651,6 +699,10 @@ export class ReviewRuns {
 				});
 				report.finished.push(pending);
 				if (wakeup && pending.handed_back) this.#send(wakeup);
+			}
+			// A verdict the previous parent sent but never saw arrive: replayed once more, still staleness-checked.
+			for (const stored of listUnacked(this.#options.home, jobId)) {
+				if (!this.#inFlight.has(ReviewRuns.deliveryKey(stored))) this.#send(stored);
 			}
 		}
 		return report;

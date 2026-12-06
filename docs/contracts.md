@@ -120,6 +120,7 @@ defaults/routing.default.json  shipped default rubric template (tracked; cp-defa
         review/artifact.md  the reviewer's whole world: a copy of the artifact
       review-<attempt>/   one diff-review attempt's reviewer run
         pending.json      a reviewer is running (spec 2026-09-05)
+        verdict-unacked.json  its sent cp-verdict, until the parent's context shows it (also under gate-<attempt>/)
       quality.json        the opt-in pre-gate panel's report (T22)
       quality-<slot>/     one voter's run (events, status, verdict)
       quality-panel/pending.json  the panel is running (spec 2026-09-05)
@@ -4539,6 +4540,12 @@ them.
   decision is finished at `session_start` as an operational fault (the ladder
   retries); its wake-up is sent only when `handed_back` is true. The quality
   panel writes no report for an orphan: it runs again.
+- **Acknowledged arrival.** A sent `cp-verdict` is kept as
+  `verdict-unacked.json` in its attempt directory until the message is seen in
+  the parent's context, keyed `job|surface|attempt` (plus `|head` for a diff
+  review), never by the job's report generation. The same `session_start`
+  sweep replays a leftover once, staleness-checked like any wake-up; an arrival
+  or a suppression past its lifetime deletes it.
 - **A finish that throws.** `review_orphaned` is journaled. With no decision on
   disk, `finish` runs once more with `{ operational: "reviewer finish failed: …" }`
   (one line, at most 400 characters): the attempt is decided
