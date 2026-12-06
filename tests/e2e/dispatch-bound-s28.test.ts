@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { LAYOUT } from "../../src/contracts.ts";
+import { DEFAULT_ORIGIN, EMPTY_USAGE, isoTimestamp, LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
 import { routeNamed, COMMAND_POST_EXTENSION, git, readFleet, readRunEvents, startPiChild, treehouseAvailable, waitFor } from "../harness/index.ts";
 import { json, startStack } from "./landing-helpers.ts";
 
@@ -37,6 +37,47 @@ for (const [kind, title] of [["queue", "S28: queued bound PR replays onto its ex
 		await child.close();
 	});
 }
+
+// S3/S4: a torn-down job with an open PR re-enters on its own branch; its leftover local job branch is no branch_exists.
+test("S28: same-id pr redispatch after teardown resumes on the PR head", { skip: !treehouseAvailable(), timeout: 240_000 }, async (t) => {
+	const f = await startStack(t, { github: true });
+	const { jobId, head, prUrl } = await f.held("bound re-entry", 171);
+	assert.equal((await f.post.tearDown(jobId, { force: true })).torn_down, true);
+	const clone = f.post.registry.pathOf("demo");
+	assert.equal(git(clone, "rev-parse", `refs/heads/${jobId}`), head, "teardown leaves the job branch in the clone");
+	// Captured while done, asserted after the redispatch, so the branch_exists regression is reachable on its own.
+	const plan = await f.post.revivePlan(jobId);
+	const sent = await f.post.send({ jobId, message: "carry on" }).then(() => undefined, (error: Error) => error.message);
+	f.setGh({ routes: [{ match: "pr view 171", replies: [json({ number: 171, url: prUrl, state: "OPEN", isDraft: true, isCrossRepository: false, headRefName: jobId, headRefOid: head, baseRefName: "main" })] }] });
+	const worker = f.provider.addScript("bound-reentry-worker", [{ kind: "hang" }]);
+	routeNamed(f.home, [worker]);
+	f.agentDir.writeModels(f.provider);
+	const dispatched = await f.post.dispatch({ jobId, task: "Finish the open PR.", pr: "171", model: worker, fetch: false });
+	assert.equal(dispatched.receipt, "accepted", JSON.stringify(dispatched));
+	const record = readFleet(f.home).jobs.find((entry) => entry.job_id === jobId);
+	assert.deepEqual([record?.branch, record?.bound_pr?.number], [jobId, 171]);
+	assert.deepEqual([git(record!.worktree, "branch", "--show-current"), git(record!.worktree, "rev-parse", "HEAD")], [jobId, head]);
+	const remedy = `its PR ${prUrl} is recorded: cp_dispatch ${jobId} pr 171 resumes it on the PR head`;
+	assert.ok(!plan.ok && plan.message.includes(remedy), JSON.stringify(plan));
+	assert.ok(sent?.includes(remedy), sent);
+});
+
+// A done job whose PR is only in its filed envelope (no bound_pr, receipt or native-pr.json) still names its re-entry.
+test("S28: a done job's envelope pr_url names the same-id pr redispatch", { skip: !treehouseAvailable(), timeout: 120_000 }, async (t) => {
+	const f = await startStack(t);
+	const job = await f.post.ledger().create({ title: "envelope-only PR", project: "demo", kind: "ship", delivery: "pr" });
+	const now = isoTimestamp(), prUrl = "https://github.com/example/demo/pull/172";
+	await f.post.fleet.add({ job_id: job.id, project: "demo", kind: "ship", delivery: "pr", origin: DEFAULT_ORIGIN, phase: "done", reported_at: now,
+		dispatched_at: now, branch: job.id, worktree: f.home, usage: EMPTY_USAGE,
+		worker: { pid: process.pid, session_id: "s", session_file: join(f.home, "s.jsonl"), profile: "implementer", role: "implementer", model: "mock/model", started_at: now, exited_at: now } });
+	mkdirSync(join(f.home, paths.runDir(job.id)), { recursive: true });
+	writeFileSync(join(f.home, paths.envelopeFile(job.id)), JSON.stringify({ schema_version: SCHEMA_VERSION, job_id: job.id, received_at: now, attempt: 1,
+		envelope: { job_id: job.id, kind: "ship", status: "done", summary: "Opened a PR.", branch: job.id, pr_url: prUrl } }));
+	const remedy = `its PR ${prUrl} is recorded: cp_dispatch ${job.id} pr 172 resumes it on the PR head`;
+	const plan = await f.post.revivePlan(job.id);
+	assert.ok(!plan.ok && plan.message.includes(remedy), JSON.stringify(plan));
+	await assert.rejects(f.post.send({ jobId: job.id, message: "carry on" }), (error: Error) => error.message.includes(remedy));
+});
 
 test("S28: manual dispatch supersedes its armed request after removing the blocker", { skip: !treehouseAvailable(), timeout: 120_000 }, async (t) => {
 	const f = await startStack(t);

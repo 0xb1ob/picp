@@ -424,7 +424,7 @@ export class Dispatcher {
 			jobId: issue.id,
 			model: routing.model,
 			...(request.base ? { base: request.base } : {}),
-			...(request.fetch === false ? { fetch: false } : {}),
+			...(request.fetch === false ? { fetch: false } : {}), ...(request.pr ? { pr: true } : {}),
 		});
 		if (pre.status === "promote") {
 			return {
@@ -745,7 +745,7 @@ export class Dispatcher {
 		const checkedOut = await git(worktree, ["checkout", "--no-track", "-b", branch, `origin/${base}`]);
 		if (checkedOut.status === 0) return;
 		throw new DispatchError(
-			`cannot create branch ${branch} at origin/${base} in ${worktree}: ${lastLine(switched.stderr) || lastLine(checkedOut.stderr)} — pick a new job id or remove the leftover branch`,
+			`cannot create branch ${branch} at origin/${base} in ${worktree}: ${lastLine(switched.stderr) || lastLine(checkedOut.stderr)} — pick a new job id, or re-dispatch with pr <n> when this branch is an open PR's head`,
 		);
 	}
 }
