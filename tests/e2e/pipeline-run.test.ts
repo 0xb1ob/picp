@@ -27,6 +27,7 @@ import { MAX_RECOVERY_PROMPTS, MAX_REPORT_NUDGES } from "../../src/settle.ts";
 import { QuestionStore } from "../../src/questions.ts";
 import { ReviewApprovalStore } from "../../src/review-approval.ts";
 import { initJobsDocument } from "../../src/ledger.ts";
+import { addTaskAddendum } from "../../src/task-addenda.ts";
 import { ReviewRuns, type ReviewWakeup } from "../../src/review-runs.ts";
 import { type Authorizer, formatAdvance, type AdvanceResult, composeImplementationRouting } from "../../src/pipeline.ts";
 import { registerReviewTools } from "../../extensions/command-post/tools-review.ts";
@@ -1286,46 +1287,62 @@ test("P11d-mandate: a grant decides a clean plan once; a foreign project, an exc
 	assert.equal(new ReviewApprovalStore(b.home).matches(auto.researchId, b.post.artifacts.file(auto.researchId)), true, "pinned to the artifact hash");
 });
 
-// Codex fixes slice 8: a plan contradicting its one-PR ship job (three PRs, or a check its slice requires dropped) is one
-// decision at the gate, before any checkpoint or lease; a replay raises nothing new, and an operator approve admits only
-// that job on those exact inputs (a revised attachment needs its own). A negated count is no conflict, and an excluded
-// File-list path with a description returns the split remedy instead of a decision.
-test("S8-contract: contradictions are one decision before lease, bound to job and inputs; an excluded spec splits", { skip: SKIP, timeout: 900_000 }, async (t) => {
+// Codex fixes slice 8: a plan contradicting its slice (three PRs, a required file or check command it does not declare)
+// is one decision at cp_gate's shared entry, before any reviewer or lease; a replay and the later dispatch reuse it,
+// and an approval admits only those exact inputs (revised attachments or a governing addendum need their own).
+// A count negated right before it is no declaration; an excluded File-list path with a description splits instead.
+test("S8-contract: contradictions are one decision before any reviewer or lease, bound to inputs; an excluded spec splits", { skip: SKIP, timeout: 900_000 }, async (t) => {
 	const steps: ScriptStep[] = [];
 	const b = await bench(t, steps);
 	const three = ARTIFACT_BODY.replace("# Test plan", "# Delivery\nShip this as three PRs.\n\n# Test plan");
 	const conflicts = () => b.post.escalations.list({ kind: "conflicting_acceptance" });
 	const approve = (id: string) => b.post.escalations.answer(id, { answer: "approve", by: "operator-quote", basis: { operator_quote: `approve ${id}` } });
-	const first = await handoff(b, steps, { task: BUMP, plan: three, keep: true });
-	assert.deepEqual([first.result.next, first.error], ["surface", undefined]);
-	assert.match(first.result.message, /declares 3 PRs[^]*Refused before lease; split the work into one job per PR/);
-	assert.deepEqual([b.post.checkpoints.get(first.shipId), b.post.fleet.get(first.shipId), b.approvals], [undefined, undefined, []]);
+	const planOnly = async (task: string, plan: string) => {
+		const started = await b.post.startPipeline({ title: `case ${++cases}`, project: "demo", task, delivery: "local", fetch: false });
+		const nth = (planned.get(b) ?? 0) + 1;
+		planned.set(b, nth);
+		if (nth === 1) await artifactWritten(b, started.research_id);
+		writeFileSync(b.post.artifacts.file(started.research_id), plan);
+		return { researchId: started.research_id, shipId: started.ship_id };
+	};
+
+	const one = await planOnly(BUMP, three);
+	await assert.rejects(b.post.gate({ jobId: one.researchId }), /declares 3 PRs[^]*Refused before any reviewer or lease/);
 	const [raised] = conflicts();
-	assert.deepEqual([conflicts().length, raised?.job_ids], [1, [first.shipId]]);
-	assert.match((await b.post.advancePipeline(first.researchId)).message, new RegExp(raised!.id));
+	assert.deepEqual([conflicts().length, raised?.job_ids], [1, [one.researchId]]);
+	assert.equal(existsSync(join(b.home, paths.pendingReviewFile(one.researchId, "gate", 1))), false, "no reviewer was spawned");
+	await assert.rejects(b.post.advancePipeline(one.researchId), new RegExp(raised!.id), "the pipeline replay names the same decision");
 	assert.equal(conflicts().length, 1, "an unchanged replay raises nothing new");
 	await approve(raised!.id);
-	const admitted = await b.advanceThrough(first.researchId);
-	assert.deepEqual([admitted.state, admitted.dispatch?.receipt], ["implementing", "accepted"]);
-	await b.post.tearDown(first.shipId, { force: true });
+	steps.push(verdict(one.researchId, {}));
+	const admitted = await b.advanceThrough(one.researchId);
+	assert.deepEqual([admitted.state, admitted.dispatch?.receipt, conflicts().length], ["implementing", "accepted", 1], "dispatch reuses the gate's decision");
+	await b.post.tearDown(one.shipId, { force: true });
+	const other = await planOnly(BUMP, three);
+	await assert.rejects(b.post.advancePipeline(other.researchId), /Refused before any reviewer or lease/, "the approval admits only its own inputs");
+	assert.deepEqual(conflicts().map((item) => item.job_ids[0]), [one.researchId, other.researchId]);
 
-	const other = await handoff(b, steps, { task: BUMP, plan: three });
-	assert.match(other.result.message, /Refused before lease/, "the approval admits only its own job");
-	assert.deepEqual(conflicts().map((item) => item.job_ids[0]), [first.shipId, other.shipId]);
-	const dropped = await handoff(b, steps, { task: `${BUMP}\nChecks: tests/e2e/app.test.ts`, plan: `${ARTIFACT_BODY}Deliver one PR, not three PRs.\n` });
-	assert.match(dropped.result.message, /the plan drops check tests\/e2e\/app\.test\.ts that the frozen slice requires\. Refused before lease/);
-	assert.doesNotMatch(dropped.result.message, /declares/, "a negated count is not a declaration");
+	const slice = `${BUMP}\nFiles: src/app.ts\nChecks: npm run typecheck`;
+	const dropped = await planOnly(slice, ARTIFACT_BODY.replace("- src/app.ts", "- src/app.tsx") + "Skip src/app.ts and npm run typecheck.\nDo not squash the commits and open three PRs.\n");
+	const why = await b.post.advancePipeline(dropped.researchId).then(() => "", (error: Error) => error.message);
+	assert.match(why, /declares 3 PRs/, "a negation earlier in the sentence does not govern the count");
+	assert.match(why, /does not declare the file src\/app\.ts that/, "src/app.tsx is not src/app.ts, and a prose skip is no declaration");
+	assert.match(why, /does not declare the check npm run typecheck that/);
+	const kept = await handoff(b, steps, { task: `${BUMP}\nFiles: src/app.ts\nChecks: npm test`, plan: `${ARTIFACT_BODY}Deliver one PR, not three PRs.\n` });
+	assert.deepEqual([kept.result.state, kept.result.dispatch?.receipt, conflicts().length], ["implementing", "accepted", 3], "declared exactly, negated count");
 
 	const job = await b.post.ledger().create({ title: "direct contract", project: "demo", delivery: "local", kind: "ship" });
 	const taskFile = join(b.home, "s8-task.md"), spec = join(b.clone, "s8-spec.md");
-	writeFileSync(taskFile, "Ship the attached spec as three PRs.");
+	writeFileSync(taskFile, "Ship the attached spec as one PR.");
 	writeFileSync(spec, "spec A");
+	const text = "Deliver it as three PRs.";
+	await addTaskAddendum({ ledger: b.post.ledger(), jobId: job.id, text, quote: text, reason: "scope", operatorTexts: [text] });
 	const direct = () => b.post.dispatch({ jobId: job.id, taskFile, attachments: [spec] });
 	const ofJob = () => conflicts().filter((item) => item.job_ids[0] === job.id);
-	await assert.rejects(direct(), /declares 3 PRs[^]*Refused before lease/);
+	await assert.rejects(direct(), /declares 3 PRs[^]*Refused before any reviewer or lease/, "the governing addendum alone contradicts the task");
 	await approve(ofJob()[0]!.id);
 	writeFileSync(spec, "spec B");
-	await assert.rejects(direct(), /Refused before lease/, "an approval of spec A does not cover revised inputs");
+	await assert.rejects(direct(), /Refused before any reviewer or lease/, "an approval of spec A does not cover revised inputs");
 	assert.equal(ofJob().length, 2);
 	await approve(ofJob()[1]!.id);
 	assert.equal((await direct()).receipt, "accepted", "the answer for the revised inputs admits them");

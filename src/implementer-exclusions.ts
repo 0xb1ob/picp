@@ -11,9 +11,15 @@ export function exclusionSources(store: MandateStore, jobId: string, project?: s
 	];
 }
 
-/** Paths a task declares under a files/edits/targets/checks list; `check` marks a checks list. */
+/** The command a checks entry declares: its leading quoted span, else the line without a dash or bracketed note. */
+const commandOf = (item: string) => (/^([`'"])(.+?)\1/.exec(item)?.[2] ?? item.replace(/\s+[—–]\s.*$/, "").replace(/\s+\([^)]*\)$/, "")).trim();
+
+/**
+ * Paths a task declares under a files/edits/targets list, and whole commands under a checks or test-plan list
+ * (`check: true`); a markdown checks heading also takes plain lines until the next heading.
+ */
 export function* declaredTargets(task: string): Generator<{ path: string; check: boolean }> {
-	let list = false, check = false;
+	let list = false, check = false, section = false;
 	let fence: string | undefined;
 	for (const line of task.split(/\r?\n/)) {
 		const text = line.trim();
@@ -28,18 +34,23 @@ export function* declaredTargets(task: string): Generator<{ path: string; check:
 			fence = marker;
 			continue;
 		}
-		const heading = /^(?:#{1,6}\s+)?(files|file list|edits|targets|checks)(?::\s*(.*)|\s*$)/i.exec(text);
+		const heading = /^(#{1,6}\s+)?(files|file list|edits|targets|checks|test plan)(?::\s*(.*)|\s*$)/i.exec(text);
 		const bullet = /^(?:[-*+]|\d+[.)])\s+(.+)$/.exec(text);
-		list = Boolean(heading || (list && bullet));
+		const plain: string | undefined = list && check && section && !heading && !bullet && !text.startsWith("#") ? text : undefined;
+		list = Boolean(heading || (list && (bullet || plain)));
 		if (!list) continue;
-		if (heading) check = heading[1]!.toLowerCase() === "checks";
-		const items = heading?.[2] ?? bullet?.[1];
+		if (heading) [check, section] = [/^(?:checks|test plan)$/i.test(heading[2]!), Boolean(heading[1])];
+		const items = heading?.[3] ?? bullet?.[1] ?? plain;
 		if (!items) continue;
+		if (check) {
+			for (const item of heading ? items.split(",") : [items]) if (commandOf(item.trim())) yield { path: commandOf(item.trim()), check };
+			continue;
+		}
 		for (const item of items.split(",")) {
 			// A bare token is a path; a token with a description after it must look like one (a slash or an extension).
 			const path = /^(?:([`'"])(.+)\1|([^\s`'"]+))$/.exec(item.trim()) ??
 				/^(?:([`'"])(.+?)\1|([^\s`'"]*[/.][^\s`'"]*?)):?\s+\S/.exec(item.trim());
-			if (path) yield { path: (path[2] ?? path[3]!).replace(/^\.\//, ""), check };
+			if (path) yield { path: (path[2] ?? path[3]!).replace(/^\.\//, ""), check: false };
 		}
 	}
 }
@@ -54,7 +65,8 @@ export function workflowHandoff(store: MandateStore, jobId: string, project: str
 		}
 		return undefined;
 	}
-	for (const { path } of declaredTargets(task)) {
+	for (const { path, check } of declaredTargets(task)) {
+		if (check && /\s/.test(path)) continue; // a multi-word check is a command, not an edit target
 		const why = exclusion(path);
 		if (why) return { refusal: `${jobId}: ${why} Split the work for operator handoff before dispatching the remaining work.` };
 	}

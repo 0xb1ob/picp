@@ -35,7 +35,6 @@ import { assertHandoffProjectionReady } from "./gate-handoff-store.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { binding, verifyGeneration } from "./approved-inputs.ts";
-import { contractRefusal, handoffContract } from "./contract-conflicts.ts";
 import { benignSenseAt, listedAfter, negatedAt, negatedHeadAt } from "./risk-negation.ts";
 import { recordAssessedRisk } from "./ledger-filter.ts";
 import type { ArtifactStore } from "./artifacts.ts";
@@ -1219,12 +1218,6 @@ export class PipelineRunner {
 
 		// --- 4. pass, flagged escalate or explicit override: retain the checkpoint --
 		await this.#closeResearch(researchId, last);
-		const gate = last.input_generation ? { jobId: researchId, digest: last.input_generation } : undefined;
-		const contract = gate && await contractRefusal(this.#options.home, record.ship_id, handoffContract(this.#options.home, gate, await this.#task(record.ship_id)));
-		if (contract) {
-			this.store.setState(researchId, "awaiting_authorization", this.#now());
-			return this.#step(record, "awaiting_authorization", "surface", contract, { ...qualityExtra, ...(gateResult ? { gate: gateResult } : {}) });
-		}
 		const checkpoint = await this.#authorize(record, last);
 		if (checkpoint.decision !== "approved") {
 			this.store.setState(researchId, "awaiting_authorization", this.#now());

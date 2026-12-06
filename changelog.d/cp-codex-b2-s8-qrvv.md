@@ -1,1 +1,14 @@
-- Codex fixes slice 8: a ship job whose contract contradicts itself is now refused before any lease with one `conflicting_acceptance` decision. That covers a frozen task or gated plan declaring more than one PR, and a gated plan dropping a file or check its ship task declares. A pipeline raises the decision at the gate step, before the checkpoint is asked, and dispatch enforces it again. The decision is keyed by job and approved-input identity: the gate generation plus ship task, or every frozen task, addenda and attachment byte. An unchanged replay raises nothing new, and only an operator-quote `approve` admits that one job on those exact inputs; a revised attachment needs its own approval. A negated count ("one PR, not three PRs") is not a declaration. A plan's `# File list` / `## Files` heading and a bullet with a description after its path (`src/x.ts — why`) now count as declared targets, so an excluded required path returns the split remedy before lease. Migration: none. Rollback: revert.
+- Codex fixes slice 8: a contradictory ship contract is now refused before any gate reviewer or lease, with one `conflicting_acceptance` decision.
+  - What counts as a contradiction:
+    - the frozen task, its governing addenda or the gated plan declares more than one PR;
+    - a gated plan does not declare exactly a file or check command that its frozen slice requires (the research task plus its addenda).
+  - Where the decision is raised:
+    - `cp_gate`, and the pipeline through it, raises the decision at the gate's shared entry before spawning a reviewer.
+    - Dispatch enforces it again; a replay and the later dispatch reuse that decision.
+  - What an approval covers: the decision is keyed by input identity, either the gate generation plus the ship's addenda or the job plus every frozen input. Only an operator-quote `approve` admits those exact inputs; a revised attachment needs its own decision.
+  - Parsing:
+    - A count negated directly before it ("not three PRs") is not a declaration.
+    - Checks keep their whole command (`npm run typecheck`), including plain lines under a markdown `# Test plan`.
+    - `# File list` headings and a bullet with a description after its path (`src/x.ts — why`) count as declared targets, so an excluded required path returns the split remedy.
+
+  Migration: none. Rollback: revert.

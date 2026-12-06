@@ -379,7 +379,7 @@ export class Dispatcher {
 		if (foreign) request = { ...request, foreignCi: foreign.line };
 		const ownership = kind === "ship" && options.mandates ? workflowHandoff(options.mandates, issue.id, labels.project, task.forInference) : {};
 		if (ownership.refusal) throw new DispatchError(ownership.refusal);
-		const contract = kind === "ship" ? await contractRefusal(options.home, issue.id, frozen.contract ?? { slice: task.forInference, identity: digestOf(task.forInference) }) : undefined;
+		const contract = kind === "ship" ? await contractRefusal(options.home, issue.id, frozen.contract ?? { slice: task.forInference, identity: digestOf([issue.id, task.forInference]) }) : undefined;
 		if (contract) throw new DispatchError(contract);
 		// picp-d0p: only a ship/pr job binds, and it takes its base from the PR.
 		if (request.pr && (kind !== "ship" || delivery !== "pr" || request.base)) throw new DispatchError(`${issue.id}: pr binds only a kind:ship delivery:pr job and takes its base from the PR — this is kind:${kind} delivery:${delivery}${request.base ? ` with base ${request.base}` : ""}; drop pr (or base)`);
