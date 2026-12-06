@@ -71,6 +71,8 @@ export { LABEL_PREFIX, type ListFilter } from "./ledger-filter.ts";
 export type { Job } from "./contracts.ts";
 
 export class LedgerError extends Error {}
+/** S10: a guarded write found the row changed after its caller read it, so it refused to override that edit. */
+export class LedgerStaleError extends LedgerError {}
 
 // ---------------------------------------------------------------------------
 // Job labels — the dispatchability contract (unchanged)
@@ -386,6 +388,14 @@ export interface UpdatePatch {
 	removeLabels?: readonly string[];
 	/** Appended in the same write, so a status change and its reason land together or not at all. */
 	comment?: string;
+	/** Checked inside the serialized write: LedgerStaleError unless the row keeps a listed status and this updated_at. */
+	guard?: RowGuard;
+}
+
+export interface RowGuard { status: readonly JobStatus[]; updated_at: string }
+
+function assertFresh(job: Job, guard?: RowGuard): void {
+	if (guard && (!guard.status.includes(job.status) || job.updated_at !== guard.updated_at)) throw new LedgerStaleError(`${job.id} changed since it was read (now ${job.status}, updated ${job.updated_at})`);
 }
 
 function assertLabelValue(value: string, what: string): void {
@@ -635,6 +645,7 @@ export class Ledger {
 		if (comment === "") throw new LedgerError(`update ${id}: empty comment`);
 		return this.#mutate((doc) => {
 			const job = this.#require(doc, id);
+			assertFresh(job, patch.guard);
 			if (comment) job.comments.push({ at: isoTimestamp(this.#now()), author: this.#actor, text: comment });
 			if (patch.status !== undefined) job.status = patch.status;
 			if (patch.assignee !== undefined) job.assignee = patch.assignee;
@@ -647,11 +658,12 @@ export class Ledger {
 		});
 	}
 
-	/** Dispatch claim: in_progress + the worker alias that holds it; it ends a teardown reopen. Never a deferred job. */
-	async claim(id: string, assignee: string): Promise<Job> {
+	/** Claim: in_progress + the worker alias that holds it. Never a deferred job; a teardown reopen only by a dispatch. */
+	async claim(id: string, assignee: string, options: { dispatch?: boolean } = {}): Promise<Job> {
 		const job = await this.show(id);
 		if (job.status === "deferred") throw new LedgerError(deferredRefusal(id));
 		const removeLabels = job.labels.filter((label) => (TORN_DOWN_LABELS as readonly string[]).includes(label));
+		if (removeLabels.length && !options.dispatch) throw new LedgerError(`${id} waits on a decision after teardown (${removeLabels.join(", ")}): re-enter it with cp_dispatch ${id}, or cp_job drop ${id}`);
 		return this.update(id, { status: "in_progress", assignee, ...(removeLabels.length ? { removeLabels } : {}) });
 	}
 
@@ -659,11 +671,12 @@ export class Ledger {
 	 * Close with a reason. Idempotent for the same reason; a different reason
 	 * is refused, because a close is a fact and not an edit.
 	 */
-	async close(id: string, reason: string): Promise<Job> {
+	async close(id: string, reason: string, guard?: RowGuard): Promise<Job> {
 		const trimmed = reason.trim();
 		if (trimmed.length === 0) throw new LedgerError(`close ${id}: a reason is required (PR url, artifact, or "dropped: …")`);
 		return this.#mutate((doc) => {
 			const job = this.#require(doc, id);
+			assertFresh(job, guard);
 			if (job.status === "closed") {
 				if (job.close_reason === trimmed) return job;
 				throw new LedgerError(`${id} is already closed (${job.close_reason}) — a close is a fact; reopen it deliberately before closing it for another reason`);

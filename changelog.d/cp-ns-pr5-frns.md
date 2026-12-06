@@ -3,4 +3,5 @@
   with a recorded GitHub PR stays open and names `reentry: cp_dispatch <id> pr <n>`, unless an exact-head merge receipt
   shows it merged (`torn down merged`). A blocked or unreported ship, or one whose PR URL is not parseable, returns to
   `open` with the teardown reason, and `cp_next` lists it for a decision; only an explicit same-id dispatch claims it
-  again. The ledger step is recorded before the job is marked done and retried as recorded by a re-run `cp_teardown`.
+  again (a manual `cp_job claim` is refused). The resolved ledger step is recorded before the job is marked done, replayed
+  as recorded by a re-run `cp_teardown`, and never overrides a ledger edit made after the teardown read the row.

@@ -80,7 +80,7 @@ import { recordedPrUrl } from "./pr-bind.ts";
 import { readStatusFile } from "./run-artifacts.ts";
 import {
 	acceptedHeadFailure, closeResearchLedgers, closeTornDownLedgers, defaultGit, forcedShutdownFacts, ignoredEntries, jobInFlight, killedUnreportedWakeup, landingGate, landingMoved, leaseReturnFailed, type LedgerCloseOutcome,
-	recordLedgerStep, retryLedgerStep, type TeardownCallOptions, type TeardownLedger, unmanagedLiveWorker, unreportedLiveWorker, withdrawHumanReview,
+	recordLedgerStep, retryLedgerStep, tornDownStep, type TeardownCallOptions, type TeardownLedger, unmanagedLiveWorker, unreportedLiveWorker, withdrawHumanReview,
 } from "./teardown-head.ts";
 import type { RunRegistry } from "./runs.ts";
 import type { DurableWakeupInput } from "./wakeup-outbox.ts";
@@ -345,7 +345,10 @@ export class Teardown {
 		const prNumber = prUrl && !receipt ? parsePrUrl(prUrl)?.number : undefined;
 		const landed = receipt ? "merged" : passed === "merged_head_deleted" || passed === "landed_by_git" ? passed : undefined;
 		const ship = { ...(prUrl ? { prUrl } : {}), ...(prNumber ? { prNumber } : {}), ...(landed ? { landed } : {}) };
-		const unrecorded = recordLedgerStep(this.#options.home, jobId, closedAt, ship); // before `done` is published
+		const closedReason = options.force ? "forced" as const : "gated" as const;
+		// Resolved and recorded before `done` is published, so a replay never re-derives it from changed inputs.
+		const step = tornDownStep(this.#options.home, { ...record, closed_reason: closedReason }, ship);
+		const unrecorded = recordLedgerStep(this.#options.home, jobId, closedAt, step);
 		// Populate the fleet record's usage from the run status before closing the run.
 		const runStatus = readStatusFile(this.#options.home, jobId);
 		const closedRecord = await fleet.patch(jobId, {
@@ -355,7 +358,7 @@ export class Teardown {
 			// proven about this job's state — an unmerged PR must never render as
 			// Shipped on a record closed this way. Every other teardown proved the
 			// gate, so it is marked "gated" rather than left ambiguous by absence.
-			closed_reason: options.force ? "forced" : "gated",
+			closed_reason: closedReason,
 			...(isScriptFleetRecord(record) ? {} : { worker: {
 				...record.worker,
 				exited_at: (!managed && record.worker.exited_at) || (exitCode !== undefined ? closedAt : undefined),
@@ -365,7 +368,7 @@ export class Teardown {
 		});
 		if (unreported) this.#options.journal?.(killedUnreportedWakeup(this.#options.home, record, closedAt, options.authorization));
 		runs.close(jobId);
-		const ledgerClose = await closeTornDownLedgers(this.#options.home, closedRecord, this.#options.ledger, this.#options.journal, ship, unrecorded);
+		const ledgerClose = await closeTornDownLedgers(this.#options.home, closedRecord, this.#options.ledger, this.#options.journal, step, unrecorded);
 		await withdrawHumanReview(this.#options.home, closedRecord, this.#options.journal); // picp-pvo
 
 		let artifactsRemoved = false;

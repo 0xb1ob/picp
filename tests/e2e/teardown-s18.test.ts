@@ -152,15 +152,17 @@ function redispatch(s: Awaited<ReturnType<typeof startStack>>, jobId: string, ta
  return s.post.dispatch({ jobId, task, model, fetch: false });
 }
 
-/** The parent's cp_next output (under a mandate, as the operator would ask it). */
-async function nextOutput(s: Awaited<ReturnType<typeof startStack>>): Promise<string> {
+/** The parent's cp_next output (under a mandate, as the operator would ask it), then any further tool results. */
+async function nextOutput(s: Awaited<ReturnType<typeof startStack>>, then: Array<{ name: string; args: Record<string, unknown> }> = []) {
  s.post.mandates.issue({ projects: ["demo"], objective: "S10 reopened row", expiry: new Date(Date.now() + 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z"),
   spend_cap: { usd: 100, tokens: 1_000_000 }, job_cap: 100, dispatch_parallelism: 1 });
  const events = await s.parent("What is next for demo?", [
   { kind: "tool_calls", calls: [{ name: "cp_next", args: { project: "demo", full: true } }] },
+  ...then.map((call) => ({ kind: "tool_calls" as const, calls: [call] })),
   { kind: "text", text: "Reported." },
- ]);
- return JSON.stringify(events.find((event) => (event as { toolName?: string }).toolName === "cp_next"));
+ ]) as Array<{ toolName?: string }>;
+ const of = (name: string) => JSON.stringify(events.find((event) => event.toolName === name));
+ return { text: of("cp_next"), of };
 }
 
 // S10: teardown left worker-less rows in_progress for every kind but reported research. Each mode pins one ship's row:
@@ -203,11 +205,15 @@ for (const [mode, title] of [
    // An unreadable step file is a reported failure, never the research-only fallback that left the row in_progress.
    const stepFile = join(s.home, paths.runDir(live.jobId), "ledger-step.json");
    const recorded = readFileSync(stepFile, "utf8");
-   writeFileSync(stepFile, "{torn");
-   const unusable = await s.post.tearDown(live.jobId);
-   assert.match(unusable.ledger_close_error ?? "", /ledger step .* is unusable/);
-   assert.equal((await s.post.ledger().show(live.jobId)).status, "in_progress");
+   assert.equal(JSON.parse(recorded).step, "torn down unlanded: done — Opened a PR.", "the resolved step is recorded");
+   for (const malformed of ["{torn", JSON.stringify({ ...JSON.parse(recorded), step: [] }), JSON.stringify({ ...JSON.parse(recorded), schema_version: 2 })]) {
+    writeFileSync(stepFile, malformed);
+    const unusable = await s.post.tearDown(live.jobId);
+    assert.match(unusable.ledger_close_error ?? "", /ledger step .* is unusable/, malformed);
+    assert.equal((await s.post.ledger().show(live.jobId)).status, "in_progress");
+   }
    writeFileSync(stepFile, recorded);
+   rmSync(envelopeFile); // the replay uses the recorded step, not a re-read that would now say "unreported"
    const again = await s.post.tearDown(live.jobId);
    assert.deepEqual([again.torn_down, again.ledger_closed, again.ledger_close_error], [false, true, undefined]);
    assert.equal((await s.post.tearDown(live.jobId)).ledger_closed, undefined, "the recorded step is spent");
@@ -221,7 +227,7 @@ for (const [mode, title] of [
    git(s.post.registry.pathOf("demo"), "branch", "-D", live.jobId); // no local job ref
    const note = `torn down (gated), PR URL not parseable on this forge: reentry needs a decision — ${mr}`;
    assert.deepEqual([row.status, row.labels.includes("torn-down:pr"), row.comments.at(-1)?.text, result.ledger_reopened], ["open", true, note, note]);
-   const next = await nextOutput(s);
+   const next = (await nextOutput(s)).text;
    assert.ok(next.includes(`blocked: ${live.jobId}: waiting on a decision — ${note}`), next);
    assert.doesNotMatch(next, new RegExp(`action: dispatch ${live.jobId}`));
    assert.equal(s.post.fleet.require(live.jobId).phase, "done", "nothing dispatched a worker for it");
@@ -280,7 +286,11 @@ test("S18: a torn-down blocked ship returns to open for a decision and re-enters
  assert.match(formatTeardown(retried), /ledger row was reopened for a decision/);
  const row = await s.post.ledger().show(live.jobId);
  assert.deepEqual([row.status, row.labels.includes("torn-down:blocked"), row.comments.filter((comment) => comment.text === note).length], ["open", true, 1]);
- const next = await nextOutput(s);
+ const asked = await nextOutput(s, [{ name: "cp_job", args: { action: "claim", job_id: live.jobId } }]);
+ const next = asked.text;
+ assert.match(asked.of("cp_job"), /waits on a decision after teardown \(torn-down:blocked\): re-enter it with cp_dispatch/);
+ const unclaimed = await s.post.ledger().show(live.jobId);
+ assert.deepEqual([unclaimed.status, unclaimed.labels.includes("torn-down:blocked")], ["open", true], "a manual claim never clears the wait");
  assert.ok(next.includes(`blocked: ${live.jobId}: waiting on a decision — ${note}; cp_dispatch ${live.jobId} with a new brief`), next);
  assert.doesNotMatch(next, new RegExp(`action: dispatch ${live.jobId}`));
  assert.doesNotMatch(next, new RegExp(`ready: [^\\\\]*${live.jobId}`));
