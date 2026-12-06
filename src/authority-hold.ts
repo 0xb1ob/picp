@@ -1,7 +1,7 @@
 /**
  * Self-review A1: an unresolved gate or plan-approval authority decision holds ship admission for its linked ships and
  * every ship its recorded mandate covers. Withdrawal, planner closure, decline, drop and replan never release it; only
- * `releasesHold` on its chain or, for a ship it lists, later in its plan lineage does. Held in the escalation journal.
+ * a later `releasesHold` answer in its chain or plan lineage that lists the ship does. Held in the escalation journal.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -79,35 +79,51 @@ function lineageHead(home: string, sourceId: string): string {
 	}
 }
 
-/**
- * Ruling es-3fdb82: the answer releasing `item` for `jobId`, on its chain or a lineage hold listing the ship, after `item`
- * was raised; `later` is a non-releasing lineage answer at or after it, which holds the ship again.
- */
-function holdRelease(home: string, items: readonly Escalation[], item: Escalation, jobId: string): { releaser?: Escalation; later?: Escalation } {
-	const root = holdRoot(items, item), project = item.authority_hold!.project;
-	// One chain is ordered by construction (a released chain takes no record), so only across chains a tie fails closed.
-	const candidates = items.filter((entry) => releasesHold(entry) && (holdRoot(items, entry) === root ? entry.answered_at! >= item.created_at
-		: entry.answered_at! > item.created_at && entry.authority_hold!.project === project && entry.authority_hold!.ship_job_ids?.includes(jobId)));
-	if (!candidates.length) return {};
-	const heads = new Map<string, string>();
-	const headOf = (entry: Escalation) => {
-		const source = entry.authority_hold!.source_job_id;
-		if (!heads.has(source)) heads.set(source, lineageHead(home, source));
-		return heads.get(source)!;
+/** One admission's view of a project's holds: chain roots and lineage heads are computed once, lazily. */
+interface HoldIndex { items: readonly Escalation[]; affirmative: Escalation[]; negative: Escalation[]; root(entry: Escalation): string; head(entry: Escalation): string }
+
+function holdIndex(home: string, items: readonly Escalation[], project: string): HoldIndex {
+	const roots = new Map<string, string>(), heads = new Map<string, string>();
+	const held = items.filter((entry) => entry.authority_hold?.project === project && entry.status === "answered");
+	return {
+		items,
+		affirmative: held.filter(releasesHold),
+		negative: held.filter((entry) => !releasesHold(entry)),
+		root(entry) { if (!roots.has(entry.id)) roots.set(entry.id, holdRoot(items, entry)); return roots.get(entry.id)!; },
+		head(entry) {
+			const source = entry.authority_hold!.source_job_id;
+			if (!heads.has(source)) heads.set(source, lineageHead(home, source));
+			return heads.get(source)!;
+		},
 	};
-	const head = headOf(item);
-	const lineage = items.filter((entry) => entry.authority_hold?.project === project && headOf(entry) === head);
-	const negatives = lineage.filter((other) => other.status === "answered" && !releasesHold(other));
-	const releasing = candidates.filter((entry) => lineage.includes(entry));
-	const laterThan = (entry: Escalation) => negatives.find((other) => holdRoot(items, other) !== holdRoot(items, entry) && other.answered_at! >= entry.answered_at!);
-	const releaser = releasing.find((entry) => !laterThan(entry));
+}
+
+/**
+ * Ruling es-3fdb82: the affirmative answer in `item`'s chain or plan lineage that lists `jobId`, postdates `item` (a
+ * tie holds) and has no non-releasing lineage answer at or after it; else why a released hold still refuses.
+ */
+function holdRelease(index: HoldIndex, item: Escalation, jobId: string): { releaser?: Escalation; refusal?: string } {
+	const own = (entry: Escalation) => index.root(entry) === index.root(item);
+	const inLineage = (entry: Escalation) => own(entry) || index.head(entry) === index.head(item);
+	const releasing = index.affirmative.filter(inLineage);
+	if (!releasing.length) return {};
+	const valid = releasing.filter((entry) => entry.authority_hold!.ship_job_ids?.includes(jobId) && entry.answered_at! > item.created_at);
+	const negatives = index.negative.filter(inLineage);
+	const laterThan = (entry: Escalation) => negatives.find((other) => index.root(other) !== index.root(entry) && other.answered_at! >= entry.answered_at!);
+	const releaser = valid.find((entry) => !laterThan(entry));
 	if (releaser) return { releaser };
-	return releasing.length ? { releaser: releasing.at(-1), later: laterThan(releasing.at(-1)!) } : {};
+	const last = valid.at(-1), later = last && laterThan(last);
+	if (last && later) return { refusal: `was released by ${last.id}, but ${later.id} answered ${later.answer} at or after it; ${holdRemedy(index, later)}` };
+	const released = releasing.find(own);
+	if (!released) return {};
+	// A released chain cannot be replaced, so no remedy reopens it.
+	return { refusal: `was released by ${released.id} only for ${released.authority_hold!.ship_job_ids?.join(", ") || "no listed ship"} and only after its own records (ruling es-3fdb82): ` +
+		`a ship it does not list, or an answer in the second the record was raised, never releases ${jobId}; this needs an operator decision` };
 }
 
 /** The remedy for a hold chain: cp_decide its open record, else replace its last one. */
-function holdRemedy(items: readonly Escalation[], item: Escalation): string {
-	const chain = items.filter((entry) => holdRoot(items, entry) === holdRoot(items, item));
+function holdRemedy(index: HoldIndex, item: Escalation): string {
+	const chain = index.items.filter((entry) => index.root(entry) === index.root(item));
 	const live = chain.find((entry) => entry.status === "open");
 	const last = chain.at(-1) ?? item;
 	return live ? `cp_decide ${live.id} with an affirmative operator answer naming ${live.id}` : `cp_escalate action replace escalation_id ${last.id}, then cp_decide the replacement with an operator answer naming its own id`;
@@ -176,6 +192,7 @@ export function assertNoAuthorityHold(store: MandateStore, job: { jobId: string;
 	const items = new EscalationStore({ home: store.home }).list();
 	const scope = store.scheduleOf(job.jobId);
 	const grants = store.list();
+	const index = holdIndex(store.home, items, job.project);
 	for (const item of items) {
 		const hold = item.authority_hold;
 		if (!hold || hold.project !== job.project) continue;
@@ -183,17 +200,15 @@ export function assertNoAuthorityHold(store: MandateStore, job: { jobId: string;
 		// A recorded mandate that no longer exists is missing evidence: hold the whole project.
 		const covered = hold.mandate_id !== undefined && (!grant || covers(grant, { jobId: job.jobId, project: job.project, jobKind: job.kind ?? "ship", ...(job.pathHints ? { pathHints: job.pathHints } : {}), ...scope }));
 		if (!covered && !hold.ship_job_ids?.includes(job.jobId)) continue;
-		const { releaser, later } = holdRelease(store.home, items, item, job.jobId);
+		const { releaser, refusal } = holdRelease(index, item, job.jobId);
 		const refused = `${job.jobId}: refused before lease — authority hold ${item.id}`;
-		if (releaser && later) {
-			throw new MandateError(`${refused} (mandate ${hold.mandate_id ?? "none"}) was released by ${releaser.id}, but ${later.id} answered ${later.answer} at or after it; ${holdRemedy(items, later)}`);
-		}
+		if (refusal) throw new MandateError(`${refused} (mandate ${hold.mandate_id ?? "none"}) ${refusal}`);
 		if (releaser) {
 			const stale = staleConsent(store, releaser.authority_hold!);
-			if (stale) throw new MandateError(`${refused} (mandate ${hold.mandate_id ?? "none"}) was released${holdRoot(items, releaser) === holdRoot(items, item) ? "" : ` by ${releaser.id}`}, but ${stale}`);
+			if (stale) throw new MandateError(`${refused} (mandate ${hold.mandate_id ?? "none"}) was released${index.root(releaser) === index.root(item) ? "" : ` by ${releaser.id}`}, but ${stale}`);
 			continue;
 		}
-		throw new MandateError(`${refused} (${item.kind}, mandate ${hold.mandate_id ?? "none"}) from ${hold.source_job_id} is unreleased; withdrawal or closing the planner never releases it. ${holdRemedy(items, item)}`);
+		throw new MandateError(`${refused} (${item.kind}, mandate ${hold.mandate_id ?? "none"}) from ${hold.source_job_id} is unreleased; withdrawal or closing the planner never releases it. ${holdRemedy(index, item)}`);
 	}
 	const { links, unreadable } = pipelineLinks(store.home);
 	const ledger = existsSync(join(store.home, LAYOUT.jobsFile)) ? ledgerJobsView(store.home) : [];

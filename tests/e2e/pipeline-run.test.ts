@@ -895,6 +895,10 @@ test(
 		assert.equal(b.post.fleet.get(shipId), undefined, "the ship job was never dispatched");
 
 		const escalation = b.post.escalations.open().find((item) => item.evidence_paths.includes(paths.gateFile(researchId, 1)))!;
+		// Ruling es-3fdb82: a release must postdate its hold, and journal times are whole seconds; raise it a second earlier.
+		const journal = JSON.parse(readFileSync(join(b.home, LAYOUT.escalationsFile), "utf8")) as { items: { id: string }[] };
+		const raised = isoTimestamp(new Date(Date.now() - 1000));
+		writeFileSync(join(b.home, LAYOUT.escalationsFile), JSON.stringify({ ...journal, items: journal.items.map((item) => item.id === escalation.id ? { ...item, created_at: raised } : item) }));
 		await b.post.escalations.answer(escalation.id, { answer: "override", by: "operator-quote" });
 		assert.equal(gateOverride(b.post.escalations, { ...escalatedVerdict, attempt: 2 }), undefined, "an override is scoped to its gate attempt");
 		assert.equal(gateOverride(b.post.escalations, escalatedVerdict, "2099-01-01T00:00:00Z"), undefined, "changed artifacts cannot inherit an old override");
