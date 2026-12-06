@@ -171,9 +171,9 @@ export interface TeardownResult {
 	ledger_close_error?: string;
 	/** A re-run teardown of a done job closed its ledger row. */
 	ledger_closed?: true;
-	/** S10: a ship with a recorded, unmerged PR resumes with this (`pr <n>` on GitHub, else its job branch). */
+	/** S10: a ship with a recorded, unmerged GitHub PR keeps its ledger row open; this resumes it on the PR head. */
 	reentry?: string;
-	/** S10: a blocked, unreported or other-forge-PR ship's row went back to `open` for a decision; its comment. */
+	/** S10: a blocked, unreported or unparseable-PR ship's row went back to `open` for a decision; its comment. */
 	ledger_reopened?: string;
 	/** cp-c1ur N18: gitignored paths the returned worktree still holds (dependency installs excepted). */
 	ignored?: string[];
@@ -359,7 +359,6 @@ export class Teardown {
 		const receiptUrl = passed === "merged" ? readMergeReceipt(this.#options.home, jobId)?.pr_url : undefined;
 		const prUrl = record.kind === "ship" ? receiptUrl ?? recordedPrUrl(this.#options.home, closedRecord) : undefined;
 		const prNumber = prUrl && passed !== "merged" ? parsePrUrl(prUrl)?.number : undefined;
-		const reentry = prNumber ? `cp_dispatch ${jobId} pr ${prNumber}` : prUrl && passed !== "merged" ? `cp_dispatch ${jobId}` : undefined;
 		const landed = passed === "merged" || passed === "merged_head_deleted" || passed === "landed_by_git" ? passed : undefined;
 		const ledgerClose = await closeTornDownLedgers(this.#options.home, closedRecord, this.#options.ledger, this.#options.journal,
 			{ ...(prUrl ? { prUrl } : {}), ...(prNumber ? { prNumber } : {}), ...(landed ? { landed } : {}) });
@@ -381,7 +380,7 @@ export class Teardown {
 			...(unreported ? { killed_unreported: true as const } : {}),
 			...(!isScriptFleetRecord(record) && record.reported_at === undefined ? { unreported: true as const } : {}),
 			...(ledgerClose.failed[0] ? { ledger_close_error: ledgerClose.failed[0].error } : {}),
-			...(reentry ? { reentry } : {}),
+			...(prNumber ? { reentry: `cp_dispatch ${jobId} pr ${prNumber}` } : {}),
 			...(ledgerClose.reopened?.[0] ? { ledger_reopened: ledgerClose.reopened[0].note } : {}),
 			...(ignored && "error" in ignored ? { ignored_error: ignored.error } : {}),
 			...(ignored && "entries" in ignored && ignored.entries.length ? { ignored: ignored.entries } : {}),

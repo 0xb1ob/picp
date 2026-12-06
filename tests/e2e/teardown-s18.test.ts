@@ -155,14 +155,25 @@ async function reenter(s: Awaited<ReturnType<typeof startStack>>, jobId: string,
  assert.deepEqual([git(again.worktree, "rev-parse", "--abbrev-ref", "HEAD"), git(again.worktree, "rev-parse", "HEAD")], [jobId, head]);
 }
 
+/** The parent's cp_next output (under a mandate, as the operator would ask it). */
+async function nextOutput(s: Awaited<ReturnType<typeof startStack>>): Promise<string> {
+ s.post.mandates.issue({ projects: ["demo"], objective: "S10 reopened row", expiry: new Date(Date.now() + 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z"),
+  spend_cap: { usd: 100, tokens: 1_000_000 }, job_cap: 100, dispatch_parallelism: 1 });
+ const events = await s.parent("What is next for demo?", [
+  { kind: "tool_calls", calls: [{ name: "cp_next", args: { project: "demo", full: true } }] },
+  { kind: "text", text: "Reported." },
+ ]);
+ return JSON.stringify(events.find((event) => (event as { toolName?: string }).toolName === "cp_next"));
+}
+
 // S10: teardown left worker-less rows in_progress for every kind but reported research. Each mode pins one ship's row:
-// done local closes; a GitHub PR stays naming `pr <n>`; a receipt-only merged head closes; another forge's PR reopens and
-// re-enters by same-id cp_dispatch on its branch; a failed ledger write is retried by a re-run cp_teardown.
+// done local closes; a GitHub PR stays naming `pr <n>`; a receipt-only merged head closes; a PR URL the parser cannot
+// read reopens for a decision listed by cp_next; a failed ledger write is retried by a re-run cp_teardown.
 for (const [mode, title] of [
  ["local", "S18: a local ship teardown closes its ledger row"],
  ["pr", "S18: a ship with a recorded PR stays open and names its re-entry"],
  ["merged", "S18: a ship whose PR head merged closes its ledger row on the merge receipt alone"],
- ["gitlab", "S18: a ship with a GitLab MR reopens and re-enters by same-id dispatch on its branch"],
+ ["gitlab", "S18: a ship whose PR URL is not parseable reopens for a decision that cp_next lists"],
  ["retry", "S18: a failed ship ledger close is retried by a re-run teardown"],
 ] as const) {
  test(title, { skip: SKIP, timeout: 180_000 }, async (t) => {
@@ -200,13 +211,15 @@ for (const [mode, title] of [
   }
   const row = await s.post.ledger().show(live.jobId);
   assert.equal(result.reason, mode === "merged" ? "merged" : "pushed");
-  assert.equal(result.reentry, { pr: `cp_dispatch ${live.jobId} pr 984`, gitlab: `cp_dispatch ${live.jobId}` }[mode as string]);
+  assert.equal(result.reentry, mode === "pr" ? `cp_dispatch ${live.jobId} pr 984` : undefined);
   if (mode === "pr") assert.match(formatTeardown(result), new RegExp(`re-entry: cp_dispatch ${live.jobId} pr 984`));
   if (mode === "pr") return assert.equal(row.status, "in_progress");
   if (mode === "gitlab") {
-   const note = `torn down (gated), pr: ${mr} has no cp_dispatch pr re-entry on this forge; cp_dispatch ${live.jobId} resumes its branch`;
+   const note = `torn down (gated), PR URL not parseable on this forge: reentry needs a decision — ${mr}`;
    assert.deepEqual([row.status, row.labels.includes("torn-down:pr"), row.comments.at(-1)?.text, result.ledger_reopened], ["open", true, note, note]);
-   return reenter(s, live.jobId, live.head, "Address the MR review.");
+   const next = await nextOutput(s);
+   assert.ok(next.includes(`blocked: ${live.jobId}: waiting on a decision — ${note}`), next);
+   return assert.doesNotMatch(next, new RegExp(`action: dispatch ${live.jobId}`));
   }
   assert.equal(row.status, "closed");
   assert.equal(row.close_reason, mode === "merged" ? `torn down merged: ${live.prUrl}` : "torn down unlanded: done — Opened a PR.");
@@ -261,13 +274,7 @@ test("S18: a torn-down blocked ship returns to open for a decision and re-enters
  assert.match(formatTeardown(retried), /ledger row was reopened for a decision/);
  const row = await s.post.ledger().show(live.jobId);
  assert.deepEqual([row.status, row.labels.includes("torn-down:blocked"), row.comments.filter((comment) => comment.text === note).length], ["open", true, 1]);
- s.post.mandates.issue({ projects: ["demo"], objective: "S10 reopened row", expiry: new Date(Date.now() + 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z"),
-  spend_cap: { usd: 100, tokens: 1_000_000 }, job_cap: 100, dispatch_parallelism: 1 });
- const events = await s.parent("What is next for demo?", [
-  { kind: "tool_calls", calls: [{ name: "cp_next", args: { project: "demo", full: true } }] },
-  { kind: "text", text: "Reported." },
- ]);
- const next = JSON.stringify(events.find((event) => (event as { toolName?: string }).toolName === "cp_next"));
+ const next = await nextOutput(s);
  assert.ok(next.includes(`blocked: ${live.jobId}: waiting on a decision — ${note}; cp_dispatch ${live.jobId} with a new brief`), next);
  assert.doesNotMatch(next, new RegExp(`action: dispatch ${live.jobId}`));
  assert.doesNotMatch(next, new RegExp(`ready: [^\\\\]*${live.jobId}`));

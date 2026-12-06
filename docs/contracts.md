@@ -3351,8 +3351,10 @@ no recorded PR closes as `torn down <merged|merged_head_deleted|landed_by_git|un
 A ship with a recorded GitHub PR (binding, filed `pr_url`, PR receipt or the run's forge file) stays open for
 `cp_integrate`, and the result carries `reentry: "cp_dispatch <id> pr <n>"`. When the gate passed on a merge receipt for
 that exact head, the receipt's PR counts even if nothing else recorded one, and the row closes as
-`torn down merged: <pr url>`. A PR on another forge (no `cp_dispatch pr` binding there) returns to `open` with a
-`torn-down:pr` label and the result carries `reentry: "cp_dispatch <id>"`. A blocked or unreported
+`torn down merged: <pr url>`. A recorded PR/MR URL the GitHub parser cannot read never stays in_progress silently: the
+row returns to `open` with a `torn-down:pr` label and the comment
+`torn down (<forced|gated>), PR URL not parseable on this forge: reentry needs a decision — <url>`, and the result
+carries no `reentry`. A blocked or unreported
 ship without a PR returns to `open` with a `torn-down:blocked|unreported` label and a comment
 `torn down (<forced|gated>), <blocked|unreported>: <first blocker, headline, failure or "no report filed">`
 (`ledger_reopened` on the result); status, label and comment are one ledger write. After teardown the row is never

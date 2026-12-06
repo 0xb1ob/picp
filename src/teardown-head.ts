@@ -186,14 +186,14 @@ export async function retryLedgerStep(home: string, record: FleetRecord, getLedg
 
 /**
  * Research: the derived reason, else `torn down unreported`. A ship: a merged head closes; a GitHub PR stays open;
- * another forge's PR, blocked or unreported reopens for a decision; done closes `torn down <landed>: done`.
+ * a PR URL it cannot parse, blocked or unreported reopens for a decision; done closes `torn down <landed>: done`.
  */
 function tornDownStep(home: string, r: FleetRecord, ship: TornDownShip): LedgerStep | undefined {
 	if (r.kind === "research") return researchCloseReason(home, r) ?? "torn down unreported";
 	const why = r.closed_reason ?? "gated";
 	if (ship.prUrl && ship.landed === "merged") return `torn down merged: ${ship.prUrl}`;
 	if (ship.prUrl && ship.prNumber) return undefined;
-	if (ship.prUrl) return { label: "torn-down:pr", note: `torn down (${why}), pr: ${ship.prUrl} has no cp_dispatch pr re-entry on this forge; cp_dispatch ${r.job_id} resumes its branch` };
+	if (ship.prUrl) return { label: "torn-down:pr", note: `torn down (${why}), PR URL not parseable on this forge: reentry needs a decision — ${ship.prUrl}` };
 	const envelope = r.reported_at !== undefined ? readFiledEnvelope(home, r.job_id) : undefined;
 	const done = envelope ? envelope.status === "done" : r.reported_at !== undefined && isScriptFleetRecord(r) && !r.failure;
 	if (done) return `torn down ${ship.landed ?? "unlanded"}: done — ${envelope ? headline(envelope.summary).slice(0, 200) : "script exited 0"}`;
