@@ -82,7 +82,7 @@ import { assertBranchFree, type BindPrInput, bindFromOrigin, type BoundPrFacts, 
 import { saveRepairBinding } from "./repair-binding.ts";
 import { assertResourcesFree, OPS_PROFILE_NAME, opsRequest } from "./ops-jobs.ts";
 import { withRunExecution } from "./schedule-native.ts";
-import { admitOperatorPick, decisionFields, driverOverrideEvent, driverOverrideOf, type PickRequest, withOperatorPick, withReplayedEffort } from "./reroute.ts";
+import { admitOperatorPick, decisionFields, driverOverrideEvent, driverOverrideOf, type PickRequest, withOperatorPick, withReplayedAttempt } from "./reroute.ts";
 import { isQuotaContinuationEligible, type QuotaEligibility } from "./quota-continuation-policy.ts";
 import { ScheduleAuthorityError } from "./schedule-authority.ts";
 import { DispatchError } from "./dispatch-error.ts";
@@ -292,7 +292,7 @@ export class Dispatcher {
 		request = withOperatorPick(options.home, request.model, withRunExecution(opsRequest(request, issue, kind, delivery), options.mandates?.scheduleRuns, kind), options.routing);
 		const blockers = await options.ledger.blockersOf(issue.id);
 		const profile = selectProfile(options.profilesDir, request, { kind, delivery });
-		request = withReplayedEffort(request, options.fleet.get(issue.id), profile.frontmatter.thinking);
+		request = withReplayedAttempt(options.home, request, options.fleet.get(issue.id), profile.frontmatter.thinking);
 		const { skills } = this.#skills(request, profile);
 		const inputs = composeRoutingInputs(request, issue, task);
 		let decision: RoutingDecision | undefined;
@@ -383,7 +383,7 @@ export class Dispatcher {
 
 		// --- 2. profile + model, both before anything is taken ---------------
 		const profile: WorkerProfile = selectProfile(options.profilesDir, request, { kind, delivery });
-		request = withReplayedEffort(request, options.fleet.get(issue.id), profile.frontmatter.thinking);
+		request = withReplayedAttempt(options.home, request, options.fleet.get(issue.id), profile.frontmatter.thinking);
 		options.quota?.recordEligibility(issue.id, isQuotaContinuationEligible({ kind, delivery, profile, labels: issue.labels }));
 		const { skills, overridden } = this.#skills(request, profile);
 		const skillNames = skills.map((s) => s.name);

@@ -278,11 +278,22 @@ export function replayJobPick(home: string, jobId: string): { pick: VerifiedPick
 	return { pick, record: { proof_id: proof.proof_id, attempt_id: claim.attempt_id, model: proof.model, quote: proof.quote, source } };
 }
 
+const attemptFile = (home: string, jobId: string, attemptId: string): string =>
+	join(resolve(home), layoutForHome("multi", home).runs, jobId, "attempts", `${attemptId}.json`);
+
+/** The picked attempt's worker and routing: the record that carries its pick, else its frozen snapshot (legacy retry). */
+export function pickedAttempt(home: string, jobId: string, attemptId: string, record: FleetRecord | undefined): Pick<FleetRecord, "worker" | "routing"> | undefined {
+	if (record?.routing?.operator_pick?.attempt_id === attemptId) return record;
+	const snapshot = readRecord(attemptFile(home, jobId, attemptId));
+	const frozen = snapshot?.job_id === jobId && snapshot.attempt_id === attemptId && typeof snapshot.worker === "object" && snapshot.worker !== null;
+	return frozen ? (snapshot as unknown as Pick<FleetRecord, "worker" | "routing">) : undefined;
+}
+
 /** Freeze the picked attempt (worker + routing) once, before a later attempt replaces the fleet record. */
 export function snapshotPickedAttempt(home: string, record: FleetRecord): void {
 	const pick = record.routing?.operator_pick;
 	if (!pick) return;
-	const file = join(resolve(home), layoutForHome("multi", home).runs, record.job_id, "attempts", `${pick.attempt_id}.json`);
+	const file = attemptFile(home, record.job_id, pick.attempt_id);
 	const snapshot = { version: 1, job_id: record.job_id, attempt_id: pick.attempt_id, worker: record.worker, routing: record.routing };
 	if (createOnce(file, snapshot)) return;
 	if (JSON.stringify(readRecord(file)) !== JSON.stringify(snapshot)) {
