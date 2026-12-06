@@ -1,16 +1,13 @@
 /**
- * R1 D2: where an operator pick enters routing and where it never re-enters. A new session of a picked job (retry,
- * recovery redispatch, pipeline recover) routes freshly; a resume of its session (revive, continue_failed) replays it.
+ * R1 D2: where an operator pick enters routing and where it never re-enters. A re-launch of the same job id (revive,
+ * repair send, recovery) replays it (`sameJobPick`); a teardown re-dispatch (retry, pipeline recover) routes freshly.
  */
 
-import type { FleetRecord, JobRouting, OperatorModelPickReference, OperatorPickRecord, RoutingConfig, RoutingDecision, RoutingDriver, ThinkingLevel, WorkerHandle } from "./contracts.ts";
+import type { FleetRecord, OperatorModelPickReference, OperatorPickRecord, RoutingConfig, RoutingDecision, RoutingDriver, ThinkingLevel, WorkerHandle } from "./contracts.ts";
 import { claimOperatorPick, pickedJobClaim, snapshotPickedAttempt, type VerifiedPick, verifyOperatorPick } from "./operator-model-pick.ts";
-import { loadProfile } from "./profiles.ts";
 import { requireRouted } from "./routed-models.ts";
-import { ALWAYS_AVAILABLE, deniedFor, loadRoutingConfig, type ModelProbe, resolveModel, RoutingError } from "./routing.ts";
+import { deniedFor, loadRoutingConfig, type ModelProbe, RoutingError } from "./routing.ts";
 import { driverFields } from "./dispatch-driver.ts";
-import type { NativeDriver } from "./worker-driver.ts";
-import { nativeDriverSpec } from "./drivers/registry.ts";
 
 /** The pick fields a dispatch request carries; `pick`/`pickSpent` are set only by `withOperatorPick`. */
 export interface PickRequest { jobId: string; model?: string; driver?: RoutingDriver; operatorQuote?: OperatorModelPickReference; pick?: VerifiedPick; pickSpent?: string }
@@ -64,59 +61,39 @@ export function decisionFields(d: RoutingDecision): Record<string, unknown> {
 		...(d.capacity ? { capacity: d.capacity } : {}), ...(d.quota ? { quota: d.quota } : {}), ...driverFields(d) };
 }
 
-export interface RespawnRoute { model: string; thinking?: ThinkingLevel; routing?: JobRouting; priorPick?: string }
+/** The split: a re-launch of the SAME job id replays its backed pick; a new job id has none and routes normally. */
+export type SameJobPick = { replay: OperatorPickRecord } | { inconsistent: string } | undefined;
 
-/**
- * The model a new-session respawn (recovery redispatch) runs. Never picked: the recorded model, which must still be
- * routed (PR2 P6). Picked: a fresh rubric route without override, recorded without `operator_pick`.
- */
-export function respawnRoute(options: {
-	home: string; profilesDir: string; record: FleetRecord & { worker: WorkerHandle }; probe?: ModelProbe; where: string;
-}): RespawnRoute {
-	const { home, record } = options;
-	const config = loadRoutingConfig(home);
+/** The record's pick, when its job claim and worker model back it; `inconsistent` names a pick they do not back. */
+export function sameJobPick(home: string, record: FleetRecord & { worker: WorkerHandle }): SameJobPick {
 	const spent = pickedJobClaim(home, record.job_id);
-	if (!spent) {
-		requireRouted(config, record.worker.model, options.where);
-		return { model: record.worker.model, ...(record.routing?.thinking ? { thinking: record.routing.thinking } : {}) };
-	}
-	const { operator_pick: _pick, thinking: _thinking, ...kept } = record.routing ?? { inferred: false };
-	// shortcut: availability probe only, no capacity scores; upgrade when respawns need capacity-ordered fallbacks.
-	const decision = resolveModel({
-		profile: loadProfile(options.profilesDir, record.worker.profile), jobId: record.job_id, project: record.project, kind: record.kind,
-		...(kept.scope ? { scope: kept.scope } : {}), ...(kept.risk ? { risk: kept.risk } : {}),
-	}, config, options.probe ?? ALWAYS_AVAILABLE);
-	// D1: a fresh pick never moves a native job to pi; a model the recorded driver cannot run refuses the respawn.
-	if (record.worker.driver) nativeDriverSpec(record.worker.driver as NativeDriver).modelId(decision.model);
-	const thinking = decision.thinking ? { thinking: decision.thinking } : {};
-	return { model: decision.model, ...thinking, routing: { ...kept, ...thinking }, priorPick: spent.attempt_id };
+	const pick = record.routing?.operator_pick;
+	if (!pick) return undefined;
+	if (spent?.attempt_id === pick.attempt_id && pick.model === record.worker.model) return { replay: pick };
+	return { inconsistent: `the record's operator pick ${pick.model} (attempt ${pick.attempt_id}; job claim ${spent?.attempt_id ?? "missing"})` };
 }
 
-export interface ResumeRoute { model: string; thinking?: ThinkingLevel; replayedPick?: string }
+export interface RelaunchRoute { model: string; thinking?: ThinkingLevel; replayedPick?: string }
 
 /**
- * The recorded model, driver and effort a session resume keeps; never a fresh route. Unpicked: still routed (P6).
- * A backed pick is replayed, never re-spent. An inconsistent pick, role deny or pi unavailability refuse by name.
+ * The recorded model, driver and effort any re-launch of the same job id keeps (revive, repair send, redispatch);
+ * never a fresh route. Unpicked: still routed (P6). An inconsistent pick, role deny or pi unavailability refuse.
  */
-export function resumeRoute(options: { home: string; record: FleetRecord & { worker: WorkerHandle }; probe?: ModelProbe; where: string }): ResumeRoute {
+export function relaunchRoute(options: { home: string; record: FleetRecord & { worker: WorkerHandle }; probe?: ModelProbe; where: string }): RelaunchRoute {
 	const { home, record, where } = options;
 	const { model, driver, role } = record.worker;
 	const config = loadRoutingConfig(home);
-	const spent = pickedJobClaim(home, record.job_id);
-	const pick = record.routing?.operator_pick;
-	const backed = spent !== undefined && pick?.attempt_id === spent.attempt_id && pick.model === model;
-	if (!backed) requireRouted(config, model, where);
-	const subject = `${record.job_id}'s ${backed ? `operator pick ${model} (attempt ${pick!.attempt_id})` : `recorded model ${model}`}`;
+	const same = sameJobPick(home, record);
+	const replay = same && "replay" in same ? same.replay : undefined;
+	if (!replay) requireRouted(config, model, where);
+	const subject = `${record.job_id}'s ${replay ? `operator pick ${model} (attempt ${replay.attempt_id})` : `recorded model ${model}`}`;
 	const refuse = (refusal: "allowlist" | "availability", why: string): RoutingError => new RoutingError(`${where}: ${subject} ${why}. ` +
-		"A resume never falls back to another model: restore it, or tear the job down and re-dispatch it for routing to decide.", { refusal });
-	if (pick && !backed) {
-		throw refuse("allowlist", `does not match the record's operator pick ${pick.model} (attempt ${pick.attempt_id}; job claim ` +
-			`${spent?.attempt_id ?? "missing"}), so neither identity is authorized`);
-	}
+		"A re-launch never falls back to another model: restore it, or tear the job down and re-dispatch it for routing to decide.", { refusal });
+	if (same && "inconsistent" in same) throw refuse("allowlist", `does not match ${same.inconsistent}, so neither identity is authorized`);
 	const denied = deniedFor(config, role, model);
 	if (denied) throw refuse("allowlist", `is now denied for role ${role} (deny_by_role.${role} matches ${denied})`);
 	// A native CLI resolves its own models; pi's probe speaks only for pi workers.
 	if (!driver && options.probe && !options.probe.isAvailable(model)) throw refuse("availability", "is not available to pi now");
 	const thinking = record.routing?.thinking ? { thinking: record.routing.thinking } : {};
-	return { model, ...thinking, ...(backed ? { replayedPick: pick!.attempt_id } : {}) };
+	return { model, ...thinking, ...(replay ? { replayedPick: replay.attempt_id } : {}) };
 }

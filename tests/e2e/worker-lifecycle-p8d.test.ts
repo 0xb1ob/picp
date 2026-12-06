@@ -633,6 +633,34 @@ test("R1 D2 repair send: cp_send relaunches a released picked author on its pick
 	assert.deepEqual([f.events(picked, "routing_resolved").length, f.provider.requests("d2-default").length], [1, defaultTurns], "no new route, no default model");
 });
 
+// R1 D2 split (sameJobPick): a bound's redispatch is a new session of the SAME job id and replays its pick; a new
+// job id has no claim, so it routes on the rubric and its revive replays nothing. Negative control: a fresh route.
+test("R1 D2 relaunch split: a bound redispatch of a picked job replays its pick in a new session; a new job id routes on the rubric and revives without a pick", { skip: SKIP, timeout: 180_000 }, async (t) => {
+	const f = await bench(t);
+	const [picked, fresh] = [await f.job("d2-bound"), await f.job("d2-new")];
+	const pickedModel = f.provider.addScript("d2-bound", [bash("echo one"), bash("echo two"), bash("sleep 5"), { kind: "hang" }]);
+	const rubricModel = f.script("d2-rubric", [{ kind: "hang" }, { kind: "hang" }]);
+	const config = JSON.parse(readFileSync(join(f.home, LAYOUT.routingFile), "utf8"));
+	writeFileSync(join(f.home, LAYOUT.routingFile), JSON.stringify({ ...config, rubric: [{ id: "d2-split", role: "implementer", model: rubricModel }, ...config.rubric] }));
+	await f.post.dispatch({ jobId: picked, task: `Brief for ${picked}.`, model: pickedModel, operatorQuote: seedOperatorPick(f.home, pickedModel, { jobId: picked }), fetch: false, toolCallCap: 2 });
+	const first = f.post.fleet.require(picked);
+	await waitFor(() => f.events(picked, "recovery_attempted").length, (n) => n === 1, { timeoutMs: 60_000, what: "the bound's redispatch" });
+	const redispatched = await waitFor(() => f.post.fleet.require(picked), (job) => job.phase === "waiting" && job.worker.pid !== first.worker.pid, { timeoutMs: 30_000, what: "the new session" });
+	await waitFor(() => f.provider.requests("d2-bound").length, (n) => n >= 4, { timeoutMs: 30_000, what: "the redispatch brief on the picked model" });
+	assert.notEqual(redispatched.worker.session_file, first.worker.session_file, "a redispatch is a new session");
+	assert.deepEqual([redispatched.worker.model, redispatched.worker.driver, redispatched.routing], [pickedModel, first.worker.driver, first.routing], "model, driver, effort and pick kept");
+	assert.deepEqual([f.events(picked, "routing_resolved").length, existsSync(join(f.home, LAYOUT.runs, picked, "attempts")), f.provider.requests("d2-rubric").length], [1, false, 0], "no new route, snapshot or rubric turn");
+
+	await f.post.dispatch({ jobId: fresh, task: `Brief for ${fresh}.`, fetch: false, toolCallCap: 100 });
+	await waitFor(() => f.provider.requests("d2-rubric").length, (n) => n === 1, { timeoutMs: 30_000, what: "the new job's rubric worker" });
+	const routed = f.events(fresh, "routing_resolved").at(-1);
+	assert.deepEqual([f.post.fleet.require(fresh).worker.model, f.post.fleet.require(fresh).routing?.operator_pick, routed?.source, routed?.prior_pick_attempt], [rubricModel, undefined, "rubric", undefined]);
+	process.kill(f.post.fleet.require(fresh).worker.pid, "SIGKILL");
+	await waitFor(() => f.provider.requests("d2-rubric").length, (n) => n === 2, { timeoutMs: 60_000, what: "the new job's revive brief" });
+	const revived = f.events(fresh, "worker_revived");
+	assert.deepEqual([f.post.fleet.require(fresh).worker.model, revived.length, revived.at(-1)?.replayed_pick], [rubricModel, 1, undefined]);
+});
+
 test("P8d unreported bound: a spent count written to the fleet file by another store is the budget a live settle reads; the same job without it is prompted", { skip: SKIP, timeout: 120_000 }, async (t) => {
 	const f = await bench(t);
 	let seed = (): void => {};
