@@ -24,13 +24,6 @@ export const ProjectSchema = Type.Object(
 		/** Who lands a reviewed, green PR: absent or `repo` means cp_integrate merges when the repo permits; `human_handoff` hands it to a human on GitHub and never merges. */
 		merge_policy: Type.Optional(StringEnum(["repo", "human_handoff"])),
 		reviewer_model: Type.Optional(ReviewerModelSchema),
-		/** Operator-set Actions job (lockfile install, compiler, tests): the only substitute for a failed local install. */
-		deps_check: Type.Optional(
-			Type.Object(
-				{ workflow: Type.String({ pattern: "^\\.github/workflows/[A-Za-z0-9_.-]+\\.ya?ml$" }), job: Type.String({ minLength: 1, maxLength: 200 }) },
-				{ additionalProperties: false },
-			),
-		),
 		/** #326 opt-in: a merge into `branch` creates (never dispatches) one ops:deploy job serialized by `resources`. */
 		after_merge_deploy: Type.Optional(
 			Type.Object(

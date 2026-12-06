@@ -267,23 +267,23 @@ test("a pending native snapshot does not consume the same run's completion recei
 	assert.ok(!s.ghCalls().slice(callsBeforeClose).some(args => args[1]?.includes("/actions/runs")));
 });
 
+const PINNED = { version: "2.0.0", integrity: "sha512-pinned" };
 const DEPS_CASES = {
-	digest: { installed: { version: "2.0.0", integrity: "sha512-other" }, names: "node_modules/x 2.0.0 installed with an integrity digest the lock does not pin" },
-	"no digest": { installed: { version: "2.0.0" }, names: "node_modules/x 2.0.0 installed without the integrity digest the lock pins" },
-	absent: { installed: undefined, names: "node_modules missing: node_modules/x 2.0.0 pinned but not installed" },
+	digest: { installed: { ...PINNED, integrity: "sha512-other" }, dir: true, names: "node_modules/x 2.0.0 installed with an integrity digest the lock does not pin" },
+	"no digest": { installed: { version: "2.0.0" }, dir: true, names: "node_modules/x 2.0.0 installed without the integrity digest the lock pins" },
+	removed: { installed: PINNED, dir: false, names: "node_modules/x 2.0.0 recorded as installed but its package directory is missing" },
+	absent: { installed: undefined, dir: false, names: "node_modules missing: node_modules/x 2.0.0 pinned but not installed" },
 } as const;
 
 for (const [name, c] of Object.entries(DEPS_CASES)) {
-	test(`deps ${name}: a failed install names the pin and delegates only to the registered exact-head check`, { skip: SKIP, timeout: 180_000 }, async t => {
-		const lock = JSON.stringify({ packages: { "": {}, "node_modules/x": { version: "2.0.0", integrity: "sha512-pinned" } } });
+	test(`deps ${name}: a failed install names the pin and hands off with no CI stand-in`, { skip: SKIP, timeout: 180_000 }, async t => {
+		const lock = JSON.stringify({ packages: { "": {}, "node_modules/x": PINNED } });
 		const s = await startStack(t, false, { ".gitignore": "node_modules/\n", "package-lock.json": lock });
-		const check = { workflow: ".github/workflows/ci.yml", job: "fixture" };
-		// Only the absent case registers a deps_check: the others must fall back to blocked, never to unrelated CI.
-		if (!c.installed) await s.post.registry.update("demo", { deps_check: check });
 		const bin = process.env.PATH!.split(":")[0]!;
 		const log = join(bin, "npm-calls");
 		writeFileSync(join(bin, "npm"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\necho 'npm ERR! failed' >&2\nexit 1\n`, { mode: 0o700 });
-		const plant = c.installed ? `mkdir -p node_modules; printf '%s' '${JSON.stringify({ packages: { "node_modules/x": c.installed } })}' > node_modules/.package-lock.json` : ":";
+		const hidden = c.installed ? `mkdir -p node_modules; printf '%s' '${JSON.stringify({ packages: { "node_modules/x": c.installed } })}' > node_modules/.package-lock.json` : ":";
+		const plant = `${hidden}; ${c.dir ? "mkdir -p node_modules/x; echo '{}' > node_modules/x/package.json" : ":"}`;
 		writeFileSync(join(bin, "git"), `#!/bin/sh\n/usr/bin/git "$@" || exit $?\ncase "$*" in\n"switch --no-track -c "*) ${plant};;\nesac\n`, { mode: 0o700 });
 		const url = "https://github.com/example/demo/pull/93";
 		const { jobId, model } = await s.ship(`deps ${name}`, url);
@@ -292,22 +292,19 @@ for (const [name, c] of Object.entries(DEPS_CASES)) {
 		assert.equal(readFileSync(log, "utf8"), "ci\n", "an unsatisfied pin must not count as current");
 		const brief = readFileSync(join(s.post.home, paths.briefFile(jobId)), "utf8");
 		assert.ok(brief.includes(c.names), brief);
-		if (c.installed) {
-			assert.match(brief, /No CI check is registered as its substitute: .* report status blocked naming node_modules\/x 2\.0\.0/);
-			assert.doesNotMatch(brief, /required CI|Actions check/);
-			return;
-		}
-		// The brief's identity is the one actions-ci reads off the exact head; another workflow's same-named job is not it.
+		assert.ok(brief.includes(`hand off at once, reporting status blocked with ${c.names.replace("node_modules missing: ", "")} as the missing prerequisite`), brief);
+		assert.match(brief, /the parent owns CI verification/);
+		assert.doesNotMatch(brief, /required CI|must pass/);
+		if (c.installed) return;
+		// actions-ci tells same-named jobs apart by workflow file, yet with no approved mapping the brief names neither.
 		const head = s.remoteHead(jobId);
-		const at = (id: number, path: string) => ({ ...run(id, head, "completed", "success"), path, job: "fixture" });
-		s.setGh(jobId, { number: 93, url, runs: [at(31, check.workflow), at(32, ".github/workflows/lint.yml")] });
+		const at = (id: number, path: string) => ({ ...run(id, head, "in_progress", null), path, job: "fixture" });
+		s.setGh(jobId, { number: 93, url, runs: [at(31, ".github/workflows/ci.yml"), at(32, ".github/workflows/lint.yml")] });
 		const exec = async (command: string, args: readonly string[], options: { cwd: string }) => execFileSync(command, args, { cwd: options.cwd, encoding: "utf8" });
 		const runs = await readActionsCi({ cwd: s.post.fleet.require(jobId).worktree, exec, sha: head });
 		const ids = runs.flatMap(r => r.jobs.map(j => actionsCheckIdentity(r.workflowPath ?? "", j.name)));
 		assert.deepEqual(ids.sort(), [".github/workflows/ci.yml#fixture", ".github/workflows/lint.yml#fixture"]);
-		assert.ok(brief.includes(`registered substitute is the Actions check ${ids[0]}: it must pass on your exact pushed head`), brief);
-		assert.ok(!brief.includes(ids[1]!), "a same-named job in another workflow is not the registered check");
-		assert.match(brief, /report blocked naming node_modules\/x 2\.0\.0 pinned but not installed/);
+		for (const id of ids) assert.ok(!brief.includes(id), `${id} must not stand in without an approved mapping`);
 	});
 }
 

@@ -463,8 +463,8 @@ ProfileFrontmatterSchema	value	2f85979d5984464d	2d54d401951ab792
 Project	type	7e05ebef591d0321	-
 ProjectMandateOverride	type	7c9741e9d89295c6	-
 ProjectRegistryFile	type	0a553c9c4f643cff	-
-ProjectRegistrySchema	value	1cc8877e8fc45666	2dc91dd41170e59d
-ProjectSchema	value	2334ba38ceb69cf6	8656f857159734f8
+ProjectRegistrySchema	value	1cc8877e8fc45666	e25734dc7f2b1c6f
+ProjectSchema	value	ac47184280c64242	96e2fed803870cf3
 QUALITY_LENSES	value	9d9728612bd80e96	da1ad1cd9d71c6cc
 QUALITY_PANEL_SLOT	value	9dac97ccd7bc9dfb	e80fdef4566bcfb0
 QUESTION_ANSWER_MAX_CHARS	value	72be5ce6a6f549aa	40510175845988f1
