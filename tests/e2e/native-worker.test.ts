@@ -408,6 +408,45 @@ test("update hold: picp's report nudge to an idle unreported native worker passe
 	assert.equal(events.filter((event) => event.type === "envelope_received").length, 1);
 });
 
+// Scenario (S1/S2): an auto-update waiting on a native worker never holds that worker's own queued follow-up
+//   Given a native research worker mid-turn when an auto-update starts waiting on busy workers
+//   When cp_send queues a follow-up and the turn ends
+//   Then the follow-up is delivered as the next resumed turn; on main the hold refused it (a self-deadlock)
+test("update hold: a queued follow-up to a mid-turn native worker is delivered when its turn ends", { skip, timeout: 300_000 }, async (t) => {
+	const ids: string[] = [];
+	const updateFile = () => join(h.b.home, LAYOUT.state, "update.json");
+	const hold = async () => {
+		writeFileSync(join(h.b.home, LAYOUT.data, "update.json"), JSON.stringify({ enabled: true }));
+		writeFileSync(updateFile(), JSON.stringify({ last_result: "skipped_busy", busy_since: new Date().toISOString(), to: "cc2833047290" }));
+		await sleep(6_000);
+	};
+	const h = await nativeHome(t, [
+		{ kind: "tool_use", calls: [{ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(ids[0]!)), content: "# native\n" }) }], beforeAnswer: hold },
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(ids[0]!, h.b.home) }] },
+		{ kind: "text", text: "Reported." },
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(ids[0]!, h.b.home) }] },
+		{ kind: "text", text: "Noted the queued follow-up." },
+	]);
+	h.toggle(true);
+	const job = await h.job();
+	ids.push(job.id);
+	const log = join(h.b.home, paths.eventsFile(job.id));
+	const settled = `for i in $(seq 300); do grep -qE 'native_followup_refused|agent_settled' "${log}" 2>/dev/null && break; sleep 0.2; done; sleep 1`;
+	const ends = (await h.b.run([
+		{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "Report the repo's package name.", model: FAKE_NATIVE_MODEL, queue: false, when_ready: false, driver: "claude" } }] },
+		{ kind: "tool_calls", calls: [{ name: "bash", args: { command: h.waitFile(updateFile()) } }] },
+		{ kind: "tool_calls", calls: [{ name: "cp_send", args: { job_id: job.id, message: "Queued follow-up: also note the license." } }] },
+		{ kind: "tool_calls", calls: [{ name: "bash", args: { command: settled } }] },
+	], h.env)) as Tool[];
+	const queued = ends.find((end) => end.toolName === "cp_send");
+	assert.equal(queued?.result.details?.receipt, "queued", text(queued));
+	assert.ok(updatePending(h.b.home), "the update hold stayed in force");
+	const events = readRunEvents(h.b.home, job.id);
+	assert.deepEqual(events.filter((event) => event.type === "native_followup_refused").map((event) => event.payload), [], "the hold refused its own worker");
+	assert.equal(events.filter((event) => event.type === "native_followup_delivered").length, 1);
+	assert.ok(h.claude.requests.some((request) => JSON.stringify(request.body).includes("Queued follow-up: also note the license.")), "the follow-up reached the model");
+});
+
 test("N4e lockdown: a refused lockdown is a named failure, never a nudge", { skip, timeout: 300_000 }, async (t) => {
 	const h = await nativeHome(t, [{ kind: "text", text: "Never reached." }], true, { outputStyle: "Explanatory" });
 	h.toggle(true);
