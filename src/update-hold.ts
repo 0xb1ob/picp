@@ -1,5 +1,5 @@
 /**
- * The update-pending dispatch hold (#396): while the updater waits on mid-turn workers, no fresh dispatch starts.
+ * The update-pending dispatch hold (#396): while the updater waits on a live mid-turn worker, no fresh dispatch starts.
  * Reads `state/update.json` directly: the updater imports drain.ts, which imports this file.
  */
 import { readFileSync } from "node:fs";
@@ -37,12 +37,26 @@ export function updatePending(home: string, now = Date.now()): { to: string; bus
 /** The hold's refusal: queued and armed pumps keep their entry on it instead of dropping it. */
 export class UpdateHoldError extends Error {}
 
-/** Refuses a fresh `what` while an update waits on mid-turn workers; names the update, its bound and the opt-out. */
-export function assertNoUpdatePending(home: string, what: string): void {
+/** The updater's busy set at decision time (`restartActivity`), with each job's recorded pid. */
+export type UpdateActivity = { working: string[]; scripts: string[]; pid?: (jobId: string) => number | undefined };
+
+/**
+ * Refuses a fresh `what` while an update waits and `activity` (read now) still has a live mid-turn worker or script,
+ * naming each with its pid; none left means no hold. No `activity`, or one that throws, holds unnamed (fails closed).
+ */
+export function assertNoUpdatePending(home: string, what: string, activity?: () => UpdateActivity): void {
 	const pending = updatePending(home);
-	if (pending) {
-		throw new UpdateHoldError(
-			`refused: an auto-update to ${pending.to.slice(0, 12)} waits for mid-turn workers (busy since ${pending.busy_since}); no ${what} starts until it applies or the hold lapses at ${pending.until}. Promotions, reviews and merges stay open; data/update.json "enabled": false turns auto-update off`,
-		);
+	if (!pending) return;
+	let busy: UpdateActivity | undefined;
+	try {
+		busy = activity?.();
+	} catch (error) {
+		console.error(`update hold: busy workers unknown (${(error as Error).message}); the hold stays`);
 	}
+	if (busy && busy.working.length + busy.scripts.length === 0) return;
+	const named = (label: string, ids: readonly string[]) => (ids.length ? [`${label}: ${ids.map((id) => `${id} (pid ${busy?.pid?.(id) ?? "unknown"})`).join(", ")}`] : []);
+	const who = busy ? [...named("mid-turn", busy.working), ...named("script", busy.scripts)].join("; ") + "; " : "";
+	throw new UpdateHoldError(
+		`refused: an auto-update to ${pending.to.slice(0, 12)} waits for mid-turn workers (${who}busy since ${pending.busy_since}); no ${what} starts until they settle, it applies or the hold lapses at ${pending.until}. Promotions, reviews and merges stay open; data/update.json "enabled": false turns auto-update off`,
+	);
 }
