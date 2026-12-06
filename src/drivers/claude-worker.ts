@@ -332,19 +332,20 @@ async function serve(first: string | undefined): Promise<number> {
 			if (freezing && claimed.length > 0) claimed = (returnClaim(runDir), []);
 			prompt = claimed.length > 0 ? claimed.join("\n\n") : undefined;
 		}
+		// Still busy through the checkpoint's commit and push: a prompt meanwhile queues, never starts a turn.
+		if (freezing) {
+			// A named stop (auth, lockdown, window) wins over the freeze: no checkpoint, and its non-zero exit is kept.
+			const named = end?.kind === "stop" && end.stop !== "other" ? end.stop : undefined;
+			const outcome = named ? { error: `the turn ended on a named stop (${named}); nothing was checkpointed` } : await checkpointCommit({ job_id: env.CP_JOB_ID ?? "", worktree: env.CP_WORKTREE ?? "", runDir: env.CP_RUN_DIR ?? "" }, env, env.CP_DELIVERY === "pr");
+			freezing = false;
+			if (!named) write({ type: "native_checkpoint", ...outcome });
+			for (const answer of checkpointReplies.splice(0)) answer("head" in outcome ? { success: true, data: outcome } : { success: false, ...outcome });
+			if (named) return code;
+			write({ type: "agent_settled" });
+			return 0;
+		}
 	} finally {
 		busy = false;
-	}
-	if (freezing) {
-		freezing = false;
-		// A named stop (auth, lockdown, window) wins over the freeze: no checkpoint, and its non-zero exit is kept.
-		const named = end?.kind === "stop" && end.stop !== "other" ? end.stop : undefined;
-		const outcome = named ? { error: `the turn ended on a named stop (${named}); nothing was checkpointed` } : await checkpointCommit({ job_id: env.CP_JOB_ID ?? "", worktree: env.CP_WORKTREE ?? "", runDir: env.CP_RUN_DIR ?? "" }, env, env.CP_DELIVERY === "pr");
-		if (!named) write({ type: "native_checkpoint", ...outcome });
-		for (const answer of checkpointReplies.splice(0)) answer("head" in outcome ? { success: true, data: outcome } : { success: false, ...outcome });
-		if (named) return code;
-		write({ type: "agent_settled" });
-		return 0;
 	}
 	if (!reported && end?.kind !== "settle") return code;
 	write({ type: "agent_settled" });

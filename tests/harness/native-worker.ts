@@ -43,12 +43,14 @@ export const BOUND_TRANSPORT = "https://github.com/o/r.git";
 /**
  * Writes `git` and `gh` into `dir` for a PR #7 of o/r bound to `head`: origin reads as BOUND_TRANSPORT, pushes land on
  * `bare`, gh answers the PR at `bare`'s live head and an unprotected branch; any other gh goes to `path`'s gh.
+ * `gate`: each push touches `<gate>.waiting`, then waits until the test creates `gate`.
  */
-export function boundPrBin(dir: string, bare: string, head: string, path: string): void {
+export function boundPrBin(dir: string, bare: string, head: string, path: string, gate?: string): void {
 	const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+	const hold = gate ? ` touch '${gate}.waiting'; while [ ! -f '${gate}' ]; do sleep 0.05; done;` : "";
 	writeFileSync(join(dir, "git"), `#!/bin/sh\ncase "$*" in
  *"remote get-url origin"|*"remote get-url --push --all origin") echo '${BOUND_TRANSPORT}'; exit 0;;
- *" push "*) [ "$CP_REPAIR_URL" != '${BOUND_TRANSPORT}' ] || export CP_REPAIR_URL='${bare}';;
+ *" push "*)${hold} [ "$CP_REPAIR_URL" != '${BOUND_TRANSPORT}' ] || export CP_REPAIR_URL='${bare}';;
 esac\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
 	writeFileSync(join(dir, "gh"), `#!/bin/sh\ncase "$*" in
  'pr view 7 --repo o/r --json '*) printf '{"number":7,"url":"https://github.com/o/r/pull/7","state":"OPEN","isDraft":true,\

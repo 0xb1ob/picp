@@ -284,16 +284,14 @@ export async function pushCheckpoint(job: ForgeJob, head: string, env: NodeJS.Pr
 
 /**
  * Commits the worktree's WIP after a freeze aborted the turn (`git add -A` honours .gitignore), then pushCheckpoint.
- * `pr`: the repair binding must exist (null when unbound), so a pr job never guesses its push target.
+ * `pr`: the repair binding must exist (null when unbound); a missing one keeps the local commit and pushes nothing.
  */
 export async function checkpointCommit(job: ForgeJob, env: NodeJS.ProcessEnv, pr: boolean): Promise<Checkpoint> {
 	const bounded = (error: unknown) => (error as Error).message.slice(0, 500);
 	const worktree = job.worktree;
-	let binding: RepairBinding | undefined;
 	let head: string;
 	let git: (args: string[]) => string;
 	try {
-		binding = repairBinding(job.runDir, pr);
 		const gitEnvironment = { ...env, ...commitIdentityEnv(worktree), ...workerSigning(env, worktree).env };
 		const options: ExecFileSyncOptionsWithStringEncoding = {
 			cwd: worktree, env: gitEnvironment, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
@@ -305,6 +303,9 @@ export async function checkpointCommit(job: ForgeJob, env: NodeJS.ProcessEnv, pr
 	} catch (error) {
 		return { error: bounded(error) };
 	}
+	let binding: RepairBinding | undefined;
+	try { binding = repairBinding(job.runDir, pr); }
+	catch (error) { return { head, pushed: false, error: bounded(error) }; }
 	return pushCheckpoint(job, head, env, binding);
 }
 

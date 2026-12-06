@@ -265,6 +265,7 @@ test("NF-5: a pr-bound native implementer pushes to the bound PR head, never ori
 	]);
 	const bare = git(h.b.clone, "remote", "get-url", "origin");
 	git(h.b.clone, "push", "-q", "origin", "HEAD:refs/heads/bound-head");
+	const seed = git(h.b.clone, "rev-parse", "HEAD");
 	await new ProjectRegistry({ home: h.b.home }).update("demo", { clone_url: BOUND_TRANSPORT });
 	const dir = mkdtempSync(join(tmpdir(), "cp-nf5-bound-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -279,7 +280,10 @@ test("NF-5: a pr-bound native implementer pushes to the bound PR head, never ori
 	assert.match(results[3] ?? "", new RegExp(`^\\[error\\] Refused: git_push pushes only to origin/bound-head, this job's branch, not ${id}\\.`), all);
 	assert.match(results[4] ?? "", /^Bound to existing PR: https:\/\/github\.com\/o\/r\/pull\/7$/, all);
 	const refs = h.originRefs();
-	assert.equal(refs["refs/heads/bound-head"], git(h.worktree(id), "rev-parse", "HEAD"), JSON.stringify(refs));
+	const tip = refs["refs/heads/bound-head"] ?? "";
+	assert.equal(tip, git(h.worktree(id), "rev-parse", "HEAD"), JSON.stringify(refs));
+	assert.notEqual(tip, seed, "the bound head moved off the seed");
+	assert.equal(git(bare, "show", `${tip}:src/nf5.ts`), "export const nf5 = true;", "the pushed tip holds the worker's commit");
 	assert.equal(refs[`refs/heads/${id}`], undefined, "origin/<job id> is untouched");
 	assert.equal(accepted(h.b.home, id), 1);
 });
