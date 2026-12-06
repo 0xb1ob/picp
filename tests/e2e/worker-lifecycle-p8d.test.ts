@@ -492,19 +492,19 @@ test("P6 unrouted redispatch: a bound whose recorded model routing.json no longe
 	assert.deepEqual([f.post.manager.get(dropped), f.post.fleet.require(dropped).worker.model], [undefined, droppedModel], "nothing respawned");
 });
 
-// R1 D2: one honoured pick, then every later execution of that job spawns on the fresh rubric route.
-// Negative controls: respawn on worker.model (picked spawns again), spread routing (operator_pick stays current).
-test("R1 D2 later attempts: retry, death recovery, revive and continue_failed spawn on the rubric; a third follows a changed rubric; only the snapshot keeps the pick", { skip: SKIP, timeout: 300_000 }, async (t) => {
+// R1 D2: one honoured pick; a fresh dispatch of the job routes on the rubric, a respawn of it replays the pick
+// (es-6bb80f: a repair revive fell back to the rubric). Negative control: a fresh respawn route spawns rubricA.
+test("R1 D2 later attempts: a retry spawns on the rubric and a third follows a changed rubric; death recovery, revive and continue_failed replay the pick, or refuse it by name when denied", { skip: SKIP, timeout: 300_000 }, async (t) => {
 	const f = await bench(t);
 	const hang: ScriptStep = { kind: "hang" };
 	const hangs = Array.from({ length: 12 }, () => hang);
 	const [retry, death, held, failed] = [await f.job("d2-retry"), await f.job("d2-death"), await f.job("d2-held"), await f.job("d2-failed")];
 	const picked = {
 		[retry]: f.provider.addScript("d2-retry", [hang]),
-		[death]: f.provider.addScript("d2-death", [hang]),
+		[death]: f.provider.addScript("d2-death", [hang, hang]),
 		[held]: f.provider.addScript("d2-held", [{ kind: "tool_calls", calls: [{ name: "report_result", args: {
 			job_id: held, kind: "ship", status: "blocked", summary: "Waiting on a human.", blockers: ["a human must pick the API"] } }] }, { kind: "text", text: "filed" }, hang]),
-		[failed]: f.provider.addScript("d2-failed", [hang]),
+		[failed]: f.provider.addScript("d2-failed", [hang, hang]),
 	};
 	const rubricB = f.provider.addScript("d2-rubric-b", hangs);
 	const rubricA = f.script("d2-rubric-a", hangs);
@@ -549,38 +549,47 @@ test("R1 D2 later attempts: retry, death recovery, revive and continue_failed sp
 	rubric(rubricA);
 	await f.post.tearDown(retry, { force: true });
 
-	// Observed death: bounded recovery revives the same session on the rubric model.
+	// A respawn continues the picked attempt: it is never frozen as replaced, and no new pick is claimed.
+	const replayed = (jobId: string) => assert.equal(existsSync(join(f.home, LAYOUT.runs, jobId, "attempts")), false, `${jobId}: no snapshot`);
+
+	// Observed death: bounded recovery revives the same session on the picked model.
 	const dying = await pickOnce(death);
 	process.kill(f.post.fleet.require(death).worker.pid, "SIGKILL");
-	await spawned(rubricA, 2, "the recovered worker's revive brief");
-	assert.deepEqual([current(death), f.events(death, "recovery_attempted").length], [[rubricA, undefined], 1]);
-	assert.equal(f.events(death, "worker_revived").at(-1)?.rerouted_after_pick, dying.attempt_id);
-	assert.equal(snapshot(death, dying.attempt_id).routing.operator_pick.quote, dying.quote);
+	await spawned(picked[death]!, 2, "the recovered worker's revive brief");
+	assert.deepEqual([current(death), f.events(death, "recovery_attempted").length], [[picked[death], dying], 1]);
+	assert.equal(f.events(death, "worker_revived").at(-1)?.replayed_pick, dying.attempt_id);
+	replayed(death);
 
-	// cp_revive of a held job whose worker is gone.
+	// cp_revive of a held job whose worker is gone: refused by name while role deny blocks the pick, then replayed.
 	const reported = await pickOnce(held);
 	await waitFor(() => f.post.fleet.get(held), (record) => record?.phase === "held" && f.post.manager.get(held)?.worker.busy === false, { timeoutMs: 60_000, what: "held and idle" });
 	const heldPid = f.post.fleet.require(held).worker.pid;
-	const heldTurns = requests(picked[held]!);
 	process.kill(heldPid, "SIGKILL");
 	await waitFor(() => alive(heldPid), (up) => !up, { timeoutMs: 30_000, what: "the held worker gone" });
 	await waitFor(() => f.post.manager.get(held), (worker) => worker === undefined, { timeoutMs: 30_000, what: "the manager observed it" });
+	const heldTurns = requests(picked[held]!);
+	const routed = JSON.parse(readFileSync(join(f.home, LAYOUT.routingFile), "utf8"));
+	writeFileSync(join(f.home, LAYOUT.routingFile), JSON.stringify({ ...routed, deny_by_role: { implementer: [picked[held]] } }));
+	await assert.rejects(f.post.revive(held), (error: unknown) => error instanceof ReviveError &&
+		/\(route_refused\): .*operator pick \S+ \(attempt \S+\) is now denied for role implementer.*never falls back/s.test(error.message));
+	assert.deepEqual([f.post.manager.get(held), current(held)], [undefined, [picked[held], reported]], "nothing spawned, nothing rewritten");
+	rubric(rubricA);
 	await f.post.revive(held);
 	await f.post.send({ jobId: held, message: "Continue." });
-	await spawned(rubricA, 3, "the revived worker's turn");
-	assert.deepEqual(current(held), [rubricA, undefined]);
-	assert.equal(snapshot(held, reported.attempt_id).routing.operator_pick.quote, reported.quote);
+	await spawned(picked[held]!, heldTurns + 1, "the revived worker's turn");
+	assert.deepEqual(current(held), [picked[held], reported]);
+	replayed(held);
 
-	// continue_failed: a risk:high death is never auto-recovered; the operator's continue spawns on the rubric.
+	// continue_failed: a risk:high death is never auto-recovered; the operator's continue replays the pick.
 	const cut = await pickOnce(failed, { risk: "high" });
 	process.kill(f.post.fleet.require(failed).worker.pid, "SIGKILL");
 	await waitFor(() => f.post.fleet.require(failed), (job) => job.phase === "failed", { timeoutMs: 30_000, what: "the recorded death" });
 	await f.post.revive(failed, { continueFailed: true });
 	await f.post.send({ jobId: failed, message: "Continue." });
-	await spawned(rubricA, 4, "the continued worker's turn");
-	assert.deepEqual([current(failed), f.post.fleet.require(failed).routing?.risk], [[rubricA, undefined], "high"]);
-	assert.equal(snapshot(failed, cut.attempt_id).routing.operator_pick.quote, cut.quote);
-	assert.deepEqual(Object.values(picked).map(requests), [1, 1, heldTurns, 1], "no picked model ran again");
+	await spawned(picked[failed]!, 2, "the continued worker's turn");
+	assert.deepEqual([current(failed), f.post.fleet.require(failed).routing?.risk], [[picked[failed], cut], "high"]);
+	replayed(failed);
+	assert.deepEqual([retry, death, failed].map((jobId) => requests(picked[jobId]!)).concat(requests(rubricA)), [1, 2, 2, 1], "no respawn fell back to the rubric");
 });
 
 test("P8d unreported bound: a spent count written to the fleet file by another store is the budget a live settle reads; the same job without it is prompted", { skip: SKIP, timeout: 120_000 }, async (t) => {

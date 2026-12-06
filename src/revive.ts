@@ -32,7 +32,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { type Failure, type FleetRecord, isScriptFleetRecord, isoTimestamp, type JobRouting, paths, type Role, type ThinkingLevel } from "./contracts.ts";
+import { type Failure, type FleetRecord, isScriptFleetRecord, isoTimestamp, paths, type Role, type ThinkingLevel } from "./contracts.ts";
 import { NATIVE_UNREVIEWED_FILE_ENV, nativeDoorRefusal, nativeReviveBase, nativeReviveRefusal, sendNativeRevive, writeNativeUnreviewed } from "./drivers/claude-followup.ts";
 import { observeNative } from "./native-availability-observer.ts";
 import { holdNativeSlot } from "./dispatch-driver.ts";
@@ -44,7 +44,6 @@ import { type FleetStore, isPidAlive } from "./fleet.ts";
 import { loadProfile } from "./profiles.ts";
 import { type ModelProbe, RoutingError } from "./routing.ts";
 import { respawnRoute, type RespawnRoute } from "./reroute.ts";
-import { snapshotPickedAttempt } from "./operator-model-pick.ts";
 import { readEventLog } from "./run-artifacts.ts";
 import type { RunRegistry } from "./runs.ts";
 import { type CarriedBounds, resolveJobHardBounds } from "./bounds.ts";
@@ -134,9 +133,8 @@ export interface RevivePlan {
 	checkpoint?: { ref: string; sha?: string };
 	/** The record's operator-named skills, re-resolved by name at plan time. */
 	skills?: ResolvedSkill[];
-	/** R1 D2: the fresh routing that replaces a picked attempt's, and that attempt's id. */
-	routing?: JobRouting;
-	priorPick?: string;
+	/** R1 D2: the picked attempt this respawn replays (its model, driver and effort; no new pick is spent). */
+	replayedPick?: string;
 	/** C7b (C1, RR1): uncommitted paths a Codex implementer's run left when picp killed it (stop lockdown). */
 	unreviewedChanges?: string[];
 }
@@ -217,7 +215,7 @@ export interface ReviverOptions {
 	released?: (jobId: string) => boolean;
 	/** pi's agent dir for skill re-resolution; tests pass a scratch dir. */
 	skillAgentDir?: string;
-	/** The live availability probe for a picked job's fresh route (absent: always available). */
+	/** The live availability probe a replayed pick's pi model is checked against (absent: always available). */
 	probe?: () => ModelProbe;
 }
 
@@ -484,6 +482,16 @@ export class Reviver {
 			return refuse(jobId, "session_scan_failed", `${(error as Error).message}. Nothing was spawned; surface it and keep the lease.`);
 		}
 		if (policyBlocked) return refuse(jobId, "session_policy_blocked", policyBlockedRefusal(jobId, record.worker.session_file));
+		// P6: never resume on a model routing.json does not route; R1 D2: a picked job replays its pick. Resolved before
+		// any native slot is reserved (below), so a refused route spends none.
+		let route: RespawnRoute;
+		try {
+			route = respawnRoute({ home: this.#options.home, record: { ...record, worker: record.worker }, ...(this.#options.probe ? { probe: this.#options.probe() } : {}), where: `the respawn of ${jobId} on its recorded model` });
+		} catch (error) {
+			if (!(error instanceof RoutingError) || !error.refusal) throw error;
+			if (error.refusal === "unrouted") return refuse(jobId, "model_unrouted", `${error.message} Nothing was spawned: add the model to a rubric row and retry, or tear the job down and re-dispatch.`);
+			return refuse(jobId, "route_refused", `${error.message} Nothing was spawned.`);
+		}
 		const nativeRefusal = native ? await nativeReviveRefusal(this.#options.home, jobId, record.worker.session_file) : undefined;
 		// cp-912x R4: a full CLI is a wait on that same CLI (the caller queues it), never a refusal into another one.
 		if (nativeRefusal?.full) return { ...refuse(jobId, "native_waiting", nativeRefusal.why), driver: nativeRefusal.full };
@@ -555,16 +563,6 @@ export class Reviver {
 			);
 		}
 
-		// P6: a respawn never resumes on a model data/routing.json does not route; R1 D2: a picked job reroutes.
-		let route: RespawnRoute;
-		try {
-			route = respawnRoute({ home: this.#options.home, profilesDir: this.#options.profilesDir, record: { ...record, worker: record.worker }, ...(this.#options.probe ? { probe: this.#options.probe() } : {}), where: `the respawn of ${jobId} on its recorded model` });
-		} catch (error) {
-			if (!(error instanceof RoutingError) || !error.refusal) throw error;
-			if (error.refusal === "unrouted") return refuse(jobId, "model_unrouted", `${error.message} Nothing was spawned: add the model to a rubric row and retry, or tear the job down and re-dispatch.`);
-			return refuse(jobId, "route_refused", `${error.message} Nothing was spawned.`);
-		}
-
 		// Operator-named skills are re-resolved by name: a directory is never trusted from the record.
 		const skills = resolveJobSkills(record.skills?.map((s) => s.name), { home: this.#options.home, agentDir: this.#options.skillAgentDir, role: record.worker.role });
 		if (!skills.ok) return refuse(jobId, "skill_unresolved", `${skills.error} — reinstall it, or tear the job down and re-dispatch without it`);
@@ -583,7 +581,7 @@ export class Reviver {
 			session_file: record.worker.session_file,
 			worktree: record.worktree,
 			model: route.model,
-			...(route.routing ? { routing: route.routing } : {}), ...(route.priorPick ? { priorPick: route.priorPick } : {}),
+			...(route.replayedPick ? { replayedPick: route.replayedPick } : {}),
 			profile: record.worker.profile,
 			role: record.worker.role,
 			worktreeDirty: worktreeState.dirty,
@@ -621,8 +619,6 @@ export class Reviver {
 			throw plan.driver ? new NativeDriverError(message, "occupied", plan.driver) : new ReviveError(message);
 		}
 		const record = this.#options.fleet.require(jobId);
-		// R1 D2: the picked attempt is frozen before anything replaces it (a mismatched snapshot refuses here).
-		snapshotPickedAttempt(this.#options.home, record);
 		// Only `recovering` or `continueFailed` let a failed record through `plan`.
 		const continuing = record.phase === "failed";
 		const now = this.#options.now ?? (() => new Date());
@@ -672,7 +668,7 @@ export class Reviver {
 				session_file: plan.session_file,
 				model: plan.model,
 				...(plan.interruptedTool ? { interrupted_tool: plan.interruptedTool } : {}),
-				...(plan.priorPick ? { rerouted_after_pick: plan.priorPick } : {}),
+				...(plan.replayedPick ? { replayed_pick: plan.replayedPick } : {}),
 				...(plan.unreviewedChanges ? { unreviewed_changes: plan.unreviewedChanges.slice(0, UNREVIEWED_NAMED_MAX) } : {}),
 				...(record.worker.driver && options?.continueFailed ? { continue_failed_as_revive: true } : {}),
 				...(continuing
@@ -707,7 +703,6 @@ export class Reviver {
 					job.phase = "waiting";
 					delete job.failure;
 					job.worker = worker;
-					if (plan.routing) job.routing = plan.routing;
 				});
 			} else {
 				// `mutate`, not `patch`: replacing the worker handle drops the stale exit fields.
@@ -715,7 +710,6 @@ export class Reviver {
 					const job = jobs.find((candidate) => candidate.job_id === jobId);
 					if (!job) return;
 					job.worker = worker;
-					if (plan.routing) job.routing = plan.routing;
 				});
 			}
 		} catch (error) {
