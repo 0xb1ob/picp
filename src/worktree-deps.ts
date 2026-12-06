@@ -49,22 +49,28 @@ export async function prepareNodeDeps(worktree: string, ports: DepsPorts = defau
 	const lock = ports.read(join(worktree, "package-lock.json"));
 	if (lock === undefined) return { outcome: "skipped", detail: "no package-lock.json" };
 	const installed = ports.read(join(worktree, "node_modules/.package-lock.json"));
-	if (installed !== undefined && sameLock(lock, installed)) return { outcome: "current", detail: "node_modules matches package-lock.json" };
-	const why = installed === undefined ? "node_modules missing" : "node_modules differs from package-lock.json";
+	const differs = installed === undefined ? undefined : lockDifference(lock, installed);
+	if (installed !== undefined && differs === undefined) return { outcome: "current", detail: "node_modules matches package-lock.json" };
+	const why = installed === undefined ? "node_modules missing" : `node_modules differs from package-lock.json: ${differs}`;
 	const result = await ports.npmCi(worktree);
 	if (result.ok) return { outcome: "installed", detail: `npm ci (${why})` };
 	const detail = `npm ci failed (${why}): ${result.error ?? "unknown error"}`;
-	return { outcome: "failed", detail, note: `Dependencies in this worktree may be stale: ${detail}. Run \`npm ci\` yourself before trusting typecheck or tests.` };
+	return {
+		outcome: "failed",
+		detail,
+		note: `Dependencies in this worktree may be stale: ${detail}. Run \`npm ci\` yourself before trusting typecheck or tests; ` +
+			"if it cannot install here, a local run proves nothing: leave those checks to the project's required CI on your exact pushed head " +
+			"and name the missing package in your report.",
+	};
 }
 
 /**
- * npm's hidden lockfile drops the root entry and every package it did not install — an optional one
- * for another platform (`@esbuild/darwin-arm64` on linux) included. So: every installed package
- * matches the lock, and every lock package absent from node_modules is optional.
+ * The first pinned package node_modules does not satisfy (version, or integrity when both record one), else undefined.
+ * npm's hidden lockfile drops the root and uninstalled packages, so only an optional lock package may be absent.
  */
-export function sameLock(lock: string, installed: string): boolean {
+export function lockDifference(lock: string, installed: string): string | undefined {
 	try {
-		type Entry = { version?: string; optional?: boolean; devOptional?: boolean };
+		type Entry = { version?: string; integrity?: string; optional?: boolean; devOptional?: boolean };
 		const packages = (text: string): Record<string, Entry> => {
 			const all = { ...(JSON.parse(text) as { packages?: Record<string, Entry> }).packages };
 			delete all[""];
@@ -72,9 +78,18 @@ export function sameLock(lock: string, installed: string): boolean {
 		};
 		const want = packages(lock);
 		const have = packages(installed);
-		if (Object.keys(have).some((key) => want[key]?.version !== have[key]?.version)) return false;
-		return Object.entries(want).every(([key, entry]) => key in have || entry.optional === true || entry.devOptional === true);
+		for (const [key, got] of Object.entries(have)) {
+			const pin = want[key];
+			if (!pin || pin.version !== got.version) return `${key} ${got.version ?? "?"} installed, lock pins ${pin?.version ?? "nothing"}`;
+			if (pin.integrity && got.integrity && pin.integrity !== got.integrity) return `${key} ${got.version} installed with an integrity digest the lock does not pin`;
+		}
+		const missing = Object.entries(want).find(([key, entry]) => !(key in have) && entry.optional !== true && entry.devOptional !== true);
+		return missing ? `${missing[0]}${missing[1].version ? ` ${missing[1].version}` : ""} pinned but not installed` : undefined;
 	} catch {
-		return false; // unreadable either side: reinstall
+		return "a lockfile is unreadable"; // unreadable either side: reinstall
 	}
+}
+
+export function sameLock(lock: string, installed: string): boolean {
+	return lockDifference(lock, installed) === undefined;
 }

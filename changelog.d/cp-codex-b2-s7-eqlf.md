@@ -1,0 +1,1 @@
+- Dispatch no longer treats a worktree's `node_modules` as current when a pinned package's integrity digest differs from `package-lock.json`; the `cp:deps_prepared` outcome names the first unsatisfied pinned package, and a failed `npm ci` tells the worker which one and to leave typecheck and tests to required CI on the exact pushed head. Migration: none.

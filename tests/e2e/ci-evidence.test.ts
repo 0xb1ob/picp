@@ -116,9 +116,9 @@ process.exit(1);
 }
 
 /** Real CommandPost (continuation on) over a registered scratch project, treehouse pool and the scripted `gh`. */
-async function startStack(t: TestContext, continuation = true) {
+async function startStack(t: TestContext, continuation = true, files: Record<string, string> = {}) {
 	const home = createScratchHome();
-	const repo = createScratchRepo({ name: "demo", files: { "README.md": "# demo\n" } });
+	const repo = createScratchRepo({ name: "demo", files: { "README.md": "# demo\n", ...files } });
 	const provider = await MockProvider.start();
 	const agentDir = createAgentDir({ provider });
 	initJobsDocument(home.path, "cp");
@@ -261,6 +261,26 @@ test("a pending native snapshot does not consume the same run's completion recei
 	const callsBeforeClose = s.ghCalls().length;
 	assert.equal((await s.tickUntilChecked(jobId, "closed PR")).observations[0]?.event, "pr_closed");
 	assert.ok(!s.ghCalls().slice(callsBeforeClose).some(args => args[1]?.includes("/actions/runs")));
+});
+
+test("a pinned package with another digest is not current; a failed install names it and defers to exact-head CI", { skip: SKIP, timeout: 180_000 }, async t => {
+	const pin = (integrity: string) => ({ version: "2.0.0", integrity });
+	const lock = JSON.stringify({ packages: { "": {}, "node_modules/x": pin("sha512-pinned") } });
+	const s = await startStack(t, false, { ".gitignore": "node_modules/\n", "package-lock.json": lock });
+	const bin = process.env.PATH!.split(":")[0]!;
+	const log = join(bin, "npm-calls");
+	writeFileSync(join(bin, "npm"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\necho 'ETARGET x' >&2\nexit 1\n`, { mode: 0o700 });
+	// The leased worktree keeps x at the pinned version but another digest, as a recycled pool slot would.
+	const stale = JSON.stringify({ packages: { "node_modules/x": pin("sha512-other") } });
+	writeFileSync(join(bin, "git"), `#!/bin/sh\n/usr/bin/git "$@" || exit $?\ncase "$*" in\n"switch --no-track -c "*) mkdir -p node_modules; printf '%s' '${stale}' > node_modules/.package-lock.json;;\nesac\n`, { mode: 0o700 });
+	const { jobId, model } = await s.ship("stale digest", "https://github.com/example/demo/pull/93");
+	s.setGh(jobId, { number: 93, url: "https://github.com/example/demo/pull/93", runs: [] });
+	await s.dispatch(jobId, model);
+	assert.equal(readFileSync(log, "utf8"), "ci\n", "a different digest must not count as current");
+	const brief = readFileSync(join(s.post.home, paths.briefFile(jobId)), "utf8");
+	assert.match(brief, /node_modules\/x 2\.0\.0 installed with an integrity digest the lock does not pin/);
+	assert.match(brief, /ETARGET x/);
+	assert.match(brief, /leave those checks to the project's required CI on your exact pushed head/);
 });
 
 function assertNoRunLink(text: string, what: string): void {

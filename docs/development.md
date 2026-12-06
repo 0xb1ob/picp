@@ -175,7 +175,7 @@ when unset.
 One parent runs per home at a time (`state/parent.lock`); a second one is
 refused, and a lock left by a dead parent is reclaimed after its pid is probed.
 
-Dispatch refreshes a leased worktree's dependencies before the worker starts: when `package-lock.json` exists and `node_modules` is missing or its `.package-lock.json` differs, it runs `npm ci` there (`src/worktree-deps.ts`), logs one `cp:deps_prepared` event, and on a failed install still starts the worker with a note in its brief.
+Dispatch refreshes a leased worktree's dependencies before the worker starts: when `package-lock.json` exists and `node_modules` is missing or its `.package-lock.json` differs (another version, or another integrity digest when both record one), it runs `npm ci` there (`src/worktree-deps.ts`), logs one `cp:deps_prepared` event naming the first unsatisfied pinned package, and on a failed install still starts the worker with a note in its brief that names that package and leaves typecheck and tests to the project's required CI on the exact pushed head.
 
 ## Repository layout
 
