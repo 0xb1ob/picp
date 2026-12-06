@@ -205,7 +205,7 @@ test(
 		const torn = await post.tearDown(issue.id);
 		assert.equal(torn.torn_down, true, JSON.stringify(torn));
 		assert.equal(readFleet(home.path).jobs[0]?.phase, "done");
-		await post.ledger().close(issue.id, "live smoke: local delivery verified");
+		assert.match((await post.ledger().show(issue.id)).close_reason ?? "", /^torn down unlanded: done — /, "S10: teardown closes a local ship");
 
 		console.log(
 			`[live smoke m2] model=${LIVE_MODEL} job=${issue.id} turns=${status.turns} tools=${status.tool_calls} tokens=${status.usage.total_tokens} cost=$${status.usage.cost_usd.toFixed(4)} teardown=${torn.reason}`,

@@ -159,10 +159,15 @@ export async function checkoutBoundBranch(input: { git: GitRunner; worktree: str
 	return salvaged ? { salvaged } : {};
 }
 
+/** A job's recorded PR/MR url: the binding, the filed envelope, a fleet receipt, then the run's forge file. */
+export function recordedPrUrl(home: string, record: FleetRecord): string | undefined {
+	return record.bound_pr?.url ?? readFiledEnvelope(home, record.job_id)?.pr_url ?? record.receipts?.find((receipt) => receipt.kind === "pr")?.url ??
+		recordedPr(join(home, paths.runDir(record.job_id)))?.url;
+}
+
 /** S3: a finished job's recorded PR names its re-entry, a same-id `cp_dispatch <id> pr <n>`; "" when none is recorded. */
 export function recordedPrReentry(home: string, record: FleetRecord): string {
-	const url = record.bound_pr?.url ?? readFiledEnvelope(home, record.job_id)?.pr_url ?? record.receipts?.find((receipt) => receipt.kind === "pr")?.url ??
-		recordedPr(join(home, paths.runDir(record.job_id)))?.url;
+	const url = recordedPrUrl(home, record);
 	const number = url ? parsePrUrl(url)?.number : undefined;
 	return number ? `; its PR ${url} is recorded: cp_dispatch ${record.job_id} pr ${number} resumes it on the PR head` : "";
 }

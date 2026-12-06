@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { EMPTY_USAGE, LAYOUT, isoTimestamp, paths, SCHEMA_VERSION, type DiffVerdict } from "../../src/contracts.ts";
+import { EMPTY_USAGE, LAYOUT, isoTimestamp, isScriptFleetRecord, paths, SCHEMA_VERSION, type DiffVerdict } from "../../src/contracts.ts";
 import { PipelineStore } from "../../src/pipeline.ts";
 import { atomicWriteJson } from "../../src/json-store.ts";
 import { formatTeardown } from "../../src/teardown.ts";
@@ -140,6 +140,48 @@ for (const [delivery, title] of [
   assert.equal((await s.post.ledger().ready()).some((r) => r.id === live.jobId), false);
   assert.equal((await s.post.tearDown(live.jobId)).ledger_closed, undefined);
   assert.equal(failures().length, 1, "third call adds no recovery notification");
+ });
+}
+
+// S10: teardown left worker-less rows in_progress for every kind but reported research. Each mode tears down one kind
+// and pins the ledger row the public consumer reads; only a ship with a recorded PR stays open, naming its re-entry.
+for (const [mode, title] of [
+ ["blocked", "S18: a forced teardown closes a blocked ship that opened no PR"],
+ ["local", "S18: a local ship teardown closes its ledger row"],
+ ["pr", "S18: a ship with a recorded PR stays open and names its re-entry"],
+ ["board", "S18: an unreported board research teardown closes its ledger row"],
+] as const) {
+ test(title, { skip: SKIP, timeout: 120_000 }, async (t) => {
+  const s = await startStack(t);
+  const live = await s.held(`S18 torn ${mode}`, 984, mode === "local" ? { delivery: "local" } : {});
+  await s.post.manager.shutdown(live.jobId);
+  const envelopeFile = join(s.home, paths.envelopeFile(live.jobId));
+  if (mode === "blocked") {
+   const filed = JSON.parse(readFileSync(envelopeFile, "utf8"));
+   const { pr_url: _pr, head_sha: _head, ...envelope } = filed.envelope;
+   writeFileSync(envelopeFile, JSON.stringify({ ...filed, envelope: { ...envelope, status: "blocked", summary: "CI needs a token.\nsecond line", blockers: ["CP_TOKEN unset"] } }));
+   await s.post.fleet.mutate((jobs) => { delete jobs.find((r) => r.job_id === live.jobId)!.receipts; });
+  }
+  if (mode === "board") {
+   git(live.worktree, "reset", "--soft", "origin/main");
+   git(live.worktree, "restore", "--staged", ".");
+   git(live.worktree, "clean", "-fd");
+   rmSync(envelopeFile);
+   await s.post.fleet.mutate((jobs) => { const r = jobs.find((r) => r.job_id === live.jobId)!; r.kind = "research"; r.delivery = "board"; r.phase = "waiting"; delete r.reported_at;
+    if (!isScriptFleetRecord(r)) r.worker.exited_at = isoTimestamp(); });
+  }
+  const result = await s.post.tearDown(live.jobId, mode === "blocked" ? { force: true, authorization: { by: "operator-quote", quote: "Close it." } } : {});
+  assert.deepEqual([result.torn_down, result.lease_returned, result.ledger_close_error], [true, true, undefined]);
+  const row = await s.post.ledger().show(live.jobId);
+  if (mode === "pr") {
+   assert.equal(row.status, "in_progress");
+   assert.equal(result.reentry, `cp_dispatch ${live.jobId} pr 984`);
+   assert.match(formatTeardown(result), new RegExp(`re-entry: cp_dispatch ${live.jobId} pr 984`));
+   return;
+  }
+  assert.equal(result.reentry, undefined);
+  assert.equal(row.status, "closed");
+  assert.equal(row.close_reason, { blocked: "torn down unlanded: blocked — CI needs a token.", local: "torn down unlanded: done — Opened a PR.", board: "torn down unreported" }[mode]);
  });
 }
 

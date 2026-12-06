@@ -39,7 +39,7 @@
  * claim; an unknown proof is `landing_unverified`. `force` still claims nothing.
  *
  * Order matters: gates → graceful worker shutdown with an **observed** close →
- * lease return → fleet `done` → ledger close for research/answer → artifact cleanup.
+ * lease return → fleet `done` → ledger close (every kind; a ship with a recorded PR stays open) → artifact cleanup.
  *
  * T17 amendment to the ported order (which returned the lease first): the
  * worker's cwd *is* the worktree, and `treehouse return` terminates lingering
@@ -74,9 +74,11 @@ import { type Lease, leaseFromRecord, type LeaseManager } from "./leases.ts";
 import { projectBaseBranch } from "./forge-runtime.ts";
 import { type LandingEvidence, remoteTip } from "./landing-proof.ts";
 import { PipelineStore } from "./pipeline.ts";
+import { parsePrUrl } from "./ci-watch.ts";
+import { recordedPrUrl } from "./pr-bind.ts";
 import { readStatusFile } from "./run-artifacts.ts";
 import {
-	acceptedHeadFailure, closeResearchLedgers, defaultGit, forcedShutdownFacts, ignoredEntries, jobInFlight, killedUnreportedWakeup, landingGate, landingMoved, leaseReturnFailed, type LedgerCloseOutcome,
+	acceptedHeadFailure, closeResearchLedgers, closeTornDownLedgers, defaultGit, forcedShutdownFacts, ignoredEntries, jobInFlight, killedUnreportedWakeup, landingGate, landingMoved, leaseReturnFailed, type LedgerCloseOutcome,
 	type TeardownCallOptions, type TeardownLedger, unmanagedLiveWorker, unreportedLiveWorker, withdrawHumanReview,
 } from "./teardown-head.ts";
 import type { RunRegistry } from "./runs.ts";
@@ -168,6 +170,8 @@ export interface TeardownResult {
 	ledger_close_error?: string;
 	/** A re-run teardown of a done job closed its ledger row. */
 	ledger_closed?: true;
+	/** S10: a ship with a recorded PR keeps its ledger row open; this resumes it on the PR head. */
+	reentry?: string;
 	/** cp-c1ur N18: gitignored paths the returned worktree still holds (dependency installs excepted). */
 	ignored?: string[];
 	/** Why those entries could not be listed. */
@@ -346,7 +350,12 @@ export class Teardown {
 		});
 		if (unreported) this.#options.journal?.(killedUnreportedWakeup(this.#options.home, record, closedAt, options.authorization));
 		runs.close(jobId);
-		const ledgerClose = await closeResearchLedgers(this.#options.home, [closedRecord], this.#options.ledger, this.#options.journal);
+		const prUrl = record.kind === "ship" ? recordedPrUrl(this.#options.home, closedRecord) : undefined;
+		const passed = outcome?.ok ? outcome.reason : undefined;
+		const prNumber = prUrl && passed !== "merged" ? parsePrUrl(prUrl)?.number : undefined;
+		const landed = passed === "merged" || passed === "merged_head_deleted" || passed === "landed_by_git" ? passed : undefined;
+		const ledgerClose = await closeTornDownLedgers(this.#options.home, closedRecord, this.#options.ledger, this.#options.journal,
+			{ prRecorded: prUrl !== undefined, ...(landed ? { landed } : {}) });
 		await withdrawHumanReview(this.#options.home, closedRecord, this.#options.journal); // picp-pvo
 
 		let artifactsRemoved = false;
@@ -365,6 +374,7 @@ export class Teardown {
 			...(unreported ? { killed_unreported: true as const } : {}),
 			...(!isScriptFleetRecord(record) && record.reported_at === undefined ? { unreported: true as const } : {}),
 			...(ledgerClose.failed[0] ? { ledger_close_error: ledgerClose.failed[0].error } : {}),
+			...(prNumber ? { reentry: `cp_dispatch ${jobId} pr ${prNumber}` } : {}),
 			...(ignored && "error" in ignored ? { ignored_error: ignored.error } : {}),
 			...(ignored && "entries" in ignored && ignored.entries.length ? { ignored: ignored.entries } : {}),
 			...(exitCode !== undefined ? { exit_code: exitCode } : {}),

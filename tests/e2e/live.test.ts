@@ -182,8 +182,8 @@ test(
 		assert.equal(torn.lease_returned, true);
 		assert.equal(leaseState(fixture.clone, dispatched.worktree), "available", "the pool still shows the lease held");
 
-		await post.ledger().close(issue.id, `live: ${record.envelope.summary.split("\n")[0]}`);
-		assert.equal((await post.ledger().show(issue.id)).status, "closed");
+		// S10: teardown closes a local ship itself.
+		assert.equal((await post.ledger().show(issue.id)).close_reason, `torn down unlanded: done — ${record.envelope.summary.trim().split("\n")[0]}`);
 	},
 );
 

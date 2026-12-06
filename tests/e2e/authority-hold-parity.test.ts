@@ -144,9 +144,10 @@ async function bench(t: TestContext) {
 		assert.equal(post.fleet.get(jobId), undefined, `${jobId}: no fleet record`);
 		assert.equal(existsSync(join(home.path, paths.briefFile(jobId))), false, `${jobId}: no brief, so no lease or spawn`);
 	};
-	const closeResearch = async (jobId: string, reason: string) => {
+	// S10: the teardown closes an unreported planner's row itself; `why` names the scenario.
+	const closeResearch = async (jobId: string, why: string) => {
 		await post.tearDown(jobId, { force: true });
-		await post.ledger().close(jobId, reason);
+		assert.equal((await post.ledger().show(jobId)).close_reason, "torn down unreported", why);
 	};
 	const replacement = async (sourceId: string, title: string) => {
 		const labels = requireJobLabels(await post.ledger().show(sourceId));

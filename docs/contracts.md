@@ -3341,12 +3341,18 @@ the fleet `closed_at` (a reopened row stays open). A close that fails returns
 `ledger_close_error` on the teardown result, journals one `recovery` wake-up
 with id prefix `ledger-close-failed:`, and is retried by a re-run `cp_teardown`
 of the done job (`ledger_closed: true`; no lease or worker is touched) and once
-per parent startup (`CommandPost.reconcile`). Ship jobs are unchanged:
-`cp_integrate` still closes them. `cp_job close` remains the path for dropping
+per parent startup (`CommandPost.reconcile`). `cp_job close` remains the path for dropping
 work.
 
+S10: the teardown itself leaves no worker-less row in_progress. At that event only (never the done re-run or the
+startup sweep, so legacy rows stay as they are), research with no such reason closes as `torn down unreported`. A ship
+with a recorded PR (binding, filed `pr_url`, PR receipt or the run's forge file) stays open for `cp_integrate`, and the
+result carries `reentry: "cp_dispatch <id> pr <n>"` unless that exact head merged. Any other ship, scripts included,
+closes as `torn down <merged|merged_head_deleted|landed_by_git|unlanded>: <envelope status> — <summary headline>`,
+or `…: no report`.
+
 Order: gates → **worker shutdown (observed close)** → lease return → fleet
-`done` → ledger close for research/answer → optional artifact cleanup. T17 amendment to the ported order (lease
+`done` → ledger close → optional artifact cleanup. T17 amendment to the ported order (lease
 first): the worker's cwd *is* the worktree and `treehouse return` terminates
 lingering processes inside it, so returning first would have treehouse kill our
 child and turn an observed shutdown into a race.
