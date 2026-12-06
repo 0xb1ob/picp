@@ -136,6 +136,8 @@ async function frozen(t: TestContext, config: (home: string) => string) {
 	const runDir = join(root, "run");
 	mkdirSync(runDir);
 	writeFileSync(join(runDir, "system.md"), "You are a test implementer.\n");
+	// Dispatch writes a null binding for every unbound ship/pr job; a pr worker refuses to push without it.
+	writeFileSync(join(runDir, "repair-binding.json"), "null\n");
 	const env = {
 		PATH: [bin, process.env.PATH ?? ""].join(delimiter), HOME: home, CP_HOME: join(root, "cp-home"),
 		CP_JOB_ID: "cp-sg4", CP_RUN_DIR: runDir, CP_WORKTREE: worktree, CP_KIND: "ship", CP_ROLE: "implementer",

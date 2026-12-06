@@ -177,6 +177,32 @@ refused, and a lock left by a dead parent is reclaimed after its pid is probed.
 
 Dispatch refreshes a leased worktree's dependencies before the worker starts: when `package-lock.json` exists and `node_modules` is missing or its `.package-lock.json` differs (another version, an installed entry without the integrity digest the lock pins, or a recorded package whose directory is gone), it runs `npm ci` there (`src/worktree-deps.ts`), logs one `cp:deps_prepared` event naming the first unsatisfied pinned package, and on a failed install still starts the worker with a note in its brief that names that package. Local typecheck and tests then prove nothing, and no CI check stands in for them until an approved command-to-check mapping exists: the worker hands off at once, reporting blocked with that package as the missing prerequisite, and the parent owns CI verification.
 
+### Required commands and their CI checks
+
+A project's required commands, and the one CI job that may stand in for each, are approved only by the operator,
+by hand, in the host registry `data/projects.json`. Nothing in the repository, a task or a check name inferred from
+CI approves one. Add `required_commands` to the project's entry:
+
+```json
+"required_commands": [
+  { "argv": ["npm", "run", "typecheck"], "cwd": ".",
+    "check": { "workflow": ".github/workflows/ci.yml", "workflow_revision": "<40-hex blob id>",
+               "app_id": 15368, "job": "checks" } },
+  { "argv": ["npm", "test"], "cwd": "." }
+]
+```
+
+- `argv` and `cwd` are the exact command; `cwd` is `.` or a path relative to the repository root. One entry per command.
+  `argv[0]` must be nonempty; a later argument may be empty (`["test", "-z", ""]`).
+- `check` is the CI job identity `<workflow>#<job>`. `app_id` is the forge app that must report it (GitHub Actions is
+  `15368`). `workflow_revision` is the workflow file's blob id, `git rev-parse <commit>:<workflow>`. Leave `check`
+  out of a required command that has no approved substitute.
+
+The registry is validated on every read. A bad entry makes every read refuse, dispatch included, and the error
+names its `/projects/<name>/required_commands/<i>` path. Each ship dispatch freezes the list into
+`state/runs/<job>/required-commands.json`, or `null` when the project has none. A later registry edit does not
+change a job that is already dispatched.
+
 ## Repository layout
 
 | Path | Role |
