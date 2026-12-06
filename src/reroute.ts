@@ -12,6 +12,7 @@ import { driverFields } from "./dispatch-driver.ts";
 /** The pick fields a dispatch request carries; `pick`/`pickSpent` are set only by `withOperatorPick`. */
 export interface PickRequest {
 	jobId: string; model?: string; driver?: RoutingDriver; thinking?: ThinkingLevel; operatorQuote?: OperatorModelPickReference; pick?: VerifiedPick; pickSpent?: string;
+	effortSource?: "profile";
 }
 
 /** cp-qmry: a v2 pick's recorded human driver override (the only switch off the configured CLI), with its source. */
@@ -53,24 +54,25 @@ export function withOperatorPick<T extends PickRequest>(home: string, raw: strin
 }
 
 /**
- * A replay pins its picked attempt's CLI (even under a model-only proof) and effort; one that differs from the profile's
- * was asked for then. Another CLI or thinking level refuses, and so does an attempt no record or snapshot recovers.
+ * A replay pins its picked attempt's CLI (even under a model-only proof) and saved effort. Another CLI or thinking
+ * level refuses, as does an attempt no record or matching snapshot recovers. No saved level: the profile's, flagged.
  */
 export function withReplayedAttempt<T extends PickRequest>(home: string, request: T, previous: FleetRecord | undefined, profileThinking: string | undefined): T {
 	if (!request.pickSpent || !request.pick) return request;
-	const attempt = pickedAttempt(home, request.jobId, request.pickSpent, previous);
+	const attempt = pickedAttempt(home, request.jobId, request.pickSpent, request.pick, previous);
 	// Missing evidence is no proof the launch failed: never fill the CLI or effort from today's defaults.
 	if (!attempt) {
 		throw operatorPickError("operator_pick_consumed", `${request.jobId} already had its one operator pick (${request.pick.model}, attempt ${request.pickSpent}), ` +
-			`but that attempt's CLI and effort are not on record (no fleet record carries it; attempts/${request.pickSpent}.json is missing or unreadable); ` +
-			"refusing rather than guessing: restore the snapshot, or dispatch a new job id for routing to decide");
+			`but that attempt's CLI and effort are not on record (no fleet record carries it; attempts/${request.pickSpent}.json is missing, unreadable or ` +
+			"does not match its claim); refusing rather than guessing: dispatch a new job id");
 	}
 	const driver = (attempt.worker.driver ?? "pi") as RoutingDriver, recorded = attempt.routing?.thinking;
-	if (request.driver && request.driver !== driver) throw consumed(request.jobId, request.pick!, request.pickSpent!, `the ${request.driver} CLI (the attempt ran on ${driver})`);
-	if (request.thinking && request.thinking !== (recorded ?? profileThinking)) {
-		throw consumed(request.jobId, request.pick!, request.pickSpent!, `thinking ${request.thinking} (the attempt ran at ${recorded ?? profileThinking ?? "the model default"})`);
+	if (request.driver && request.driver !== driver) throw consumed(request.jobId, request.pick, request.pickSpent, `the ${request.driver} CLI (the attempt ran on ${driver})`);
+	// Today's profile is no evidence of the attempt's effort, so an explicit level is only checked against a saved one.
+	if (request.thinking && request.thinking !== recorded) {
+		throw consumed(request.jobId, request.pick, request.pickSpent, `thinking ${request.thinking} (${recorded ? `the attempt ran at ${recorded}` : "the attempt saved no thinking level"})`);
 	}
-	return { ...request, driver, ...(recorded && recorded !== profileThinking ? { thinking: recorded } : {}) };
+	return { ...request, driver, ...(!recorded ? { effortSource: "profile" as const } : recorded !== profileThinking ? { thinking: recorded } : {}) };
 }
 
 /** Before a queued/armed request is stored: the quote must verify now, and is verified again at admission. */

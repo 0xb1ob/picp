@@ -281,12 +281,18 @@ export function replayJobPick(home: string, jobId: string): { pick: VerifiedPick
 const attemptFile = (home: string, jobId: string, attemptId: string): string =>
 	join(resolve(home), layoutForHome("multi", home).runs, jobId, "attempts", `${attemptId}.json`);
 
-/** The picked attempt's worker and routing: the record that carries its pick, else its frozen snapshot (legacy retry). */
-export function pickedAttempt(home: string, jobId: string, attemptId: string, record: FleetRecord | undefined): Pick<FleetRecord, "worker" | "routing"> | undefined {
+/**
+ * The picked attempt's worker and routing: the record that carries its pick, else its frozen snapshot (legacy retry),
+ * which counts only when its worker (model, CLI), routing and pick all match the backed claim.
+ */
+export function pickedAttempt(home: string, jobId: string, attemptId: string, pick: VerifiedPick, record: FleetRecord | undefined): Pick<FleetRecord, "worker" | "routing"> | undefined {
 	if (record?.routing?.operator_pick?.attempt_id === attemptId) return record;
-	const snapshot = readRecord(attemptFile(home, jobId, attemptId));
-	const frozen = snapshot?.job_id === jobId && snapshot.attempt_id === attemptId && typeof snapshot.worker === "object" && snapshot.worker !== null;
-	return frozen ? (snapshot as unknown as Pick<FleetRecord, "worker" | "routing">) : undefined;
+	const snapshot = readRecord(attemptFile(home, jobId, attemptId)) as { job_id?: unknown; attempt_id?: unknown; worker?: Partial<FleetRecord["worker"]> | null; routing?: FleetRecord["routing"] | null } | undefined;
+	const worker = snapshot?.worker, held = snapshot?.routing?.operator_pick;
+	const cli = worker?.driver === undefined || worker.driver === "claude" || worker.driver === "codex" ? (worker?.driver ?? "pi") : undefined;
+	const matches = snapshot?.job_id === jobId && snapshot.attempt_id === attemptId && typeof worker === "object" && worker !== null && worker.model === pick.model &&
+		cli !== undefined && (!pick.driver || pick.driver === cli) && held?.attempt_id === attemptId && held.proof_id === pick.proof.proof_id && held.model === pick.model;
+	return matches ? (snapshot as unknown as Pick<FleetRecord, "worker" | "routing">) : undefined;
 }
 
 /** Freeze the picked attempt (worker + routing) once, before a later attempt replaces the fleet record. */

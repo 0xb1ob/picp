@@ -185,7 +185,7 @@ test("CX-2c: a parent close mid-turn leaves no process; cp_revive refuses with t
 });
 
 // Scenario (row 9, Codex): Given a closed research job whose saved model role deny now blocks, and another Codex job
-// holding the CLI's one slot, When cp_revive runs, Then the route refusal is named first. Negative control: a capacity wait.
+// holding the CLI's one slot, When cp_revive runs, Then the route refusal is named first, not a capacity wait.
 test("CX-2m: a revive whose saved route is now denied is refused by name on a full Codex CLI, never queued for its slot", { skip, timeout: 420_000 }, async (t) => {
 	const h = await codexWorkerHome(t);
 	const [closed, busy] = [await h.job(), await h.job()];

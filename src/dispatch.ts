@@ -603,7 +603,7 @@ export class Dispatcher {
 				provenance: inputs.provenance,
 				...(inputs.reasons.length > 0 ? { reasons: inputs.reasons } : {}),
 				...(gate.warning ? { risk_warning: gate.warning } : {}), ...(gate.recorded ? { recorded_risk: gate.recorded.risk, recorded_risk_from: gate.recorded.from } : {}),
-				...(operatorPick ? { operator_pick: operatorPick } : {}), ...(request.pickSpent ? { replayed_pick: request.pickSpent } : {}), ...(request.pick?.driver && routing.driver === request.pick.driver ? { driver_override: driverOverrideEvent(request.pick) } : {}),
+				...(operatorPick ? { operator_pick: operatorPick } : {}), ...(request.pickSpent ? { replayed_pick: request.pickSpent } : {}), ...(request.effortSource ? { effort_source: request.effortSource } : {}), ...(request.pick?.driver && routing.driver === request.pick.driver ? { driver_override: driverOverrideEvent(request.pick) } : {}),
 			});
 			attachWorkerObservers({
 				recorder, worker: managed.worker, jobId: issue.id,
