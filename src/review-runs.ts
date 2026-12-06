@@ -403,9 +403,8 @@ export class ReviewRuns {
 				}
 			}
 		} finally {
-			// The delivery intent is durable before pending.json goes: a restart during the waits below replays it.
+			// D8: intent durable, then pending.json gone, before any announcement; a restart replays it from the record.
 			// A failed write keeps pending.json as the recoverable marker until a later write or the arrival.
-			// D8: the file is gone before anything is announced; a finish that wrote no decision is retried next advance.
 			if (!wakeup || this.#persist(wakeup)) this.#clear(pending);
 			else this.#retained.add(key);
 		}
@@ -546,7 +545,8 @@ export class ReviewRuns {
 		const first = stored?.first_sent_at ?? isoTimestamp(this.#now());
 		const before = mayBeAccepted(stored);
 		// Indeterminate until the port answers: a crash after the transport took it must never read as withheld.
-		if (this.#persist(wakeup, { first_sent_at: first, sent: before, attempting: true })) this.#release(wakeup);
+		const intent = this.#persist(wakeup, { first_sent_at: first, sent: before, attempting: true });
+		if (intent) this.#release(wakeup);
 		// cp-nx7: a send is a hand-off to a queue, not evidence of arrival. Keep it
 		// until the message is observed in the parent's context, or resent once.
 		// Registered before the port: an arrival the port confirms synchronously removes it for good.
@@ -564,7 +564,8 @@ export class ReviewRuns {
 		this.#inFlight.set(key, entry);
 		let sent = false;
 		try {
-			sent = (this.#port ?? this.#options.wakeup)?.(wakeup) ?? false;
+			// No durable intent, no send: it stays withheld and the retry tick tries the write again (a full disk).
+			if (intent) sent = (this.#port ?? this.#options.wakeup)?.(wakeup) ?? false;
 		} catch {
 			sent = false;
 		}
@@ -593,7 +594,8 @@ export class ReviewRuns {
 			const at = attemptOfKey(key);
 			const stored = at ? readUnacked(this.#options.home, at) : undefined;
 			const acked = stored !== undefined && ReviewRuns.deliveryKey(stored) === key;
-			if (acked) dropUnacked(this.#options.home, stored);
+			// A record that cannot be unlinked is not acknowledged yet: the next arrival observation retries it.
+			if (acked && !dropUnacked(this.#options.home, stored)) continue;
 			if (!(this.#inFlight.delete(key) || acked)) continue;
 			fresh.push(key);
 			// Arrived: a marker kept for a failed record write must not let a restart rebuild it as unacknowledged.

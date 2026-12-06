@@ -65,12 +65,13 @@ export function writeUnacked(home: string, wakeup: ReviewWakeup, meta: UnackedMe
 	}
 }
 
-/** Remove the record; a path that cannot be removed (never a written record) is left as it is, never thrown. */
-export function dropUnacked(home: string, at: AttemptRef): void {
+/** Remove the record. False when the unlink failed (a read-only directory, an obstruction); never throws. */
+export function dropUnacked(home: string, at: AttemptRef): boolean {
 	try {
 		rmSync(unackedFile(home, at), { force: true });
+		return true;
 	} catch {
-		// Only an obstruction the record could never have been written to fails here; nothing is owed through it.
+		return false;
 	}
 }
 

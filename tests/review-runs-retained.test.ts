@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type PendingReview, paths, SCHEMA_VERSION } from "../src/contracts.ts";
@@ -230,31 +230,62 @@ test("a recovered orphan's verdict survives a second restart between marker clea
 	assert.deepEqual(b.sent.map((wakeup) => wakeup.content), ["orphan: operational"]);
 });
 
-// A record that cannot be written (a full disk; here a directory in its place) keeps pending.json as the marker: a
-// restart rebuilds the wake from the decision and sends it, and its arrival releases the marker for good.
-test("a failed record write keeps a recoverable marker until the verdict arrives", async (t) => {
+// While the record cannot be written (a full disk), no send happens, live or after a restart, and pending.json stays
+// the marker. Once space frees, the retry tick writes the intent, sends once, releases the marker; the arrival ends it.
+test("a full disk sends nothing and keeps the marker; the retry after it frees sends once, and the arrival ends it", async (t) => {
 	const b = benchOf(t);
-	const registry = new ReviewRuns({ home: b.home, runs: b.runs, wakeup: () => true });
+	let clock = new Date("2026-09-05T10:00:00Z");
+	const registry = new ReviewRuns({ home: b.home, runs: b.runs, now: () => clock, wakeup: (wakeup) => (b.sent.push(wakeup), true) });
 	const { attempt, release } = attemptOf(b);
 	const wait = registry.start(attempt);
-	// The record's file name is internal; occupying it with a directory makes its atomic rename fail.
-	mkdirSync(join(b.home, paths.reviewAttemptDir("cp-a", "gate", 1), "verdict-unacked.json", "blocker"), { recursive: true });
+	// The record's file name is internal; occupying it with a directory makes its atomic rename fail like a full disk.
+	const blocker = join(b.home, paths.reviewAttemptDir("cp-a", "gate", 1), "verdict-unacked.json");
+	mkdirSync(join(blocker, "blocker"), { recursive: true });
 	registry.handBack(wait.key);
 	release("pass");
 	await registry.settled(wait.key);
 	const marker = join(b.home, paths.pendingReviewFile("cp-a", "gate", 1));
+	assert.equal(b.sent.length, 0, "no durable intent, so the port was never called");
 	assert.ok(existsSync(marker), "the decision stays recoverable");
 	const rebuilt = { jobId: "cp-a", surface: "gate" as const, attempt: 1, content: "rebuilt: pass", details: {} };
-	const restarted = () => new ReviewRuns({ home: b.home, runs: b.runs, isAlive: () => false, recover: () => rebuilt,
+	const restarted = () => new ReviewRuns({ home: b.home, runs: b.runs, isAlive: () => false, recover: () => rebuilt, now: () => clock,
 		wakeup: (wakeup) => (b.sent.push(wakeup), true) });
 	const recovering = restarted();
 	await recovering.sweepOrphans({}, ["cp-a"]);
-	assert.deepEqual(b.sent.map((wakeup) => wakeup.content), ["rebuilt: pass"]);
-	assert.ok(existsSync(marker), "unacknowledged, the marker still stands");
-	recovering.confirm(["cp-a|gate|1"]);
-	assert.equal(existsSync(marker), false, "the arrival releases it");
+	assert.equal(b.sent.length, 0, "a restart on the still-full disk sends nothing either");
+	assert.ok(existsSync(marker));
+	rmSync(blocker, { recursive: true, force: true });
+	process.env.CP_VERDICT_DELIVERY_RETRY_SECONDS = "5";
+	t.after(() => delete process.env.CP_VERDICT_DELIVERY_RETRY_SECONDS);
+	clock = new Date("2026-09-05T10:00:10Z");
+	recovering.resendDue(clock);
+	assert.deepEqual(b.sent.map((wakeup) => wakeup.content), ["rebuilt: pass"], "the retry writes the intent, then sends");
+	assert.equal(existsSync(marker), false, "a durable record releases the marker");
+	assert.deepEqual(recovering.confirm(["cp-a|gate|1"]), ["cp-a|gate|1"]);
 	await restarted().sweepOrphans({}, ["cp-a"]);
 	assert.equal(b.sent.length, 1, "an acknowledged verdict is never rebuilt");
+});
+
+// The attempt directory turns read-only, so the arrival cannot unlink the record: confirm reports nothing delivered
+// and the record stays; once writable again, the next arrival observation acknowledges it and nothing replays it.
+test("an acknowledgement whose record cannot be unlinked is retried, never claimed", async (t) => {
+	const b = benchOf(t);
+	const registry = new ReviewRuns({ home: b.home, runs: b.runs, wakeup: () => true });
+	const { attempt, release } = attemptOf(b);
+	const wait = registry.start(attempt);
+	registry.handBack(wait.key);
+	release("pass");
+	await registry.settled(wait.key);
+	const dir = join(b.home, paths.reviewAttemptDir("cp-a", "gate", 1));
+	chmodSync(dir, 0o500);
+	try {
+		assert.deepEqual(registry.confirm(["cp-a|gate|1"]), [], "a failed unlink is not an acknowledgement");
+	} finally {
+		chmodSync(dir, 0o700);
+	}
+	assert.deepEqual(registry.confirm(["cp-a|gate|1"]), ["cp-a|gate|1"]);
+	await new ReviewRuns({ home: b.home, runs: b.runs, wakeup: (wakeup) => (b.sent.push(wakeup), true) }).sweepOrphans({}, ["cp-a"]);
+	assert.deepEqual(b.sent, [], "acknowledged once the unlink succeeded, so no restart replays it");
 });
 
 // The parent dies after its transport took the verdict but before that outcome reached disk (the record as it stood
