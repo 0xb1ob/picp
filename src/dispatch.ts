@@ -613,11 +613,6 @@ export class Dispatcher {
 			});
 
 			const state = await managed.worker.getState(options.promptTimeoutMs ?? 60_000);
-			const receipt = await managed.worker.send(brief);
-			if (receipt.receipt === "failed") {
-				throw new DispatchError(`worker for ${issue.id} refused the brief: ${receipt.error ?? "unknown error"}`);
-			}
-			recorder.cp("prompt_sent", { receipt: receipt.receipt, bytes: brief.length });
 
 			// --- 7. record the job (facts only) ------------------------------
 			const record: FleetRecord = {
@@ -657,6 +652,18 @@ export class Dispatcher {
 			const previous = options.fleet.get(issue.id);
 			if (previous) await options.fleet.remove(issue.id);
 			await options.fleet.add(record);
+			// A native worker reads its fleet identity to resolve exclusions as soon as it receives the brief.
+			try {
+				const receipt = await managed.worker.send(brief);
+				if (receipt.receipt === "failed") {
+					throw new DispatchError(`worker for ${issue.id} refused the brief: ${receipt.error ?? "unknown error"}`);
+				}
+				recorder.cp("prompt_sent", { receipt: receipt.receipt, bytes: brief.length });
+			} catch (error) {
+				await options.fleet.remove(issue.id);
+				if (previous) await options.fleet.add(previous);
+				throw error;
+			}
 
 			// --- 8. the ledger learns last, then intake replays a report that beat the record (both triggers refused) ---
 			await options.ledger.claim(issue.id, issue.id).then(() => options.intake?.intake(issue.id).catch(() => undefined), async (error) => { await options.fleet.remove(issue.id); throw error; });
