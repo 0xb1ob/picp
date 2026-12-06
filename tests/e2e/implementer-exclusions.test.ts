@@ -23,7 +23,7 @@ for (const listed of [false, true]) {
 		let id = "";
 		const file = () => join(h.worktree(id), ".github", "workflows", "x.yml");
 		const h = await nativeWorkerHome(t, [
-			{ kind: "tool_use", calls: [{ name: "Write", input: () => ({ file_path: file(), content: "on: push\n" }) }] },
+			{ kind: "tool_use", calls: [{ name: "Write", input: { file_path: ".github/workflows/x.yml", content: "on: push\n" } }] },
 			{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => blocked(id) } as ClaudeToolUse] },
 			{ kind: "text", text: "Reported." },
 		], { mandateDefaults: "scaffold", files: { ".github/workflows/ci.yml": "on: push\n" } });

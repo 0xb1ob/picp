@@ -97,7 +97,7 @@ export function codexGitGuard(role: SpikeJob["role"]): SpikeGuard {
 			? "git_fetch, then git_merge {ref: \"origin/<base>\"} (fix conflicts with the shell, then git_commit)"
 			: sub === "push" ? "git_push (HEAD to this job's branch, never forced)"
 			: sub === "restore" || sub === "checkout" || sub === "reset" || sub === "stash" ? "restore a file with `git show HEAD:<path> > <path>`, then git_commit"
-			: "git_commit (it runs `git add -A` and commits every change)";
+			: "git_commit with explicit literal paths";
 		return `Refused: a native implementer's shell never writes git or reaches a remote (\`git ${sub}\`): .git is read-only in its sandbox. Use ${remedy}.`;
 	};
 }
@@ -235,7 +235,7 @@ function implementerForgeTools(job: SpikeJob, hostEnv: NodeJS.ProcessEnv): Codex
 	const comments = commentWrites(job, hostEnv);
 	const base = hostEnv.CP_BASE_BRANCH?.trim() || "main";
 	const tools = [
-		forgeTool("git_commit", "Commit every change in this job's worktree: `git add -A`, then "
+		forgeTool("git_commit", "Select edited files by literal repository-relative paths, then "
 			+ "`git commit -m <message>`, hooks off. A change to an excluded path is refused and unstaged. "
 			+ "The shell cannot write .git.",
 			(args) => gitCommit(job, args as { message: string }, {

@@ -328,8 +328,10 @@ export class DrainControl {
 			const role = worker?.role;
 			if (role === "implementer" && worker?.driver && this.#deps.checkpoint) {
 				try {
-					const done = (await this.#deps.checkpoint(key)) as { data?: { head?: string } } | undefined;
+					const done = (await this.#deps.checkpoint(key)) as { data?: { head?: string; untracked?: string[]; preserved?: string[] } } | undefined;
 					lines.push(`  freeze: ${key} checkpointed (${worker.driver === "claude" ? "Claude CLI" : `native ${worker.driver}`}${done?.data?.head ? ` at ${done.data.head}` : ""})`);
+					if (done?.data?.untracked?.length) lines.push(`    committed untracked: ${JSON.stringify(done.data.untracked)}`);
+					if (done?.data?.preserved?.length) lines.push(`    preserved: ${JSON.stringify(done.data.preserved)}`);
 				} catch (error) {
 					lines.push(`  freeze: ${key} not checkpointed: ${(error as Error).message}`);
 				}
