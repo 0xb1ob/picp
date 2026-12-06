@@ -5130,12 +5130,15 @@ mandate covers it (a recorded mandate that no longer exists holds the whole proj
 derived from the journal only (`releasesHold`): an `answered` record in the hold's chain whose option is `override` or
 `approve`, by `operator-quote` or `operator-delegated` with `send_id` and `delegation_rule`. Withdrawal, `deny`,
 `replan`, a mandate basis, a planner teardown, a ledger close or drop and a parent restart release nothing.
-Never-stuck PR4 (S6), ruling es-3fdb82: every release, on the hold's own chain or on any hold in the plan's lineage (a
-gate replacement, or a pipeline reanchor via `superseded_by` or `pipeline-reanchor.json`), needs an affirmative answer
-whose record lists the ship in `ship_job_ids`, answered strictly after the held record (a same-second tie holds), with no
-non-releasing answer (deny, replan, drop) on another chain in the lineage at or after it. `staleConsent` then runs on the
-releasing record's hold. A ship only the hold's mandate covers stays held after the release, and a released chain
-cannot be replaced, so that refusal names an operator decision rather than a remedy. The hold
+Never-stuck PR4 (S6): an affirmative answer on any hold in the plan's lineage (a gate replacement, or a pipeline reanchor
+via `superseded_by` or `pipeline-reanchor.json`) releases it too, for a ship that releasing hold's `ship_job_ids` lists,
+when the answer postdates the held record (a same-second tie holds) and no non-releasing answer (deny, replan, drop) on
+another chain in the lineage comes at or after it; that later-answer rule also re-holds a release on the hold's own
+chain, whose mandate-covered ships it still releases. `staleConsent` then runs on the releasing record's hold.
+Deliberate (operator ruling on PR #934 review 2): `ship_job_ids` membership and strictly later timestamps apply only to a
+release from another hold in the lineage. A hold's own chain held a mandate-covered ship through its mandate, so answering
+it releases exactly what it held, and no hold can list a ship created after it, so membership there would hold such
+ships forever. An own-chain answer names that hold, so journal order decides it and a same-second answer releases. The hold
 cannot be reopened: `cp_escalate action:replace escalation_id:<es-…>` on a closed, unreleased hold writes one open
 linked record (`replaces_escalation_id`, the original's affirmative ids such as `override` plus approve/deny, the same
 hold, evidence and mandate); a retry returns that

@@ -129,21 +129,14 @@ async function bench(t: TestContext) {
 		}
 		return result;
 	};
-	/**
-	 * A real pipeline whose first gate decides `overrides`; returns its ids, `listed` ships its hold lists but no edge
-	 * blocks (dependents at gate time, unlinked after), and on a policy stop its escalation.
-	 */
-	const gated = async (slug: string, overrides: Record<string, unknown>, listedTitles: string[] = []) => {
+	/** A real pipeline whose first gate decides `overrides`; returns its ids and, on a policy stop, its escalation. */
+	const gated = async (slug: string, overrides: Record<string, unknown>) => {
 		const started = await post.startPipeline({ title: slug, project: "demo", task: "Bump x to 2 in src/app.ts.", delivery: "local", slug, fetch: false });
 		await waitFor(() => post.artifacts.has(started.research_id), (there) => there, { what: `${slug}'s planner artifact` });
-		const listed: string[] = [];
-		for (const title of listedTitles) listed.push(await ship(title));
-		for (const id of listed) await post.ledger().addDep(id, started.research_id);
 		gateSteps.push(verdict(started.research_id, overrides));
 		const result = await advanceThrough(started.research_id);
-		for (const id of listed) await post.ledger().removeDep(id, started.research_id);
 		const [held] = new EscalationStore({ home: home.path }).list({ jobId: started.research_id }).filter((item) => item.authority_hold);
-		return { ...started, result, held, listed };
+		return { ...started, result, held };
 	};
 	const ship = async (title: string) => (await post.ledger().create({ title, project: "demo", delivery: "local", kind: "ship" })).id;
 	const leased = () => poolStatus(clone).filter((entry) => entry.status === "leased").map((entry) => entry.path).sort();
@@ -219,9 +212,9 @@ test("H11-H12: a held script never leases or launches, and a held ship-task prom
 test("H13: a plan changed after its answered gate attempt needs a fresh gate for direct and pipeline admission", { skip: SKIP, timeout: 600_000 }, async (t) => {
 	const b = await bench(t);
 	b.post.mandates.issue({ projects: ["demo"], objective: "a2 fresh gate", ...GRANT });
-	const policy = await b.gated("fresh", { verdict: "escalate", reasons: ["the plan skips a rollback step"] }, ["fresh covered ship"]);
+	const policy = await b.gated("fresh", { verdict: "escalate", reasons: ["the plan skips a rollback step"] });
 	const es = policy.held!.id;
-	const [fresh] = policy.listed as [string];
+	const fresh = await b.ship("fresh covered ship");
 	(await b.single(`Override ${es}.`, [[quote("override", es, "override", `Override ${es}.`)]])).ok("override");
 	writeFileSync(b.post.artifacts.file(policy.research_id), `${ARTIFACT_BODY}\n# Addendum\nAlso bump y in src/app.ts.\n`);
 	const before = b.leased();
@@ -249,8 +242,7 @@ test("H13: a plan changed after its answered gate attempt needs a fresh gate for
 		await b.post.reviewRuns.settled(regate.key);
 	}
 	assert.deepEqual(readPriorAttempts(b.home, policy.research_id).decisions.map((decision) => decision.verdict), ["escalate", "pass"]);
-	// Ruling es-3fdb82: the replay's hold was raised after fresh was unlinked and does not list it, so fresh stays held.
-	(await b.single("Dispatch the ship.", [[dispatch("fresh", fresh)]])).failed("fresh", new RegExp(`authority hold ${reheld[0]!.id} .*only for ${policy.ship_id} `));
+	(await b.single("Dispatch the ship.", [[dispatch("fresh", fresh)]])).ok("fresh", /accepted/);
 	let advanced = await b.advanceThrough(policy.research_id);
 	if (advanced.state === "awaiting_authorization") {
 		b.post.checkpoints.decide(policy.ship_id, true, { by: "operator-quote" });
@@ -317,9 +309,9 @@ test("H14b: replace_work runs the replacement research of expired admitted work;
 	await waitFor(() => b.post.manager.get(original)?.worker.busy, (busy) => busy === false, { what: "the revised planner's turn" });
 	await b.closeResearch(original, "replaced by the same admitted work");
 	b.post.mandates.issue({ projects: ["demo"], objective: "a2 replace_work", ...GRANT });
-	const policy = await b.gated("held", { verdict: "escalate", reasons: ["the plan skips a rollback step"] }, ["fresh covered ship"]);
+	const policy = await b.gated("held", { verdict: "escalate", reasons: ["the plan skips a rollback step"] });
 	const es = policy.held!.id;
-	const [fresh] = policy.listed as [string];
+	const fresh = await b.ship("fresh covered ship");
 	const successor = await b.replacement(original, "same-work successor");
 	const run = await b.single("Bind the same-work successor, dispatch it, then the ship.", [
 		[call("link", "cp_mandate", { action: "replace_work", source_id: root.id, original_job_id: original, replacement_job_id: successor })],
@@ -337,10 +329,9 @@ test("H14b: replace_work runs the replacement research of expired admitted work;
 test("H14c: a mechanical cp_gate handoff of a recovered plan keeps the ship hold; a released consent follows the replacement's plan", { skip: SKIP, timeout: 900_000 }, async (t) => {
 	const b = await bench(t);
 	b.post.mandates.issue({ projects: ["demo"], objective: "a2 handoff", ...GRANT });
-	const capped = await b.gated("capped", { verdict: "escalate", reasons: ["revision max cap reached"] }, ["fresh covered ship", "later covered ship"]);
+	const capped = await b.gated("capped", { verdict: "escalate", reasons: ["revision max cap reached"] });
 	const es = capped.held!.id;
-	const [fresh, later] = capped.listed as [string, string];
-	const unlisted = await b.ship("unlisted covered ship");
+	const [fresh, later] = [await b.ship("fresh covered ship"), await b.ship("later covered ship")];
 	await b.closeResearch(capped.research_id, "recovering a corrected plan");
 	const recovered = await b.replacement(capped.research_id, "recovery replacement");
 	(await b.single(`Replan ${es}.`, [[quote("replan", es, "replan", `Replan ${es}.`)]])).ok("replan");
@@ -365,15 +356,13 @@ test("H14c: a mechanical cp_gate handoff of a recovered plan keeps the ship hold
 	// The replan answer closed the hold's chain: a named replacement escalation is the release path.
 	(await b.single(`Replace ${es}.`, [[call("replace", "cp_escalate", { action: "replace", escalation_id: es })]])).ok("replace");
 	const rep = new EscalationStore({ home: b.home }).list().find((item) => item.replaces_escalation_id === es)!.id;
-	const released = await b.single(`Approve ${rep}.`, [[quote("approve", rep, "approve", `Approve ${rep}.`)], [dispatch("released", fresh)], [dispatch("unlisted", unlisted)]]);
+	const released = await b.single(`Approve ${rep}.`, [[quote("approve", rep, "approve", `Approve ${rep}.`)], [dispatch("released", fresh)]]);
 	released.ok("approve");
 	released.ok("released", /accepted/);
-	// Ruling es-3fdb82: the release covers the ships the hold lists, never one only the mandate covers.
-	released.failed("unlisted", new RegExp(`${unlisted}: refused before lease — authority hold ${es} .*released by ${rep} only for `));
 	// The approved plan now lives in the replacement: changing it there makes the consent stale.
 	writeFileSync(b.post.artifacts.file(recovered), `${ARTIFACT_BODY}\n# Addendum\nAlso bump y in src/app.ts.\n`);
 	(await b.single("Dispatch the later ship.", [[dispatch("stale", later)]])).failed("stale", new RegExp(`was released, but .*cp_gate ${recovered}`));
-	for (const jobId of [later, unlisted]) b.untouched(jobId);
+	b.untouched(later);
 });
 
 /** A real policy hold on a fresh pipeline, withdrawn and replaced through cp_escalate; returns the replacement id too. */
@@ -400,11 +389,8 @@ test("H17: a replay of the unchanged gate attempt respects a replacement's relea
 	const replayed = await b.advanceThrough(kept.research_id);
 	assert.notEqual(replayed.state, "escalated", `H17: the released replay proceeds: ${replayed.message}`);
 	assert.equal(records(kept.research_id), before, "H17: the replay records no new escalation");
-	assert.deepEqual([replayed.state, replayed.dispatch?.receipt], ["implementing", "accepted"], "H17: the listed pipeline ship is admitted");
-	await b.post.tearDown(kept.ship_id, { force: true });
-	// Ruling es-3fdb82: a ship only the mandate covers is never released by an answer that does not list it.
-	(await b.single("Dispatch the ship.", [[dispatch("fresh", fresh)]])).failed("fresh", new RegExp(`${fresh}: refused before lease — authority hold ${kept.es} .*only for ${kept.ship_id} `));
-	b.untouched(fresh);
+	(await b.single("Dispatch the ship.", [[dispatch("fresh", fresh)]])).ok("fresh", /accepted/);
+	await b.post.tearDown(fresh, { force: true });
 
 	// Variant: the artifact changes after the answer (a later second), so the replay surfaces cp_gate and admits nothing.
 	const stale = await releasedByReplacement(b, "replay-stale");
@@ -438,15 +424,11 @@ test("H18: cp_decide refuses an off-menu answer on a hold and writes nothing; ap
 	const refused = await b.single("Dispatch the ship.", [[dispatch("held", fresh)]]);
 	refused.failed("held", new RegExp(`${fresh}: refused before lease — authority hold`));
 	b.untouched(fresh);
-	await b.closeResearch(held.research_id, "plan approved");
 	const on = await b.single(`Approve ${held.rep}. Use the blue copy for ${control.id}.`, [[quote("approve", held.rep, "approve", `Approve ${held.rep}.`),
-		quote("control", control.id, "use the blue copy", `Use the blue copy for ${control.id}.`)], [dispatch("listed", held.ship_id)], [dispatch("unlisted", fresh)]]);
+		quote("control", control.id, "use the blue copy", `Use the blue copy for ${control.id}.`)], [dispatch("released", fresh)]]);
 	on.ok("approve");
 	on.ok("control");
-	// Ruling es-3fdb82: the approval admits the ship its hold lists; a ship only the mandate covers stays held.
-	on.ok("listed", /accepted/);
-	on.failed("unlisted", new RegExp(`${fresh}: refused before lease — authority hold ${held.es} .*released by ${held.rep} only for ${held.ship_id} `));
-	b.untouched(fresh);
+	on.ok("released", /accepted/);
 	assert.deepEqual([store().get(control.id)?.status, store().get(control.id)?.answer], ["answered", "use the blue copy"], "a non-hold record keeps free answers");
 });
 
