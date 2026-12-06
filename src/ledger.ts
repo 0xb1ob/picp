@@ -658,12 +658,11 @@ export class Ledger {
 		});
 	}
 
-	/** Claim: in_progress + the worker alias that holds it. Never a deferred job; a teardown reopen only by a dispatch. */
-	async claim(id: string, assignee: string, options: { dispatch?: boolean } = {}): Promise<Job> {
+	/** Dispatch claim: in_progress + the worker alias that holds it; it ends a teardown reopen. Never a deferred job. */
+	async claim(id: string, assignee: string): Promise<Job> {
 		const job = await this.show(id);
 		if (job.status === "deferred") throw new LedgerError(deferredRefusal(id));
 		const removeLabels = job.labels.filter((label) => (TORN_DOWN_LABELS as readonly string[]).includes(label));
-		if (removeLabels.length && !options.dispatch) throw new LedgerError(`${id} waits on a decision after teardown (${removeLabels.join(", ")}): re-enter it with cp_dispatch ${id}, or cp_job drop ${id}`);
 		return this.update(id, { status: "in_progress", assignee, ...(removeLabels.length ? { removeLabels } : {}) });
 	}
 
