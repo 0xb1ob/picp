@@ -156,6 +156,7 @@ export interface TeardownLike {
 /** Just enough of `Ledger` to close one issue with a reason. */
 export interface LedgerLike {
 	close(id: string, reason: string): Promise<unknown>;
+	show?(id: string): Promise<{ status: string; close_reason?: string }>;
 }
 
 /** `cp_send`, as the one call this module makes on it; `superseded` is the filed generation it reopened, if any. */
@@ -1187,7 +1188,12 @@ export class Integrator {
 				facts.push(`job ${jobId} closed: merged: ${merge.receipt.pr_url}`);
 			}
 		} catch (error) {
-			return this.#write({
+			// S10: the teardown above closes a row whose exact head merged; that close is this landing's close.
+			const row = await this.#options.ledger().show?.(jobId).catch(() => undefined);
+			if (row?.status === "closed" && row.close_reason?.startsWith("torn down ")) {
+				brClosed = true;
+				facts.push(`job ${jobId} already closed by its teardown: ${row.close_reason}`);
+			} else return this.#write({
 				jobId,
 				branch,
 				step: "close",
