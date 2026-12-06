@@ -79,7 +79,7 @@ import { recordedPrUrl } from "./pr-bind.ts";
 import { readStatusFile } from "./run-artifacts.ts";
 import {
 	acceptedHeadFailure, closeResearchLedgers, closeTornDownLedgers, defaultGit, forcedShutdownFacts, ignoredEntries, jobInFlight, killedUnreportedWakeup, landingGate, landingMoved, leaseReturnFailed, type LedgerCloseOutcome,
-	type TeardownCallOptions, type TeardownLedger, unmanagedLiveWorker, unreportedLiveWorker, withdrawHumanReview,
+	retryLedgerStep, type TeardownCallOptions, type TeardownLedger, unmanagedLiveWorker, unreportedLiveWorker, withdrawHumanReview,
 } from "./teardown-head.ts";
 import type { RunRegistry } from "./runs.ts";
 import type { DurableWakeupInput } from "./wakeup-outbox.ts";
@@ -219,7 +219,7 @@ export class Teardown {
 		const record = fleet.get(jobId);
 		if (!record) throw new TeardownError(`no fleet record for ${jobId} — nothing to tear down`);
 		if (record.phase === "done") {
-			const retry = await closeResearchLedgers(this.#options.home, [record], this.#options.ledger, this.#options.journal);
+			const retry = await retryLedgerStep(this.#options.home, record, this.#options.ledger, this.#options.journal);
 			return {
 				job_id: jobId,
 				torn_down: false,
@@ -228,6 +228,7 @@ export class Teardown {
 				lease_returned: false,
 				artifacts_removed: false,
 				...(retry.closed.length ? { ledger_closed: true as const } : {}),
+				...(retry.reopened?.[0] ? { ledger_reopened: retry.reopened[0].note } : {}),
 				...(retry.failed[0] ? { ledger_close_error: retry.failed[0].error } : {}),
 			};
 		}
@@ -357,7 +358,7 @@ export class Teardown {
 		const prNumber = prUrl && passed !== "merged" ? parsePrUrl(prUrl)?.number : undefined;
 		const landed = passed === "merged" || passed === "merged_head_deleted" || passed === "landed_by_git" ? passed : undefined;
 		const ledgerClose = await closeTornDownLedgers(this.#options.home, closedRecord, this.#options.ledger, this.#options.journal,
-			{ prRecorded: prUrl !== undefined, ...(landed ? { landed } : {}) });
+			{ ...(prUrl ? { prUrl } : {}), ...(landed ? { landed } : {}) });
 		await withdrawHumanReview(this.#options.home, closedRecord, this.#options.journal); // picp-pvo
 
 		let artifactsRemoved = false;

@@ -3345,11 +3345,13 @@ of the done job (`ledger_closed: true`; no lease or worker is touched) and once
 per parent startup (`CommandPost.reconcile`). `cp_job close` remains the path for dropping
 work.
 
-S10: at the teardown event only (never the done re-run or the startup sweep, so legacy rows stay as they are),
+S10: at the teardown event only (the startup sweep stays research-only, so legacy rows stay as they are),
 research with no such reason closes as `torn down unreported`, and a ship (scripts included) that reported `done` with
 no recorded PR closes as `torn down <merged|merged_head_deleted|landed_by_git|unlanded>: done — <summary headline>`.
 A ship with a recorded PR (binding, filed `pr_url`, PR receipt or the run's forge file) stays open for `cp_integrate`,
-and the result carries `reentry: "cp_dispatch <id> pr <n>"` unless that exact head merged. A blocked or unreported
+and the result carries `reentry: "cp_dispatch <id> pr <n>"`; when a merge receipt names that exact head it closes as
+`torn down merged: <pr url>` instead. A step that fails is kept in `runs/<id>/ledger-step.json`, and the re-run
+`cp_teardown` of the done job retries exactly that step (`ledger_closed` or `ledger_reopened`). A blocked or unreported
 ship without a PR returns to `open` with a `torn-down:blocked|unreported` label and a comment
 `torn down (<forced|gated>), <blocked|unreported>: <first blocker, headline, failure or "no report filed">`
 (`ledger_reopened` on the result). After teardown the row is never in_progress: `cp_next` lists it as a `blocked:`
