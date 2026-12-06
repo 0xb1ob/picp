@@ -292,7 +292,7 @@ test("H9-H10, H6, H16: a schedule-run ship a real policy gate holds refuses befo
 	await b.accepted(await b.ship("other project", "other"));
 });
 
-test("H19 (S6): an override on the reanchored plan releases the replanned plan's hold for the ships it lists, until a later deny", { skip: SKIP, timeout: 900_000 }, async (t) => {
+test("H19 (S6): an override in the reanchored plan's chain releases the replanned plan's hold for the ships it lists, until a later deny", { skip: SKIP, timeout: 900_000 }, async (t) => {
 	const steps: ScriptStep[] = [];
 	const b = await pipelineBench(t, steps);
 	b.post.mandates.issue({ projects: ["demo"], objective: "a1 lineage", ...GRANT, allowed_actions: ["implement"] });
@@ -312,23 +312,44 @@ test("H19 (S6): an override on the reanchored plan releases the replanned plan's
 	const [h2] = store().list({ kind: "conflicting_acceptance", jobId: second });
 	assert.deepEqual([...h2?.authority_hold?.ship_job_ids ?? []].sort(), [first.ship_id, early, late].sort(), "the reanchored hold lists every ship");
 
-	// The replan closed h1's chain; its replacement offers the original's affirmative id next to approve/deny.
-	(await parent(`Replace ${h1}.`, [call("replace", "cp_escalate", { action: "replace", escalation_id: h1 })])).ok("replace");
-	const r1 = store().list().find((item) => item.replaces_escalation_id === h1)!;
-	assert.deepEqual(r1.options.map((option) => option.id), ["override", "approve", "deny"]);
-	// Journal times are whole seconds, and a release must postdate r1.
-	await new Promise((resolve) => setTimeout(resolve, 1100));
+	// T6 negative: a non-affirmative decision on the reanchored plan keeps the ship held.
+	(await parent(`Replan ${h2!.id}.`, [quote("replan", h2!.id, "replan", `Replan ${h2!.id}.`)])).ok("replan");
+	await b.post.ledger().close(second, "plan revised");
+	await b.refused(first.ship_id, new RegExp(`${first.ship_id}: refused before lease — authority hold ${h1} `));
 
-	// S6: the override on the reanchored plan releases h1 for the ships h2 lists; before the fix both named h1.
-	(await parent(`Override ${h2!.id}.`, [quote("override", h2!.id, "override", `Override ${h2!.id}.`)])).ok("override");
-	await b.post.ledger().close(second, "plan approved");
+	// Both replacements offer the original's affirmative id next to approve/deny.
+	const replaced = await parent(`Replace ${h1} and ${h2!.id}.`, [call("r1", "cp_escalate", { action: "replace", escalation_id: h1 }),
+		call("r2", "cp_escalate", { action: "replace", escalation_id: h2!.id })]);
+	for (const id of ["r1", "r2"]) replaced.ok(id);
+	const [r1, r2] = [h1, h2!.id].map((id) => store().list().find((item) => item.replaces_escalation_id === id)!);
+	for (const rep of [r1, r2]) assert.deepEqual(rep!.options.map((option) => option.id), ["override", "approve", "deny"]);
+	(await parent(`Override ${r2!.id}.`, [quote("override", r2!.id, "override", `Override ${r2!.id}.`)])).ok("override");
+
+	// Journal times are whole seconds: restamp r1 at the boundary instead of waiting. A release must postdate r1.
+	const at = store().get(r2!.id)!.answered_at!;
+	const restamp = (field: "created_at" | "answered_at", value: string) => {
+		const file = join(b.home, LAYOUT.escalationsFile);
+		const journal = JSON.parse(readFileSync(file, "utf8")) as { items: { id: string }[] };
+		writeFileSync(file, JSON.stringify({ ...journal, items: journal.items.map((item) => item.id === r1!.id ? { ...item, [field]: value } : item) }));
+	};
+	restamp("created_at", at);
+	await b.refused(early, new RegExp(`${early}: refused before lease — authority hold ${r1!.id} .*cp_decide ${r1!.id}`));
+	restamp("created_at", isoTimestamp(new Date(Date.parse(at) - 1000)));
+
+	// S6: the override on the reanchored plan releases h1 for the ships r2 lists; before the fix both named h1. A ship
+	// h1's mandate covers but r2 does not list stays held by h1.
+	const unlisted = await b.ship("unlisted covered ship");
 	const admitted = await parent("Dispatch the ships.", [call("ship", "cp_dispatch", { job_id: first.ship_id, task: "Bump x.", fetch: false })],
 		[call("early", "cp_dispatch", { job_id: early, task: "Bump x.", fetch: false })]);
 	admitted.ok("ship", /accepted/);
 	admitted.ok("early", /accepted/);
 	for (const id of [first.ship_id, early]) await b.post.tearDown(id, { force: true });
+	await b.refused(unlisted, new RegExp(`${unlisted}: refused before lease — authority hold ${h1} .*cp_decide ${r1!.id}`));
 
-	// Earlier approve, later deny: a deny anywhere in the lineage after the release holds the ships again.
-	(await parent(`Deny ${r1.id}.`, [quote("deny", r1.id, "deny", `Deny ${r1.id}.`)])).ok("deny");
-	await b.refused(late, new RegExp(`${late}: refused before lease — authority hold ${h1} .*cp_escalate action replace escalation_id ${r1.id}`));
+	// Earlier approve, later deny: a lineage deny after the release, or in its second, holds the ships again.
+	(await parent(`Deny ${r1!.id}.`, [quote("deny", r1!.id, "deny", `Deny ${r1!.id}.`)])).ok("deny");
+	const later = new RegExp(`${late}: refused before lease — authority hold ${h1} .*released by ${r2!.id}, but ${r1!.id} answered deny .*cp_escalate action replace escalation_id ${r1!.id}`);
+	await b.refused(late, later);
+	restamp("answered_at", at);
+	await b.refused(late, later);
 });

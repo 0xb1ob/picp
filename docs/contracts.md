@@ -5132,8 +5132,9 @@ derived from the journal only (`releasesHold`): an `answered` record in the hold
 `replan`, a mandate basis, a planner teardown, a ledger close or drop and a parent restart release nothing.
 Never-stuck PR4 (S6): an affirmative answer on any hold in the plan's lineage (a gate replacement, or a pipeline reanchor
 via `superseded_by` or `pipeline-reanchor.json`) releases it too, for a ship that releasing hold's `ship_job_ids` lists,
-when the answer postdates the held record and no non-releasing answer (deny, replan, drop) in the lineage comes at or
-after it; `staleConsent` then runs on the releasing hold. The hold
+when the answer postdates the held record (a same-second tie holds) and no non-releasing answer (deny, replan, drop) on
+another chain in the lineage comes at or after it; that later-answer rule also re-holds a release on the hold's own
+chain, whose mandate-covered ships it still releases. `staleConsent` then runs on the releasing record's hold. The hold
 cannot be reopened: `cp_escalate action:replace escalation_id:<es-…>` on a closed, unreleased hold writes one open
 linked record (`replaces_escalation_id`, the original's affirmative ids such as `override` plus approve/deny, the same
 hold, evidence and mandate); a retry returns that
