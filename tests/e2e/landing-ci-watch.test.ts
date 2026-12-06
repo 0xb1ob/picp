@@ -238,6 +238,10 @@ test("landing S02: unavailable gh disables GitHub queries while GitLab remains o
 	assert.match(first.disabled ?? "", /gh is not available/);
 	assert.deepEqual(first.checked, [live.jobId, seeded.jobId]);
 	assert.deepEqual(first.observations, [], "open GitLab with no CI is not green");
+	const dir = join(s.home, paths.runDir(seeded.jobId));
+	assert.equal(ciCompletion(dir, mrUrl, live.head), `CI observation: ${mrUrl} on ${live.head}: no workflow run.`);
+	assert.equal(ciCompletion(dir, mrUrl.replace(/7$/, "8"), live.head), undefined);
+	assert.equal(ciCompletion(dir, mrUrl, "c".repeat(40)), undefined);
 	const calls = s.ghCalls().length;
 	lab.mrs[7] = { status: 503, body: { message: "unavailable" } };
 	t.mock.timers.tick(900_000);
@@ -1141,3 +1145,4 @@ test("landing: held CI repairs the same real worker once while preserving an int
 	assert.equal(s.post.integrator.get(live.jobId)?.next, "surface", "a second red result exhausts the repair allowance");
 	assert.equal(s.post.fleet.require(live.jobId).supersessions, 1, "no second promotion");
 });
+import { ciCompletion } from "../../src/ci-completion.ts";

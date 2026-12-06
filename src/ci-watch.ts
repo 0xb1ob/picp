@@ -91,6 +91,7 @@ import {
 	isoTimestamp,
 	type JobPhase,
 	LAYOUT,
+	paths,
 	type Receipt,
 	SCHEMA_VERSION,
 	validateCiWatchFile,
@@ -99,6 +100,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { retryTransientRead } from "./actions-ci.ts";
+import { publishCiCompletion } from "./ci-completion.ts";
 import { CI_UNREADABLE, ciReadDenied } from "./ci-access.ts";
 import { type CiRunRef, ciRunRef, failedRunOn, failingTestsLine, formatRunRef, rerunsOn } from "./ci-run-ref.ts";
 import { parseChangeRequestUrl } from "./forge-url.ts";
@@ -137,24 +139,7 @@ export function prReceiptOf(record: WatchableRecord): Receipt | undefined {
 	return (record.receipts ?? []).find((receipt) => receipt.kind === "pr" && Boolean(receipt.url));
 }
 
-/**
- * A job is watched iff it is a `delivery:pr` job that is `held` with an
- * envelope filed and an *open* PR receipt.
- *
- * Every clause is a fact on the record, and each excludes something on purpose:
- *
- *  - `waiting` is out — nothing is contractually pushed yet, and the worker's
- *    own pre-envelope suite is its business;
- *  - `done`/`failed` are out — the story is over;
- *  - a receipt already `merged`/`landed` is out, which is how the watch set
- *    drains itself once `cp_merged` records the receipt;
- *  - `reported_at` is asserted rather than assumed: a promote clears it and
- *    returns the phase to `waiting` (`src/supersede.ts`), and asserting it here
- *    stops a future phase change silently widening the set.
- *
- * Deliberately **not** in the predicate: worker liveness. A `held`
- * `delivery:pr` job keeps its worker alive by design, and this must not care.
- */
+/** Promotion clears reported_at; a parked PR has its own watch. Worker liveness is irrelevant to both. */
 export function isWatched(record: WatchableRecord): boolean {
 	if (record.delivery !== "pr") return false;
 	if (record.phase !== "held") return false;
@@ -682,12 +667,20 @@ export class CiWatch {
 
 	async #check(record: WatchableRecord, now: Date): Promise<CiObservation[]> {
 		const prUrl = prReceiptOf(record)?.url ?? "";
-		const pr = prUrl ? await this.#deps.pr(record, prUrl) : undefined;
+		const runDir = join(this.#deps.home, paths.runDir(record.job_id));
+		const pr = prUrl ? await this.#deps.pr(record, prUrl).catch(error => {
+			publishCiCompletion(runDir, prUrl, null, "forge unreadable");
+			throw error;
+		}) : undefined;
 		let head: HeadResolution = pr?.head_sha ? { sha: pr.head_sha } : { reason: `no head known for ${record.branch}` };
 		if (!head.sha && this.#deps.head) head = await this.#deps.head(record);
 		// The runs query is skipped once the PR's story is over (merged or closed: the REST call already says)
 		// and when no head is known, since Actions runs are read for one exact head.
-		const runs = !head.sha || pr?.merged || (pr?.state ?? "").toLowerCase() === "closed" ? [] : await retryTransientRead((timeoutMs) => this.#deps.runs(record, head.sha as string, timeoutMs));
+		const openHead = !pr?.merged && pr?.state?.trim().toLowerCase() !== "closed" && head.sha;
+		const runs = !openHead ? [] : await retryTransientRead((timeoutMs) => this.#deps.runs(record, openHead, timeoutMs)).catch(error => {
+			publishCiCompletion(runDir, prUrl, openHead, "forge unreadable");
+			throw error;
+		});
 		const facts: CiFacts = {
 			jobId: record.job_id,
 			branch: record.branch,
@@ -696,6 +689,10 @@ export class CiWatch {
 			runs,
 		};
 		const derived = deriveCiEvents(facts);
+		if (openHead) {
+			const state = ciStateOf(facts);
+			publishCiCompletion(runDir, prUrl, openHead, state === "green" || state === "failed" ? state : runs.some(r => r.headSha === openHead) ? "pending" : "no workflow run", ciRunIdentity(runs, openHead));
+		}
 		const announced = this.store.announced(record.job_id);
 		const due: CiObservation[] = [];
 		const millis = now.getTime();
