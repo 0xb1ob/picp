@@ -41,7 +41,14 @@ export interface ActionsRun extends CiRun {
 	attempt: number;
 	event?: string;
 	triggeringActor?: string;
+	/** The workflow file the run executed (`path`), half of a job's check identity. */
+	workflowPath?: string;
 	jobs: ActionsJob[];
+}
+
+/** One Actions check's identity, `<workflow file>#<job name>`: the form a C1 `required_commands[].check` names. */
+export function actionsCheckIdentity(workflowPath: string, jobName: string): string {
+	return `${workflowPath}#${jobName}`;
 }
 
 export type ActionsCiErrorCategory = "denied" | "rate_limited" | "transport" | "malformed" | "incomplete" | "deadline";
@@ -173,6 +180,7 @@ export function parseRunsPage(stdout: string, sha: string | undefined, endpoint 
 			databaseId: id,
 			attempt,
 			...(typeof row.name === "string" ? { workflowName: row.name } : {}),
+			...(typeof row.path === "string" ? { workflowPath: row.path } : {}),
 			...(typeof row.event === "string" ? { event: row.event } : {}),
 			...(typeof actor === "string" ? { triggeringActor: actor } : {}),
 		};
