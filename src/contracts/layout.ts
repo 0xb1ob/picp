@@ -423,6 +423,10 @@ export const paths = Object.freeze({
 	originalTaskFile(jobId: string): string {
 		return `${LAYOUT.runs}/${requireJobId(jobId)}/original-task.md`;
 	},
+	/** A ship job's `required_commands` as the host registry held them at dispatch; `null` when it named none. */
+	requiredCommandsFile(jobId: string): string {
+		return `${LAYOUT.runs}/${requireJobId(jobId)}/required-commands.json`;
+	},
 	pipelineReanchorFile(jobId: string): string {
 		return `${LAYOUT.runs}/${requireJobId(jobId)}/pipeline-reanchor.json`;
 	},

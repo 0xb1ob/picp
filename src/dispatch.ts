@@ -80,6 +80,7 @@ import { resolveJobSkills, skillsBriefNote } from "./job-skills.ts";
 import type { ResolvedSkill } from "./viewer/skill-catalog.ts";
 import { assertBranchFree, type BindPrInput, bindFromOrigin, type BoundPrFacts, boundPrNote, checkoutBoundBranch } from "./pr-bind.ts";
 import { saveRepairBinding } from "./repair-binding.ts";
+import { atomicWriteJson } from "./json-store.ts";
 import { assertResourcesFree, OPS_PROFILE_NAME, opsRequest } from "./ops-jobs.ts";
 import { withRunExecution } from "./schedule-native.ts";
 import { admitOperatorPick, decisionFields, driverOverrideEvent, driverOverrideOf, type PickRequest, withOperatorPick, withReplayedAttempt } from "./reroute.ts";
@@ -522,6 +523,7 @@ export class Dispatcher {
 			const runDir = join(options.home, paths.runDir(issue.id));
 			mkdirSync(runDir, { recursive: true });
 			if (kind === "ship" && delivery === "pr") saveRepairBinding(runDir, bound ?? null);
+			if (kind === "ship") atomicWriteJson(join(options.home, paths.requiredCommandsFile(issue.id)), options.registry.require(labels.project).required_commands ?? null);
 			const artifactPath = join(options.home, paths.artifactDir(issue.id), delivery === "board" ? "board.json" : "report.md");
 			const brief = assembleBrief({
 				profile,

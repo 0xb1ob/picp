@@ -1,0 +1,1 @@
+- Projects can list `required_commands` in the host registry `data/projects.json`. Each entry is an exact argv and cwd, optionally mapped to one CI job identity (workflow file and blob revision, forge app id, job name). The registry validates the list, and every ship dispatch freezes it into `state/runs/<job>/required-commands.json`.

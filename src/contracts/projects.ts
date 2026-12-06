@@ -8,6 +8,26 @@ import type { Narrow, Replace } from "./internal.ts";
 import { ReviewerModelSchema } from "./routing.ts";
 import { type ForgeConfig, forgeConfigErrors, TOKEN_ENV_PATTERN } from "../forge-url.ts";
 
+/** The CI job identity: `<workflow>#<job>` from forge app `app_id`, its workflow file at blob `workflow_revision`. */
+const RequiredCommandSchema = Type.Object(
+	{
+		argv: Type.Array(Type.String({ minLength: 1, maxLength: 200 }), { minItems: 1, maxItems: 32 }),
+		cwd: Type.String({ minLength: 1, maxLength: 200 }),
+		check: Type.Optional(
+			Type.Object(
+				{
+					workflow: Type.String({ pattern: "^\\.github/workflows/[A-Za-z0-9_.-]+\\.ya?ml$" }),
+					workflow_revision: Type.String({ pattern: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" }),
+					app_id: Type.Integer({ minimum: 1 }),
+					job: Type.String({ minLength: 1, maxLength: 200 }),
+				},
+				{ additionalProperties: false },
+			),
+		),
+	},
+	{ additionalProperties: false },
+);
+
 export const ProjectSchema = Type.Object(
 	{
 		name: Type.String({ pattern: PROJECT_NAME_PATTERN }),
@@ -72,6 +92,8 @@ export const ProjectSchema = Type.Object(
 				{ additionalProperties: false },
 			),
 		),
+		/** C1: commands a ship job must pass, by exact argv and repo-relative cwd; `check` is their only CI stand-in. */
+		required_commands: Type.Optional(Type.Array(RequiredCommandSchema, { minItems: 1, maxItems: 32 })),
 	},
 	{ additionalProperties: false },
 );
@@ -127,6 +149,16 @@ export function validateProjectRegistry(value: unknown): ValidationResult<Projec
 		}
 		urls.set(project.clone_url, project.name);
 		if (project.forge) errors.push(...forgeConfigErrors(project.forge).map((error) => `/projects/${project.name}: ${error}`));
+		const commands = new Set<string>();
+		for (const [index, { argv, cwd }] of (project.required_commands ?? []).entries()) {
+			const at = `/projects/${project.name}/required_commands/${index}`;
+			if (cwd !== "." && !cwd.split("/").every((part) => part && part !== "." && part !== "..")) {
+				errors.push(`${at}: cwd ${JSON.stringify(cwd)} must be "." or a relative path inside the repository`);
+			}
+			const key = JSON.stringify([cwd, argv]);
+			if (commands.has(key)) errors.push(`${at}: argv ${JSON.stringify(argv)} in ${cwd} is already listed — one entry per command`);
+			commands.add(key);
+		}
 	}
 	return errors.length === 0 ? result : { ok: false, errors };
 }
