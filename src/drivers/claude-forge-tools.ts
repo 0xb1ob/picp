@@ -16,7 +16,7 @@ const wrap = (done: ForgeReply) => reply(done.text, done.isError);
 
 /** FORGE_TOOL_NAMES for `job`, in that order; `env` is the worker's own (credentials). */
 export function forgeTools(job: ForgeJob, env: NodeJS.ProcessEnv = process.env, state: ForgeState = processState): SdkMcpToolDefinition<any>[] {
-	const forge = forgeWrites(job, env);
+	const forge = forgeWrites(job, env, { prDelivery: env.CP_DELIVERY === "pr" });
 	const push = tool("git_push", forge.descriptions.push, { branch: z.string().optional(), force: z.boolean().optional() }, async (args) => wrap(await forge.push(args)));
 	const fetch = tool("git_fetch", forge.descriptions.fetch, { cwd: z.string().optional() }, async (args) => wrap(await forge.fetch(args)));
 	const prCreate = tool(
