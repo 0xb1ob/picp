@@ -9260,17 +9260,19 @@ requests store the reference only and verify again at admission. The picked atte
 `_parent_authored`, `_main_session_authored`, `_fabricated`, `_consumed`, `_bridge_unsupported` — and nothing spawns.
 An older bridge has no `model_pick` (its tool refuses the action) and so no proof: the parent answers
 `operator_pick_missing`/`operator_pick_bridge_unsupported` naming the bridge and parent update. A pick honours one
-attempt: a new session of a picked job (dispatch retry, bounded recovery's redispatch, pipeline recover) first
-freezes the picked record once in `state/runs/<job>/attempts/<attempt_id>.json`, then routes freshly from the rubric
-without override, recording routing without `operator_pick`; an explicit model on that retry must still be routed
-and is then dropped. A resume of the job's session (`cp_revive`, a `cp_send` repair or promotion that relaunches it,
-`continue_failed`, bounded recovery's revive) continues that attempt: it replays the recorded model, driver and
-effort with `operator_pick` kept, claims no new pick and writes no snapshot (`worker_revived.replayed_pick` names
-the attempt). A resume is resolved before any native slot is taken. A job without a backed pick on its record keeps
-P6: an unrouted recorded model refuses `model_unrouted`. Every resume refuses as `route_refused`, naming the pick or
-the recorded model, and never falls back to another model, when role deny or pi availability now blocks that model,
-or when the record carries an `operator_pick` that its job claim or worker model does not match. A spent claim
-counts only when its proof and proof claim back it; anything else fails closed. Pipelines and quality/review jobs take no quote and never inherit a pick; a schedule policy never
+attempt. A re-launch of the SAME job id (`cp_revive`, a `cp_send` repair or promotion that relaunches it,
+`continue_failed`, bounded recovery's revive, and its redispatch, which starts a new session for that job id)
+continues that attempt (`sameJobPick`): it replays the recorded model, driver and effort with `operator_pick` kept,
+claims no new pick and writes no snapshot (`worker_revived.replayed_pick` names the attempt). A new job id has no
+claim of its own, so it never inherits a pick and routes normally. A teardown re-dispatch of a picked job id (dispatch
+retry, pipeline recover) first freezes the picked record once in `state/runs/<job>/attempts/<attempt_id>.json`, then
+routes freshly from the rubric without override, recording routing without `operator_pick`; an explicit model on
+that retry must still be routed and is then dropped. A re-launch is resolved before any native slot is taken. A job
+without a backed pick on its record keeps P6: an unrouted recorded model refuses `model_unrouted`. Every re-launch
+refuses as `route_refused`, naming the pick or the recorded model, and never falls back to another model, when role
+deny or pi availability now blocks that model, or when the record carries an `operator_pick` that its job claim or
+worker model does not match. A spent claim counts only when its proof and proof claim back it; anything else fails
+closed. Pipelines and quality/review jobs take no quote and never inherit a pick; a schedule policy never
 stores one, and a quote on a schedule run's `cp_dispatch` exempts only its own model after the run's pin is validated.
 
 **Role deny (`deny_by_role`, cp-7re9).** An optional
