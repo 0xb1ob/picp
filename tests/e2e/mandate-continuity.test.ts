@@ -212,9 +212,16 @@ test("direct expired dispatch rejects added scope then delivers complete governi
 	assert.equal(provider.requests("continuation-worker").length, 0);
 	post.mandates.issue({ projects: ["demo"], objective: "Independent new project work", expiry: "2099-01-01T00:00:00Z",
 		spend_cap: { usd: 200, tokens: 10_000_000 }, job_cap: 2, ask_on: [] });
+	post.mandates.pause(grant.id);
+	await assert.rejects(post.dispatch({ jobId: job.id, task, fetch: false }), /paused/);
+	assert.equal(post.fleet.get(job.id), undefined);
+	post.mandates.resume(grant.id);
 	const accepted = await post.dispatch({ jobId: job.id, task, fetch: false });
 	assert.equal(accepted.receipt, "accepted");
 	assert.equal("mandate_id" in accepted ? accepted.mandate_id : undefined, grant.id);
+	const limits = "continuation" in accepted ? accepted.continuation ?? "" : "";
+	assert.match(limits, new RegExp(`under ${grant.id}: original admitted work ${job.id}, original scope only; remaining \\$100\\.00 of \\$100\\.00 and 10000000 of 10000000 tokens`));
+	assert.match(limits, new RegExp(`expiry ${expiry} closed admission to new work and is not a completion deadline`));
 	await waitFor(() => provider.requests("continuation-worker"), (requests) => requests.length >= 2,
 		{ timeoutMs: 30_000, what: "worker reading complete continuation input" });
 	const requests = provider.requests("continuation-worker").map((request) => JSON.stringify(request.body));
@@ -428,7 +435,9 @@ test("post-expiry replacement uses a committed original-root link, full findings
 	assert.equal(readFileSync(join(home.path, paths.runDir(replacement.id), "previous-plan.md"), "utf8"), plan);
 	assert.ok(readFileSync(join(home.path, paths.originalTaskFile(replacement.id)), "utf8").includes(task));
 	routeNamed(home.path, [replacementModel]);
-	assert.equal((await post.dispatch({ jobId: replacement.id, taskFile, model: replacementModel, fetch: false })).receipt, "accepted");
+	const successor = await post.dispatch({ jobId: replacement.id, taskFile, model: replacementModel, fetch: false });
+	assert.equal(successor.receipt, "accepted");
+	assert.match("continuation" in successor ? successor.continuation ?? "" : "", new RegExp(`successor ${replacement.id} of original work ${original.id} \\(one logical job\\), original scope only; remaining \\$90\\.05 of \\$100\\.00 and 9896800 of 10000000 tokens, job cap 1 / 1`));
 	await waitFor(() => post.fleet.get(replacement.id)?.phase, (phase) => phase === "held", { timeoutMs: 30_000, what: "replacement public report" });
 	await waitFor(() => post.manager.get(replacement.id)?.worker.busy, (busy) => busy === false, { timeoutMs: 30_000 });
 	post.mandates.pause(grant.id);

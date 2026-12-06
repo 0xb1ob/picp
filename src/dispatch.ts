@@ -70,7 +70,7 @@ import { type DepsPorts, prepareNodeDeps } from "./worktree-deps.ts";
 import type { MandateStore } from "./mandate.ts";
 import { workflowHandoff } from "./implementer-exclusions.ts";
 import { assertContinuationTask, continuityInputsBlock } from "./mandate-continuity.ts";
-import { continuationBudget } from "./mandate-usage.ts";
+import { continuationBudget, continuationLimits } from "./mandate-usage.ts";
 import { MandateError, scheduleRecord } from "./mandate-accounting.ts";
 import { watchOuterProviderRetry } from "./provider-retry.ts";
 import type { PipelineRecordedRisk } from "./risk-warning.ts";
@@ -462,7 +462,7 @@ export class Dispatcher {
 
 		const readOnly = profile.frontmatter.readOnly === true, ops = request.profile === OPS_PROFILE_NAME;
 		const gate = riskGate(options.mandates, request, issue, task, { jobId: issue.id, project: labels.project, kind, readOnly, ops }, inputs, options.fleet.read().jobs);
-		let continuityNote = "";
+		let continuityNote = "", continuityLimits: string | undefined;
 		let mandateId: string | undefined, startedBy: string | undefined;
 		try {
 			const permission = await options.mandates?.assertDispatchAllowed(
@@ -474,6 +474,7 @@ export class Dispatcher {
 			if (continuation?.phase === "committed") {
 				assertContinuationTask(permission?.selected, issue.id, task.forInference, this.#options.home);
 				continuityNote = continuityInputsBlock(this.#options.mandates, issue.id, permission?.selected);
+				continuityLimits = continuationLimits(options.mandates, permission?.selected, issue.id, options.fleet.read().jobs);
 			}
 		} catch (error) {
 			throw (error instanceof MandateError && error.code) || (error instanceof ScheduleAuthorityError && error.code === "parallelism_full") ? error : new DispatchError((error as Error).message); // coded: dispatch queue
@@ -678,7 +679,7 @@ export class Dispatcher {
 			await options.ledger.claim(issue.id, issue.id).then(() => options.intake?.intake(issue.id).catch(() => undefined), async (error) => { await options.fleet.remove(issue.id); throw error; });
 			return {
 				job_id: issue.id,
-				...(mandateId ? { mandate_id: mandateId } : {}),
+				...(mandateId ? { mandate_id: mandateId } : {}), ...(continuityLimits ? { continuation: continuityLimits } : {}),
 				worker: issue.id,
 				worktree: lease.path,
 				branch,

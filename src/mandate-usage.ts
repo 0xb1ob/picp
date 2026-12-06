@@ -14,6 +14,7 @@ import { isoTimestamp, type JobKind, type Mandate, type Usage } from "./contract
 import type { FleetStore } from "./fleet.ts";
 import { liveGrants, MandateError, type MandateStore, type MandateUsageJob, mandateSpend, mandateTokens, matchingJobs } from "./mandate.ts";
 import { continueForJob } from "./mandate-continuity.ts";
+import { workIdentity } from "./mandate-accounting.ts";
 import { parseJobLabels } from "./ledger.ts";
 import type { RunRegistry } from "./runs.ts";
 import { boundedWakeupId, type DurableWakeupInput } from "./wakeup-outbox.ts";
@@ -94,6 +95,18 @@ export function continuationBudget(store: MandateStore | undefined, jobId: strin
 	const budget = { tokens: grant.spend_cap.tokens - spent.tokens, cost_usd: grant.spend_cap.usd - spent.usd };
 	if (budget.tokens <= 0 || budget.cost_usd <= 0) throw new MandateError(`${jobId}: original shared budget exhausted`);
 	return budget;
+}
+
+/** A committed continuation's admission line: whose work, the original limits left, what its expiry binds. */
+export function continuationLimits(store: MandateStore | undefined, grant: Mandate | undefined, jobId: string, jobs: readonly MandateUsageJob[]): string | undefined {
+	if (!store || grant?.continuity?.phase !== "committed") return undefined;
+	const spent = mandateSpend(grant, store.withReviewerSpend(jobs, [grant]));
+	const work = workIdentity(grant, jobId);
+	const scope = work === jobId ? `original admitted work ${jobId}` : `successor ${jobId} of original work ${work} (one logical job)`;
+	const closed = grant.expiry <= store.authorityNow() ? "closed" : "closes";
+	const expiry = grant.provenance?.expiry_hours === "explicit" ? `explicit completion deadline ${grant.expiry} still binds` : `expiry ${grant.expiry} ${closed} admission to new work and is not a completion deadline`;
+	return `continuation under ${grant.id}: ${scope}, original scope only; remaining $${(grant.spend_cap.usd - spent.usd).toFixed(2)} of $${grant.spend_cap.usd.toFixed(2)} ` +
+		`and ${grant.spend_cap.tokens - spent.tokens} of ${grant.spend_cap.tokens} tokens, job cap ${spent.jobs} / ${grant.job_cap}; ${expiry}; pause, revoke or an exhausted cap still stops it`;
 }
 
 /** Fleet usage with each job's live run total laid over it, whichever is further along. */
