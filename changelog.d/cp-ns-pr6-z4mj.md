@@ -1,0 +1,1 @@
+- S8: whenever a dispatch freezes approved inputs (task file, attachments, addenda or a gated plan), the brief lists each frozen file as an absolute path read with the worker's own file-read tool; `read_input` is named only for Codex.
