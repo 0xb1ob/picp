@@ -54,11 +54,17 @@ export function withOperatorPick<T extends PickRequest>(home: string, raw: strin
 
 /**
  * A replay pins its picked attempt's CLI (even under a model-only proof) and effort; one that differs from the profile's
- * was asked for then. Another CLI or thinking level refuses. No recorded attempt (its launch failed): nothing to keep.
+ * was asked for then. Another CLI or thinking level refuses, and so does an attempt no record or snapshot recovers.
  */
 export function withReplayedAttempt<T extends PickRequest>(home: string, request: T, previous: FleetRecord | undefined, profileThinking: string | undefined): T {
-	const attempt = request.pickSpent && request.pick ? pickedAttempt(home, request.jobId, request.pickSpent, previous) : undefined;
-	if (!attempt) return request;
+	if (!request.pickSpent || !request.pick) return request;
+	const attempt = pickedAttempt(home, request.jobId, request.pickSpent, previous);
+	// Missing evidence is no proof the launch failed: never fill the CLI or effort from today's defaults.
+	if (!attempt) {
+		throw operatorPickError("operator_pick_consumed", `${request.jobId} already had its one operator pick (${request.pick.model}, attempt ${request.pickSpent}), ` +
+			`but that attempt's CLI and effort are not on record (no fleet record carries it; attempts/${request.pickSpent}.json is missing or unreadable); ` +
+			"refusing rather than guessing: restore the snapshot, or dispatch a new job id for routing to decide");
+	}
 	const driver = (attempt.worker.driver ?? "pi") as RoutingDriver, recorded = attempt.routing?.thinking;
 	if (request.driver && request.driver !== driver) throw consumed(request.jobId, request.pick!, request.pickSpent!, `the ${request.driver} CLI (the attempt ran on ${driver})`);
 	if (request.thinking && request.thinking !== (recorded ?? profileThinking)) {
@@ -86,7 +92,7 @@ export function decisionFields(d: RoutingDecision): Record<string, unknown> {
 }
 
 /** The split: a re-launch of the SAME job id replays its backed pick; a new job id has none and routes normally. */
-export type SameJobPick = { replay: OperatorPickRecord } | { inconsistent: string } | undefined;
+export type SameJobPick = { replay: OperatorPickRecord } | { inconsistent: string; claimed: boolean } | undefined;
 
 /**
  * The record's pick when its job claim and proof back it (attempt, model, CLI); `inconsistent` names any other,
@@ -101,7 +107,7 @@ export function sameJobPick(home: string, record: FleetRecord & { worker: Worker
 		record.worker.model === proven.model && (!cli || cli === (record.worker.driver ?? "pi"))) return { replay: pick };
 	const authorized = proven ? `${proven.model}${cli ? ` on ${cli}` : ""}, attempt ${proven.attempt_id}` : "missing";
 	const held = pick ? `the record's operator pick ${pick.model} (attempt ${pick.attempt_id}; ` : "a record without its operator pick (";
-	return { inconsistent: `${held}job claim and proof: ${authorized})` };
+	return { inconsistent: `${held}job claim and proof: ${authorized})`, claimed: proven !== undefined };
 }
 
 export interface RelaunchRoute { model: string; thinking?: ThinkingLevel; replayedPick?: string }
@@ -116,13 +122,17 @@ export function relaunchRoute(options: { home: string; record: FleetRecord & { w
 	const config = loadRoutingConfig(home);
 	const same = sameJobPick(home, record);
 	const replay = same && "replay" in same ? same.replay : undefined;
-	if (!replay) requireRouted(config, model, where);
+	const inconsistent = same && "inconsistent" in same ? same : undefined;
 	const subject = `${record.job_id}'s ${replay ? `operator pick ${model} (attempt ${replay.attempt_id})` : `recorded model ${model}`}`;
 	// A re-dispatch of a picked job id replays the same pick, so only a new job id lets routing decide.
 	const remedy = replay ? "dispatch a new job id for routing to decide" : "tear the job down and re-dispatch it (a backed claim replays, else routing decides)";
 	const refuse = (refusal: "allowlist" | "availability", why: string): RoutingError => new RoutingError(`${where}: ${subject} ${why}. ` +
 		`A re-launch never falls back to another model: restore it, or ${remedy}.`, { refusal });
-	if (same && "inconsistent" in same) throw refuse("allowlist", `does not match ${same.inconsistent}, so neither identity is authorized`);
+	const mismatch = (): RoutingError => refuse("allowlist", `does not match ${inconsistent!.inconsistent}, so neither identity is authorized`);
+	// A claimed job is picked, so a rubric row cannot fix its mismatch; P6 applies only without a claim.
+	if (inconsistent?.claimed) throw mismatch();
+	if (!replay) requireRouted(config, model, where);
+	if (inconsistent) throw mismatch();
 	const denied = deniedFor(config, role, model);
 	if (denied) throw refuse("allowlist", `is now denied for role ${role} (deny_by_role.${role} matches ${denied})`);
 	// A native CLI resolves its own models; pi's probe speaks only for pi workers.

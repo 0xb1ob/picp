@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { paths } from "../../src/contracts.ts";
+import { LAYOUT, paths } from "../../src/contracts.ts";
 import { nativeRevivePrompt, queuedFollowUps } from "../../src/drivers/claude-followup.ts";
 import { FleetStore, isPidAlive } from "../../src/fleet.ts";
 import { AUTH_SENTINEL, fakePids, fakePrompts, fakeRpcMethods, fakeScopes, fakeSpawns, fakeThreadTotal } from "../harness/codex-mock.ts";
@@ -181,6 +181,30 @@ test("CX-2c: a parent close mid-turn leaves no process; cp_revive refuses with t
 	const down = ends.find((end) => end.toolName === "cp_teardown");
 	assert.notEqual(down?.isError, true, text(down));
 	assert.equal((ofType(h, job.id, "native_thread_deleted")[0]?.payload as { deleted?: boolean } | undefined)?.deleted, true);
+	assertClean(h);
+});
+
+// Scenario (row 9, Codex): Given a closed research job whose saved model role deny now blocks, and another Codex job
+// holding the CLI's one slot, When cp_revive runs, Then the route refusal is named first. Negative control: a capacity wait.
+test("CX-2m: a revive whose saved route is now denied is refused by name on a full Codex CLI, never queued for its slot", { skip, timeout: 420_000 }, async (t) => {
+	const h = await codexWorkerHome(t);
+	const [closed, busy] = [await h.job(), await h.job()];
+	h.setScript({ turns: [[{ kind: "hold", marker: "held" }], [{ kind: "hold", marker: "busy" }]] });
+	await h.run([closed.dispatch(), h.awaitFile(join(h.state, "held"))]);
+	await h.b.closeParents();
+	const pids = [...fakePids(h.state), ...appServers(h).map((each) => each.pid)];
+	await waitFor(() => pids.filter(isPidAlive), (alive) => alive.length === 0, { timeoutMs: 30_000, what: "the closed job's processes gone" });
+	const routing = join(h.b.home, LAYOUT.routingFile), denied = join(h.root, "denied-routing.json");
+	writeFileSync(denied, JSON.stringify({ ...JSON.parse(readFileSync(routing, "utf8")), deny_by_role: { planner: [FAKE_CODEX_REF] } }));
+	const ends = await h.run([
+		busy.dispatch(), h.awaitFile(join(h.state, "busy")),
+		tool("bash", { command: `cp "${denied}" "${routing}"` }), tool("cp_revive", { job_id: closed.id, confirm: true }),
+	]);
+	const revived = ends.find((end) => end.toolName === "cp_revive");
+	assert.match(text(revived), /revive refused \(route_refused\).* recorded model \S+ is now denied for role planner/s);
+	assert.doesNotMatch(text(revived), /native_waiting|occupied|queued/);
+	assert.equal(h.record(busy.id)?.phase, "waiting", "the slot holder kept running");
+	assert.deepEqual([ofType(h, closed.id, "worker_revived").length, fakePrompts(h.state).filter((each) => each.text.includes(nativeRevivePrompt("research").slice(0, 40))).length], [0, 0]);
 	assertClean(h);
 });
 

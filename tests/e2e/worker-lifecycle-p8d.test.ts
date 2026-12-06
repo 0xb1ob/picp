@@ -598,8 +598,9 @@ test("R1 D2 later attempts: a teardown retry, death recovery, revive and continu
 	await assert.rejects(f.post.revive(held), (error: unknown) => error instanceof ReviveError &&
 		/\(route_refused\): .*recorded model \S+d2-rubric-a does not match the record's operator pick \S+d2-rubric-a \(attempt \S+; job claim and proof: \S+d2-held, attempt/s.test(error.message));
 	assert.deepEqual([f.post.manager.get(held), requests(rubricA)], [undefined, 0], "the swapped identity never ran");
-	// A legacy fresh-routed retry record (no operator_pick) beside the valid claim is refused too, never resumed unpicked.
-	await f.post.fleet.mutate((jobs) => void delete jobs.find((each) => each.job_id === held)!.routing!.operator_pick);
+	// A legacy retry record (no operator_pick) beside the valid claim is refused as a mismatch, never resumed unpicked or
+	// told model_unrouted, even once its model left the rubric.
+	rubric(rubricB), await f.post.fleet.mutate((jobs) => void delete jobs.find((each) => each.job_id === held)!.routing!.operator_pick);
 	await assert.rejects(f.post.revive(held), (error: unknown) => error instanceof ReviveError && /\(route_refused\): .*recorded model \S+d2-rubric-a does not match a record without its operator pick \(job claim and proof: \S+d2-held, attempt.*a backed claim replays/s.test(error.message));
 	assert.deepEqual([f.post.manager.get(held), requests(rubricA)], [undefined, 0], "the legacy record's model never ran");
 	await f.post.fleet.mutate((jobs) => void (jobs.find((each) => each.job_id === held)!.routing!.operator_pick = { ...reported, model: rubricA }));

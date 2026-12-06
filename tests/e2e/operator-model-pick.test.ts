@@ -150,6 +150,15 @@ test("D2-pick: the bridge issues a pick only from the human's own words; the par
 	assert.equal((await post.tearDown(other, { force: true })).torn_down, true);
 	assert.match(await refusal({ jobId: queued, task: "tidy", model: picked, operatorQuote: free }), /operator_pick_consumed: proof \S+ was already used/);
 	assert.match(await refusal({ jobId: ship, task: "tidy", model: picked, operatorQuote: queuedRef }), /operator_pick_consumed: \S+ already had its one operator pick/);
+	// A legacy retry record (no operator_pick) and no attempt snapshot: the picked CLI and effort cannot be recovered, so
+	// a retry is refused before admission, whatever CLI or effort it asks. Negative control: today's defaults spawn it.
+	await post.fleet.mutate((jobs) => void delete jobs.find((job) => job.job_id === ship)!.routing!.operator_pick);
+	const legacy = () => [JSON.stringify(post.fleet.require(ship)), claims(), b.provider.requests("d2-picked").length, existsSync(join(b.home, LAYOUT.runs, ship, "attempts"))];
+	const unspawned = legacy();
+	for (const over of [{ thinking: "high" as const }, { driver: "codex" as const }, {}]) {
+		assert.match(await refusal({ jobId: ship, task: "tidy", fetch: false, ...over }), /operator_pick_consumed: .*attempt's CLI and effort are not on record.*refusing rather than guessing/);
+	}
+	assert.deepEqual([...legacy(), post.manager.get(ship)], [...unspawned, undefined], "nothing spawned, reserved, spent or rewritten");
 
 	// Queued admission re-verifies: the human's entry edited after enqueue drops the entry, spending and spawning nothing.
 	await post.previewDispatch({ jobId: queued, task: "tidy", model: picked, operatorQuote: queuedRef });
