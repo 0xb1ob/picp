@@ -512,7 +512,7 @@ export class Dispatcher {
 			const checkpoint = await captureCheckpoint(options.git ?? defaultGit, lease.path, issue.id);
 
 			// A pooled worktree keeps node_modules from its last job: refresh it before the worker starts. Never throws; a failure rides in the brief.
-			const deps = await prepareNodeDeps(lease.path, options.deps);
+			const deps = await prepareNodeDeps(lease.path, options.deps, options.registry.get(labels.project)?.deps_check);
 
 			// --- 5. brief and shared reference snapshot ----------------------
 			const references = await referencedMaterial({ task: frozen.ask ? task.forInference : "", worktree: lease.path, home: options.home,

@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { actionsCheckIdentity, readActionsCi } from "../../src/actions-ci.ts";
 import { CiWatch, formatCiNotice, type CiObservation } from "../../src/ci-watch.ts";
 import { ciCompletion } from "../../src/ci-completion.ts";
 import { codexWorkerHome, FORGE_PR_URL } from "../harness/codex-worker.ts";
@@ -39,6 +40,9 @@ interface RunRow {
 	status: string;
 	conclusion: string | null;
 	name: string;
+	/** The run's workflow file and its one job's name (default `test`). */
+	path?: string;
+	job?: string;
 }
 interface GhJob {
 	number: number;
@@ -104,7 +108,7 @@ if (args[0] === "api" && path.includes("/actions/runs?branch=")) {
 const jobs = /\\/actions\\/runs\\/(\\d+)\\/attempts\\/(\\d+)\\/jobs\\?/.exec(path);
 if (args[0] === "api" && jobs) {
   const row = all.find((entry) => entry.id === Number(jobs[1]));
-  const list = row ? [{ id: row.id * 10, run_id: row.id, run_attempt: Number(jobs[2]), name: "test", status: row.status,
+  const list = row ? [{ id: row.id * 10, run_id: row.id, run_attempt: Number(jobs[2]), name: row.job || "test", status: row.status,
     conclusion: row.conclusion, steps: [{ name: "npm test", status: row.status, conclusion: row.conclusion }] }] : [];
   out({ total_count: list.length, jobs: list });
 }
@@ -263,25 +267,49 @@ test("a pending native snapshot does not consume the same run's completion recei
 	assert.ok(!s.ghCalls().slice(callsBeforeClose).some(args => args[1]?.includes("/actions/runs")));
 });
 
-test("a pinned package with another digest is not current; a failed install names it and defers to exact-head CI", { skip: SKIP, timeout: 180_000 }, async t => {
-	const pin = (integrity: string) => ({ version: "2.0.0", integrity });
-	const lock = JSON.stringify({ packages: { "": {}, "node_modules/x": pin("sha512-pinned") } });
-	const s = await startStack(t, false, { ".gitignore": "node_modules/\n", "package-lock.json": lock });
-	const bin = process.env.PATH!.split(":")[0]!;
-	const log = join(bin, "npm-calls");
-	writeFileSync(join(bin, "npm"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\necho 'ETARGET x' >&2\nexit 1\n`, { mode: 0o700 });
-	// The leased worktree keeps x at the pinned version but another digest, as a recycled pool slot would.
-	const stale = JSON.stringify({ packages: { "node_modules/x": pin("sha512-other") } });
-	writeFileSync(join(bin, "git"), `#!/bin/sh\n/usr/bin/git "$@" || exit $?\ncase "$*" in\n"switch --no-track -c "*) mkdir -p node_modules; printf '%s' '${stale}' > node_modules/.package-lock.json;;\nesac\n`, { mode: 0o700 });
-	const { jobId, model } = await s.ship("stale digest", "https://github.com/example/demo/pull/93");
-	s.setGh(jobId, { number: 93, url: "https://github.com/example/demo/pull/93", runs: [] });
-	await s.dispatch(jobId, model);
-	assert.equal(readFileSync(log, "utf8"), "ci\n", "a different digest must not count as current");
-	const brief = readFileSync(join(s.post.home, paths.briefFile(jobId)), "utf8");
-	assert.match(brief, /node_modules\/x 2\.0\.0 installed with an integrity digest the lock does not pin/);
-	assert.match(brief, /ETARGET x/);
-	assert.match(brief, /leave those checks to the project's required CI on your exact pushed head/);
-});
+const DEPS_CASES = {
+	digest: { installed: { version: "2.0.0", integrity: "sha512-other" }, names: "node_modules/x 2.0.0 installed with an integrity digest the lock does not pin" },
+	"no digest": { installed: { version: "2.0.0" }, names: "node_modules/x 2.0.0 installed without the integrity digest the lock pins" },
+	absent: { installed: undefined, names: "node_modules missing: node_modules/x 2.0.0 pinned but not installed" },
+} as const;
+
+for (const [name, c] of Object.entries(DEPS_CASES)) {
+	test(`deps ${name}: a failed install names the pin and delegates only to the registered exact-head check`, { skip: SKIP, timeout: 180_000 }, async t => {
+		const lock = JSON.stringify({ packages: { "": {}, "node_modules/x": { version: "2.0.0", integrity: "sha512-pinned" } } });
+		const s = await startStack(t, false, { ".gitignore": "node_modules/\n", "package-lock.json": lock });
+		const check = { workflow: ".github/workflows/ci.yml", job: "fixture" };
+		// Only the absent case registers a deps_check: the others must fall back to blocked, never to unrelated CI.
+		if (!c.installed) await s.post.registry.update("demo", { deps_check: check });
+		const bin = process.env.PATH!.split(":")[0]!;
+		const log = join(bin, "npm-calls");
+		writeFileSync(join(bin, "npm"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\necho 'npm ERR! failed' >&2\nexit 1\n`, { mode: 0o700 });
+		const plant = c.installed ? `mkdir -p node_modules; printf '%s' '${JSON.stringify({ packages: { "node_modules/x": c.installed } })}' > node_modules/.package-lock.json` : ":";
+		writeFileSync(join(bin, "git"), `#!/bin/sh\n/usr/bin/git "$@" || exit $?\ncase "$*" in\n"switch --no-track -c "*) ${plant};;\nesac\n`, { mode: 0o700 });
+		const url = "https://github.com/example/demo/pull/93";
+		const { jobId, model } = await s.ship(`deps ${name}`, url);
+		s.setGh(jobId, { number: 93, url, runs: [] });
+		await s.dispatch(jobId, model);
+		assert.equal(readFileSync(log, "utf8"), "ci\n", "an unsatisfied pin must not count as current");
+		const brief = readFileSync(join(s.post.home, paths.briefFile(jobId)), "utf8");
+		assert.ok(brief.includes(c.names), brief);
+		if (c.installed) {
+			assert.match(brief, /No CI check is registered as its substitute: .* report status blocked naming node_modules\/x 2\.0\.0/);
+			assert.doesNotMatch(brief, /required CI|Actions check/);
+			return;
+		}
+		// The brief's identity is the one actions-ci reads off the exact head; another workflow's same-named job is not it.
+		const head = s.remoteHead(jobId);
+		const at = (id: number, path: string) => ({ ...run(id, head, "completed", "success"), path, job: "fixture" });
+		s.setGh(jobId, { number: 93, url, runs: [at(31, check.workflow), at(32, ".github/workflows/lint.yml")] });
+		const exec = async (command: string, args: readonly string[], options: { cwd: string }) => execFileSync(command, args, { cwd: options.cwd, encoding: "utf8" });
+		const runs = await readActionsCi({ cwd: s.post.fleet.require(jobId).worktree, exec, sha: head });
+		const ids = runs.flatMap(r => r.jobs.map(j => actionsCheckIdentity(r.workflowPath ?? "", j.name)));
+		assert.deepEqual(ids.sort(), [".github/workflows/ci.yml#fixture", ".github/workflows/lint.yml#fixture"]);
+		assert.ok(brief.includes(`registered substitute is the Actions check ${ids[0]}: it must pass on your exact pushed head`), brief);
+		assert.ok(!brief.includes(ids[1]!), "a same-named job in another workflow is not the registered check");
+		assert.match(brief, /report blocked naming node_modules\/x 2\.0\.0 pinned but not installed/);
+	});
+}
 
 function assertNoRunLink(text: string, what: string): void {
 	assert.doesNotMatch(text, /actions\/runs\//, `${what} fabricated an Actions run link`);
