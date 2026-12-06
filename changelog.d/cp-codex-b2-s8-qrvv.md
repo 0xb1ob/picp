@@ -6,9 +6,9 @@
     - `cp_gate`, and the pipeline through it, raises the decision at the gate's shared entry before spawning a reviewer.
     - A gate recovery checks its pinned plan against its pinned task before the single claim is spent.
     - Dispatch enforces it again; a replay, and a dependent ship that adds no conflict of its own, reuse that decision.
-  - What an approval covers: only an operator-quote `approve` admits those exact inputs; revised inputs need their own decision. A checkpoint-backed ship request that adds attachments is refused before lease; its approval covers only the approved inputs.
+  - What an approval covers: only an operator-quote `approve` admits those exact inputs; revised inputs need their own decision.
   - Parsing:
-    - A count negated directly before it ("not three PRs") is not a declaration; lower bounds ("more than three PRs", "no fewer than three PRs") are.
+    - A count negated directly before it ("not three PRs") is not a declaration; "no fewer than three PRs" is.
     - Checks keep their whole command (`npm run typecheck`), including plain lines under a markdown `# Test plan`.
     - `# File list` headings and a bullet with a description after its path (`src/x.ts — why`) count as declared targets.
   - An excluded required path, in the task or only in a governing addendum, returns the split remedy before lease.
