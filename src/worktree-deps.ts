@@ -50,7 +50,8 @@ export const defaultDepsPorts: DepsPorts = {
 /** A ship job's C1 `required_commands` as dispatch freezes them (host registry only); null when the project names none. */
 export type RequiredCommands = NonNullable<Project["required_commands"]> | null;
 
-export async function prepareNodeDeps(worktree: string, ports: DepsPorts = defaultDepsPorts, commands: RequiredCommands = null): Promise<DepsOutcome> {
+/** `pushes`: the job's delivery may push its branch (only `pr`), the one way a mapped CI check can run on its work. */
+export async function prepareNodeDeps(worktree: string, ports: DepsPorts = defaultDepsPorts, commands: RequiredCommands = null, pushes = false): Promise<DepsOutcome> {
 	const lock = ports.read(join(worktree, "package-lock.json"));
 	if (lock === undefined) return { outcome: "skipped", detail: "no package-lock.json" };
 	const installed = ports.read(join(worktree, "node_modules/.package-lock.json"));
@@ -70,7 +71,7 @@ export async function prepareNodeDeps(worktree: string, ports: DepsPorts = defau
 		? `No approved command-to-check mapping exists for this project: ${blocked}`
 		: `This project's required commands and their approved stand-ins: ${mapped.join("; ")}. ` + (commands.some((c) => !c.check)
 			? `A command without a stand-in cannot be proven: ${blocked}`
-			: "Push and report without waiting on those checks.");
+			: pushes ? "Push and report without waiting on those checks." : `This delivery does not push, so no CI check can stand in: ${blocked}`);
 	return {
 		outcome: "failed",
 		detail,

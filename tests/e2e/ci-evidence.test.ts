@@ -213,7 +213,16 @@ async function startStack(t: TestContext, continuation = true, files: Record<str
 		(await waitFor(() => post.integrator.get(jobId), (record) => record !== undefined && ok(record), { timeoutMs: 90_000, what })) as Integration;
 	const promptsTo = (script: string) => provider.requests(script).map((request) => JSON.stringify(request.body.messages ?? []));
 	const ghCalls = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]) : []);
-	return { post, reviewer, setGh, ship, push, report, dispatch, remoteHead, tickUntilChecked, integration, promptsTo, ghCalls };
+	/** A delivery-local ship job whose worker only replies; resolves once dispatch accepted it (its brief is written). */
+	const dispatchLocal = async (title: string) => {
+		const job = await post.ledger().create({ title, project: "demo", delivery: "local", kind: "ship" });
+		const model = provider.addScript(`ci-evidence-${job.id}`, [{ kind: "text", text: "received" }], { onExhausted: "repeat" });
+		agentDir.writeModels(provider);
+		routeNamed(home.path, [model]);
+		assert.equal((await post.dispatch({ jobId: job.id, task: "Change change.txt.", model, fetch: false })).receipt, "accepted");
+		return job.id;
+	};
+	return { post, reviewer, setGh, ship, push, report, dispatch, dispatchLocal, remoteHead, tickUntilChecked, integration, promptsTo, ghCalls };
 }
 
 /** Every `(run N` reference in `text`, in order. */
@@ -275,6 +284,7 @@ const DEPS_CASES = {
 	removed: { installed: PINNED, dir: false, names: "node_modules/x 2.0.0 recorded as installed but its package directory is missing" },
 	"absent, partly mapped": { installed: undefined, dir: false, names: "node_modules missing: node_modules/x 2.0.0 pinned but not installed", mapped: "partly" },
 	"absent, fully mapped": { installed: undefined, dir: false, names: "node_modules missing: node_modules/x 2.0.0 pinned but not installed", mapped: "fully" },
+	"absent, fully mapped, local delivery": { installed: undefined, dir: false, names: "node_modules missing: node_modules/x 2.0.0 pinned but not installed", mapped: "fully", local: true },
 } as const;
 const CHECK = { workflow: ".github/workflows/ci.yml", workflow_revision: "a".repeat(40), app_id: 15368, job: "checks" };
 const TYPECHECK = { argv: ["npm", "run", "typecheck"], cwd: ".", check: CHECK };
@@ -293,9 +303,13 @@ for (const [name, c] of Object.entries(DEPS_CASES)) {
 		const plant = `${hidden}; ${c.dir ? "mkdir -p node_modules/x; echo '{}' > node_modules/x/package.json" : ":"}`;
 		writeFileSync(join(bin, "git"), `#!/bin/sh\n/usr/bin/git "$@" || exit $?\ncase "$*" in\n"switch --no-track -c "*) ${plant};;\nesac\n`, { mode: 0o700 });
 		const url = "https://github.com/example/demo/pull/93";
-		const { jobId, model } = await s.ship(`deps ${name}`, url);
-		s.setGh(jobId, { number: 93, url, runs: [] });
-		await s.dispatch(jobId, model);
+		const local = "local" in c && c.local;
+		const jobId = local ? await s.dispatchLocal(`deps ${name}`) : await (async () => {
+			const shipped = await s.ship(`deps ${name}`, url);
+			s.setGh(shipped.jobId, { number: 93, url, runs: [] });
+			await s.dispatch(shipped.jobId, shipped.model);
+			return shipped.jobId;
+		})();
 		assert.equal(readFileSync(log, "utf8"), "ci\n", "an unsatisfied pin must not count as current");
 		const brief = readFileSync(join(s.post.home, paths.briefFile(jobId)), "utf8");
 		assert.ok(brief.includes(c.names), brief);
@@ -310,6 +324,12 @@ for (const [name, c] of Object.entries(DEPS_CASES)) {
 		assert.doesNotMatch(brief, /Run `npm ci` yourself|If it still fails/);
 		if (!mapped) {
 			assert.ok(brief.includes(`No approved command-to-check mapping exists for this project: ${blocked}`), brief);
+			return;
+		}
+		if (local) {
+			// A local delivery cannot push, so even a fully mapped project gets no push-for-CI note: it hands off blocked.
+			assert.ok(brief.includes(`This delivery does not push, so no CI check can stand in: ${blocked}`), brief);
+			assert.doesNotMatch(brief, /Push and report without waiting/);
 			return;
 		}
 		// The brief's stand-in is the identity actions-ci reads off the head's pending runs, not lint.yml's same-named job.

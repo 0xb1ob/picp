@@ -518,7 +518,7 @@ export class Dispatcher {
 			// A pooled worktree keeps node_modules from its last job: refresh it before the worker starts. Never throws; a failure rides in the brief.
 			// One registry read feeds both the deps note and the frozen snapshot, so they cannot disagree.
 			const required = kind === "ship" ? options.registry.require(labels.project).required_commands ?? null : null;
-			const deps = await prepareNodeDeps(lease.path, options.deps, required);
+			const deps = await prepareNodeDeps(lease.path, options.deps, required, delivery === "pr");
 
 			// --- 5. brief and shared reference snapshot ----------------------
 			const references = await referencedMaterial({ task: frozen.ask ? task.forInference : "", worktree: lease.path, home: options.home,
