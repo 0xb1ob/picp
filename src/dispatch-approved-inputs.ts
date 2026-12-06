@@ -68,6 +68,6 @@ export function dispatchInputs(home: string, clone: string, request: DispatchReq
 	request.deferInputs?.(stage);
 	const contract: Contract = gate ? handoffContract(home, gate, `${scope}\n${addenda}`)
 		: { slice: withGoverning(`${body.text}\n${addenda}`, files), identity: digestOf([request.jobId, files.map(f => [f.name, f.text])]) };
-	const note = () => (request.taskFile || request.attachments?.length) ? `\n\nApproved inputs (${stage()}). Read each file in full with your file-read tool (Codex: read_input by logical name):\n${files.map(f => `- ${join(generationDir(run, stage()), f.name)}`).join("\n")}` : "";
+	const note = () => `\n\nApproved inputs (${stage()}). Read each file in full with your file-read tool (Codex: read_input by logical name):\n${files.map(f => `- ${join(generationDir(run, stage()), f.name)}`).join("\n")}`;
 	return { task: { forBrief: request.taskFile ? `Task source: ${resolve(request.taskFile)} (provenance only). Read the frozen task.md.` : body.text, forInference: body.text }, get note() { return note(); }, commit, addenda, contract };
 }
