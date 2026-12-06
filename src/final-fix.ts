@@ -18,7 +18,8 @@
  *  3. Approved, `cp_integrate` promotes the original implementer **once** with
  *     those findings and records the envelope generation the fix must report
  *     in (`state/runs/<id>/final-fix.json`), only from the capped report and only when that promote itself
- *     reopened it: a racing direct send consumes the approval void, and changed acceptance voids it later.
+ *     reopened it. Any other send before the fix reports voids it, and so does acceptance (task, addenda,
+ *     approved inputs) that no longer matches the digest the checkpoint bound at the capped review.
  *  4. That generation's report binds its pushed head. Only that exact head, in
  *     that generation, stands in for a passing review — in `cp_integrate`, in the
  *     pipeline's opt-in review hold and in the deferred merge-ask gate.
@@ -30,9 +31,11 @@
  * `diff` authorization keeps its own file and meaning.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type Static, Type } from "typebox";
+import { bindingFile } from "./approved-inputs.ts";
 import { CheckpointStore } from "./checkpoint.ts";
 import {
 	type Checkpoint,
@@ -66,8 +69,6 @@ const FinalFixRecordSchema = Type.Object(
 		basis: Type.Optional(DecisionBasisSchema),
 		/** The acceptance consumed: a checkpoint answered differently later never inherits this promotion. */
 		decided_at: Type.Optional(IsoTimestampSchema),
-		/** The frozen task generation the findings were scored against; a replaced task voids the fix. */
-		task_generation: Type.Optional(Type.Integer({ minimum: 0 })),
 		promoted_at: IsoTimestampSchema,
 		/** The envelope generation whose report is the fix. */
 		fix_generation: Type.Integer({ minimum: 1 }),
@@ -155,7 +156,25 @@ export function requestFinalFix(
 			`Operator text only — a mandate cannot grant this. Capped review: ${paths.reviewFile(verdict.job_id, verdict.attempt)} ` +
 			`(${verdict.model}); the evidence is every finding, verbatim.`,
 		evidence: findings,
+		taskDigest: acceptanceDigest(home, verdict.job_id),
 	});
+}
+
+/** The acceptance a review scores: frozen task, authorized addenda and approved-input binding, hashed as bytes. */
+export function acceptanceDigest(home: string, jobId: string): string {
+	const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+	const parts = [paths.originalTaskFile(jobId), paths.taskAddendaFile(jobId)].map((file) => read(join(home, file)));
+	parts.push(read(bindingFile(join(home, paths.runDir(jobId)))));
+	return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+}
+
+/** Why the checkpoint's acceptance no longer governs this job, if it does not; a legacy one fails closed once amended. */
+function acceptanceDrift(home: string, job: FleetRecord, checkpoint: Checkpoint): string | undefined {
+	if (checkpoint.task_digest) {
+		return checkpoint.task_digest === acceptanceDigest(home, job.job_id) ? undefined : "conflicting acceptance: the task, its addenda or its approved inputs changed after the capped review";
+	}
+	const amended = (job.task_generations ?? 0) > 0 || existsSync(join(home, paths.taskAddendaFile(job.job_id)));
+	return amended ? "the original acceptance cannot be verified: the checkpoint predates task binding and the task was replaced or amended" : undefined;
 }
 
 /** The fifth review, when it is a complete, reviewer-decided escalate — the only subject this exception has. */
@@ -240,6 +259,8 @@ export function resolveFinalFix(
 		if (!job.reported_at) {
 			return out("invalid", `${at} cannot be promoted while envelope generation ${generation} is open (a direct send reopened the job); the fix is promoted only from the capped report, never into another brief. Nothing was merged.`);
 		}
+		const drift = acceptanceDrift(home, job, checkpoint);
+		if (drift) return out("invalid", `${at} cannot be promoted: ${drift}. Nothing was merged.`);
 		return out("approved", `${at} was approved by ${checkpoint.decided_by ?? "a human"}; the implementer is promoted once.`);
 	}
 	if (!samePr(record.pr_url, pr)) {
@@ -248,12 +269,11 @@ export function resolveFinalFix(
 	if (record.invalidated) return out("invalid", `${at} is void: ${record.invalidated.reason}. Nothing was merged.`, record);
 	const voided = (reason: string): FinalFix =>
 		out("invalid", `${at} is void: ${reason}. Nothing was merged.`, writeRecord(home, { ...record, invalidated: { at: isoTimestamp(now), reason } }));
-	if (record.decided_by !== (checkpoint.decided_by ?? "operator") || (record.decided_at !== undefined && record.decided_at !== checkpoint.decided_at)) {
-		return voided(`conflicting acceptance: the checkpoint now reads ${checkpoint.decided_by ?? "?"} at ${checkpoint.decided_at ?? "?"}, not the promoted ${record.decided_by} at ${record.decided_at ?? "?"}`);
-	}
-	if (record.task_generation !== undefined && record.task_generation !== (job.task_generations ?? 0)) {
-		return voided(`conflicting acceptance: the frozen task moved to generation ${job.task_generations ?? 0} after promotion at ${record.task_generation}`);
-	}
+	// A pre-binding record has no decided_at: its stored answer and quote must still match the checkpoint exactly.
+	const answered = record.decided_by === (checkpoint.decided_by ?? "operator") && JSON.stringify(record.basis) === JSON.stringify(checkpoint.basis) && (record.decided_at ?? checkpoint.decided_at) === checkpoint.decided_at;
+	if (!answered) return voided(`conflicting acceptance: the checkpoint now reads ${checkpoint.decided_by ?? "?"} at ${checkpoint.decided_at ?? "?"}, not the promoted ${record.decided_by} at ${record.decided_at ?? "?"}`);
+	const drift = acceptanceDrift(home, job, checkpoint);
+	if (drift) return voided(drift);
 	let bound = record;
 	if (!bound.fix_head) {
 		if (generation > bound.fix_generation) return voided(`envelope generation ${generation} superseded fix generation ${bound.fix_generation} before it reported`);
@@ -289,8 +309,8 @@ export function finalFixMessage(fix: { capped: DiffVerdict; checkpoint: Checkpoi
 	].join("\n");
 }
 
-/** After the promote was delivered: the generation the fix must report in; `raced` consumes it void. */
-export function recordFinalFixPromotion(home: string, job: FleetRecord, fix: { capped: DiffVerdict; checkpoint: Checkpoint }, now: Date = new Date(), raced?: string): FinalFixRecord {
+/** The promotion record: `generation` is the one the promote opens, never a later fleet read. */
+export function recordFinalFixPromotion(home: string, job: FleetRecord, fix: { capped: DiffVerdict; checkpoint: Checkpoint }, now: Date, generation: number): FinalFixRecord {
 	const { capped, checkpoint } = fix;
 	return writeRecord(home, {
 		schema_version: SCHEMA_VERSION,
@@ -301,31 +321,54 @@ export function recordFinalFixPromotion(home: string, job: FleetRecord, fix: { c
 		decided_by: checkpoint.decided_by ?? "operator",
 		...(checkpoint.basis ? { basis: checkpoint.basis } : {}),
 		...(checkpoint.decided_at ? { decided_at: checkpoint.decided_at } : {}),
-		task_generation: job.task_generations ?? 0,
 		promoted_at: isoTimestamp(now),
-		fix_generation: (job.supersessions ?? 0) + 1,
-		...(raced ? { invalidated: { at: isoTimestamp(now), reason: raced } } : {}),
+		fix_generation: generation,
 	});
 }
 
-type FixSender = (jobId: string, message: string) => Promise<{ receipt: string; error?: string; superseded?: number }>;
+type FixSender = (jobId: string, message: string, options: { finalFix: true }) => Promise<{ receipt: string; error?: string; superseded?: number }>;
 
-/** cp_integrate's one promote; consumed void unless this very send reopened the capped report's generation. */
+/**
+ * cp_integrate's one promote. The record is claimed before delivery, so any other send voids it first
+ * (`voidInFlightFinalFix`); it is consumed void unless this send reopened the capped report into `filed + 1`.
+ */
 export async function promoteFinalFix(
 	home: string,
 	input: { job: FleetRecord; fix: { capped: DiffVerdict; checkpoint: Checkpoint }; send?: FixSender; reread: () => FleetRecord | undefined; now: Date },
 ): Promise<{ error: string } | { record: FinalFixRecord; raced?: string }> {
 	const { job, fix, send, now } = input;
+	if (!send) return { error: "no sender is wired" };
 	const filed = (job.supersessions ?? 0) + 1;
-	let sent: Awaited<ReturnType<FixSender>> | undefined;
+	const claim = recordFinalFixPromotion(home, job, fix, now, filed + 1);
+	// An undelivered promote releases its claim, unless a competing send already voided it.
+	const release = (error: string) => {
+		if (!readFinalFixRecord(home, job.job_id)?.invalidated) rmSync(join(home, finalFixFile(job.job_id)), { force: true });
+		return { error };
+	};
+	let sent: Awaited<ReturnType<FixSender>>;
 	try {
-		sent = send ? await send(job.job_id, finalFixMessage(fix)) : undefined;
+		sent = await send(job.job_id, finalFixMessage(fix), { finalFix: true });
 	} catch (thrown) {
-		return { error: (thrown as Error).message };
+		return release((thrown as Error).message);
 	}
-	if (!send || sent?.error) return { error: sent?.error ?? "no sender is wired" };
-	const raced = sent?.superseded === filed ? undefined : `the promote did not reopen the capped report (generation ${filed}); a direct send raced it, so its report never stands in for the fix`;
-	return { record: recordFinalFixPromotion(home, input.reread() ?? job, fix, now, raced), ...(raced ? { raced } : {}) };
+	if (sent.error) return release(sent.error);
+	const reread = (input.reread()?.supersessions ?? 0) + 1;
+	const raced =
+		sent.superseded !== filed ? `the promote did not reopen the capped report (generation ${filed}); a direct send raced it, so its report never stands in for the fix`
+		: reread !== filed + 1 ? `the fleet moved to generation ${reread} before the promote into generation ${filed + 1} was confirmed`
+		: undefined;
+	const current = readFinalFixRecord(home, job.job_id) ?? claim;
+	if (current.invalidated) return { record: current, raced: current.invalidated.reason };
+	if (raced) return { record: writeRecord(home, { ...current, invalidated: { at: isoTimestamp(now), reason: raced } }), raced };
+	return { record: current };
+}
+
+/** Single owner: any send but cp_integrate's own promote voids an unreported fix before it is delivered. */
+export function voidInFlightFinalFix(home: string, jobId: string, now: Date = new Date()): FinalFixRecord | undefined {
+	const record = readFinalFixRecord(home, jobId);
+	if (!record || record.fix_head || record.invalidated) return undefined;
+	const reason = "a direct send reached the fix generation before its report; only the approved findings may be the fix";
+	return writeRecord(home, { ...record, invalidated: { at: isoTimestamp(now), reason } });
 }
 
 /**

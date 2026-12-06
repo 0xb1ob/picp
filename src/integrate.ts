@@ -160,7 +160,7 @@ export interface LedgerLike {
 }
 
 /** `cp_send`, as the one call this module makes on it; `superseded` is the filed generation it reopened, if any. */
-export type IntegrateSender = (jobId: string, message: string) => Promise<{ receipt: string; error?: string; superseded?: number }>;
+export type IntegrateSender = (jobId: string, message: string, options?: { finalFix?: true }) => Promise<{ receipt: string; error?: string; superseded?: number }>;
 
 export interface IntegratorOptions {
 	home: string;

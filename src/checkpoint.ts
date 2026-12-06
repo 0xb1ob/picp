@@ -48,6 +48,8 @@ export interface CheckpointRequest {
 	scope?: string;
 	/** `final_fix` only: the PR this authorization is bound to (jje.3). */
 	prUrl?: string;
+	/** `final_fix` only: the acceptance digest the capped review scored. */
+	taskDigest?: string;
 }
 
 /**
@@ -120,6 +122,7 @@ export class CheckpointStore {
 			...(request.scope ? { scope: request.scope.trim().toLowerCase() } : {}),
 			...(request.researchId ? { research_id: request.researchId } : {}),
 			...(request.prUrl ? { pr_url: request.prUrl } : {}),
+			...(request.taskDigest ? { task_digest: request.taskDigest } : {}),
 			question: request.question,
 			...(request.evidence && request.evidence.length > 0 ? { evidence: request.evidence.slice(0, 20) } : {}),
 			requested_at: request.at ?? isoTimestamp(),

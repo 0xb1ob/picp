@@ -101,6 +101,8 @@ export const CheckpointSchema = Type.Object(
 		scope: Type.Optional(CheckpointScopeSchema),
 		/** `final_fix` only: the PR this authorization is bound to (jje.3). */
 		pr_url: Type.Optional(Type.String({ minLength: 1, maxLength: 400 })),
+		/** `final_fix` only: digest of the acceptance (task, addenda, approved inputs) the capped review scored. */
+		task_digest: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
 		research_id: Type.Optional(JobIdSchema),
 		question: Type.String({ minLength: 1, maxLength: 1000 }),
 		/** Headline evidence only. Never an artifact body. */
