@@ -7,6 +7,8 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { actionsCheckIdentity, readActionsCi } from "../../src/actions-ci.ts";
+import { MERGE_GATING, NO_WORKER_INSTALL } from "../../src/worktree-deps.ts";
 import { CiWatch, formatCiNotice, type CiObservation } from "../../src/ci-watch.ts";
 import { ciCompletion } from "../../src/ci-completion.ts";
 import { codexWorkerHome, FORGE_PR_URL } from "../harness/codex-worker.ts";
@@ -39,6 +41,9 @@ interface RunRow {
 	status: string;
 	conclusion: string | null;
 	name: string;
+	/** The run's workflow file and its one job's name (default `test`). */
+	path?: string;
+	job?: string;
 }
 interface GhJob {
 	number: number;
@@ -104,7 +109,7 @@ if (args[0] === "api" && path.includes("/actions/runs?branch=")) {
 const jobs = /\\/actions\\/runs\\/(\\d+)\\/attempts\\/(\\d+)\\/jobs\\?/.exec(path);
 if (args[0] === "api" && jobs) {
   const row = all.find((entry) => entry.id === Number(jobs[1]));
-  const list = row ? [{ id: row.id * 10, run_id: row.id, run_attempt: Number(jobs[2]), name: "test", status: row.status,
+  const list = row ? [{ id: row.id * 10, run_id: row.id, run_attempt: Number(jobs[2]), name: row.job || "test", status: row.status,
     conclusion: row.conclusion, steps: [{ name: "npm test", status: row.status, conclusion: row.conclusion }] }] : [];
   out({ total_count: list.length, jobs: list });
 }
@@ -116,9 +121,9 @@ process.exit(1);
 }
 
 /** Real CommandPost (continuation on) over a registered scratch project, treehouse pool and the scripted `gh`. */
-async function startStack(t: TestContext, continuation = true) {
+async function startStack(t: TestContext, continuation = true, files: Record<string, string> = {}) {
 	const home = createScratchHome();
-	const repo = createScratchRepo({ name: "demo", files: { "README.md": "# demo\n" } });
+	const repo = createScratchRepo({ name: "demo", files: { "README.md": "# demo\n", ...files } });
 	const provider = await MockProvider.start();
 	const agentDir = createAgentDir({ provider });
 	initJobsDocument(home.path, "cp");
@@ -208,7 +213,16 @@ async function startStack(t: TestContext, continuation = true) {
 		(await waitFor(() => post.integrator.get(jobId), (record) => record !== undefined && ok(record), { timeoutMs: 90_000, what })) as Integration;
 	const promptsTo = (script: string) => provider.requests(script).map((request) => JSON.stringify(request.body.messages ?? []));
 	const ghCalls = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]) : []);
-	return { post, reviewer, setGh, ship, push, report, dispatch, remoteHead, tickUntilChecked, integration, promptsTo, ghCalls };
+	/** A delivery-local ship job whose worker only replies; resolves once dispatch accepted it (its brief is written). */
+	const dispatchLocal = async (title: string) => {
+		const job = await post.ledger().create({ title, project: "demo", delivery: "local", kind: "ship" });
+		const model = provider.addScript(`ci-evidence-${job.id}`, [{ kind: "text", text: "received" }], { onExhausted: "repeat" });
+		agentDir.writeModels(provider);
+		routeNamed(home.path, [model]);
+		assert.equal((await post.dispatch({ jobId: job.id, task: "Change change.txt.", model, fetch: false })).receipt, "accepted");
+		return job.id;
+	};
+	return { post, reviewer, setGh, ship, push, report, dispatch, dispatchLocal, remoteHead, tickUntilChecked, integration, promptsTo, ghCalls };
 }
 
 /** Every `(run N` reference in `text`, in order. */
@@ -262,6 +276,81 @@ test("a pending native snapshot does not consume the same run's completion recei
 	assert.equal((await s.tickUntilChecked(jobId, "closed PR")).observations[0]?.event, "pr_closed");
 	assert.ok(!s.ghCalls().slice(callsBeforeClose).some(args => args[1]?.includes("/actions/runs")));
 });
+
+const PINNED = { version: "2.0.0", integrity: "sha512-pinned" };
+const DEPS_CASES = {
+	digest: { installed: { ...PINNED, integrity: "sha512-other" }, dir: true, names: "node_modules/x 2.0.0 installed with an integrity digest the lock does not pin" },
+	"no digest": { installed: { version: "2.0.0" }, dir: true, names: "node_modules/x 2.0.0 installed without the integrity digest the lock pins" },
+	removed: { installed: PINNED, dir: false, names: "node_modules/x 2.0.0 recorded as installed but its package directory is missing" },
+	"absent, partly mapped": { installed: undefined, dir: false, names: "node_modules missing: node_modules/x 2.0.0 pinned but not installed", mapped: "partly" },
+	"absent, fully mapped": { installed: undefined, dir: false, names: "node_modules missing: node_modules/x 2.0.0 pinned but not installed", mapped: "fully" },
+	"absent, fully mapped, local delivery": { installed: undefined, dir: false, names: "node_modules missing: node_modules/x 2.0.0 pinned but not installed", mapped: "fully", local: true },
+} as const;
+const CHECK = { workflow: ".github/workflows/ci.yml", workflow_revision: "a".repeat(40), app_id: 15368, job: "checks" };
+const TYPECHECK = { argv: ["npm", "run", "typecheck"], cwd: ".", check: CHECK };
+
+for (const [name, c] of Object.entries(DEPS_CASES)) {
+	test(`deps ${name}: a failed install names the pin and hands off per the C1 mapping`, { skip: SKIP, timeout: 180_000 }, async t => {
+		const lock = JSON.stringify({ packages: { "": {}, "node_modules/x": PINNED } });
+		const s = await startStack(t, false, { ".gitignore": "node_modules/\n", "package-lock.json": lock });
+		const mapped = "mapped" in c ? c.mapped : undefined;
+		const commands = mapped === "fully" ? [TYPECHECK] : [TYPECHECK, { argv: ["npm", "test"], cwd: "." }];
+		if (mapped) await s.post.registry.update("demo", { required_commands: commands });
+		const bin = process.env.PATH!.split(":")[0]!;
+		const log = join(bin, "npm-calls");
+		writeFileSync(join(bin, "npm"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\necho 'npm ERR! failed' >&2\nexit 1\n`, { mode: 0o700 });
+		const hidden = c.installed ? `mkdir -p node_modules; printf '%s' '${JSON.stringify({ packages: { "node_modules/x": c.installed } })}' > node_modules/.package-lock.json` : ":";
+		const plant = `${hidden}; ${c.dir ? "mkdir -p node_modules/x; echo '{}' > node_modules/x/package.json" : ":"}`;
+		writeFileSync(join(bin, "git"), `#!/bin/sh\n/usr/bin/git "$@" || exit $?\ncase "$*" in\n"switch --no-track -c "*) ${plant};;\nesac\n`, { mode: 0o700 });
+		const url = "https://github.com/example/demo/pull/93";
+		const local = "local" in c && c.local;
+		const jobId = local ? await s.dispatchLocal(`deps ${name}`) : await (async () => {
+			const shipped = await s.ship(`deps ${name}`, url);
+			s.setGh(shipped.jobId, { number: 93, url, runs: [] });
+			await s.dispatch(shipped.jobId, shipped.model);
+			return shipped.jobId;
+		})();
+		assert.equal(readFileSync(log, "utf8"), "ci\n", "an unsatisfied pin must not count as current");
+		const brief = readFileSync(join(s.post.home, paths.briefFile(jobId)), "utf8");
+		assert.ok(brief.includes(c.names), brief);
+		const blocked = `hand off at once, reporting status blocked with ${c.names.replace("node_modules missing: ", "")} as the missing prerequisite`;
+		// The brief states the real merge gate and never implies integration enforces the mapped checks (pre-C2).
+		assert.ok(brief.includes(MERGE_GATING), brief);
+		assert.ok(brief.includes("merging is gated only by the default-branch required checks on the exact pushed head"), brief);
+		assert.doesNotMatch(brief, /required CI|must pass|handed off to parent integration|parent owns CI verification|integration (?:verifies|enforces) (?:the|each) mapped/);
+		assert.deepEqual(JSON.parse(readFileSync(join(s.post.home, paths.requiredCommandsFile(jobId)), "utf8")), mapped ? commands : null);
+		// After a failed host install no case, blocked or pushing, tells the worker to retry a network-capable install.
+		assert.ok(brief.includes(NO_WORKER_INSTALL), brief);
+		assert.doesNotMatch(brief, /Run `npm ci` yourself|If it still fails/);
+		if (!mapped) {
+			assert.ok(brief.includes(`No approved command-to-check mapping exists for this project: ${blocked}`), brief);
+			return;
+		}
+		if (local) {
+			// A local delivery cannot push, so even a fully mapped project gets no push-for-CI note: it hands off blocked.
+			assert.ok(brief.includes(`This delivery does not push, so no CI check can stand in: ${blocked}`), brief);
+			assert.doesNotMatch(brief, /Push and report without waiting/);
+			return;
+		}
+		// The brief's stand-in is the identity actions-ci reads off the head's pending runs, not lint.yml's same-named job.
+		const head = s.remoteHead(jobId);
+		const at = (id: number, path: string) => ({ ...run(id, head, "in_progress", null), path, job: CHECK.job });
+		s.setGh(jobId, { number: 93, url, runs: [at(31, CHECK.workflow), at(32, ".github/workflows/lint.yml")] });
+		const exec = async (command: string, args: readonly string[], options: { cwd: string }) => execFileSync(command, args, { cwd: options.cwd, encoding: "utf8" });
+		const runs = await readActionsCi({ cwd: s.post.fleet.require(jobId).worktree, exec, sha: head });
+		const ids = runs.flatMap(r => r.jobs.map(j => actionsCheckIdentity(r.workflowPath ?? "", j.name))).sort();
+		assert.deepEqual(ids, [".github/workflows/ci.yml#checks", ".github/workflows/lint.yml#checks"]);
+		assert.ok(brief.includes(`["npm","run","typecheck"] in .: CI check ${ids[0]} (app 15368, workflow blob ${CHECK.workflow_revision})`), brief);
+		assert.ok(!brief.includes(ids[1]!), "a same-named job in another workflow is not the approved check");
+		if (mapped === "partly") {
+			assert.ok(brief.includes(`["npm","test"] in .: no approved CI stand-in`), brief);
+			assert.ok(brief.includes(`A command without a stand-in cannot be proven: ${blocked}`), brief);
+		} else {
+			assert.match(brief, /Push and report without waiting on those checks\./);
+			assert.doesNotMatch(brief, /status blocked/);
+		}
+	});
+}
 
 function assertNoRunLink(text: string, what: string): void {
 	assert.doesNotMatch(text, /actions\/runs\//, `${what} fabricated an Actions run link`);

@@ -516,7 +516,9 @@ export class Dispatcher {
 			const checkpoint = await captureCheckpoint(options.git ?? defaultGit, lease.path, issue.id);
 
 			// A pooled worktree keeps node_modules from its last job: refresh it before the worker starts. Never throws; a failure rides in the brief.
-			const deps = await prepareNodeDeps(lease.path, options.deps);
+			// One registry read feeds both the deps note and the frozen snapshot, so they cannot disagree.
+			const required = kind === "ship" ? options.registry.require(labels.project).required_commands ?? null : null;
+			const deps = await prepareNodeDeps(lease.path, options.deps, required, delivery === "pr");
 
 			// --- 5. brief and shared reference snapshot ----------------------
 			const references = await referencedMaterial({ task: frozen.ask ? task.forInference : "", worktree: lease.path, home: options.home,
@@ -526,7 +528,7 @@ export class Dispatcher {
 			const runDir = join(options.home, paths.runDir(issue.id));
 			mkdirSync(runDir, { recursive: true });
 			if (kind === "ship" && delivery === "pr") saveRepairBinding(runDir, bound ?? null);
-			if (kind === "ship") atomicWriteJson(join(options.home, paths.requiredCommandsFile(issue.id)), options.registry.require(labels.project).required_commands ?? null);
+			if (kind === "ship") atomicWriteJson(join(options.home, paths.requiredCommandsFile(issue.id)), required);
 			const artifactPath = join(options.home, paths.artifactDir(issue.id), delivery === "board" ? "board.json" : "report.md");
 			const brief = assembleBrief({
 				profile,
