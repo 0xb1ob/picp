@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { CiWatch, formatCiNotice, type CiObservation } from "../../src/ci-watch.ts";
@@ -245,6 +245,7 @@ test("a pending native snapshot does not consume the same run's completion recei
 	await s.tickUntilChecked(jobId, "pending");
 	assert.match((await reader.run({ verb: "ci receipt" })).text, /pending/);
 	set("completed", "success");
+	writeFileSync(join(runDir, "ci-completion.json"), "{");
 	await s.tickUntilChecked(jobId, "completed");
 	assert.equal((await reader.run(query)).isError, true);
 	const receipt = (await reader.run({ verb: "ci receipt" })).text;
@@ -327,6 +328,9 @@ test(
 			url: prUrl,
 			runs: [...green, run(5, h1, "completed", "success", "e2e"), run(6, h1, "completed", "failure"), run(8, "HEAD", "completed", "success")],
 		});
+		const receiptPath = join(stack.post.home, paths.runDir(jobId), "ci-completion.json");
+		rmSync(receiptPath);
+		mkdirSync(receiptPath);
 		const red = await stack.tickUntilChecked(jobId, "current failure");
 		assert.equal(red.observations.length, 1, JSON.stringify(red.observations));
 		const failed = red.observations[0] as CiObservation;
@@ -339,6 +343,7 @@ test(
 		assert.deepEqual(runRefs([...refused.facts, refused.reason].join("\n")), ["6"]);
 		const promote = await waitFor(() => stack.promptsTo(script).find((p) => p.includes(exact)), Boolean, { timeoutMs: 60_000, what: "the promote naming run 6" });
 		assert.deepEqual([...new Set(runRefs(promote as string))], ["6"]);
+		rmSync(receiptPath, { recursive: true });
 
 		// The promoted implementer pushes a fix: run 6 is now on a superseded head, and nothing may still name it.
 		const h2 = await waitFor(() => stack.remoteHead(jobId), (sha) => sha !== h1, { timeoutMs: 60_000, what: "the fix push" });

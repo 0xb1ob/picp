@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { normalizeBaseUrl } from "./forge-url.ts";
+import { normalizeBaseUrl, parseChangeRequestUrl } from "./forge-url.ts";
 import { atomicWriteJson } from "./json-store.ts";
 
 const file = (run: string) => join(run, "ci-completion.json");
@@ -15,15 +15,26 @@ function read(run: string): Row & { completed?: Row[] } {
 
 export function publishCiCompletion(run: string, pr: string, head: string | null, state: State, identity = ""): void {
 	const row = { pr, head, state, identity };
-	const prior = existsSync(file(run)) ? read(run) : undefined;
-	const completed = prior?.completed ?? (prior && ["green", "failed"].includes(prior.state) ? [prior] : []);
+	let completed: Row[] = [];
+	try {
+		const prior = read(run);
+		const rows = prior.completed ?? [prior];
+		if (Array.isArray(rows)) completed = rows.filter(r => r && ["green", "failed"].includes(r.state) && typeof r.pr === "string" && typeof r.head === "string" && typeof r.identity === "string").slice(-32);
+	} catch {
+		// A missing or damaged cache has no history; the current observation still stands.
+	}
 	const history = state === "green" || state === "failed"
 		? [...completed.filter(r => r.pr !== pr || r.head !== head || r.identity !== identity), row].slice(-32) : completed;
-	atomicWriteJson(file(run), { ...row, completed: history });
+	try {
+		atomicWriteJson(file(run), { ...row, completed: history });
+	} catch (error) {
+		console.warn(`ci-watch: receipt not persisted (${(error as NodeJS.ErrnoException).code ?? "write failed"}); continuing watch`);
+	}
 }
 
 export function ciCompletion(run: string, pr: string | undefined, head: string): string | undefined {
-	if (!pr || normalizeBaseUrl(pr) !== pr || !/^\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/.test(new URL(pr).pathname) || !/^[a-f0-9]{40}$/.test(head) || !existsSync(file(run))) return;
+	if (!pr || !/^[a-f0-9]{40}$/.test(head) || !existsSync(file(run))) return;
+	if (!parseChangeRequestUrl(pr) && !(normalizeBaseUrl(pr) === pr && /^\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/.test(new URL(pr).pathname))) return;
 	try {
 		const row = read(run);
 		const matches = (r: Row) => r.pr === pr && r.head === head && states.includes(r.state) && /^(?:[a-f0-9]{12})?$/.test(r.identity);
