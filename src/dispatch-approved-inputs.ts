@@ -8,6 +8,7 @@ import { CheckpointStore } from "./checkpoint.ts";
 import { frameImplementerTask } from "./pipeline.ts";
 import type { DispatchRequest, ResolvedTask } from "./dispatch.ts";
 import { assertBriefIsSafe } from "./worker-manager.ts";
+import { type Contract, digestOf, handoffContract, withGoverning } from "./contract-conflicts.ts";
 
 export function dispatchInputs(home: string, clone: string, request: DispatchRequest, load: () => ResolvedTask, live: boolean, scope: string) {
 	const run = join(home, paths.runDir(request.jobId));
@@ -65,6 +66,8 @@ export function dispatchInputs(home: string, clone: string, request: DispatchReq
 		else if (current?.digest !== id || current.request !== key || current.gate?.jobId !== gate?.jobId || current.gate?.digest !== gate?.digest) throw new Error(`${request.jobId}: approved inputs changed during admission; retry`);
 	};
 	request.deferInputs?.(stage);
+	const contract: Contract = gate ? handoffContract(home, gate, `${scope}\n${addenda}`)
+		: { slice: withGoverning(`${body.text}\n${addenda}`, files), identity: digestOf([request.jobId, files.map(f => [f.name, f.text])]) };
 	const note = () => (request.taskFile || request.attachments?.length) ? `\n\nApproved inputs (${stage()}): ${generationDir(run, stage())}\nRead these frozen files in full (Codex: use read_input by logical name): ${files.map(f => f.name).join(", ")}.` : "";
-	return { task: { forBrief: request.taskFile ? `Task source: ${resolve(request.taskFile)} (provenance only). Read the frozen task.md.` : body.text, forInference: body.text }, get note() { return note(); }, commit, addenda };
+	return { task: { forBrief: request.taskFile ? `Task source: ${resolve(request.taskFile)} (provenance only). Read the frozen task.md.` : body.text, forInference: body.text }, get note() { return note(); }, commit, addenda, contract };
 }
