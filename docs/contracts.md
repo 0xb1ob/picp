@@ -3360,18 +3360,22 @@ ship without a PR returns to `open` with a `torn-down:blocked|unreported` label 
 (`ledger_reopened` on the result); status, label and comment are one ledger write. After teardown the row is never
 in_progress: `cp_next` lists it as a `blocked:` row "waiting on a decision" with that comment and never recommends
 dispatching it, so nothing re-dispatches it unattended. An explicit same-id `cp_dispatch` (operator retry,
-`cp_pipeline recover`) claims it and drops the label. There is no forge or unbound re-entry path: a leftover local
+`cp_pipeline recover`) claims it and drops the label; a manual `cp_job claim` of such a row is refused, because only a
+dispatch ends the decision wait (the label check and the claim are one serialized ledger write). There is no forge or unbound re-entry path: a leftover local
 `<id>` branch still makes preflight refuse the dispatch with `branch_exists` until it is resolved. The run dir's
 recovery-attempt counter is kept, so a same-id re-dispatch never re-grants a spent attempt.
 
-The teardown records its ship facts in `runs/<id>/ledger-step.json` as `{schema_version: 1, job_id, closed_at, ship}`
-(`ship`: `prUrl`, `prNumber` only with `prUrl`, `landed`; `merged` always with `prUrl` and never with `prNumber`)
-*before* the fleet record says `done`. It removes the file once the ledger step succeeds. After a failure or a crash
-in between, a re-run `cp_teardown` of the done job retries that step (`ledger_closed` or `ledger_reopened`). Only a
-missing file means the research-only close. A file that cannot be read, has another `schema_version`, is not exactly
-that plain object for this teardown, or holds a ship combination teardown never writes, is reported as
-`ledger_close_error` with a `ledger-close-failed:` wake-up, and the row is kept. If the file
-cannot be written, the failure text says to close or update the row by hand. Each close or reopen is guarded inside
+The teardown resolves its ledger step only when the ledger lists an open or in_progress row for the job (or cannot be
+read). A deferred or closed row is not read for envelopes or gate verdicts. The step is a close reason, bounded to the
+900 characters the ledger keeps; a reopen label and note; or `null` for none. It is recorded in
+`runs/<id>/ledger-step.json` as `{schema_version: 1, job_id, closed_at, step}` *before* the fleet record says `done`.
+It removes the file once the step succeeds. After a failure or a crash in between, a re-run `cp_teardown` of the done
+job replays exactly that recorded step (`ledger_closed` or `ledger_reopened`), never one re-derived from inputs that
+may have changed since. Only a missing file means the research-only close. These are reported as `ledger_close_error`
+with a `ledger-close-failed:` wake-up: a file that cannot be read; another `schema_version`; anything but exactly that
+plain object for this teardown; or a step that is not one of the exact close-reason forms (`answered:`, `researched:`,
+`gated:`, `torn down unreported`, `torn down merged: <url>`, `torn down <landing>: done — …`), a `torn-down:` reopen or
+`null`. A reopen note given as a bare string is one of these errors. If the file cannot be written, the failure text says to close or update the row by hand. Each close or reopen is guarded inside
 the ledger's serialized write by the row status and `updated_at` the teardown read. An edit in between (a deferral, a
 claim) wins, and the stale step is dropped. A ledger that cannot be read derives no per-row reasons: the one job's call reports
 it, and the startup sweep journals one `ledger-close-failed:startup` wake-up.

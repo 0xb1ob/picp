@@ -391,9 +391,7 @@ export interface UpdatePatch {
 	/** Checked inside the serialized write: LedgerStaleError unless the row keeps a listed status and this updated_at. */
 	guard?: RowGuard;
 }
-
 export interface RowGuard { status: readonly JobStatus[]; updated_at: string }
-
 function assertFresh(job: Job, guard?: RowGuard): void {
 	if (guard && (!guard.status.includes(job.status) || job.updated_at !== guard.updated_at)) throw new LedgerStaleError(`${job.id} changed since it was read (now ${job.status}, updated ${job.updated_at})`);
 }
@@ -658,12 +656,15 @@ export class Ledger {
 		});
 	}
 
-	/** Dispatch claim: in_progress + the worker alias that holds it; it ends a teardown reopen. Never a deferred job. */
-	async claim(id: string, assignee: string): Promise<Job> {
-		const job = await this.show(id);
-		if (job.status === "deferred") throw new LedgerError(deferredRefusal(id));
-		const removeLabels = job.labels.filter((label) => (TORN_DOWN_LABELS as readonly string[]).includes(label));
-		return this.update(id, { status: "in_progress", assignee, ...(removeLabels.length ? { removeLabels } : {}) });
+	/** Claim: in_progress + the worker alias that holds it. Never a deferred job; a teardown reopen only by a dispatch. */
+	async claim(id: string, assignee: string, options: { dispatch?: boolean } = {}): Promise<Job> {
+		return this.#mutate((doc) => { // check and claim in one serialized write: a teardown reopen cannot land between them
+			const job = this.#require(doc, id);
+			const torn = job.labels.filter((label) => (TORN_DOWN_LABELS as readonly string[]).includes(label));
+			if (job.status === "deferred" || (torn.length && !options.dispatch)) throw new LedgerError(job.status === "deferred" ? deferredRefusal(id) : `${id} waits on a decision after teardown (${torn.join(", ")}): re-enter it with cp_dispatch ${id}, or cp_job drop ${id}`);
+			Object.assign(job, { status: "in_progress", assignee, labels: job.labels.filter((label) => !torn.includes(label)), updated_at: isoTimestamp(this.#now()) });
+			return job;
+		});
 	}
 
 	/**

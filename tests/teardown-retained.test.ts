@@ -183,8 +183,9 @@ test("S10: an edit between the teardown's ledger read and its write wins over th
 	const job = await real.create({ title: "S10 deferred mid-teardown", project: "demo", delivery: "local", kind: "ship" });
 	await real.claim(job.id, job.id);
 	await b.addJob(job.id, b.worktree(job.id), "ship", "local");
+	let lists = 0; // the first list only decides the row may change; the second is the snapshot the write is guarded by
 	const ledger: TeardownLedger = {
-		list: async (filter) => { const rows = await real.list(filter); await real.update(job.id, { status: "deferred" }); return rows; },
+		list: async (filter) => { const rows = await real.list(filter); if (++lists === 2) await real.update(job.id, { status: "deferred" }); return rows; },
 		close: (id, reason, guard) => real.close(id, reason, guard),
 		update: (id, patch) => real.update(id, patch),
 	};
