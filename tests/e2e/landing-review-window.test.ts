@@ -249,7 +249,8 @@ function approveFinalFix(s: Stack, live: { jobId: string; head: string; prUrl: s
 	else {
 		const review = { job_id: live.jobId, verdict: "revise" as const, flags: { destructive_scope: false, scope_growth: false, blocking_unknowns: false }, reasons: ["S10 final finding"] };
 		const taskDigest = acceptanceDigest(s.home, live.jobId);
-		assert.equal(requestFinalFix(s.home, { verdict: cappedVerdict(s.home, live.jobId)!, review, prUrl: live.prUrl, taskDigest })?.task_digest, taskDigest);
+		const reportGeneration = (s.post.fleet.require(live.jobId).supersessions ?? 0) + 1;
+		assert.equal(requestFinalFix(s.home, { verdict: cappedVerdict(s.home, live.jobId)!, review, prUrl: live.prUrl, taskDigest, reportGeneration })?.task_digest, taskDigest);
 	}
 	decisions.decide(live.jobId, true, { by: "operator-quote", scope, basis: { operator_quote: "Approve one final fix." } });
 }
@@ -390,6 +391,27 @@ test("landing final fix: an addendum during the capped review never enters the c
 	assert.equal(result.next, "surface", result.reason);
 	assert.match(result.reason, /conflicting acceptance/);
 	assert.equal(readFinalFixRecord(s.home, live.jobId), undefined, "no promote for the amended task");
+	assert.deepEqual(mergedCalls(s.ghCalls()), []);
+});
+
+test("landing final fix: a competing send that already re-reported never becomes the promote's base", { skip: SKIP, timeout: 120_000 }, async (t) => {
+	// The direct brief pushes and files its report after cp_integrate sampled the PR head: reported_at is set again,
+	// but on a generation the capped review never scored, so its unreviewed commit must not ride the approved fix.
+	const s = await startStack(t);
+	const live = await s.held("final fix completed competing send", 179, { repair: true });
+	approveFinalFix(s, live);
+	await waitFor(() => s.post.manager.get(live.jobId)?.worker.busy, (busy) => busy === false, { timeoutMs: 30_000, what: "the capped worker settles" });
+	await s.post.send({ jobId: live.jobId, message: "Operator: also tidy change.txt." });
+	await waitFor(() => s.post.fleet.require(live.jobId), (record) => record.phase === "held" && !!record.reported_at && record.supersessions === 1, { timeoutMs: 30_000, what: "the competing brief re-reports" });
+	assert.notEqual(remoteHead(s, live.jobId), live.head, "the competing brief pushed");
+	const sampled = json({ number: 179, url: live.prUrl, state: "OPEN", headRefName: live.jobId, headRefOid: live.head, baseRefName: "main", mergeStateStatus: "CLEAN", mergeable: "MERGEABLE", isDraft: false });
+	s.setGh({ integration: true, runs: [run(179, live.head, "completed", "success")], routes: [{ match: "pr view", replies: [sampled] }] });
+	const result = await s.post.integrate({ jobId: live.jobId });
+	assert.equal(result.next, "surface", result.reason);
+	assert.match(result.reason, /envelope generation 2, not the generation 1 the capped review scored/);
+	assert.equal(readFinalFixRecord(s.home, live.jobId), undefined, "no claim on another brief's report");
+	assert.equal(s.post.fleet.require(live.jobId).supersessions, 1, "no promote was delivered");
+	assert.ok(!JSON.stringify(s.provider.requests(`landing-${live.jobId}`).map((request) => request.body.messages)).includes("One final fix for"));
 	assert.deepEqual(mergedCalls(s.ghCalls()), []);
 });
 

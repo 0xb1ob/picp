@@ -870,7 +870,7 @@ function capAt(home: string, extra: { truncated?: boolean } = {}): Checkpoint | 
 	writeFileSync(join(home, paths.reviewFile(JOB_ID, REVIEW_MAX_ATTEMPTS)), JSON.stringify(capped));
 	writeShipEnvelope(home, HEAD_A);
 	const review = { job_id: JOB_ID, verdict: "revise" as const, flags: NO_FLAG, reasons: ["the retry path is untested"], revisions: ["add a test for the retry path"] };
-	return requestFinalFix(home, { verdict: capped, review, prUrl: PR_URL, taskDigest: acceptanceDigest(home, JOB_ID) });
+	return requestFinalFix(home, { verdict: capped, review, prUrl: PR_URL, taskDigest: acceptanceDigest(home, JOB_ID), reportGeneration: 1 });
 }
 
 function answerFinalFix(home: string, approved: boolean, by = "operator-quote"): void {

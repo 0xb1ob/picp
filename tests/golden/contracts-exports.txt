@@ -96,7 +96,7 @@ CheckpointDecision	type	1a7bb07fade60614	-
 CheckpointDecisionSchema	value	e4ce39719c2509de	fc45a9911b41c900
 CheckpointKind	type	c5b0c0465981343d	-
 CheckpointKindSchema	value	81df83f2306c527b	b720acb40b60ce94
-CheckpointSchema	value	b51d4ff42a03a1e6	a2716873d78150ea
+CheckpointSchema	value	af947b0b791016d9	5bb2a72e40f8b223
 CheckpointScopeSchema	value	0d113a721cf5cffb	7030103eb711adff
 CiEvidenceFile	type	2dd224c6281f725b	-
 CiEvidenceFileSchema	value	d2e4ce8c26e1f75a	d0baecbe91950f8c

@@ -17,9 +17,7 @@
  *     promoted while the live head is still the capped head.
  *  3. Approved, `cp_integrate` promotes the original implementer **once** with
  *     those findings and records the envelope generation the fix must report
- *     in (`state/runs/<id>/final-fix.json`), only from the capped report and only when that promote itself
- *     reopened it. Any other send before the fix reports voids it, and so does acceptance (task, addenda,
- *     approved inputs) that no longer matches the digest the checkpoint bound at the capped review.
+ *     in (`state/runs/<id>/final-fix.json`).
  *  4. That generation's report binds its pushed head. Only that exact head, in
  *     that generation, stands in for a passing review — in `cp_integrate`, in the
  *     pipeline's opt-in review hold and in the deferred merge-ask gate.
@@ -127,7 +125,7 @@ function same(a: string | undefined, b: string | undefined): boolean {
  */
 export function requestFinalFix(
 	home: string,
-	input: { verdict: DiffVerdict; review?: GateReview; prUrl?: string; taskDigest: string },
+	input: { verdict: DiffVerdict; review?: GateReview; prUrl?: string; taskDigest: string; reportGeneration: number },
 ): Checkpoint | undefined {
 	const { verdict, review, prUrl } = input;
 	if (
@@ -160,7 +158,13 @@ export function requestFinalFix(
 		evidence: findings,
 		// The packet the capped reviewer read, never the live files at filing time.
 		taskDigest: input.taskDigest,
+		reportGeneration: input.reportGeneration,
 	});
+}
+
+/** The report generation the capped review scored; a pre-pinning checkpoint can only vouch for a never-reopened job. */
+function reviewedGeneration(checkpoint: Checkpoint): number {
+	return checkpoint.report_generation ?? 1;
 }
 
 /** The acceptance a review scores: frozen task, authorized addenda and approved-input binding, hashed as bytes. */
@@ -264,6 +268,10 @@ export function resolveFinalFix(
 		}
 		const drift = acceptanceDrift(home, job, checkpoint);
 		if (drift) return out("invalid", `${at} cannot be promoted: ${drift}. Nothing was merged.`);
+		// A competing send that already re-reported leaves reported_at set on a report nobody reviewed.
+		if (generation !== reviewedGeneration(checkpoint)) {
+			return out("invalid", `${at} cannot be promoted: the filed report is envelope generation ${generation}, not the generation ${reviewedGeneration(checkpoint)} the capped review scored; another brief reported in between. Nothing was merged.`);
+		}
 		return out("approved", `${at} was approved by ${checkpoint.decided_by ?? "a human"}; the implementer is promoted once.`);
 	}
 	if (!samePr(record.pr_url, pr)) {
@@ -336,8 +344,8 @@ export function recordFinalFixPromotion(home: string, job: FleetRecord, fix: { c
 type FixSender = (jobId: string, message: string, options: { finalFix: true }) => Promise<{ receipt: string; error?: string; superseded?: number }>;
 
 /**
- * cp_integrate's one promote. The record is claimed before delivery, so any other send voids it first
- * (`voidInFlightFinalFix`); it is consumed void unless this send reopened the capped report into `filed + 1`.
+ * cp_integrate's one promote, from the reviewed report generation only. The record is claimed before delivery, so
+ * any other send voids it first (`voidInFlightFinalFix`); it is void unless this send reopened exactly that report.
  */
 export async function promoteFinalFix(
 	home: string,
@@ -345,10 +353,14 @@ export async function promoteFinalFix(
 ): Promise<{ error: string } | { record: FinalFixRecord; raced?: string }> {
 	const { job, fix, send, now } = input;
 	if (!send) return { error: "no sender is wired" };
-	const filed = (job.supersessions ?? 0) + 1;
+	const filed = reviewedGeneration(fix.checkpoint);
+	if ((job.supersessions ?? 0) + 1 !== filed) return { error: `the filed report is not generation ${filed}, the one the capped review scored` };
 	const claim = recordFinalFixPromotion(home, job, fix, now, filed + 1);
-	// An undelivered promote releases its claim, unless a competing send already voided it.
+	// Non-delivery is established only while the reviewed report's slot was never reopened (or was restored);
+	// otherwise the outcome is unknown and the unconfirmed claim stays for the operator.
 	const release = (error: string) => {
+		const reopened = (input.reread()?.supersessions ?? 0) + 1 !== filed;
+		if (reopened) return { error: `${error}; delivery is unknown, so the unconfirmed claim stays for the operator` };
 		if (!readFinalFixRecord(home, job.job_id)?.invalidated) rmSync(join(home, finalFixFile(job.job_id)), { force: true });
 		return { error };
 	};

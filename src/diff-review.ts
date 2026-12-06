@@ -585,7 +585,8 @@ export class DiffReview {
 		// 5. One reviewer, a bounded packet, a scratch cwd that holds nothing else:
 		// the materialized diff, the frozen original task it was dispatched with
 		// (do8.4) and the read-only repository context (R2). All are files; none is inlined.
-		const acceptance = acceptanceDigest(home, jobId);
+		const pinned = () => ({ digest: acceptanceDigest(home, jobId), generation: (this.#options.fleet?.get(jobId)?.supersessions ?? 0) + 1 });
+		const acceptance = pinned();
 		const taskCopy = copyOriginalTask({ home, jobId, scratch });
 		const approved = binding(run);
 		if (approved) {
@@ -623,8 +624,9 @@ export class DiffReview {
 			},
 		});
 		writeFileSync(join(runDir, "brief.md"), brief);
-		// The digest a final-fix checkpoint binds must be exactly the acceptance this packet carries.
-		if (acceptanceDigest(home, jobId) !== acceptance) throw new DiffReviewError(`${jobId}: the task, its addenda or approved inputs changed while the review packet was built; nothing was spent, review again.`);
+		// A final-fix checkpoint binds exactly the acceptance and report generation this packet carries.
+		const after = pinned();
+		if (after.digest !== acceptance.digest || after.generation !== acceptance.generation) throw new DiffReviewError(`${jobId}: the task, its addenda, approved inputs or report generation changed while the review packet was built; nothing was spent, review again.`);
 
 		const recorder = RunRecorder.open({ home, jobId, dir: runDir });
 		// The decision this attempt is about to spawn, recorded once (cp-reviewer-routing).
@@ -762,8 +764,8 @@ export class DiffReview {
 		directive: string;
 		managedKey?: string;
 		recorder?: RunRecorder;
-		/** The acceptance digest of the packet this reviewer read; absent (an orphan) declares no final fix. */
-		acceptance?: string;
+		/** Acceptance digest and report generation of the packet read; absent (an orphan) declares no final fix. */
+		acceptance?: { digest: string; generation: number };
 	}): Promise<{ result: DiffReviewResult; wakeup: ReviewWakeup }> {
 		const now = this.#options.now ?? (() => new Date());
 		if (input.managedKey) await this.#options.manager.shutdown(input.managedKey);
@@ -803,7 +805,7 @@ export class DiffReview {
 		if (result.next === "revise" && input.deliverRevise) await this.#deliverRevise(result);
 		// jje.3: a complete fifth review with findings declares its one operator-only exit.
 		const prUrl = this.#options.fleet?.get(input.jobId)?.receipts?.find((receipt) => receipt.kind === "pr")?.url;
-		if (input.acceptance) requestFinalFix(this.#options.home, { verdict, taskDigest: input.acceptance, ...(review ? { review } : {}), ...(prUrl ? { prUrl } : {}) });
+		if (input.acceptance) requestFinalFix(this.#options.home, { verdict, taskDigest: input.acceptance.digest, reportGeneration: input.acceptance.generation, ...(review ? { review } : {}), ...(prUrl ? { prUrl } : {}) });
 		this.#finished.set(input.attempt, result);
 		return {
 			result,

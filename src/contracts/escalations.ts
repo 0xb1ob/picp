@@ -103,6 +103,8 @@ export const CheckpointSchema = Type.Object(
 		pr_url: Type.Optional(Type.String({ minLength: 1, maxLength: 400 })),
 		/** `final_fix` only: digest of the acceptance (task, addenda, approved inputs) the capped review scored. */
 		task_digest: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
+		/** `final_fix` only: the envelope generation whose report the capped review scored. */
+		report_generation: Type.Optional(Type.Integer({ minimum: 1 })),
 		research_id: Type.Optional(JobIdSchema),
 		question: Type.String({ minLength: 1, maxLength: 1000 }),
 		/** Headline evidence only. Never an artifact body. */
