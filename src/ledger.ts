@@ -384,6 +384,8 @@ export interface UpdatePatch {
 	notes?: string;
 	addLabels?: readonly string[];
 	removeLabels?: readonly string[];
+	/** Appended in the same write, so a status change and its reason land together or not at all. */
+	comment?: string;
 }
 
 function assertLabelValue(value: string, what: string): void {
@@ -626,10 +628,14 @@ export class Ledger {
 			patch.assignee !== undefined ||
 			patch.notes !== undefined ||
 			(patch.addLabels?.length ?? 0) > 0 ||
-			(patch.removeLabels?.length ?? 0) > 0;
+			(patch.removeLabels?.length ?? 0) > 0 ||
+			patch.comment !== undefined;
 		if (!touches) throw new LedgerError(`update ${id}: nothing to change`);
+		const comment = patch.comment?.trim();
+		if (comment === "") throw new LedgerError(`update ${id}: empty comment`);
 		return this.#mutate((doc) => {
 			const job = this.#require(doc, id);
+			if (comment) job.comments.push({ at: isoTimestamp(this.#now()), author: this.#actor, text: comment });
 			if (patch.status !== undefined) job.status = patch.status;
 			if (patch.assignee !== undefined) job.assignee = patch.assignee;
 			if (patch.notes !== undefined) job.notes = patch.notes;

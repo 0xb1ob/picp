@@ -3348,16 +3348,25 @@ work.
 S10: at the teardown event only (the startup sweep stays research-only, so legacy rows stay as they are),
 research with no such reason closes as `torn down unreported`, and a ship (scripts included) that reported `done` with
 no recorded PR closes as `torn down <merged|merged_head_deleted|landed_by_git|unlanded>: done — <summary headline>`.
-A ship with a recorded PR (binding, filed `pr_url`, PR receipt or the run's forge file) stays open for `cp_integrate`,
-and the result carries `reentry: "cp_dispatch <id> pr <n>"`; when a merge receipt names that exact head it closes as
-`torn down merged: <pr url>` instead. A step that fails is kept in `runs/<id>/ledger-step.json`, and the re-run
-`cp_teardown` of the done job retries exactly that step (`ledger_closed` or `ledger_reopened`). A blocked or unreported
+A ship with a recorded GitHub PR (binding, filed `pr_url`, PR receipt or the run's forge file) stays open for
+`cp_integrate`, and the result carries `reentry: "cp_dispatch <id> pr <n>"`. When the gate passed on a merge receipt for
+that exact head, the receipt's PR counts even if nothing else recorded one, and the row closes as
+`torn down merged: <pr url>`. A PR on another forge (no `cp_dispatch pr` binding there) returns to `open` with a
+`torn-down:pr` label and the result carries `reentry: "cp_dispatch <id>"`. A blocked or unreported
 ship without a PR returns to `open` with a `torn-down:blocked|unreported` label and a comment
 `torn down (<forced|gated>), <blocked|unreported>: <first blocker, headline, failure or "no report filed">`
-(`ledger_reopened` on the result). After teardown the row is never in_progress: `cp_next` lists it as a `blocked:`
-row "waiting on a decision" with that comment and never recommends dispatching it, so nothing re-dispatches it
-unattended. An explicit same-id `cp_dispatch` (operator retry, `cp_pipeline recover`) claims it and drops the label;
-the run dir's recovery-attempt counter is kept, so a same-id re-dispatch never re-grants a spent attempt.
+(`ledger_reopened` on the result); status, label and comment are one ledger write. After teardown the row is never
+in_progress: `cp_next` lists it as a `blocked:` row "waiting on a decision" with that comment and never recommends
+dispatching it, so nothing re-dispatches it unattended. An explicit same-id `cp_dispatch` (operator retry,
+`cp_pipeline recover`) claims it, drops the label and resumes the job's leftover `<id>` branch as it was left (preflight
+skips `branch_exists` for it; a failed dispatch detaches, never deletes it). The run dir's recovery-attempt counter is
+kept, so a same-id re-dispatch never re-grants a spent attempt.
+
+The teardown records its ledger facts in `runs/<id>/ledger-step.json` before the ledger step and removes the file once
+the step succeeds. After a failure, a re-run `cp_teardown` of the done job retries exactly that step (`ledger_closed`
+or `ledger_reopened`). If the file cannot be written, the failure text says to close or update the row by hand. A
+ledger that cannot be read derives no per-row reasons: the one job's call reports it, and the startup sweep journals
+one `ledger-close-failed:startup` wake-up.
 
 Order: gates → **worker shutdown (observed close)** → lease return → fleet
 `done` → ledger close → optional artifact cleanup. T17 amendment to the ported order (lease

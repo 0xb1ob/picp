@@ -75,6 +75,7 @@ import { projectBaseBranch } from "./forge-runtime.ts";
 import { type LandingEvidence, remoteTip } from "./landing-proof.ts";
 import { PipelineStore } from "./pipeline.ts";
 import { parsePrUrl } from "./ci-watch.ts";
+import { readMergeReceipt } from "./merges.ts";
 import { recordedPrUrl } from "./pr-bind.ts";
 import { readStatusFile } from "./run-artifacts.ts";
 import {
@@ -170,9 +171,9 @@ export interface TeardownResult {
 	ledger_close_error?: string;
 	/** A re-run teardown of a done job closed its ledger row. */
 	ledger_closed?: true;
-	/** S10: a ship with a recorded PR keeps its ledger row open; this resumes it on the PR head. */
+	/** S10: a ship with a recorded, unmerged PR resumes with this (`pr <n>` on GitHub, else its job branch). */
 	reentry?: string;
-	/** S10: a blocked or unreported ship's row went back to `open` for a decision; the comment recorded on it. */
+	/** S10: a blocked, unreported or other-forge-PR ship's row went back to `open` for a decision; its comment. */
 	ledger_reopened?: string;
 	/** cp-c1ur N18: gitignored paths the returned worktree still holds (dependency installs excepted). */
 	ignored?: string[];
@@ -353,12 +354,15 @@ export class Teardown {
 		});
 		if (unreported) this.#options.journal?.(killedUnreportedWakeup(this.#options.home, record, closedAt, options.authorization));
 		runs.close(jobId);
-		const prUrl = record.kind === "ship" ? recordedPrUrl(this.#options.home, closedRecord) : undefined;
 		const passed = outcome?.ok ? outcome.reason : undefined;
+		// `merged` is landingGate's exact-head receipt match, so its PR url counts even when nothing else recorded one.
+		const receiptUrl = passed === "merged" ? readMergeReceipt(this.#options.home, jobId)?.pr_url : undefined;
+		const prUrl = record.kind === "ship" ? receiptUrl ?? recordedPrUrl(this.#options.home, closedRecord) : undefined;
 		const prNumber = prUrl && passed !== "merged" ? parsePrUrl(prUrl)?.number : undefined;
+		const reentry = prNumber ? `cp_dispatch ${jobId} pr ${prNumber}` : prUrl && passed !== "merged" ? `cp_dispatch ${jobId}` : undefined;
 		const landed = passed === "merged" || passed === "merged_head_deleted" || passed === "landed_by_git" ? passed : undefined;
 		const ledgerClose = await closeTornDownLedgers(this.#options.home, closedRecord, this.#options.ledger, this.#options.journal,
-			{ ...(prUrl ? { prUrl } : {}), ...(landed ? { landed } : {}) });
+			{ ...(prUrl ? { prUrl } : {}), ...(prNumber ? { prNumber } : {}), ...(landed ? { landed } : {}) });
 		await withdrawHumanReview(this.#options.home, closedRecord, this.#options.journal); // picp-pvo
 
 		let artifactsRemoved = false;
@@ -377,7 +381,7 @@ export class Teardown {
 			...(unreported ? { killed_unreported: true as const } : {}),
 			...(!isScriptFleetRecord(record) && record.reported_at === undefined ? { unreported: true as const } : {}),
 			...(ledgerClose.failed[0] ? { ledger_close_error: ledgerClose.failed[0].error } : {}),
-			...(prNumber ? { reentry: `cp_dispatch ${jobId} pr ${prNumber}` } : {}),
+			...(reentry ? { reentry } : {}),
 			...(ledgerClose.reopened?.[0] ? { ledger_reopened: ledgerClose.reopened[0].note } : {}),
 			...(ignored && "error" in ignored ? { ignored_error: ignored.error } : {}),
 			...(ignored && "entries" in ignored && ignored.entries.length ? { ignored: ignored.entries } : {}),

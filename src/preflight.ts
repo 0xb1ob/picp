@@ -100,6 +100,8 @@ export interface PreflightRequest {
 	fetch?: boolean;
 	/** A `cp_dispatch pr` bind: the job checks out the PR head, so a leftover `<jobId>` branch is no conflict. */
 	pr?: boolean;
+	/** S10: re-entry of a torn-down reopened row resumes its leftover `<jobId>` branch, so it is no conflict either. */
+	resume?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -367,7 +369,7 @@ export class Preflight {
 		// 3. the target worktree, when one was named
 		if (request.worktree) {
 			await this.#checkWorktree(request.worktree, clone, findings);
-		} else if (!request.pr) {
+		} else if (!request.pr && !request.resume) {
 			// A leftover branch would make the lease step fail after taking a lease; a bound dispatch never creates it.
 			const existing = await this.#git(clone, ["rev-parse", "--verify", "--quiet", `refs/heads/${request.jobId}`]);
 			if (existing.status === 0) {

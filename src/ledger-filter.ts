@@ -14,8 +14,8 @@ export const LABEL_PREFIX = Object.freeze({
 	risk: "risk:",
 });
 
-/** S10: teardown reopened a blocked or unreported ship; cp_next lists it for a decision until a dispatch claims it. */
-export const TORN_DOWN_LABELS = Object.freeze(["torn-down:blocked", "torn-down:unreported"] as const);
+/** S10: teardown reopened a blocked, unreported or non-GitHub-PR ship; cp_next lists it until a dispatch claims it. */
+export const TORN_DOWN_LABELS = Object.freeze(["torn-down:blocked", "torn-down:unreported", "torn-down:pr"] as const);
 
 export interface ListFilter {
 	project?: string;

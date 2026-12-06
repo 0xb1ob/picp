@@ -52,6 +52,7 @@ import type { EnvelopeIntake } from "./intake.ts";
 import type { LeaseManager } from "./leases.ts";
 import type { SettleWatcher } from "./settle.ts";
 import { deferredRefusal, type Job, type Ledger, requireJobLabels } from "./ledger.ts";
+import { TORN_DOWN_LABELS } from "./ledger-filter.ts";
 import { formatPreflight, type Preflight, type PreflightResult } from "./preflight.ts";
 // The routing-input resolution lives with the other intake heuristics
 // (`inferScopeAndRisk`) in pipeline.ts, because the pipeline needs it too and a
@@ -367,6 +368,7 @@ export class Dispatcher {
 		const labels = requireJobLabels(issue);
 		const kind: JobKind = labels.kind ?? "ship";
 		const delivery: Delivery = labels.delivery;
+		const resume = !request.pr && issue.labels.some((label) => (TORN_DOWN_LABELS as readonly string[]).includes(label));
 		if (request.attachments?.length) options.registry.require(labels.project);
 		const frozen = dispatchInputs(options.home, options.registry.pathOf(labels.project), request, () => readTask(request), options.fleet.get(issue.id)?.phase === "waiting", issue.description?.trim() || issue.title);
 		const task = frozen.task;
@@ -429,7 +431,7 @@ export class Dispatcher {
 			jobId: issue.id,
 			model: routing.model,
 			...(request.base ? { base: request.base } : {}),
-			...(request.fetch === false ? { fetch: false } : {}), ...(request.pr ? { pr: true } : {}),
+			...(request.fetch === false ? { fetch: false } : {}), ...(request.pr ? { pr: true } : {}), ...(resume ? { resume: true } : {}),
 		});
 		if (pre.status === "promote") {
 			return {
@@ -478,7 +480,9 @@ export class Dispatcher {
 				[...(request.attachments ?? []), ...(request.taskFile ? [request.taskFile] : [])]);
 			boundCheckedOut = bound !== undefined; // set first: a half-done checkout is detached too
 			const salvaged = bound ? (await checkoutBoundBranch({ git: options.git ?? defaultGit, worktree: lease.path, jobId: issue.id, head: bound.head, headSha: bound.headSha, now: now() })).salvaged : undefined;
-			if (!bound) {
+			// A resumed branch follows the bound rule on error: detached, never deleted.
+			if (!bound && resume && await this.#resumeJobBranch(lease.path, issue.id)) boundCheckedOut = true;
+			else if (!bound) {
 				await this.#createJobBranch(lease.path, issue.id, base);
 				branchCreatedHere = true;
 			}
@@ -743,6 +747,15 @@ export class Dispatcher {
 		throw new DispatchError(
 			`cannot create branch ${branch} at origin/${base} in ${worktree}: ${lastLine(switched.stderr) || lastLine(checkedOut.stderr)} — pick a new job id, or re-dispatch with pr <n> when this branch is an open PR's head`,
 		);
+	}
+
+	/** S10: a torn-down reopened job resumes its leftover branch exactly as left; false when there is none. */
+	async #resumeJobBranch(worktree: string, branch: string): Promise<boolean> {
+		const git = this.#options.git ?? defaultGit;
+		if ((await git(worktree, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])).status !== 0) return false;
+		const switched = await git(worktree, ["switch", branch]);
+		if (switched.status === 0) return true;
+		throw new DispatchError(`cannot resume branch ${branch} in ${worktree}: ${lastLine(switched.stderr)} — its commits stay on it; free the branch, then re-dispatch`);
 	}
 }
 
