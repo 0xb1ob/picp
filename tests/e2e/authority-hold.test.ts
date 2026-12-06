@@ -1,10 +1,11 @@
 /**
  * Self-review A1: a refused gate or plan authority decision holds ship admission in the escalation journal. Withdrawal,
  * planner teardown, deny/replan answers and parent restarts never release it; only an affirmative operator-quote or
- * authenticated delegated cp_decide naming the live id does. Cases H1–H10 and H15 of the approved plan.
+ * authenticated delegated cp_decide naming the live id does, or one later in its plan's lineage. H1–H10, H15, H19, H20.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -101,7 +102,8 @@ async function pipelineBench(t: TestContext, gateSteps: ScriptStep[]) {
 	] }));
 	const authorizer: Authorizer = { ask: async () => undefined };
 	const post = new CommandPost({ home: home.path, packageRoot: REPO_ROOT, parentEnv: { ...process.env, ...agentDir.env }, authorizer });
-	post.reviewRuns.wakeupPort = () => true;
+	// The in-process transport is its own arrival, so a later real parent never replays these verdicts before its prompt.
+	post.reviewRuns.wakeupPort = (wakeup) => (post.reviewRuns.confirm([ReviewRuns.deliveryKey(wakeup)]), true);
 	const pools: ReturnType<typeof enableTreehouse>[] = [];
 	for (const [index, name] of ["demo", "other"].entries()) {
 		await post.registry.register({ name, clone_url: repos[index]!.remote as string, delivery: "local" });
@@ -290,4 +292,92 @@ test("H9-H10, H6, H16: a schedule-run ship a real policy gate holds refuses befo
 	writeFileSync(join(b.home, paths.pipelineFile(policy.research_id)), "{ not json");
 	await b.refused(await b.ship("after corruption"), new RegExp(`pipeline file ${paths.pipelineFile(policy.research_id)} is unreadable`));
 	await b.accepted(await b.ship("other project", "other"));
+});
+
+test("H20: a stale consent never hides a fresh lineage approval of the listed ship; all stale still refuses", { skip: SKIP, timeout: 600_000 }, async (t) => {
+	const b = await pipelineBench(t, []);
+	const policy = await b.policyEscalated("digests");
+	const held = policy.held;
+	await b.post.tearDown(policy.research_id, { force: true });
+	await b.post.ledger().close(policy.research_id, "plan answered");
+	// No gate binding, so consent falls back to the artifact digest each approval recorded.
+	rmSync(join(b.home, paths.gateRunDir(policy.research_id, 1), "input-digest"), { force: true });
+	const digest = (body: string) => createHash("sha256").update(body).digest("hex");
+	const [old, current] = [`${ARTIFACT_BODY}\n# Old\n`, `${ARTIFACT_BODY}\n# Current\n`];
+	const at = (seconds: number) => isoTimestamp(new Date(Date.parse(held.created_at) + seconds * 1000));
+	// Two lineage approvals listing the ship, seeded at the journal boundary: the obsolete digest comes first.
+	const approval = (id: string, body: string, second: number) => ({ ...held, id, status: "answered", answer: "override", answered_by: "operator-quote",
+		created_at: at(second), answered_at: at(second + 1), authority_hold: { ...held.authority_hold!, artifact_sha256: digest(body) } });
+	const file = join(b.home, LAYOUT.escalationsFile);
+	const journal = JSON.parse(readFileSync(file, "utf8")) as { items: unknown[] };
+	writeFileSync(file, JSON.stringify({ ...journal, items: [...journal.items, approval("es-a20001", old, 10), approval("es-a20002", current, 20)] }));
+	writeFileSync(b.post.artifacts.file(policy.research_id), `${ARTIFACT_BODY}\n# Newer\n`);
+	await b.refused(policy.ship_id, new RegExp(`authority hold ${held.id} .*was released by es-a20002, but .*changed`));
+	// Before the fix only the first approval's stale digest was checked, so this dispatch was refused.
+	writeFileSync(b.post.artifacts.file(policy.research_id), current);
+	await b.accepted(policy.ship_id);
+});
+
+test("H19 (S6): an override in the reanchored plan's chain releases the replanned plan's hold for the ships it lists, until a later deny", { skip: SKIP, timeout: 900_000 }, async (t) => {
+	const steps: ScriptStep[] = [];
+	const b = await pipelineBench(t, steps);
+	b.post.mandates.issue({ projects: ["demo"], objective: "a1 lineage", ...GRANT, allowed_actions: ["implement"] });
+	const first = await b.policyEscalated("lineage");
+	const h1 = first.held.id;
+	const store = () => new EscalationStore({ home: b.home });
+	const parent = parents(b.home, b.provider, b.agentDir, "a1-h19");
+	(await parent(`Replan ${h1}.`, [quote("replan", h1, "replan", `Replan ${h1}.`)])).ok("replan");
+	await b.post.tearDown(first.research_id, { force: true });
+	const second = (await b.post.ledger().create({ title: "research: lineage, take 2", project: "demo", delivery: "pipeline", kind: "research" })).id;
+	await b.post.reanchorPipeline(first.research_id, second);
+	const [early, late] = [await b.ship("early ship"), await b.ship("late ship")];
+	for (const id of [early, late]) await b.post.ledger().addDep(id, second);
+	writeFileSync(b.post.artifacts.path(second), ARTIFACT_BODY);
+	steps.push(verdict(second, { verdict: "escalate", reasons: ["the plan still needs sign-off"] }));
+	assert.equal((await b.advanceThrough(second)).state, "escalated");
+	const [h2] = store().list({ kind: "conflicting_acceptance", jobId: second });
+	assert.deepEqual([...h2?.authority_hold?.ship_job_ids ?? []].sort(), [first.ship_id, early, late].sort(), "the reanchored hold lists every ship");
+
+	// T6 negative: a non-affirmative decision on the reanchored plan keeps the ship held.
+	(await parent(`Replan ${h2!.id}.`, [quote("replan", h2!.id, "replan", `Replan ${h2!.id}.`)])).ok("replan");
+	await b.post.ledger().close(second, "plan revised");
+	await b.refused(first.ship_id, new RegExp(`${first.ship_id}: refused before lease — authority hold ${h1} `));
+
+	// Both replacements offer the original's affirmative id next to approve/deny.
+	const replaced = await parent(`Replace ${h1} and ${h2!.id}.`, [call("r1", "cp_escalate", { action: "replace", escalation_id: h1 }),
+		call("r2", "cp_escalate", { action: "replace", escalation_id: h2!.id })]);
+	for (const id of ["r1", "r2"]) replaced.ok(id);
+	const [r1, r2] = [h1, h2!.id].map((id) => store().list().find((item) => item.replaces_escalation_id === id)!);
+	for (const rep of [r1, r2]) assert.deepEqual(rep!.options.map((option) => option.id), ["override", "approve", "deny"]);
+	(await parent(`Override ${r2!.id}.`, [quote("override", r2!.id, "override", `Override ${r2!.id}.`)])).ok("override");
+
+	// Journal times are whole seconds: restamp r1 at the boundary instead of waiting. A release must postdate r1.
+	const at = store().get(r2!.id)!.answered_at!;
+	const restamp = (id: string, field: "created_at" | "answered_at", value: string) => {
+		const file = join(b.home, LAYOUT.escalationsFile);
+		const journal = JSON.parse(readFileSync(file, "utf8")) as { items: { id: string }[] };
+		writeFileSync(file, JSON.stringify({ ...journal, items: journal.items.map((item) => item.id === id ? { ...item, [field]: value } : item) }));
+	};
+	restamp(r1!.id, "created_at", at);
+	await b.refused(early, new RegExp(`${early}: refused before lease — authority hold ${r1!.id} .*cp_decide ${r1!.id}`));
+	restamp(r1!.id, "created_at", isoTimestamp(new Date(Date.parse(at) - 1000)));
+	// Own chain: r2 and its own answer share one second; the answer names r2, so journal order releases it.
+	restamp(r2!.id, "created_at", at);
+
+	// S6: the override on the reanchored plan releases h1 for the ships r2 lists; before the fix both named h1. A ship
+	// h1's mandate covers but r2 does not list stays held by h1.
+	const unlisted = await b.ship("unlisted covered ship");
+	const admitted = await parent("Dispatch the ships.", [call("ship", "cp_dispatch", { job_id: first.ship_id, task: "Bump x.", fetch: false })],
+		[call("early", "cp_dispatch", { job_id: early, task: "Bump x.", fetch: false })]);
+	admitted.ok("ship", /accepted/);
+	admitted.ok("early", /accepted/);
+	for (const id of [first.ship_id, early]) await b.post.tearDown(id, { force: true });
+	await b.refused(unlisted, new RegExp(`${unlisted}: refused before lease — authority hold ${h1} .*cp_decide ${r1!.id}`));
+
+	// Earlier approve, later deny: a lineage deny after the release, or in its second, holds the ships again.
+	(await parent(`Deny ${r1!.id}.`, [quote("deny", r1!.id, "deny", `Deny ${r1!.id}.`)])).ok("deny");
+	const later = new RegExp(`${late}: refused before lease — authority hold ${h1} .*released by ${r2!.id}, but ${r1!.id} answered deny .*cp_escalate action replace escalation_id ${r1!.id}`);
+	await b.refused(late, later);
+	restamp(r1!.id, "answered_at", at);
+	await b.refused(late, later);
 });

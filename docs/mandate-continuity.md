@@ -14,6 +14,16 @@ Named issue and enrollment capture the job's project, kind, scope digest and adm
 
 Pause, revoke, explicit deadline, fulfillment, exclusions, exhausted limits, schedule authority, changed project/kind and newly added scope remain binding. Oversize or missing governing inputs refuse before authority commits; no partial scope is substituted.
 
+## Admission result
+
+An accepted `cp_dispatch` under a committed continuation returns `continuation`, one line read from the original grant:
+
+- **Scope**: original admitted work `O`, or successor `R` of `O`, counted as one logical job. Original scope only.
+- **Remaining budget**: USD and tokens left of the original caps, after worker, reviewer and late spend; job cap used. A newer grant adds nothing.
+- **Deadline versus expiry**: a default expiry only closed admission to new work and is not a completion deadline. An explicit expiry is a completion deadline and still binds.
+
+The line explains authority; it grants none. Pause, revoke or an exhausted cap still refuses the dispatch. Risk gating is unchanged: a keyword-only high against a recorded low stays a `risk_warning` on the result and in the run journal, never relayed or escalated. An assessed or recorded high gates once.
+
 ## Original work and successors
 
 For the original job O, normal `cp_dispatch` uses its frozen task; a live worker continues through `cp_send`. Continuation itself changes no dependency.

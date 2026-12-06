@@ -55,6 +55,8 @@ export interface DispatchRequest extends PickRequest {
 export interface DispatchResult {
 	job_id: string;
 	mandate_id?: string;
+	/** A committed continuation's admission: successor scope, remaining original budget, deadline versus expiry. */
+	continuation?: string;
 	worker: string;
 	worktree: string;
 	branch: string;

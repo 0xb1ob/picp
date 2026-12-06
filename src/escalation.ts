@@ -392,13 +392,17 @@ export class EscalationStore {
 			const linked = items.find((entry) => entry.replaces_escalation_id === id);
 			if (linked && linked.status !== "open") throw new EscalationError(`${id} was already replaced by ${linked.id} (${linked.status}); replace ${linked.id} instead`);
 			if (linked) { result = linked; return items; }
+			// The original's affirmative ids (a gate's override) stay answerable next to approve/deny.
+			const options = [...original.options.filter((option) => HOLD_RELEASES.has(option.id)), ...HOLD_REPLACEMENT_OPTIONS]
+				.filter((option, index, all) => all.findIndex((entry) => entry.id === option.id) === index);
+			const releasing = options.filter((option) => HOLD_RELEASES.has(option.id)).map((option) => option.id).join(" or ");
 			const replacement: Escalation = {
 				schema_version: SCHEMA_VERSION, id: this.#mintId(items), job_ids: original.job_ids, kind: original.kind,
-				question: "", options: HOLD_REPLACEMENT_OPTIONS, recommended: "deny", mandate_id: original.mandate_id,
+				question: "", options, recommended: "deny", mandate_id: original.mandate_id,
 				mandate_clause: original.mandate_clause, evidence_paths: original.evidence_paths, created_at: isoTimestamp(this.#now()),
 				status: "open", authority_hold: original.authority_hold, replaces_escalation_id: id,
 			};
-			replacement.question = `${replacement.id} replaces ${id} (${original.status}) and keeps its authority hold on ${original.authority_hold.ship_job_ids?.join(", ") ?? `mandate ${original.authority_hold.mandate_id ?? "none"}`}: release it for implementation? Only cp_decide ${replacement.id} with an operator answer naming ${replacement.id} releases it.`.slice(0, ESCALATION_QUESTION_MAX_CHARS);
+			replacement.question = `${replacement.id} replaces ${id} (${original.status}) and keeps its authority hold on ${original.authority_hold.ship_job_ids?.join(", ") ?? `mandate ${original.authority_hold.mandate_id ?? "none"}`}: release it for implementation? Only cp_decide ${replacement.id} with an operator answer of ${releasing} naming ${replacement.id} releases it.`.slice(0, ESCALATION_QUESTION_MAX_CHARS);
 			const parsed = validateEscalation(replacement);
 			if (!parsed.ok) throw new EscalationError(`refusing to write an invalid escalation:\n  ${parsed.errors.join("\n  ")}`);
 			result = parsed.value;

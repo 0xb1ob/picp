@@ -120,6 +120,7 @@ defaults/routing.default.json  shipped default rubric template (tracked; cp-defa
         review/artifact.md  the reviewer's whole world: a copy of the artifact
       review-<attempt>/   one diff-review attempt's reviewer run
         pending.json      a reviewer is running (spec 2026-09-05)
+        verdict-unacked.json  its sent cp-verdict, until the parent's context shows it (also under gate-<attempt>/)
       quality.json        the opt-in pre-gate panel's report (T22)
       quality-<slot>/     one voter's run (events, status, verdict)
       quality-panel/pending.json  the panel is running (spec 2026-09-05)
@@ -4550,6 +4551,30 @@ them.
   decision is finished at `session_start` as an operational fault (the ladder
   retries); its wake-up is sent only when `handed_back` is true. The quality
   panel writes no report for an orphan: it runs again.
+- **Acknowledged arrival.** A decided attempt's `cp-verdict` is kept as
+  `verdict-unacked.json` in its attempt directory from the moment `finish`
+  returns it (before `pending.json` goes, the handback and `beforeWakeup`)
+  until the message is seen in the parent's context, keyed
+  `job|surface|attempt` (plus `|head` for a diff review), never by the job's
+  report generation. The same `session_start` sweep replays a leftover once,
+  staleness-checked like any wake-up; one never sent gets the live order around
+  its send (`beforeWakeup`, send, `afterWakeup`), an ordinary replay only sends.
+  A decided attempt whose `pending.json` remains with no record (a crash inside
+  `finish`) gets its wake rebuilt from the decision (gate and diff review,
+  directive `act on next`) and replayed the same way; a decision that cannot be
+  read keeps the marker, is journaled (`review_orphaned`) and is retried by the
+  next sweep, while a readable but invalid one is nothing to recover.
+  A handed-back orphan's wake is recorded before its marker is cleared. A record
+  that cannot be written keeps `pending.json` as the recoverable marker until a
+  later write succeeds, the verdict arrives, or it expires. Before every send the
+  record is marked `attempting`; only the port's answer replaces that with
+  `sent`, so a send interrupted after the transport took it counts as accepted.
+  One withheld (a known outcome) since its first send and past
+  `CP_REVIEW_SUPPRESSION_SECONDS` is expired, at the sweep or live, never sent
+  again; one a transport accepted, or may have, only leaves memory and stays for
+  the next parent. A replay keeps that first send time, so restarts never extend the
+  lifetime. A registry with no wake-up transport writes no record: it announces
+  nothing, so nothing is owed.
 - **A finish that throws.** `review_orphaned` is journaled. With no decision on
   disk, `finish` runs once more with `{ operational: "reviewer finish failed: …" }`
   (one line, at most 400 characters): the attempt is decided
@@ -5140,9 +5165,20 @@ continuation and lease: a ship is refused when an unreleased hold in its project
 mandate covers it (a recorded mandate that no longer exists holds the whole project). Research is never held. Release is
 derived from the journal only (`releasesHold`): an `answered` record in the hold's chain whose option is `override` or
 `approve`, by `operator-quote` or `operator-delegated` with `send_id` and `delegation_rule`. Withdrawal, `deny`,
-`replan`, a mandate basis, a planner teardown, a ledger close or drop and a parent restart release nothing. The hold
+`replan`, a mandate basis, a planner teardown, a ledger close or drop and a parent restart release nothing.
+Never-stuck PR4 (S6): an affirmative answer on any hold in the plan's lineage (a gate replacement, or a pipeline reanchor
+via `superseded_by` or `pipeline-reanchor.json`) releases it too, for a ship that releasing hold's `ship_job_ids` lists,
+when the answer postdates the held record (a same-second tie holds) and no non-releasing answer (deny, replan, drop) on
+another chain in the lineage comes at or after it; that later-answer rule also re-holds a release on the hold's own
+chain, whose mandate-covered ships it still releases. `staleConsent` then runs on the releasing record's hold.
+Deliberate (operator ruling on PR #934 review 2): `ship_job_ids` membership and strictly later timestamps apply only to a
+release from another hold in the lineage. A hold's own chain held a mandate-covered ship through its mandate, so answering
+it releases exactly what it held, and no hold can list a ship created after it, so membership there would hold such
+ships forever. An own-chain answer names that hold, so journal order decides it and a same-second answer releases.
+Every qualifying answer is tried, so one stale consent never hides a fresh one; the ship is refused only when all are stale. The hold
 cannot be reopened: `cp_escalate action:replace escalation_id:<es-…>` on a closed, unreleased hold writes one open
-linked record (`replaces_escalation_id`, approve/deny, the same hold, evidence and mandate); a retry returns that
+linked record (`replaces_escalation_id`, the original's affirmative ids such as `override` plus approve/deny, the same
+hold, evidence and mandate); a retry returns that
 record, a closed replacement is replaced in turn, and cp_decide must name the replacement's own id; a producer re-raise of
 the same source, kind and gate attempt joins the unreleased chain the same way. An escalated policy
 pipeline (its latest gate verdict's `cause`) with no hold record refuses its ship until `cp_pipeline advance` records

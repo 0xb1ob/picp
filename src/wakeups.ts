@@ -781,14 +781,14 @@ export function verdictStamp(
 	};
 }
 
-/** `${job}|${surface}|${attempt}` for a `cp-verdict` message, else nothing. Never throws. */
+/** `job|surface|attempt` (`|head` for a diff review) of a `cp-verdict` message, else nothing. Never throws. */
 export function verdictKeysFromMessage(message: unknown): string[] {
 	if (!message || typeof message !== "object") return [];
 	const carrier = message as WakeupCarrier;
 	if (carrier.customType !== VERDICT_MESSAGE_TYPE) return [];
 	const stamp = wakeupStampOf(carrier);
 	if (!stamp || stamp.kind !== "verdict" || !stamp.job_id || !stamp.keys || stamp.keys.length < 2) return [];
-	return [`${stamp.job_id}|${stamp.keys[0]}|${stamp.keys[1]}`];
+	return [`${stamp.job_id}|${stamp.keys[0]}|${stamp.keys[1]}${stamp.keys[2] ? `|${stamp.keys[2]}` : ""}`];
 }
 
 // ---------------------------------------------------------------------------
