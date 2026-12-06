@@ -366,9 +366,9 @@ export class Teardown {
 			} }),
 			...(runStatus ? { usage: runStatus.usage } : {}),
 		});
-		if (unreported) this.#options.journal?.(killedUnreportedWakeup(this.#options.home, record, closedAt, options.authorization));
 		runs.close(jobId);
 		const ledgerClose = await closeTornDownLedgers(this.#options.home, closedRecord, this.#options.ledger, this.#options.journal, step, unrecorded);
+		if (unreported) this.#options.journal?.(killedUnreportedWakeup(this.#options.home, record, closedAt, options.authorization, ledgerClose));
 		await withdrawHumanReview(this.#options.home, closedRecord, this.#options.journal); // picp-pvo
 
 		let artifactsRemoved = false;

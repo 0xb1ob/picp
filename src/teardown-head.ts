@@ -251,7 +251,8 @@ function readPendingStep(file: string, record: FleetRecord): { step: LedgerStep 
 		if (doc.job_id !== record.job_id || doc.closed_at !== record.closed_at) return { error: "it records another teardown" };
 		const step = doc.step;
 		if (step === null) return { step: undefined };
-		if (typeof step === "string" && step.length <= CLOSE_REASON_MAX && CLOSE_REASON.test(step)) return { step };
+		const gate = typeof step === "string" && step.startsWith("gated: ") ? gatedReason(step.slice("gated: ".length)) === step : true;
+		if (typeof step === "string" && step.length <= CLOSE_REASON_MAX && CLOSE_REASON.test(step) && gate) return { step };
 		if (plainObject(step) && exactKeys(step, ["label", "note"]) && (TORN_DOWN_LABELS as readonly unknown[]).includes(step.label) &&
 			typeof step.note === "string" && step.note.startsWith("torn down (")) return { step: { label: step.label as string, note: step.note } };
 		return { error: "its step is not a close reason, a reopen or null" };
@@ -396,9 +397,19 @@ export function forcedShutdownFacts(unreported: GateFailure | undefined, options
 	};
 }
 
+/** The ledger line follows what the teardown's ledger step did, so a closed row is never sent to cp_job drop. */
+function killedLedgerLine(id: string, outcome?: LedgerCloseOutcome): string {
+	if (outcome?.closed.includes(id)) return `  ledger: this teardown closed the row; there is nothing to drop.`;
+	const reopened = outcome?.reopened?.find((entry) => entry.job_id === id);
+	if (reopened) return `  ledger: reopened for a decision (${reopened.note}); cp_next lists it — cp_dispatch ${id} with a new brief, or cp_job drop ${id} with a reason.`;
+	const failed = outcome?.failed.find((entry) => entry.job_id === id);
+	if (failed) return `  ledger: the teardown's ledger step failed (${failed.error}); re-run cp_teardown ${id} to retry it before any cp_job drop.`;
+	return `  ledger: the job stays open and its dependents stay blocked; going on without it is cp_job drop ${id} with a reason, then the operator's proceed/drop/reopen answer (cp_next raises it under an active mandate).`;
+}
+
 /** The durable notice of a killed_unreported teardown: no keys, so a done job never stales it. */
 export function killedUnreportedWakeup(home: string, record: FleetRecord, closedAt: string,
-	authorization?: { by: string; quote: string }): DurableWakeupInput {
+	authorization?: { by: string; quote: string }, ledger?: LedgerCloseOutcome): DurableWakeupInput {
 	const artifact = join(home, paths.artifactFile(record.job_id));
 	const bytes = existsSync(artifact) ? statSync(artifact).size : undefined;
 	const by = authorization ? `${authorization.by} "${authorization.quote.slice(0, 300)}"` : "no operator quote recorded (direct API force)";
@@ -409,7 +420,7 @@ export function killedUnreportedWakeup(home: string, record: FleetRecord, closed
 			`[${record.project}] ${record.job_id}: killed_unreported — cp_teardown force ended a live worker that never filed a report.`,
 			`  result: none received; ${bytes !== undefined ? `artifact: ${artifact} (${bytes} bytes, unread)` : "artifact: none"}.`,
 			`  relay: "no report" for ${record.job_id} — never a finding, a summary or "done".`,
-			`  ledger: the job stays open and its dependents stay blocked; going on without it is cp_job drop ${record.job_id} with a reason, then the operator's proceed/drop/reopen answer (cp_next raises it under an active mandate).`,
+			killedLedgerLine(record.job_id, ledger),
 			`  authorized by ${by}.`,
 		].join("\n"),
 	};
@@ -433,9 +444,15 @@ function headline(summary: string): string {
 	return summary.trim().split("\n")[0] ?? summary.trim();
 }
 
+/** The one rule a gate close reason is made by (derivedCloseReason) and checked by (a replay): a non-empty verdict. */
+function gatedReason(verdict: string | undefined): string | undefined {
+	return verdict ? `gated: ${verdict}` : undefined;
+}
+
 export function derivedCloseReason(record: Pick<FleetRecord, "delivery">, envelope: Envelope, verdict?: string): string {
 	if (record.delivery === "answer") return `answered: ${headline(envelope.summary)}`;
-	if (verdict) return `gated: ${verdict}`;
+	const gated = gatedReason(verdict);
+	if (gated) return gated;
 	const artifact = envelope.artifact_path?.trim();
 	return `researched: ${artifact && artifact.length > 0 ? artifact : headline(envelope.summary)}`;
 }

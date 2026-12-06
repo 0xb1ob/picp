@@ -206,7 +206,9 @@ for (const [mode, title] of [
    const stepFile = join(s.home, paths.runDir(live.jobId), "ledger-step.json");
    const recorded = readFileSync(stepFile, "utf8");
    assert.equal(JSON.parse(recorded).step, "torn down unlanded: done — Opened a PR.", "the resolved step is recorded");
-   for (const malformed of ["{torn", JSON.stringify({ ...JSON.parse(recorded), step: [] }), JSON.stringify({ ...JSON.parse(recorded), schema_version: 2 })]) {
+   // `gated: ` without a verdict is no reason the producer writes, so it must not close the row either.
+   for (const malformed of ["{torn", JSON.stringify({ ...JSON.parse(recorded), step: [] }), JSON.stringify({ ...JSON.parse(recorded), schema_version: 2 }),
+    JSON.stringify({ ...JSON.parse(recorded), step: "gated: " })]) {
     writeFileSync(stepFile, malformed);
     const unusable = await s.post.tearDown(live.jobId);
     assert.match(unusable.ledger_close_error ?? "", /ledger step .* is unusable/, malformed);
@@ -257,6 +259,24 @@ test("S18: a dispatched board job torn down unreported closes its ledger row", {
  assert.equal(s.post.fleet.require(job.id).phase, "done");
  const row = await s.post.ledger().show(job.id);
  assert.deepEqual([row.status, row.close_reason], ["closed", "torn down unreported"]);
+});
+
+// S10 final fix: a forced teardown that kills an unreported research worker closes its row, so the killed_unreported
+// wake-up must say so instead of sending the operator to cp_job drop a row that is already closed.
+test("S18: a killed_unreported wake-up follows the ledger close and never asks to drop a closed row", { skip: SKIP, timeout: 180_000 }, async (t) => {
+ const s = await startStack(t);
+ const job = await s.post.ledger().create({ title: "S18 killed research", project: "demo", delivery: "local", kind: "research" });
+ const model = s.provider.addScript("s18-killed", [{ kind: "text", text: "No report." }], { onExhausted: "repeat" });
+ routeNamed(s.home, [model]);
+ s.agentDir.writeModels(s.provider);
+ assert.equal((await s.post.dispatch({ jobId: job.id, task: "Investigate and never report.", model, fetch: false })).receipt, "accepted");
+ const result = await s.post.tearDown(job.id, { force: true, authorization: { by: "operator-quote", quote: "Close it." } });
+ assert.deepEqual([result.torn_down, result.killed_unreported], [true, true]);
+ assert.equal((await s.post.ledger().show(job.id)).close_reason, "torn down unreported");
+ const wakeups = JSON.parse(readFileSync(join(s.home, LAYOUT.wakeupsFile), "utf8"));
+ const killed = [...wakeups.pending, ...wakeups.delivered].find((entry: { id: string }) => entry.id.startsWith(`killed-unreported:${job.id}:`));
+ assert.match(killed?.content ?? "", /this teardown closed the row; there is nothing to drop/, JSON.stringify(killed));
+ assert.doesNotMatch(killed?.content ?? "", /cp_job drop/);
 });
 
 // S10 (operator option 2): a blocked ship with no PR left in_progress after teardown was stuck. It returns to open with
