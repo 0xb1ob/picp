@@ -1502,8 +1502,9 @@ test("#648: cp_pipeline start carries implementer_model through the tool; recove
 });
 
 // R1 D2: a pipeline ship whose own advance could not spawn is started by cp_dispatch with the operator's pick; advance
-// only observes it, and cp_pipeline recover routes freshly. Negative control: copying the pick to implementer_model.
-test("D2-pipeline: a picked ship advances by observation, recovers on the rubric, and never pins the pick", { skip: SKIP, timeout: 600_000 }, async (t) => {
+// only observes it, and cp_pipeline recover of the same job id replays it.
+// Negative control: copying the pick to implementer_model.
+test("D2-pipeline: a picked ship advances by observation, recovers on its replayed pick, and never pins the pick", { skip: SKIP, timeout: 600_000 }, async (t) => {
 	const steps: ScriptStep[] = [];
 	const b = await bench(t, steps);
 	const file = join(b.home, LAYOUT.routingFile);
@@ -1525,7 +1526,7 @@ test("D2-pipeline: a picked ship advances by observation, recovers on the rubric
 	assert.deepEqual([advanced.next, b.post.fleet.require(ids.shipId).worker.pid], ["wait", picked.worker.pid], advanced.message);
 	assert.equal(b.post.pipeline().store.require(ids.researchId).implementer_model, undefined, "the pick is never a pin");
 
-	// The P11d-recover choreography, then recover: the rubric decides, the pick stays in the original attempt only.
+	// The P11d-recover choreography, then recover of the same job id: the claimed pick is replayed, nothing is re-claimed.
 	const failure = { class: "crash" as const, message: "worker died", at: isoTimestamp() };
 	b.post.runs.open(ids.shipId).markFailure(failure);
 	await b.post.fail(ids.shipId, failure);
@@ -1534,10 +1535,10 @@ test("D2-pipeline: a picked ship advances by observation, recovers on the rubric
 	await b.post.pipeline().recoverShip(ids.researchId);
 	const recovered = b.post.fleet.require(ids.shipId);
 	const routed = routedOf(b, ids.shipId) ?? {};
-	assert.deepEqual([recovered.worker.model, recovered.routing?.operator_pick, routed.source, routed.model, routed.operator_pick, routed.prior_pick_attempt],
-		[implementer, undefined, "rubric", implementer, undefined, picked.routing!.operator_pick!.attempt_id]);
-	const snapshot = JSON.parse(readFileSync(join(b.home, LAYOUT.runs, ids.shipId, "attempts", `${picked.routing!.operator_pick!.attempt_id}.json`), "utf8"));
-	assert.deepEqual([snapshot.worker.model, snapshot.routing.operator_pick.quote], [b.named, quote.quote]);
+	assert.deepEqual([recovered.worker.model, recovered.routing?.operator_pick, routed.source, routed.model, routed.operator_pick, routed.replayed_pick],
+		[b.named, picked.routing!.operator_pick, "override", b.named, picked.routing!.operator_pick, picked.routing!.operator_pick!.attempt_id]);
+	assert.notEqual(implementer, b.named, "the rubric would have chosen another model");
+	assert.equal(existsSync(join(b.home, LAYOUT.runs, ids.shipId, "attempts")), false, "a replay freezes no replaced attempt");
 	assert.deepEqual([b.post.pipeline().store.require(ids.researchId).implementer_model, readFileSync(taskFile, "utf8"), readFileSync(file, "utf8")], [undefined, task, routing]);
 	await b.post.tearDown(ids.shipId, { force: true });
 

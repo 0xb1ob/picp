@@ -207,7 +207,7 @@ export function verifyOperatorPick(home: string, ref: OperatorModelPickReference
 	// The bridge proved the name unique at issue; the registry snapshot may have changed since, so this re-checks the fit.
 	if (!quoteNamesModel(proof.quote, model!) && !wordsFitModel(proof.quote, model!)) fail("operator_pick_fabricated", `the quote does not name ${model} as a whole provider/model token, and none of its words fit ${model}`);
 	if (existsSync(claimFile(home, "proof", proof.proof_id))) fail("operator_pick_consumed", `proof ${proof.proof_id} was already used`);
-	if (existsSync(claimFile(home, "job", jobId))) fail("operator_pick_consumed", `${jobId} already had its one operator pick; omit model to let routing decide`);
+	if (existsSync(claimFile(home, "job", jobId))) fail("operator_pick_consumed", `${jobId} already had its one operator pick; omit operator_quote to replay it, or dispatch a new job id`);
 	const stateDir = stateDirOf(home);
 	const sessionFile = proof.source.session_file;
 	if (!readOperatorSessions(join(resolve(home), layoutForHome("multi", home).sessions)).some((session) => session.file === sessionFile)) {
@@ -265,11 +265,41 @@ export function pickedJobClaim(home: string, jobId: string): OperatorModelPickCl
 	return claim;
 }
 
+/** The job's spent pick again, from its claim and proof: a capability for that model (and CLI), never claimed anew. */
+export function replayJobPick(home: string, jobId: string): { pick: VerifiedPick; record: OperatorPickRecord } | undefined {
+	const claim = pickedJobClaim(home, jobId);
+	if (!claim) return undefined;
+	// SAFETY: pickedJobClaim checked this file against both proof schemas and the claim's source hash.
+	const proof = readRecord(proofFile(home, claim.proof_id)) as unknown as OperatorModelPickProof | OperatorDriverPickProof;
+	const driver = "driver" in proof ? (proof.driver as RoutingDriver) : undefined;
+	const pick: VerifiedPick = Object.freeze({ model: proof.model, proof, ...(driver ? { driver } : {}) });
+	VERIFIED.add(pick);
+	const { text: _text, ...source } = proof.source;
+	return { pick, record: { proof_id: proof.proof_id, attempt_id: claim.attempt_id, model: proof.model, quote: proof.quote, source } };
+}
+
+const attemptFile = (home: string, jobId: string, attemptId: string): string =>
+	join(resolve(home), layoutForHome("multi", home).runs, jobId, "attempts", `${attemptId}.json`);
+
+/**
+ * The picked attempt's worker and routing: the record that carries its pick, else its frozen snapshot (legacy retry),
+ * which counts only when its worker (model, CLI), routing and pick all match the backed claim.
+ */
+export function pickedAttempt(home: string, jobId: string, attemptId: string, pick: VerifiedPick, record: FleetRecord | undefined): Pick<FleetRecord, "worker" | "routing"> | undefined {
+	if (record?.routing?.operator_pick?.attempt_id === attemptId) return record;
+	const snapshot = readRecord(attemptFile(home, jobId, attemptId)) as { job_id?: unknown; attempt_id?: unknown; worker?: Partial<FleetRecord["worker"]> | null; routing?: FleetRecord["routing"] | null } | undefined;
+	const worker = snapshot?.worker, held = snapshot?.routing?.operator_pick;
+	const cli = worker?.driver === undefined || worker.driver === "claude" || worker.driver === "codex" ? (worker?.driver ?? "pi") : undefined;
+	const matches = snapshot?.job_id === jobId && snapshot.attempt_id === attemptId && typeof worker === "object" && worker !== null && worker.model === pick.model &&
+		cli !== undefined && (!pick.driver || pick.driver === cli) && held?.attempt_id === attemptId && held.proof_id === pick.proof.proof_id && held.model === pick.model;
+	return matches ? (snapshot as unknown as Pick<FleetRecord, "worker" | "routing">) : undefined;
+}
+
 /** Freeze the picked attempt (worker + routing) once, before a later attempt replaces the fleet record. */
 export function snapshotPickedAttempt(home: string, record: FleetRecord): void {
 	const pick = record.routing?.operator_pick;
 	if (!pick) return;
-	const file = join(resolve(home), layoutForHome("multi", home).runs, record.job_id, "attempts", `${pick.attempt_id}.json`);
+	const file = attemptFile(home, record.job_id, pick.attempt_id);
 	const snapshot = { version: 1, job_id: record.job_id, attempt_id: pick.attempt_id, worker: record.worker, routing: record.routing };
 	if (createOnce(file, snapshot)) return;
 	if (JSON.stringify(readRecord(file)) !== JSON.stringify(snapshot)) {
