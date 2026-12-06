@@ -8,7 +8,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, realpathSync, renameSyn
 import { join, resolve } from "node:path";
 import { hitsNeedle } from "../mandate.ts";
 import { workflowScopeRefusal } from "../workflow-scope.ts";
-import { repairBinding } from "../repair-binding.ts";
+import { type RepairBinding, repairBinding } from "../repair-binding.ts";
 import { verifyRepair } from "./native-repair.ts";
 import { exec, FORGE_PR_FILE, type ForgeJob, type RecordedPr, recordedPr } from "./native-gh-read.ts";
 import { workerSigning } from "./worker-signing.ts";
@@ -266,14 +266,34 @@ export async function gitMerge(job: ForgeJob, args: { ref: string }, options: Om
 type Checkpoint = { head: string; pushed: boolean; error?: string } | { error: string };
 
 /**
- * Commits the worktree's WIP after a freeze aborted the turn (`git add -A` honours .gitignore), then pushes it to
- * origin/<job> best effort, never forced: a failed push is `pushed: false` with its error, still a checkpoint.
+ * Pushes checkpoint `head` best effort, never forced: when bound, only through verifyRepair (fast-forward of the PR
+ * head), never origin/<job>; unbound, to origin/<job>. A failed push is `pushed: false` with its error.
  */
-export function checkpointCommit(worktree: string, branch: string, env: NodeJS.ProcessEnv = process.env): Checkpoint {
+export async function pushCheckpoint(job: ForgeJob, head: string, env: NodeJS.ProcessEnv, binding: RepairBinding | undefined, hooksOff = false): Promise<Checkpoint> {
+	if (binding) {
+		try { await verifyRepair(job, binding, env, true); }
+		catch (error) { return { head, pushed: false, error: `${(error as Error).message}; hand off to the operator` }; }
+		return { head, pushed: true };
+	}
+	const branch = job.job_id;
+	if (!branch || ["main", env.CP_BASE_BRANCH?.trim()].includes(branch)) return { head, pushed: false, error: `no job branch to push (${branch || "unset"})` };
+	const pushed = await exec("git", [...(hooksOff ? GIT_HOOKS_OFF : []), "push", "-q", "origin", `HEAD:refs/heads/${branch}`], job.worktree, env);
+	if (pushed.ok) return { head, pushed: true };
+	return { head, pushed: false, error: workflowScopeRefusal(pushed.out) ?? pushed.out.slice(0, 500) };
+}
+
+/**
+ * Commits the worktree's WIP after a freeze aborted the turn (`git add -A` honours .gitignore), then pushCheckpoint.
+ * `pr`: the repair binding must exist (null when unbound), so a pr job never guesses its push target.
+ */
+export async function checkpointCommit(job: ForgeJob, env: NodeJS.ProcessEnv, pr: boolean): Promise<Checkpoint> {
 	const bounded = (error: unknown) => (error as Error).message.slice(0, 500);
+	const worktree = job.worktree;
+	let binding: RepairBinding | undefined;
 	let head: string;
 	let git: (args: string[]) => string;
 	try {
+		binding = repairBinding(job.runDir, pr);
 		const gitEnvironment = { ...env, ...commitIdentityEnv(worktree), ...workerSigning(env, worktree).env };
 		const options: ExecFileSyncOptionsWithStringEncoding = {
 			cwd: worktree, env: gitEnvironment, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
@@ -285,13 +305,7 @@ export function checkpointCommit(worktree: string, branch: string, env: NodeJS.P
 	} catch (error) {
 		return { error: bounded(error) };
 	}
-	if (!branch || ["main", env.CP_BASE_BRANCH?.trim()].includes(branch)) return { head, pushed: false, error: `no job branch to push (${branch || "unset"})` };
-	try {
-		git(["push", "-q", "origin", `HEAD:refs/heads/${branch}`]);
-		return { head, pushed: true };
-	} catch (error) {
-		return { head, pushed: false, error: workflowScopeRefusal(String((error as Error).message)) ?? bounded(error) };
-	}
+	return pushCheckpoint(job, head, env, binding);
 }
 
 const UNSTAGE_BATCH = 500;
@@ -355,16 +369,7 @@ export async function codexCheckpointCommit(job: ForgeJob, options: CodexCheckpo
 		...(hits.length > 0 ? { excluded: hits.slice(0, GATE_NAMES_MAX) } : {}), ...(held.length > 0 ? { unreviewed: held.slice(0, GATE_NAMES_MAX) } : {}),
 	};
 	if (!options.push) return { head: head.out, pushed: false, ...excluded };
-	if (binding) {
-		try { await verifyRepair(job, binding, options.env, true); }
-		catch (error) { return { head: head.out, pushed: false, error: `${(error as Error).message}; hand off to the operator`, ...excluded }; }
-		return { head: head.out, pushed: true, ...excluded };
-	}
-	const branch = job.job_id;
-	if (!branch || ["main", options.env.CP_BASE_BRANCH?.trim()].includes(branch)) return { head: head.out, pushed: false, error: `no job branch to push (${branch || "unset"})`, ...excluded };
-	const pushed = await exec("git", [...GIT_HOOKS_OFF, "push", "-q", "origin", `HEAD:refs/heads/${branch}`], job.worktree, options.env);
-	if (pushed.ok) return { head: head.out, pushed: true, ...excluded };
-	return { head: head.out, pushed: false, error: workflowScopeRefusal(pushed.out) ?? bounded(pushed.out), ...excluded };
+	return { ...(await pushCheckpoint(job, head.out, options.env, binding, true)), ...excluded };
 }
 
 const COMMENT_BODY = { type: "string", minLength: 1, maxLength: BODY_MAX } as const;

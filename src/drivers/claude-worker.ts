@@ -339,7 +339,7 @@ async function serve(first: string | undefined): Promise<number> {
 		freezing = false;
 		// A named stop (auth, lockdown, window) wins over the freeze: no checkpoint, and its non-zero exit is kept.
 		const named = end?.kind === "stop" && end.stop !== "other" ? end.stop : undefined;
-		const outcome = named ? { error: `the turn ended on a named stop (${named}); nothing was checkpointed` } : checkpointCommit(env.CP_WORKTREE ?? "", env.CP_JOB_ID ?? "", env);
+		const outcome = named ? { error: `the turn ended on a named stop (${named}); nothing was checkpointed` } : await checkpointCommit({ job_id: env.CP_JOB_ID ?? "", worktree: env.CP_WORKTREE ?? "", runDir: env.CP_RUN_DIR ?? "" }, env, env.CP_DELIVERY === "pr");
 		if (!named) write({ type: "native_checkpoint", ...outcome });
 		for (const answer of checkpointReplies.splice(0)) answer("head" in outcome ? { success: true, data: outcome } : { success: false, ...outcome });
 		if (named) return code;
