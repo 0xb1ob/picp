@@ -212,9 +212,16 @@ test("direct expired dispatch rejects added scope then delivers complete governi
 	assert.equal(provider.requests("continuation-worker").length, 0);
 	post.mandates.issue({ projects: ["demo"], objective: "Independent new project work", expiry: "2099-01-01T00:00:00Z",
 		spend_cap: { usd: 200, tokens: 10_000_000 }, job_cap: 2, ask_on: [] });
+	post.mandates.pause(grant.id);
+	await assert.rejects(post.dispatch({ jobId: job.id, task, fetch: false }), /paused/);
+	assert.equal(post.fleet.get(job.id), undefined);
+	post.mandates.resume(grant.id);
 	const accepted = await post.dispatch({ jobId: job.id, task, fetch: false });
 	assert.equal(accepted.receipt, "accepted");
 	assert.equal("mandate_id" in accepted ? accepted.mandate_id : undefined, grant.id);
+	const limits = "continuation" in accepted ? accepted.continuation ?? "" : "";
+	assert.match(limits, new RegExp(`under ${grant.id}: original admitted work ${job.id}, original scope only; remaining \\$100\\.00 of \\$100\\.00 and 10000000 of 10000000 tokens`));
+	assert.match(limits, new RegExp(`expiry ${expiry} closed admission to new work and is not a completion deadline`));
 	await waitFor(() => provider.requests("continuation-worker"), (requests) => requests.length >= 2,
 		{ timeoutMs: 30_000, what: "worker reading complete continuation input" });
 	const requests = provider.requests("continuation-worker").map((request) => JSON.stringify(request.body));
@@ -231,6 +238,50 @@ test("direct expired dispatch rejects added scope then delivers complete governi
 	assert.equal(readFileSync(originalTaskFile, "utf8"), originalBytes);
 	post.mandates.revoke(grant.id, { by: "parent" });
 	assert.throws(() => post.mandates.assertPermitted("promote", { jobId: job.id, project: "demo", kind: "research" }, post.fleet.read().jobs), /revoked/);
+});
+
+// Review regression: a late charge landing while the lease is taken must reach both the worker's budget limit and the
+// receipt; a receipt rendered at permission time advertised $1 more than the worker was assigned.
+test("continuation receipt renders the worker's own budget snapshot when a late charge lands during the lease", {
+	timeout: 90_000, skip: treehouseAvailable() ? false : "requires treehouse",
+}, async (t) => {
+	const home = createScratchHome();
+	const repo = createScratchRepo({ name: "demo", files: { "README.md": "# demo\n" } });
+	const provider = await MockProvider.start();
+	const model = provider.addScript("snapshot-worker", [{ kind: "text", text: "received" }, { kind: "text", text: "received" }]);
+	const agent = createAgentDir({ provider });
+	agent.writeModels(provider);
+	initJobsDocument(home.path, "cp");
+	mkdirSync(join(home.path, LAYOUT.data), { recursive: true });
+	writeFileSync(join(home.path, LAYOUT.routingFile), JSON.stringify({ schema_version: SCHEMA_VERSION, allow: ["mock/*"], rubric: [{ id: "planner", role: "planner", model }] }));
+	writeFileSync(join(home.path, LAYOUT.data, "budgets.json"), JSON.stringify({ schema_version: 1, per_job_tokens: 10_000_000, per_job_cost_usd: 100, warn_ratio: 0.9, spawn_cap: 3 }));
+	const post = new CommandPost({ home: home.path, packageRoot: REPO_ROOT, parentEnv: { ...process.env, ...agent.env } });
+	let pool: ReturnType<typeof enableTreehouse> | undefined;
+	t.after(async () => { await post.shutdown(); await provider.stop(); pool?.cleanup(); agent.cleanup(); repo.cleanup(); home.cleanup(); });
+	await post.registry.register({ name: "demo", clone_url: repo.remote as string, delivery: "local" });
+	const clone = post.registry.pathOf("demo");
+	execFileSync("git", ["clone", "--quiet", repo.remote as string, clone]);
+	pool = enableTreehouse(clone, { maxTrees: 3 });
+	const first = await post.ledger().create({ title: "First admitted research", description: "Research the first admitted scope.", project: "demo", kind: "research", delivery: "local" });
+	const second = await post.ledger().create({ title: "Second admitted research", description: "Research the second admitted scope.", project: "demo", kind: "research", delivery: "local" });
+	const expiry = new Date(Date.now() + 2000).toISOString().replace(/\.\d{3}Z$/, "Z");
+	const grant = post.mandates.issue({ projects: ["demo"], objective: "Finish both admitted research jobs", job_ids: [first.id, second.id], expiry,
+		provenance: { expiry_hours: "home" }, spend_cap: { usd: 100, tokens: 10_000_000 }, job_cap: 2, ask_on: [] });
+	await new Promise((resolve) => setTimeout(resolve, Math.max(0, Date.parse(expiry) - Date.now() + 20)));
+	assert.equal((await post.dispatch({ jobId: first.id, task: first.description!, fetch: false })).receipt, "accepted");
+	const acquire = post.leases.acquire.bind(post.leases);
+	post.leases.acquire = async (...args) => {
+		const usage = post.fleet.get(first.id)!.usage;
+		await post.fleet.patch(first.id, { usage: { ...usage, input: usage.input + 100, total_tokens: usage.total_tokens + 100, cost_usd: usage.cost_usd + 1 } });
+		return acquire(...args);
+	};
+	const accepted = await post.dispatch({ jobId: second.id, task: second.description!, fetch: false });
+	post.leases.acquire = acquire;
+	assert.equal(accepted.receipt, "accepted");
+	const budget = post.fleet.get(second.id)!.budget!;
+	assert.ok(budget.cost_usd <= 99 + 1e-9, `the late charge reached the worker limit: ${JSON.stringify(budget)}`);
+	const limits = "continuation" in accepted ? accepted.continuation ?? "" : "";
+	assert.ok(limits.includes(`under ${grant.id}: original admitted work ${second.id}, original scope only; remaining $${budget.cost_usd.toFixed(2)} of $100.00 and ${budget.tokens} of 10000000 tokens`), limits);
 });
 
 test("legacy continuation exposes one actionable scope-bound confirmation and accepts only authenticated approval", { timeout: 90_000 }, async (t) => {
@@ -428,7 +479,9 @@ test("post-expiry replacement uses a committed original-root link, full findings
 	assert.equal(readFileSync(join(home.path, paths.runDir(replacement.id), "previous-plan.md"), "utf8"), plan);
 	assert.ok(readFileSync(join(home.path, paths.originalTaskFile(replacement.id)), "utf8").includes(task));
 	routeNamed(home.path, [replacementModel]);
-	assert.equal((await post.dispatch({ jobId: replacement.id, taskFile, model: replacementModel, fetch: false })).receipt, "accepted");
+	const successor = await post.dispatch({ jobId: replacement.id, taskFile, model: replacementModel, fetch: false });
+	assert.equal(successor.receipt, "accepted");
+	assert.match("continuation" in successor ? successor.continuation ?? "" : "", new RegExp(`successor ${replacement.id} of original work ${original.id} \\(one logical job\\), original scope only; remaining \\$90\\.05 of \\$100\\.00 and 9896800 of 10000000 tokens, job cap 1 / 1`));
 	await waitFor(() => post.fleet.get(replacement.id)?.phase, (phase) => phase === "held", { timeoutMs: 30_000, what: "replacement public report" });
 	await waitFor(() => post.manager.get(replacement.id)?.worker.busy, (busy) => busy === false, { timeoutMs: 30_000 });
 	post.mandates.pause(grant.id);
