@@ -120,6 +120,7 @@ defaults/routing.default.json  shipped default rubric template (tracked; cp-defa
         review/artifact.md  the reviewer's whole world: a copy of the artifact
       review-<attempt>/   one diff-review attempt's reviewer run
         pending.json      a reviewer is running (spec 2026-09-05)
+        verdict-unacked.json  its sent cp-verdict, until the parent's context shows it (also under gate-<attempt>/)
       quality.json        the opt-in pre-gate panel's report (T22)
       quality-<slot>/     one voter's run (events, status, verdict)
       quality-panel/pending.json  the panel is running (spec 2026-09-05)
@@ -4539,6 +4540,30 @@ them.
   decision is finished at `session_start` as an operational fault (the ladder
   retries); its wake-up is sent only when `handed_back` is true. The quality
   panel writes no report for an orphan: it runs again.
+- **Acknowledged arrival.** A decided attempt's `cp-verdict` is kept as
+  `verdict-unacked.json` in its attempt directory from the moment `finish`
+  returns it (before `pending.json` goes, the handback and `beforeWakeup`)
+  until the message is seen in the parent's context, keyed
+  `job|surface|attempt` (plus `|head` for a diff review), never by the job's
+  report generation. The same `session_start` sweep replays a leftover once,
+  staleness-checked like any wake-up; one never sent gets the live order around
+  its send (`beforeWakeup`, send, `afterWakeup`), an ordinary replay only sends.
+  A decided attempt whose `pending.json` remains with no record (a crash inside
+  `finish`) gets its wake rebuilt from the decision (gate and diff review,
+  directive `act on next`) and replayed the same way; a decision that cannot be
+  read keeps the marker, is journaled (`review_orphaned`) and is retried by the
+  next sweep, while a readable but invalid one is nothing to recover.
+  A handed-back orphan's wake is recorded before its marker is cleared. A record
+  that cannot be written keeps `pending.json` as the recoverable marker until a
+  later write succeeds, the verdict arrives, or it expires. Before every send the
+  record is marked `attempting`; only the port's answer replaces that with
+  `sent`, so a send interrupted after the transport took it counts as accepted.
+  One withheld (a known outcome) since its first send and past
+  `CP_REVIEW_SUPPRESSION_SECONDS` is expired, at the sweep or live, never sent
+  again; one a transport accepted, or may have, only leaves memory and stays for
+  the next parent. A replay keeps that first send time, so restarts never extend the
+  lifetime. A registry with no wake-up transport writes no record: it announces
+  nothing, so nothing is owed.
 - **A finish that throws.** `review_orphaned` is journaled. With no decision on
   disk, `finish` runs once more with `{ operational: "reviewer finish failed: …" }`
   (one line, at most 400 characters): the attempt is decided

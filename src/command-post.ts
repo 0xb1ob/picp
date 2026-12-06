@@ -56,6 +56,7 @@ import { awaitingMergePorts } from "./awaiting-merge.ts";
 import { CapacityReader } from "./capacity.ts";
 import { DiffReview, type DiffReviewRequest, type DiffReviewStart } from "./diff-review.ts";
 import { formatReviewFinishFailure, type OrphanReport, ReviewRuns, type ReviewWakeup } from "./review-runs.ts";
+import { recoveredWakeup } from "./review-recover.ts";
 import { ReviewApprovalStore } from "./review-approval.ts";
 import { Dispatcher, type DispatchPreview, type DispatchRequest, type DispatchResult } from "./dispatch.ts";
 import type { ScriptDispatchResult, ScriptPreview } from "./script-dispatch.ts";
@@ -348,7 +349,7 @@ export class CommandPost {
 		this.runs = new RunRegistry(options.home);
 		this.reviewRuns = new ReviewRuns({
 			home: options.home,
-			runs: this.runs,
+			runs: this.runs, recover: (pending) => recoveredWakeup(options.home, pending),
 			...(options.sendWakeup ? { wakeup: options.sendWakeup } : {}),
 			beforeWakeup: async (wakeup) => await options.beforeWakeup?.(wakeup),
 			afterWakeup: (wakeup) => this.continuation.onVerdict(wakeup),
