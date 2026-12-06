@@ -299,7 +299,7 @@ test("H20: a stale consent never hides a fresh lineage approval of the listed sh
 	const policy = await b.policyEscalated("digests");
 	const held = policy.held;
 	await b.post.tearDown(policy.research_id, { force: true });
-	await b.post.ledger().close(policy.research_id, "plan answered");
+	assert.equal((await b.post.ledger().show(policy.research_id)).close_reason, "torn down unreported", "S10: teardown closes the planner");
 	// No gate binding, so consent falls back to the artifact digest each approval recorded.
 	rmSync(join(b.home, paths.gateRunDir(policy.research_id, 1), "input-digest"), { force: true });
 	const digest = (body: string) => createHash("sha256").update(body).digest("hex");
