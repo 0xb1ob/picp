@@ -159,27 +159,37 @@ export interface TornDownShip {
 }
 
 /**
- * S10, the teardown event only (the startup sweep stays research-only, so legacy rows stay as they are). The facts are
- * recorded first, so a re-run cp_teardown retries this exact step after a failure.
+ * Written before the fleet record says `done`, tied to that `closed_at`, so a crash or a failed step leaves the re-run
+ * cp_teardown its exact step. Returns "" or the hand-fix text a failure must carry when it could not be written.
  */
+export function recordLedgerStep(home: string, jobId: string, closedAt: string, ship: TornDownShip): string {
+	try { atomicWriteJson(pendingStepFile(home, jobId), { schema_version: 1, job_id: jobId, closed_at: closedAt, ship }); return ""; }
+	catch (error) { return `; the retry step was not recorded (${firstLine(error)}): cp_job close or update ${jobId} by hand`; }
+}
+
+/** S10, the teardown event only (the startup sweep stays research-only, so legacy rows stay as they are). */
 export async function closeTornDownLedgers(home: string, record: FleetRecord, getLedger: (() => TeardownLedger) | undefined,
-	journal: ((input: DurableWakeupInput) => void) | undefined, ship: TornDownShip): Promise<LedgerCloseOutcome> {
-	const file = pendingStepFile(home, record.job_id);
-	let unrecorded = "";
-	try { atomicWriteJson(file, { schema_version: 1, job_id: record.job_id, ship }); }
-	catch (error) { unrecorded = `; the retry step was not recorded (${firstLine(error)}): cp_job close or update ${record.job_id} by hand`; }
+	journal: ((input: DurableWakeupInput) => void) | undefined, ship: TornDownShip, unrecorded = ""): Promise<LedgerCloseOutcome> {
 	const outcome = await closeLedgers([record], getLedger, journal, () => true, (r) => tornDownStep(home, r, ship), { suffix: unrecorded });
-	if (outcome.failed.length === 0) rmSync(file, { force: true });
+	if (outcome.failed.length === 0) rmSync(pendingStepFile(home, record.job_id), { force: true });
 	return outcome;
 }
 
-/** A re-run cp_teardown of a done job: a recorded teardown step is retried as recorded, else the research close. */
+/**
+ * A re-run cp_teardown of a done job: a recorded teardown step is retried as recorded; no file at all means the
+ * research close. A file that cannot be read or does not match this teardown is a reported failure, never a skip.
+ */
 export async function retryLedgerStep(home: string, record: FleetRecord, getLedger: (() => TeardownLedger) | undefined,
 	journal?: (input: DurableWakeupInput) => void): Promise<LedgerCloseOutcome> {
 	const file = pendingStepFile(home, record.job_id);
-	const ship = readPendingShip(file);
-	if (!ship) return closeLedgers([record], getLedger, journal, researchEligible, (r) => researchCloseReason(home, r));
-	const outcome = await closeLedgers([record], getLedger, journal, () => true, (r) => tornDownStep(home, r, ship));
+	const pending = readPendingShip(file, record);
+	if (!pending) return closeLedgers([record], getLedger, journal, researchEligible, (r) => researchCloseReason(home, r));
+	if ("error" in pending) {
+		const failed = [{ job_id: record.job_id, error: `ledger step ${file} is unusable (${pending.error}); fix or remove it, then re-run cp_teardown ${record.job_id}, or cp_job close or update ${record.job_id} by hand` }];
+		journal?.(ledgerCloseFailedWakeup([record], failed));
+		return { closed: [], failed };
+	}
+	const outcome = await closeLedgers([record], getLedger, journal, () => true, (r) => tornDownStep(home, r, pending.ship));
 	if (outcome.failed.length === 0) rmSync(file, { force: true });
 	return outcome;
 }
@@ -208,16 +218,21 @@ function pendingStepFile(home: string, jobId: string): string {
 	return join(home, paths.runDir(jobId), "ledger-step.json");
 }
 
-function readPendingShip(file: string): TornDownShip | undefined {
+/** `undefined` only when no file exists (ENOENT); unreadable, malformed or another teardown's file is an error. */
+function readPendingShip(file: string, record: FleetRecord): { ship: TornDownShip } | { error: string } | undefined {
+	let text: string;
+	try { text = readFileSync(file, "utf8"); }
+	catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : { error: firstLine(error) }; }
 	try {
-		const { ship } = JSON.parse(readFileSync(file, "utf8")) as { ship?: Record<string, unknown> };
-		if (!ship || typeof ship !== "object") return undefined;
-		const text = (value: unknown) => (typeof value === "string" && value.length > 0 ? value : undefined);
-		const prUrl = text(ship.prUrl), landed = text(ship.landed);
-		const prNumber = Number.isInteger(ship.prNumber) && (ship.prNumber as number) > 0 ? ship.prNumber as number : undefined;
-		return { ...(prUrl ? { prUrl } : {}), ...(prNumber ? { prNumber } : {}), ...(landed ? { landed } : {}) };
-	} catch {
-		return undefined;
+		const doc = JSON.parse(text) as { job_id?: unknown; closed_at?: unknown; ship?: Record<string, unknown> };
+		if (doc.job_id !== record.job_id || doc.closed_at !== record.closed_at) return { error: "it records another teardown" };
+		const ship = doc.ship;
+		const optionalText = (value: unknown) => value === undefined || (typeof value === "string" && value.length > 0);
+		if (!ship || typeof ship !== "object" || !optionalText(ship.prUrl) || !optionalText(ship.landed) ||
+			!(ship.prNumber === undefined || (Number.isInteger(ship.prNumber) && (ship.prNumber as number) > 0))) return { error: "its ship facts are invalid" };
+		return { ship: ship as TornDownShip };
+	} catch (error) {
+		return { error: firstLine(error) };
 	}
 }
 

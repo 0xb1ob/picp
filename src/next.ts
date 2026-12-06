@@ -147,7 +147,7 @@ function jobKind(job: Job) {
 /** The teardown's recorded reason; only an explicit dispatch (a new brief or decision) claims the row again. */
 function decisionWait(job: Job): string {
 	const note = [...job.comments].reverse().find((comment) => comment.text.startsWith("torn down ("))?.text ?? "torn down";
-	return `a decision — ${note}; cp_dispatch ${job.id} with a new brief re-enters it, or cp_job drop ${job.id}`;
+	return `a decision — ${note}; cp_dispatch ${job.id} with a new brief re-enters it (preflight names a leftover ${job.id} branch to resolve first), or cp_job drop ${job.id}`;
 }
 
 function blockedReason(rows: readonly BlockedJob[]): string {

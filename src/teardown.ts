@@ -80,7 +80,7 @@ import { recordedPrUrl } from "./pr-bind.ts";
 import { readStatusFile } from "./run-artifacts.ts";
 import {
 	acceptedHeadFailure, closeResearchLedgers, closeTornDownLedgers, defaultGit, forcedShutdownFacts, ignoredEntries, jobInFlight, killedUnreportedWakeup, landingGate, landingMoved, leaseReturnFailed, type LedgerCloseOutcome,
-	retryLedgerStep, type TeardownCallOptions, type TeardownLedger, unmanagedLiveWorker, unreportedLiveWorker, withdrawHumanReview,
+	recordLedgerStep, retryLedgerStep, type TeardownCallOptions, type TeardownLedger, unmanagedLiveWorker, unreportedLiveWorker, withdrawHumanReview,
 } from "./teardown-head.ts";
 import type { RunRegistry } from "./runs.ts";
 import type { DurableWakeupInput } from "./wakeup-outbox.ts";
@@ -316,6 +316,8 @@ export class Teardown {
 		}
 
 		const ignored = isDirectory(record.worktree) ? await ignoredEntries((c, args) => this.#git(c, args), record.worktree) : undefined;
+		// S10: the HEAD a merge receipt must name, read while the worktree is still this job's.
+		const head = record.kind === "ship" && isDirectory(record.worktree) ? (await this.#git(record.worktree, ["rev-parse", "HEAD"])).stdout.trim() : "";
 		// --- then the lease: nothing is left inside the worktree to terminate -
 		const lease: Lease = leaseFromRecord({
 			worktree: record.worktree,
@@ -335,6 +337,15 @@ export class Teardown {
 
 		// --- state last -----------------------------------------------------
 		const closedAt = isoTimestamp(now());
+		const passed = outcome?.ok ? outcome.reason : undefined;
+		// An exact-head merge receipt (job, branch, SHA) counts whatever the gate reason, even with no other PR record.
+		const found = record.kind === "ship" ? readMergeReceipt(this.#options.home, jobId) : undefined;
+		const receipt = found?.job_id === jobId && found.head_branch === record.branch && head !== "" && found.head_sha === head ? found : undefined;
+		const prUrl = record.kind === "ship" ? receipt?.pr_url ?? recordedPrUrl(this.#options.home, record) : undefined;
+		const prNumber = prUrl && !receipt ? parsePrUrl(prUrl)?.number : undefined;
+		const landed = receipt ? "merged" : passed === "merged_head_deleted" || passed === "landed_by_git" ? passed : undefined;
+		const ship = { ...(prUrl ? { prUrl } : {}), ...(prNumber ? { prNumber } : {}), ...(landed ? { landed } : {}) };
+		const unrecorded = recordLedgerStep(this.#options.home, jobId, closedAt, ship); // before `done` is published
 		// Populate the fleet record's usage from the run status before closing the run.
 		const runStatus = readStatusFile(this.#options.home, jobId);
 		const closedRecord = await fleet.patch(jobId, {
@@ -354,14 +365,7 @@ export class Teardown {
 		});
 		if (unreported) this.#options.journal?.(killedUnreportedWakeup(this.#options.home, record, closedAt, options.authorization));
 		runs.close(jobId);
-		const passed = outcome?.ok ? outcome.reason : undefined;
-		// `merged` is landingGate's exact-head receipt match, so its PR url counts even when nothing else recorded one.
-		const receiptUrl = passed === "merged" ? readMergeReceipt(this.#options.home, jobId)?.pr_url : undefined;
-		const prUrl = record.kind === "ship" ? receiptUrl ?? recordedPrUrl(this.#options.home, closedRecord) : undefined;
-		const prNumber = prUrl && passed !== "merged" ? parsePrUrl(prUrl)?.number : undefined;
-		const landed = passed === "merged" || passed === "merged_head_deleted" || passed === "landed_by_git" ? passed : undefined;
-		const ledgerClose = await closeTornDownLedgers(this.#options.home, closedRecord, this.#options.ledger, this.#options.journal,
-			{ ...(prUrl ? { prUrl } : {}), ...(prNumber ? { prNumber } : {}), ...(landed ? { landed } : {}) });
+		const ledgerClose = await closeTornDownLedgers(this.#options.home, closedRecord, this.#options.ledger, this.#options.journal, ship, unrecorded);
 		await withdrawHumanReview(this.#options.home, closedRecord, this.#options.journal); // picp-pvo
 
 		let artifactsRemoved = false;
