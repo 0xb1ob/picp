@@ -260,7 +260,7 @@ test("P11d-diff-final-fix: past the review cap, only the one operator-approved f
 
 	store.decide(jobId, true, { by: "operator-quote", basis: { operator_quote: "one fix" }, scope: capped.slice(0, 12) });
 	atomicWriteJson(join(s.home, finalFixFile(jobId)), { schema_version: SCHEMA_VERSION, job_id: jobId, capped_head: capped, pr_url: prUrl,
-		checkpoint: `aw-checkpoint-${jobId}.final-fix-${capped.slice(0, 12)}`, decided_by: "operator-quote", promoted_at: isoTimestamp(), fix_generation: 1, fix_head: fixed, bound_at: isoTimestamp() });
+		checkpoint: `aw-checkpoint-${jobId}.final-fix-${capped.slice(0, 12)}`, decided_by: "operator-quote", basis: { operator_quote: "one fix" }, promoted_at: isoTimestamp(), fix_generation: 1, fix_head: fixed, bound_at: isoTimestamp() });
 	s.push(jobId);
 	const moved = await s.post.advancePipeline(researchId);
 	assert.deepEqual([moved.state === "done", /is void/.test(moved.message)], [false, true], "a push after the fix report is never the approved head");

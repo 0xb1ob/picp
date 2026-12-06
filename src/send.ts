@@ -47,6 +47,7 @@ import { borrowerOf, nativeDriverSpec } from "./drivers/registry.ts";
 import type { NativeDriver } from "./worker-driver.ts";
 import { readTask, type ResolvedTask } from "./dispatch.ts";
 import { type BudgetCheck, checkBudget } from "./failures.ts";
+import { voidInFlightFinalFix } from "./final-fix.ts";
 import type { FleetStore } from "./fleet.ts";
 import type { MandateStore } from "./mandate.ts";
 import { projectDenial } from "./mandate-defaults.ts";
@@ -114,6 +115,8 @@ export interface SendRequest {
 	keepRound?: boolean;
 	/** Internal (the wait queue's replay): a full CLI rethrows its refusal instead of queueing again. */
 	nativeReplay?: boolean;
+	/** Internal: cp_integrate's own final-fix promote; every other delivery voids an in-flight final fix first. */
+	finalFixOwner?: boolean;
 }
 
 export interface SendResult {
@@ -485,6 +488,7 @@ export class Sender {
 			}
 		}
 
+		if (!request.finalFixOwner) voidInFlightFinalFix(home, request.jobId);
 		// Reopen BEFORE delivering: for the window between the two, the worker must
 		// never be holding work it cannot report (see supersede.ts for the ordering
 		// argument). A promote that changes nothing here returns undefined.
