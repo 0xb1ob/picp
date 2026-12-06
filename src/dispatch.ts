@@ -662,7 +662,7 @@ export class Dispatcher {
 			}
 
 			// --- 8. the ledger learns last, then intake replays a report that beat the record (both triggers refused) ---
-			await options.ledger.claim(issue.id, issue.id).then(() => options.intake?.intake(issue.id).catch(() => undefined), async (error) => { await options.fleet.remove(issue.id); throw error; });
+			await options.ledger.claim(issue.id, issue.id, { dispatch: true }).then(() => options.intake?.intake(issue.id).catch(() => undefined), async (error) => { await options.fleet.remove(issue.id); throw error; });
 			return {
 				job_id: issue.id,
 				...(mandateId ? { mandate_id: mandateId } : {}), ...(continuation ? { continuation: continuation.limits } : {}),

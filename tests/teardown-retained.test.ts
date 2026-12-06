@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_ORIGIN, EMPTY_USAGE, isoTimestamp, paths, type Delivery, type FleetRecord, type JobKind } from "../src/contracts.ts";
 import { FleetStore } from "../src/fleet.ts";
+import { initJobsDocument, Ledger } from "../src/ledger.ts";
 import { LeaseManager } from "../src/leases.ts";
 import { RunRegistry } from "../src/runs.ts";
 import { Teardown, type TeardownLedger } from "../src/teardown.ts";
@@ -160,6 +161,7 @@ test("research ledger close: a startup sweep whose fleet read throws journals le
 	const ledger: TeardownLedger = {
 		list: async () => { ledgerCalls += 1; return []; },
 		close: async () => { ledgerCalls += 1; },
+		update: async () => { ledgerCalls += 1; },
 	};
 	const teardown = new Teardown({ home: b.home, fleet, leases, manager: b.manager, runs: b.runs, ledger: () => ledger, journal: (input) => journaled.push(input) });
 	const outcome = await teardown.retryLedgerCloses();
@@ -170,4 +172,28 @@ test("research ledger close: a startup sweep whose fleet read throws journals le
 	assert.match(journaled[0]!.content, /synthetic fleet read failure/);
 	assert.doesNotMatch(journaled[0]!.content, /second line/);
 	assert.equal(ledgerCalls, 0);
+});
+
+// S10 review 3: no entry point can place an operator's deferral between the teardown's ledger read and its write, so a
+// port defers the real row inside that window; the guarded write must drop the stale reopen, keeping the deferral.
+test("S10: an edit between the teardown's ledger read and its write wins over the stale teardown step", { timeout: 60_000 }, async (t) => {
+	const b = benchOf(t);
+	initJobsDocument(b.home, "cp");
+	const real = new Ledger({ home: b.home });
+	const job = await real.create({ title: "S10 deferred mid-teardown", project: "demo", delivery: "local", kind: "ship" });
+	await real.claim(job.id, job.id);
+	await b.addJob(job.id, b.worktree(job.id), "ship", "local");
+	let lists = 0; // the first list only decides the row may change; the second is the snapshot the write is guarded by
+	const ledger: TeardownLedger = {
+		list: async (filter) => { const rows = await real.list(filter); if (++lists === 2) await real.update(job.id, { status: "deferred" }); return rows; },
+		close: (id, reason, guard) => real.close(id, reason, guard),
+		update: (id, patch) => real.update(id, patch),
+	};
+	const leases = new LeaseManager({ home: b.home, cwd: () => b.home, runner: async () => ({ status: 0, stdout: "", stderr: "" }) });
+	const teardown = new Teardown({ home: b.home, fleet: b.fleet, leases, manager: b.manager, runs: b.runs, ledger: () => ledger });
+	const result = await teardown.teardown(job.id, { force: true });
+	assert.deepEqual([result.torn_down, result.ledger_close_error, result.ledger_reopened], [true, undefined, undefined]);
+	const row = await real.show(job.id);
+	assert.deepEqual([row.status, row.labels.some((label) => label.startsWith("torn-down:")), row.comments.length], ["deferred", false, 0]);
+	assert.equal(existsSync(join(b.home, paths.runDir(job.id), "ledger-step.json")), false, "a dropped stale step is not replayed");
 });

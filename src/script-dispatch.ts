@@ -159,7 +159,7 @@ export class ScriptDispatcher {
 				dispatched_at: claimedAt, usage: EMPTY_USAGE, bounds,
 			} as FleetRecord);
 			claimed = true;
-			await ledger.claim(issue.id, issue.id);
+			await ledger.claim(issue.id, issue.id, { dispatch: true });
 			// A close before the pid write waits for the fleet record to become a launched record.
 			const ready = new Promise<void>((resolve) => { releaseReady = resolve; });
 			const recorder = runs.open(issue.id);

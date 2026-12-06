@@ -3342,12 +3342,46 @@ the fleet `closed_at` (a reopened row stays open). A close that fails returns
 `ledger_close_error` on the teardown result, journals one `recovery` wake-up
 with id prefix `ledger-close-failed:`, and is retried by a re-run `cp_teardown`
 of the done job (`ledger_closed: true`; no lease or worker is touched) and once
-per parent startup (`CommandPost.reconcile`). Ship jobs are unchanged:
-`cp_integrate` still closes them. `cp_job close` remains the path for dropping
+per parent startup (`CommandPost.reconcile`). `cp_job close` remains the path for dropping
 work.
 
+S10: at the teardown event only (the startup sweep stays research-only, so legacy rows stay as they are),
+research with no such reason closes as `torn down unreported`, and a ship (scripts included) that reported `done` with
+no recorded PR closes as `torn down <merged|merged_head_deleted|landed_by_git|unlanded>: done — <summary headline>`.
+A ship with a recorded GitHub PR (binding, filed `pr_url`, PR receipt or the run's forge file) stays open for
+`cp_integrate`, and the result carries `reentry: "cp_dispatch <id> pr <n>"`. A merge receipt whose job, branch and head
+SHA match the worktree HEAD read before the lease return counts whatever the gate reason (`pushed` included), even if
+nothing else recorded a PR, and the row closes as `torn down merged: <pr url>`. A recorded PR/MR URL the GitHub parser cannot read never stays in_progress silently: the
+row returns to `open` with a `torn-down:pr` label and the comment
+`torn down (<forced|gated>), PR URL not parseable on this forge: reentry needs a decision — <url>`, and the result
+carries no `reentry`. A blocked or unreported
+ship without a PR returns to `open` with a `torn-down:blocked|unreported` label and a comment
+`torn down (<forced|gated>), <blocked|unreported>: <first blocker, headline, failure or "no report filed">`
+(`ledger_reopened` on the result); status, label and comment are one ledger write. After teardown the row is never
+in_progress: `cp_next` lists it as a `blocked:` row "waiting on a decision" with that comment and never recommends
+dispatching it, so nothing re-dispatches it unattended. An explicit same-id `cp_dispatch` (operator retry,
+`cp_pipeline recover`) claims it and drops the label; a manual `cp_job claim` of such a row is refused, because only a
+dispatch ends the decision wait (the label check and the claim are one serialized ledger write). There is no forge or unbound re-entry path: a leftover local
+`<id>` branch still makes preflight refuse the dispatch with `branch_exists` until it is resolved. The run dir's
+recovery-attempt counter is kept, so a same-id re-dispatch never re-grants a spent attempt.
+
+The teardown resolves its ledger step only when the ledger lists an open or in_progress row for the job (or cannot be
+read). A deferred or closed row is not read for envelopes or gate verdicts. The step is a close reason, bounded to the
+900 characters the ledger keeps; a reopen label and note; or `null` for none. It is recorded in
+`runs/<id>/ledger-step.json` as `{schema_version: 1, job_id, closed_at, step}` *before* the fleet record says `done`.
+It removes the file once the step succeeds. After a failure or a crash in between, a re-run `cp_teardown` of the done
+job replays exactly that recorded step (`ledger_closed` or `ledger_reopened`), never one re-derived from inputs that
+may have changed since. Only a missing file means the research-only close. These are reported as `ledger_close_error`
+with a `ledger-close-failed:` wake-up: a file that cannot be read; another `schema_version`; anything but exactly that
+plain object for this teardown; or a step that is not one of the exact close-reason forms (`answered:`, `researched:`,
+`gated:`, `torn down unreported`, `torn down merged: <url>`, `torn down <landing>: done — …`), a `torn-down:` reopen or
+`null`. A reopen note given as a bare string is one of these errors. If the file cannot be written, the failure text says to close or update the row by hand. Each close or reopen is guarded inside
+the ledger's serialized write by the row status and `updated_at` the teardown read. An edit in between (a deferral, a
+claim) wins, and the stale step is dropped. A ledger that cannot be read derives no per-row reasons: the one job's call reports
+it, and the startup sweep journals one `ledger-close-failed:startup` wake-up.
+
 Order: gates → **worker shutdown (observed close)** → lease return → fleet
-`done` → ledger close for research/answer → optional artifact cleanup. T17 amendment to the ported order (lease
+`done` → ledger close → optional artifact cleanup. T17 amendment to the ported order (lease
 first): the worker's cwd *is* the worktree and `treehouse return` terminates
 lingering processes inside it, so returning first would have treehouse kill our
 child and turn an observed shutdown into a race.

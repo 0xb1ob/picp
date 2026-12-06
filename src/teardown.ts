@@ -39,7 +39,7 @@
  * claim; an unknown proof is `landing_unverified`. `force` still claims nothing.
  *
  * Order matters: gates → graceful worker shutdown with an **observed** close →
- * lease return → fleet `done` → ledger close for research/answer → artifact cleanup.
+ * lease return → fleet `done` → ledger close, or reopen for a decision (S10) → artifact cleanup.
  *
  * T17 amendment to the ported order (which returned the lease first): the
  * worker's cwd *is* the worktree, and `treehouse return` terminates lingering
@@ -74,10 +74,13 @@ import { type Lease, leaseFromRecord, type LeaseManager } from "./leases.ts";
 import { projectBaseBranch } from "./forge-runtime.ts";
 import { type LandingEvidence, remoteTip } from "./landing-proof.ts";
 import { PipelineStore } from "./pipeline.ts";
+import { parsePrUrl } from "./ci-watch.ts";
+import { readMergeReceipt } from "./merges.ts";
+import { recordedPrUrl } from "./pr-bind.ts";
 import { readStatusFile } from "./run-artifacts.ts";
 import {
-	acceptedHeadFailure, closeResearchLedgers, defaultGit, forcedShutdownFacts, ignoredEntries, jobInFlight, killedUnreportedWakeup, landingGate, landingMoved, leaseReturnFailed, type LedgerCloseOutcome,
-	type TeardownCallOptions, type TeardownLedger, unmanagedLiveWorker, unreportedLiveWorker, withdrawHumanReview,
+	acceptedHeadFailure, closeResearchLedgers, closeTornDownLedgers, defaultGit, forcedShutdownFacts, ignoredEntries, jobInFlight, killedUnreportedWakeup, landingGate, landingMoved, leaseReturnFailed, type LedgerCloseOutcome,
+	ledgerRowMayChange, recordLedgerStep, retryLedgerStep, tornDownStep, type TeardownCallOptions, type TeardownLedger, unmanagedLiveWorker, unreportedLiveWorker, withdrawHumanReview,
 } from "./teardown-head.ts";
 import type { RunRegistry } from "./runs.ts";
 import type { DurableWakeupInput } from "./wakeup-outbox.ts";
@@ -168,6 +171,10 @@ export interface TeardownResult {
 	ledger_close_error?: string;
 	/** A re-run teardown of a done job closed its ledger row. */
 	ledger_closed?: true;
+	/** S10: a ship with a recorded, unmerged GitHub PR keeps its ledger row open; this resumes it on the PR head. */
+	reentry?: string;
+	/** S10: a blocked, unreported or unparseable-PR ship's row went back to `open` for a decision; its comment. */
+	ledger_reopened?: string;
 	/** cp-c1ur N18: gitignored paths the returned worktree still holds (dependency installs excepted). */
 	ignored?: string[];
 	/** Why those entries could not be listed. */
@@ -213,7 +220,7 @@ export class Teardown {
 		const record = fleet.get(jobId);
 		if (!record) throw new TeardownError(`no fleet record for ${jobId} — nothing to tear down`);
 		if (record.phase === "done") {
-			const retry = await closeResearchLedgers(this.#options.home, [record], this.#options.ledger, this.#options.journal);
+			const retry = await retryLedgerStep(this.#options.home, record, this.#options.ledger, this.#options.journal);
 			return {
 				job_id: jobId,
 				torn_down: false,
@@ -222,6 +229,7 @@ export class Teardown {
 				lease_returned: false,
 				artifacts_removed: false,
 				...(retry.closed.length ? { ledger_closed: true as const } : {}),
+				...(retry.reopened?.[0] ? { ledger_reopened: retry.reopened[0].note } : {}),
 				...(retry.failed[0] ? { ledger_close_error: retry.failed[0].error } : {}),
 			};
 		}
@@ -308,6 +316,8 @@ export class Teardown {
 		}
 
 		const ignored = isDirectory(record.worktree) ? await ignoredEntries((c, args) => this.#git(c, args), record.worktree) : undefined;
+		// S10: the HEAD a merge receipt must name, read while the worktree is still this job's.
+		const head = record.kind === "ship" && isDirectory(record.worktree) ? (await this.#git(record.worktree, ["rev-parse", "HEAD"])).stdout.trim() : "";
 		// --- then the lease: nothing is left inside the worktree to terminate -
 		const lease: Lease = leaseFromRecord({
 			worktree: record.worktree,
@@ -327,6 +337,18 @@ export class Teardown {
 
 		// --- state last -----------------------------------------------------
 		const closedAt = isoTimestamp(now());
+		const passed = outcome?.ok ? outcome.reason : undefined;
+		// An exact-head merge receipt (job, branch, SHA) counts whatever the gate reason, even with no other PR record.
+		const found = record.kind === "ship" ? readMergeReceipt(this.#options.home, jobId) : undefined;
+		const receipt = found?.job_id === jobId && found.head_branch === record.branch && head !== "" && found.head_sha === head ? found : undefined;
+		const prUrl = record.kind === "ship" ? receipt?.pr_url ?? recordedPrUrl(this.#options.home, record) : undefined;
+		const prNumber = prUrl && !receipt ? parsePrUrl(prUrl)?.number : undefined;
+		const landed = receipt ? "merged" : passed === "merged_head_deleted" || passed === "landed_by_git" ? passed : undefined;
+		const ship = { ...(prUrl ? { prUrl } : {}), ...(prNumber ? { prNumber } : {}), ...(landed ? { landed } : {}) };
+		const closedReason = options.force ? "forced" as const : "gated" as const;
+		// Resolved (only for a row it may change) and recorded before `done`, so a replay never re-derives it.
+		const step = await ledgerRowMayChange(this.#options.ledger, jobId) ? tornDownStep(this.#options.home, { ...record, closed_reason: closedReason }, ship) : undefined;
+		const unrecorded = recordLedgerStep(this.#options.home, jobId, closedAt, step);
 		// Populate the fleet record's usage from the run status before closing the run.
 		const runStatus = readStatusFile(this.#options.home, jobId);
 		const closedRecord = await fleet.patch(jobId, {
@@ -336,7 +358,7 @@ export class Teardown {
 			// proven about this job's state — an unmerged PR must never render as
 			// Shipped on a record closed this way. Every other teardown proved the
 			// gate, so it is marked "gated" rather than left ambiguous by absence.
-			closed_reason: options.force ? "forced" : "gated",
+			closed_reason: closedReason,
 			...(isScriptFleetRecord(record) ? {} : { worker: {
 				...record.worker,
 				exited_at: (!managed && record.worker.exited_at) || (exitCode !== undefined ? closedAt : undefined),
@@ -344,9 +366,9 @@ export class Teardown {
 			} }),
 			...(runStatus ? { usage: runStatus.usage } : {}),
 		});
-		if (unreported) this.#options.journal?.(killedUnreportedWakeup(this.#options.home, record, closedAt, options.authorization));
 		runs.close(jobId);
-		const ledgerClose = await closeResearchLedgers(this.#options.home, [closedRecord], this.#options.ledger, this.#options.journal);
+		const ledgerClose = await closeTornDownLedgers(this.#options.home, closedRecord, this.#options.ledger, this.#options.journal, step, unrecorded);
+		if (unreported) this.#options.journal?.(killedUnreportedWakeup(this.#options.home, record, closedAt, options.authorization, ledgerClose));
 		await withdrawHumanReview(this.#options.home, closedRecord, this.#options.journal); // picp-pvo
 
 		let artifactsRemoved = false;
@@ -365,6 +387,8 @@ export class Teardown {
 			...(unreported ? { killed_unreported: true as const } : {}),
 			...(!isScriptFleetRecord(record) && record.reported_at === undefined ? { unreported: true as const } : {}),
 			...(ledgerClose.failed[0] ? { ledger_close_error: ledgerClose.failed[0].error } : {}),
+			...(prNumber ? { reentry: `cp_dispatch ${jobId} pr ${prNumber}` } : {}),
+			...(ledgerClose.reopened?.[0] ? { ledger_reopened: ledgerClose.reopened[0].note } : {}),
 			...(ignored && "error" in ignored ? { ignored_error: ignored.error } : {}),
 			...(ignored && "entries" in ignored && ignored.entries.length ? { ignored: ignored.entries } : {}),
 			...(exitCode !== undefined ? { exit_code: exitCode } : {}),

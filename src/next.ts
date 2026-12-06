@@ -26,6 +26,7 @@ import type { EscalationStore } from "./escalation.ts";
 import { type FleetStore, isPidAlive } from "./fleet.ts";
 import { type BlockedJob, blockedJobs, openRunOf, raiseDroppedDependencies } from "./blocked-jobs.ts";
 import { type Job, type Ledger, parseJobLabels, wasDropped } from "./ledger.ts";
+import { TORN_DOWN_LABELS } from "./ledger-filter.ts";
 import { covers, jobCapRefuses, mandateSpend, type MandateStore, type ScheduleScope, scheduleIdOf, scheduleScope } from "./mandate.ts";
 import { inFlightRecord, selectGrant } from "./mandate-permission.ts";
 import type { PipelineStore } from "./pipeline.ts";
@@ -143,6 +144,12 @@ function jobKind(job: Job) {
 	return parseJobLabels(job.labels).kind;
 }
 
+/** The teardown's recorded reason; only an explicit dispatch (a new brief or decision) claims the row again. */
+function decisionWait(job: Job): string {
+	const note = [...job.comments].reverse().find((comment) => comment.text.startsWith("torn down ("))?.text ?? "torn down";
+	return `a decision — ${note}; cp_dispatch ${job.id} with a new brief re-enters it (preflight names a leftover ${job.id} branch to resolve first), or cp_job drop ${job.id}`;
+}
+
 function blockedReason(rows: readonly BlockedJob[]): string {
 	return rows.slice(0, 3).map((row) => `${row.job.id}: waiting on ${row.waiting_on}`).join("; ") + (rows.length > 3 ? `; +${rows.length - 3} more blocked jobs` : "");
 }
@@ -181,7 +188,10 @@ async function nextResult(ports: NextPorts, project?: string): Promise<NextResul
 	if (drain) return { ...warning, ready: [], action: { kind: "draining", reason: `draining since ${drain.started_at} (${drain.state}): no dispatch, promotion or new merge step until the parent restarts` } };
 	const now = isoTimestamp((ports.now ?? (() => new Date()))());
 	const fleetLive = fleetJobs.filter((job) => job.phase === "waiting" || job.phase === "launching").length;
-	const readyJobs = await ports.ledger.ready(project ? { project } : {});
+	const listed = await ports.ledger.ready(project ? { project } : {});
+	// S10: a ship teardown reopened for a decision is never a dispatch candidate; it is listed with why it is there.
+	const tornDown = (job: Job) => job.labels.some((label) => (TORN_DOWN_LABELS as readonly string[]).includes(label));
+	const readyJobs = listed.filter((job) => !tornDown(job));
 	const continuationProblems: string[] = [];
 	for (const job of readyJobs) {
 		try { await continueForJob(ports.mandates, job.id, fleetJobs); }
@@ -190,7 +200,8 @@ async function nextResult(ports: NextPorts, project?: string): Promise<NextResul
 	const grants = ports.mandates.sweep(now, fleetJobs);
 	const schedules = ports.mandates.scheduleMandates();
 	const scopeOf = (job: Job) => scheduleScope(scheduleIdOf(job.labels), schedules);
-	const blocked = blockedJobs(ports.ledger, grants, now, project, schedules, openRunOf(ports.mandates.scheduleRuns));
+	const blocked: BlockedJob[] = [...blockedJobs(ports.ledger, grants, now, project, schedules, openRunOf(ports.mandates.scheduleRuns)),
+		...listed.filter(tornDown).map((job) => ({ job, blockers: [], waiting_on: decisionWait(job) }))];
 	await raiseDroppedDependencies(blocked, grants, ports.escalations, now, schedules);
 	const candidates = grants
 		.filter((mandate) => mandate.status === "active" || mandate.status === "paused" || (mandate.status === "expired" && mandate.continuity?.phase === "committed"))

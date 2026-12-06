@@ -154,8 +154,8 @@ test("retired integration: an existing home keeps its data and runs the native l
 	assert.equal(reported.at(-1)?.next, "teardown");
 	assert.doesNotMatch(JSON.stringify(reported), RETIRED_HINT);
 	assert.equal((await post.tearDown(DB_JOB)).torn_down, true);
-	await ledger.close(DB_JOB, "landed on origin");
 	const landed = await ledger.show(DB_JOB);
+	assert.equal(landed.close_reason, "torn down unlanded: done — Bumped x.", "S10: teardown closes a done local ship");
 	assert.deepEqual([landed.status, landed.tracker?.item_id, landed.external_ref], ["closed", "item-4", DB_REF]);
 	assert.deepEqual(await ledger.show(OPEN), open, "an untouched legacy job reads back unchanged");
 

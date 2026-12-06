@@ -435,8 +435,8 @@ test(
 		);
 		const tornTwo = await post.tearDown(jobTwo.id);
 		assert.equal(tornTwo.torn_down, true, JSON.stringify(tornTwo));
-		await post.ledger().close(jobTwo.id, "landed the second job");
-		assert.equal((await post.ledger().show(jobTwo.id)).status, "closed");
+		// S10: the teardown itself closes a ship with no recorded PR.
+		assert.equal((await post.ledger().show(jobTwo.id)).close_reason, "torn down unlanded: done — Landed the second job.");
 
 		// --- mission end: every named job landed clean, so the grant closes itself (answered once, revoked) -----
 		const missionEnd = await cpNext(nextPorts, "demo");

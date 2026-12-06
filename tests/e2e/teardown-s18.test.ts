@@ -3,11 +3,12 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { EMPTY_USAGE, LAYOUT, isoTimestamp, paths, SCHEMA_VERSION, type DiffVerdict } from "../../src/contracts.ts";
+import { EMPTY_USAGE, LAYOUT, isoTimestamp, isScriptFleetRecord, paths, SCHEMA_VERSION, type DiffVerdict } from "../../src/contracts.ts";
 import { PipelineStore } from "../../src/pipeline.ts";
 import { atomicWriteJson } from "../../src/json-store.ts";
 import { formatTeardown } from "../../src/teardown.ts";
-import { git, readRunEvents } from "../harness/index.ts";
+import { readRecoveryAttempts, recordRecoveryAttempt } from "../../src/recovery.ts";
+import { git, readRunEvents, routeNamed } from "../harness/index.ts";
 import { SKIP, startStack } from "./landing-helpers.ts";
 
 for (const [mode, title] of [
@@ -142,6 +143,197 @@ for (const [delivery, title] of [
   assert.equal(failures().length, 1, "third call adds no recovery notification");
  });
 }
+
+/** A same-id cp_dispatch of a torn-down job, through the same entry point the parent's cp_dispatch uses. */
+function redispatch(s: Awaited<ReturnType<typeof startStack>>, jobId: string, task: string) {
+ const model = s.provider.addScript(`s18-reentry-${jobId}-${Math.random()}`, [{ kind: "text", text: "resuming" }], { onExhausted: "repeat" });
+ routeNamed(s.home, [model]);
+ s.agentDir.writeModels(s.provider);
+ return s.post.dispatch({ jobId, task, model, fetch: false });
+}
+
+/** The parent's cp_next output (under a mandate, as the operator would ask it), then any further tool results. */
+async function nextOutput(s: Awaited<ReturnType<typeof startStack>>, then: Array<{ name: string; args: Record<string, unknown> }> = []) {
+ s.post.mandates.issue({ projects: ["demo"], objective: "S10 reopened row", expiry: new Date(Date.now() + 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z"),
+  spend_cap: { usd: 100, tokens: 1_000_000 }, job_cap: 100, dispatch_parallelism: 1 });
+ const events = await s.parent("What is next for demo?", [
+  { kind: "tool_calls", calls: [{ name: "cp_next", args: { project: "demo", full: true } }] },
+  ...then.map((call) => ({ kind: "tool_calls" as const, calls: [call] })),
+  { kind: "text", text: "Reported." },
+ ]) as Array<{ toolName?: string }>;
+ const of = (name: string) => JSON.stringify(events.find((event) => event.toolName === name));
+ return { text: of("cp_next"), of };
+}
+
+// S10: teardown left worker-less rows in_progress for every kind but reported research. Each mode pins one ship's row:
+// done local closes; a GitHub PR stays naming `pr <n>`; an exact-head merge receipt closes even with the branch still
+// pushed; an unparseable PR URL reopens for a decision and dispatches nothing; a failed write is retried by a re-run.
+for (const [mode, title] of [
+ ["local", "S18: a local ship teardown closes its ledger row"],
+ ["pr", "S18: a ship with a recorded PR stays open and names its re-entry"],
+ ["merged", "S18: a ship whose pushed head merged closes its ledger row on the merge receipt alone"],
+ ["gitlab", "S18: a ship whose PR URL is not parseable reopens for a decision and dispatches nothing"],
+ ["retry", "S18: a failed ship ledger close is retried by a re-run teardown"],
+] as const) {
+ test(title, { skip: SKIP, timeout: 180_000 }, async (t) => {
+  const s = await startStack(t);
+  const live = await s.held(`S18 torn ${mode}`, 984, mode === "local" || mode === "retry" ? { delivery: "local" } : {});
+  await s.post.manager.shutdown(live.jobId);
+  const envelopeFile = join(s.home, paths.envelopeFile(live.jobId));
+  const mr = "https://gitlab.example/o/demo/-/merge_requests/7";
+  if (mode === "merged" || mode === "gitlab") await s.post.fleet.mutate((jobs) => { delete jobs.find((r) => r.job_id === live.jobId)!.receipts; });
+  if (mode === "gitlab") {
+   const filed = JSON.parse(readFileSync(envelopeFile, "utf8"));
+   writeFileSync(envelopeFile, JSON.stringify({ ...filed, envelope: { ...filed.envelope, pr_url: mr } }));
+  }
+  if (mode === "merged") {
+   rmSync(envelopeFile);
+   await s.post.fleet.mutate((jobs) => { const r = jobs.find((r) => r.job_id === live.jobId)!; r.phase = "waiting"; delete r.reported_at; if (!isScriptFleetRecord(r)) r.worker.exited_at = isoTimestamp(); });
+   const file = join(s.home, paths.mergeFile(live.jobId));
+   mkdirSync(dirname(file), { recursive: true });
+   writeFileSync(file, JSON.stringify({ schema_version: SCHEMA_VERSION, job_id: live.jobId, pr_url: live.prUrl, pr_number: 984, merge_commit_sha: "e".repeat(40),
+    head_sha: live.head, head_branch: live.jobId, recorded_at: isoTimestamp(), recorded_by: "gh pr view" }));
+  }
+  const dir = dirname(s.post.ledger().file);
+  if (mode === "retry") chmodSync(dir, 0o555);
+  let result;
+  try { result = await s.post.tearDown(live.jobId); } finally { chmodSync(dir, 0o755); }
+  assert.deepEqual([result.torn_down, result.lease_returned], [true, true]);
+  assert.equal(result.ledger_close_error === undefined, mode !== "retry");
+  if (mode === "retry") {
+   assert.equal((await s.post.ledger().show(live.jobId)).status, "in_progress");
+   // An unreadable step file is a reported failure, never the research-only fallback that left the row in_progress.
+   const stepFile = join(s.home, paths.runDir(live.jobId), "ledger-step.json");
+   const recorded = readFileSync(stepFile, "utf8");
+   assert.equal(JSON.parse(recorded).step, "torn down unlanded: done — Opened a PR.", "the resolved step is recorded");
+   // `gated: ` without a verdict is no reason the producer writes, so it must not close the row either.
+   for (const malformed of ["{torn", JSON.stringify({ ...JSON.parse(recorded), step: [] }), JSON.stringify({ ...JSON.parse(recorded), schema_version: 2 }),
+    JSON.stringify({ ...JSON.parse(recorded), step: "gated: " })]) {
+    writeFileSync(stepFile, malformed);
+    const unusable = await s.post.tearDown(live.jobId);
+    assert.match(unusable.ledger_close_error ?? "", /ledger step .* is unusable/, malformed);
+    assert.equal((await s.post.ledger().show(live.jobId)).status, "in_progress");
+   }
+   writeFileSync(stepFile, recorded);
+   rmSync(envelopeFile); // the replay uses the recorded step, not a re-read that would now say "unreported"
+   const again = await s.post.tearDown(live.jobId);
+   assert.deepEqual([again.torn_down, again.ledger_closed, again.ledger_close_error], [false, true, undefined]);
+   assert.equal((await s.post.tearDown(live.jobId)).ledger_closed, undefined, "the recorded step is spent");
+  }
+  const row = await s.post.ledger().show(live.jobId);
+  assert.equal(result.reason, "pushed");
+  assert.equal(result.reentry, mode === "pr" ? `cp_dispatch ${live.jobId} pr 984` : undefined);
+  if (mode === "pr") assert.match(formatTeardown(result), new RegExp(`re-entry: cp_dispatch ${live.jobId} pr 984`));
+  if (mode === "pr") return assert.equal(row.status, "in_progress");
+  if (mode === "gitlab") {
+   git(s.post.registry.pathOf("demo"), "branch", "-D", live.jobId); // no local job ref
+   const note = `torn down (gated), PR URL not parseable on this forge: reentry needs a decision — ${mr}`;
+   assert.deepEqual([row.status, row.labels.includes("torn-down:pr"), row.comments.at(-1)?.text, result.ledger_reopened], ["open", true, note, note]);
+   const next = (await nextOutput(s)).text;
+   assert.ok(next.includes(`blocked: ${live.jobId}: waiting on a decision — ${note}`), next);
+   assert.doesNotMatch(next, new RegExp(`action: dispatch ${live.jobId}`));
+   assert.equal(s.post.fleet.require(live.jobId).phase, "done", "nothing dispatched a worker for it");
+   return assert.equal((await s.post.ledger().show(live.jobId)).status, "open");
+  }
+  assert.equal(row.status, "closed");
+  assert.equal(row.close_reason, mode === "merged" ? `torn down merged: ${live.prUrl}` : "torn down unlanded: done — Opened a PR.");
+ });
+}
+
+// S10 board, through the public entry points: the parent dispatches a board job whose worker never reports, and an
+// operator-forced cp_teardown closes its row as `torn down unreported` instead of leaving it in_progress worker-less.
+test("S18: a dispatched board job torn down unreported closes its ledger row", { skip: SKIP, timeout: 300_000 }, async (t) => {
+ const s = await startStack(t);
+ const job = await s.post.ledger().create({ title: "S18 torn board", project: "demo", delivery: "board", kind: "research" });
+ const worker = s.provider.addScript("s18-board", [{ kind: "text", text: "No board today." }], { onExhausted: "repeat" });
+ routeNamed(s.home, [worker]);
+ const quote = `Force teardown ${job.id}; it filed no report.`;
+ const events = await s.parent(quote, [
+  { kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "Publish a board of the repo.", model: worker, queue: false, when_ready: false } }] },
+  { kind: "tool_calls", calls: [{ name: "cp_teardown", args: { job_id: job.id, force: true, operator_quote: quote } }] },
+  { kind: "text", text: "Torn down." },
+ ]) as Array<{ toolName?: string; isError?: boolean }>;
+ const end = (name: string) => events.find((event) => event.toolName === name);
+ assert.notEqual(end("cp_dispatch")?.isError, true, JSON.stringify(end("cp_dispatch")));
+ assert.match(JSON.stringify(end("cp_teardown")), /torn down/);
+ assert.equal(s.post.fleet.require(job.id).phase, "done");
+ const row = await s.post.ledger().show(job.id);
+ assert.deepEqual([row.status, row.close_reason], ["closed", "torn down unreported"]);
+});
+
+// S10 final fix: a forced teardown that kills an unreported research worker closes its row, so the killed_unreported
+// wake-up must say so instead of sending the operator to cp_job drop a row that is already closed.
+test("S18: a killed_unreported wake-up follows the ledger close and never asks to drop a closed row", { skip: SKIP, timeout: 180_000 }, async (t) => {
+ const s = await startStack(t);
+ const job = await s.post.ledger().create({ title: "S18 killed research", project: "demo", delivery: "local", kind: "research" });
+ const model = s.provider.addScript("s18-killed", [{ kind: "text", text: "No report." }], { onExhausted: "repeat" });
+ routeNamed(s.home, [model]);
+ s.agentDir.writeModels(s.provider);
+ assert.equal((await s.post.dispatch({ jobId: job.id, task: "Investigate and never report.", model, fetch: false })).receipt, "accepted");
+ const result = await s.post.tearDown(job.id, { force: true, authorization: { by: "operator-quote", quote: "Close it." } });
+ assert.deepEqual([result.torn_down, result.killed_unreported], [true, true]);
+ assert.equal((await s.post.ledger().show(job.id)).close_reason, "torn down unreported");
+ const wakeups = JSON.parse(readFileSync(join(s.home, LAYOUT.wakeupsFile), "utf8"));
+ const killed = [...wakeups.pending, ...wakeups.delivered].find((entry: { id: string }) => entry.id.startsWith(`killed-unreported:${job.id}:`));
+ assert.match(killed?.content ?? "", /this teardown closed the row; there is nothing to drop/, JSON.stringify(killed));
+ assert.doesNotMatch(killed?.content ?? "", /cp_job drop/);
+});
+
+// S10 (operator option 2): a blocked ship with no PR left in_progress after teardown was stuck. It returns to open with
+// the teardown reason (one atomic write: a failed write leaves nothing, the re-run adds the note once), cp_next lists
+// it, a same-id dispatch with the local branch intact is refused by name, and once resolved it claims the row.
+test("S18: a torn-down blocked ship returns to open for a decision and re-enters only by explicit dispatch", { skip: SKIP, timeout: 300_000 }, async (t) => {
+ const s = await startStack(t);
+ const live = await s.held("S18 torn blocked", 985);
+ await s.post.manager.shutdown(live.jobId);
+ const envelopeFile = join(s.home, paths.envelopeFile(live.jobId));
+ const filed = JSON.parse(readFileSync(envelopeFile, "utf8"));
+ const { pr_url: _pr, head_sha: _head, ...envelope } = filed.envelope;
+ writeFileSync(envelopeFile, JSON.stringify({ ...filed, envelope: { ...envelope, status: "blocked", summary: "CI needs a token.\nsecond line", blockers: ["CP_TOKEN unset"] } }));
+ await s.post.fleet.mutate((jobs) => { delete jobs.find((r) => r.job_id === live.jobId)!.receipts; });
+ recordRecoveryAttempt(s.home, live.jobId, "crash");
+ const dir = dirname(s.post.ledger().file);
+ chmodSync(dir, 0o555);
+ let result;
+ try { result = await s.post.tearDown(live.jobId, { force: true, authorization: { by: "operator-quote", quote: "Close it." } }); } finally { chmodSync(dir, 0o755); }
+ assert.deepEqual([result.torn_down, result.lease_returned, result.reentry, result.ledger_reopened], [true, true, undefined, undefined]);
+ assert.ok(result.ledger_close_error);
+ const untouched = await s.post.ledger().show(live.jobId);
+ assert.deepEqual([untouched.status, untouched.labels.some((label) => label.startsWith("torn-down:"))], ["in_progress", false]);
+ // The reopen note replayed as a bare string starts "torn down (" but is no close reason: it must not close the ship.
+ const stepFile = join(s.home, paths.runDir(live.jobId), "ledger-step.json");
+ const recorded = readFileSync(stepFile, "utf8");
+ writeFileSync(stepFile, JSON.stringify({ ...JSON.parse(recorded), step: JSON.parse(recorded).step.note }));
+ assert.match((await s.post.tearDown(live.jobId)).ledger_close_error ?? "", /ledger step .* is unusable/);
+ const stillOpen = await s.post.ledger().show(live.jobId);
+ assert.deepEqual([stillOpen.status, stillOpen.labels.some((label) => label.startsWith("torn-down:"))], ["in_progress", false]);
+ writeFileSync(stepFile, recorded);
+ const retried = await s.post.tearDown(live.jobId);
+ const note = "torn down (forced), blocked: CP_TOKEN unset";
+ assert.deepEqual([retried.torn_down, retried.ledger_reopened, retried.ledger_close_error], [false, note, undefined]);
+ assert.match(formatTeardown(retried), /ledger row was reopened for a decision/);
+ const row = await s.post.ledger().show(live.jobId);
+ assert.deepEqual([row.status, row.labels.includes("torn-down:blocked"), row.comments.filter((comment) => comment.text === note).length], ["open", true, 1]);
+ const asked = await nextOutput(s, [{ name: "cp_job", args: { action: "claim", job_id: live.jobId } }]);
+ const next = asked.text;
+ assert.match(asked.of("cp_job"), /waits on a decision after teardown \(torn-down:blocked\): re-enter it with cp_dispatch/);
+ const unclaimed = await s.post.ledger().show(live.jobId);
+ assert.deepEqual([unclaimed.status, unclaimed.labels.includes("torn-down:blocked")], ["open", true], "a manual claim never clears the wait");
+ assert.ok(next.includes(`blocked: ${live.jobId}: waiting on a decision — ${note}; cp_dispatch ${live.jobId} with a new brief`), next);
+ assert.doesNotMatch(next, new RegExp(`action: dispatch ${live.jobId}`));
+ assert.doesNotMatch(next, new RegExp(`ready: [^\\\\]*${live.jobId}`));
+ assert.equal(s.post.fleet.require(live.jobId).phase, "done", "nothing re-dispatched it unattended");
+ const clone = s.post.registry.pathOf("demo");
+ assert.equal(git(clone, "rev-parse", `refs/heads/${live.jobId}`), live.head, "teardown keeps the local job branch");
+ await assert.rejects(redispatch(s, live.jobId, "Fix it now that CP_TOKEN is set."), /branch_exists/);
+ const kept = await s.post.ledger().show(live.jobId);
+ assert.deepEqual([kept.status, kept.labels.includes("torn-down:blocked"), s.post.fleet.require(live.jobId).phase], ["open", true, "done"]);
+ git(clone, "branch", "-D", live.jobId); // the operator resolves the leftover branch preflight named
+ assert.equal((await redispatch(s, live.jobId, "Fix it now that CP_TOKEN is set.")).receipt, "accepted");
+ const claimed = await s.post.ledger().show(live.jobId);
+ assert.deepEqual([claimed.status, claimed.labels.some((label) => label.startsWith("torn-down:"))], ["in_progress", false]);
+ assert.equal(readRecoveryAttempts(s.home, live.jobId, "crash"), 1, "the same-id dispatch keeps the spent recovery attempt");
+});
 
 test("S18: done research ledger retry respects report, envelope, edit and ship guards", { skip: SKIP, timeout: 120_000 }, async (t) => {
  const s = await startStack(t);
