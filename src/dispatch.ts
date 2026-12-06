@@ -377,7 +377,7 @@ export class Dispatcher {
 		}
 		const foreign = await request.observeForeignCi?.();
 		if (foreign) request = { ...request, foreignCi: foreign.line };
-		const ownership = kind === "ship" && options.mandates ? workflowHandoff(options.mandates, issue.id, labels.project, task.forInference) : {};
+		const ownership = kind === "ship" && options.mandates ? workflowHandoff(options.mandates, issue.id, labels.project, task.forInference + frozen.addenda) : {};
 		if (ownership.refusal) throw new DispatchError(ownership.refusal);
 		const contract = kind === "ship" ? await contractRefusal(options.home, issue.id, frozen.contract ?? { slice: task.forInference, identity: digestOf([issue.id, task.forInference]) }) : undefined;
 		if (contract) throw new DispatchError(contract);

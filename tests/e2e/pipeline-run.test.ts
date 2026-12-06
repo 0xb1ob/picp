@@ -1287,10 +1287,10 @@ test("P11d-mandate: a grant decides a clean plan once; a foreign project, an exc
 	assert.equal(new ReviewApprovalStore(b.home).matches(auto.researchId, b.post.artifacts.file(auto.researchId)), true, "pinned to the artifact hash");
 });
 
-// Codex fixes slice 8: a plan contradicting its slice (three PRs, a required file or check command it does not declare)
-// is one decision at cp_gate's shared entry, before any reviewer or lease; a replay and the later dispatch reuse it,
-// and an approval admits only those exact inputs (revised attachments or a governing addendum need their own).
-// A count negated right before it is no declaration; an excluded File-list path with a description splits instead.
+// Codex fixes slice 8: a plan contradicting its slice (task, addenda, governing attachment, ship scope) is one decision
+// at cp_gate's entry or dispatch, before any reviewer or lease; a replay and a matching dependent reuse it, other
+// inputs need their own. "Not three PRs" declares none, "no fewer than three" does; an excluded path in a File list
+// or an addendum splits instead.
 test("S8-contract: contradictions are one decision before any reviewer or lease, bound to inputs; an excluded spec splits", { skip: SKIP, timeout: 900_000 }, async (t) => {
 	const steps: ScriptStep[] = [];
 	const b = await bench(t, steps);
@@ -1330,12 +1330,30 @@ test("S8-contract: contradictions are one decision before any reviewer or lease,
 	assert.match(why, /does not declare the check npm run typecheck that/);
 	const kept = await handoff(b, steps, { task: `${BUMP}\nFiles: src/app.ts\nChecks: npm test`, plan: `${ARTIFACT_BODY}Deliver one PR, not three PRs.\n` });
 	assert.deepEqual([kept.result.state, kept.result.dispatch?.receipt, conflicts().length], ["implementing", "accepted", 3], "declared exactly, negated count");
+	const extra = await handoff(b, steps, { task: BUMP, prep: async ({ shipId }) => {
+		const text = "Checks: npm run lint";
+		await addTaskAddendum({ ledger: b.post.ledger(), jobId: shipId, text, quote: text, reason: "scope", operatorTexts: [text] });
+	} });
+	assert.match(extra.error?.message ?? "", /does not declare the check npm run lint that[^]*Refused before any reviewer or lease/, "a dependent's own requirement");
+	assert.deepEqual([b.post.fleet.get(extra.shipId), conflicts().length], [undefined, 4]);
+
+	const research = await b.post.ledger().create({ title: "governing slice", project: "demo", delivery: "pipeline", kind: "research" });
+	const sliceFile = join(b.clone, "s8-slice.md"), notes = join(b.clone, "s8-notes.md");
+	writeFileSync(sliceFile, "# Slice\nChecks: npm run typecheck\n");
+	writeFileSync(notes, "Background: the old plan shipped this as three PRs.\n");
+	await b.post.dispatch({ jobId: research.id, task: "Plan the governing slice in s8-slice.md.\nBackground only: s8-notes.md.", attachments: [sliceFile, notes], fetch: false });
+	writeFileSync(b.post.artifacts.file(research.id), ARTIFACT_BODY);
+	const governing = await b.post.gate({ jobId: research.id }).then(() => "", (error: Error) => error.message);
+	assert.match(governing, /does not declare the check npm run typecheck that/, "the designated attachment is the slice");
+	assert.doesNotMatch(governing, /declares 3 PRs/, "an attachment not named as governing is no requirement");
+	await b.post.tearDown(research.id, { force: true });
+	rmSync(sliceFile); rmSync(notes);
 
 	const job = await b.post.ledger().create({ title: "direct contract", project: "demo", delivery: "local", kind: "ship" });
 	const taskFile = join(b.home, "s8-task.md"), spec = join(b.clone, "s8-spec.md");
 	writeFileSync(taskFile, "Ship the attached spec as one PR.");
 	writeFileSync(spec, "spec A");
-	const text = "Deliver it as three PRs.";
+	const text = "Deliver no fewer than three PRs.";
 	await addTaskAddendum({ ledger: b.post.ledger(), jobId: job.id, text, quote: text, reason: "scope", operatorTexts: [text] });
 	const direct = () => b.post.dispatch({ jobId: job.id, taskFile, attachments: [spec] });
 	const ofJob = () => conflicts().filter((item) => item.job_ids[0] === job.id);
@@ -1355,6 +1373,11 @@ test("S8-contract: contradictions are one decision before any reviewer or lease,
 	assert.match(excluded.error?.message ?? "", /src\/vendor\/spec\.ts is excluded by mandate [^]*Split the work for operator handoff/);
 	assert.equal(b.post.fleet.get(excluded.shipId), undefined);
 	assert.equal(conflicts().length, before, "an exclusion is a split, not another decision");
+	const vendored = await b.post.ledger().create({ title: "addendum exclusion", project: "demo", delivery: "local", kind: "ship" });
+	const only = "Files: src/vendor/spec.ts";
+	await addTaskAddendum({ ledger: b.post.ledger(), jobId: vendored.id, text: only, quote: only, reason: "scope", operatorTexts: [only] });
+	await assert.rejects(b.post.dispatch({ jobId: vendored.id, task: "Ship the vendored spec update." }), /src\/vendor\/spec\.ts is excluded by mandate [^]*Split the work/);
+	assert.equal(b.post.fleet.get(vendored.id), undefined, "the addendum-only excluded path takes no lease");
 });
 
 test("P11d-plan-ask: ask_on plan_approval raises one escalation, with summaries and paths, for the selected ship grant only", { skip: SKIP, timeout: 600_000 }, async (t) => {

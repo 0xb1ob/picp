@@ -672,9 +672,6 @@ test("CX-8b: cp_revive continue_failed names 3,001 unreviewed paths by file; the
 	const h = await shipHome(t);
 	const main = h.originRefs()["refs/heads/main"];
 	const job = await lockdownKilled(h);
-	// The lockdown kill can beat the fake's unasked touch under CI load (run 47614102038); this case asserts the naming
-	// of 3,001 paths, not that race, so it leaves the r1.txt the touch would have.
-	if (!existsSync(join(h.worktree(job.id), "r1.txt"))) writeFileSync(join(h.worktree(job.id), "r1.txt"), "");
 	const dirt = join(h.worktree(job.id), "zz-dirt");
 	mkdirSync(dirt);
 	for (let i = 0; i < 3_000; i++) writeFileSync(join(dirt, `${String(i).padStart(4, "0")}${"x".repeat(116)}`), "");

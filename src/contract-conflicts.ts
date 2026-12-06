@@ -16,7 +16,7 @@ export type Contract = { slice: string; plan?: string; identity: string };
 const WORDS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const PR_COUNT = /\b(\d+|two|three|four|five|six|seven|eight|nine|ten)\s+(?:separate\s+|draft\s+|independent\s+|stacked\s+)?(?:PRs|pull requests)\b/gi;
 // A negation governs a count only directly before it: "not three PRs", "never open three PRs".
-const NEGATED = /\b(?:not|never|no|nor|instead of|rather than|than|without)\s+(?:(?:as|in|into|open|opening|ship|shipping|deliver|delivering)\s+)?$/i;
+const NEGATED = /\b(?:not|never|no|nor|instead of|rather than|without)\s+(?:(?:as|in|into|open|opening|ship|shipping|deliver|delivering)\s+)?$/i;
 const SLICE_FILE = /^gate-\d+-(?:original-task|revision-task|task-addenda)\.(md|jsonl)$/;
 export const digestOf = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
@@ -41,18 +41,38 @@ export function contractConflicts({ slice, plan }: Contract): string[] {
 	return [...out];
 }
 
-/** A gate generation's contract: its frozen task and addenda (plus the ship's own addenda) against plan.md. */
-export function gateContract(files: readonly ApprovedInput[], gate: { jobId: string; digest: string }, addenda = ""): Contract {
+/** `base` plus every frozen attachment a line of it names as governing ("the governing slice in spec.md"). */
+export function withGoverning(base: string, files: readonly ApprovedInput[]): string {
+	const lines = base.split("\n").filter((line) => /\bgoverning\b/i.test(line));
+	const named = files.filter((file) => file.name.startsWith("attachment-") && lines.some((line) => line.includes(file.name.replace(/^attachment-\d+-/, ""))));
+	return [base, ...named.map((file) => file.text)].join("\n");
+}
+
+/** A gate generation's contract: its frozen task, addenda and governing attachments against plan.md. */
+export function gateContract(files: readonly ApprovedInput[], gate: { jobId: string; digest: string }): Contract {
 	const plan = files.find((file) => file.name === "plan.md");
 	if (!plan) throw new Error(`${gate.jobId}: missing approved plan.md`);
 	const slice = files.flatMap((file) => {
 		const kind = SLICE_FILE.exec(file.name)?.[1];
 		return kind === "jsonl" ? [taskAddendaText(parseTaskAddenda(file.text, file.name))] : kind ? [file.text] : [];
-	});
-	return { slice: [...slice, addenda].join("\n"), plan: plan.text, identity: digestOf(addenda ? [gate.jobId, gate.digest, addenda] : [gate.jobId, gate.digest]) };
+	}).join("\n");
+	return { slice: withGoverning(slice, files), plan: plan.text, identity: digestOf([gate.jobId, gate.digest]) };
 }
-export const handoffContract = (home: string, gate: { jobId: string; digest: string }, addenda: string) =>
-	gateContract(verifyGeneration(join(home, paths.runDir(gate.jobId)), gate.digest), gate, addenda);
+
+/** A ship's handoff: the research contract plus the ship's own frozen task and addenda, which reuse its decision only
+ * when they add no conflict of their own. */
+export function handoffContract(home: string, gate: { jobId: string; digest: string }, ship: string): Contract {
+	const base = gateContract(verifyGeneration(join(home, paths.runDir(gate.jobId)), gate.digest), gate);
+	const full = { ...base, slice: `${base.slice}\n${ship}` }, known = new Set(contractConflicts(base));
+	return contractConflicts(full).every((conflict) => known.has(conflict)) ? full : { ...full, identity: digestOf([base.identity, ship]) };
+}
+
+/** A recovery's pinned plan against its pinned task, checked before the single claim is spent. */
+export async function assertRecoveryContract(home: string, jobId: string, task: Buffer, artifact: Buffer): Promise<void> {
+	const [slice, plan] = [task.toString("utf8"), artifact.toString("utf8")];
+	const refusal = await contractRefusal(home, jobId, { slice, plan, identity: digestOf([jobId, slice, plan]) });
+	if (refusal) throw new Error(refusal);
+}
 
 const approved = (item: Escalation) => item.status === "answered" && item.basis !== undefined && "operator_quote" in item.basis &&
 	!(item.answered_by ?? "").startsWith("mandate:") && /^(?:approve|approved|yes)$/i.test(item.answer?.trim() ?? "");

@@ -630,6 +630,37 @@ for (const outcome of ["pass", "revise", "escalate", "operational"] as const) {
 	});
 }
 
+// Codex fixes slice 8: a recovered plan declaring three PRs against its pinned task is one decision through cp_gate,
+// before the single recovery claim is spent and before any reviewer; approved on an operator quote, the same recovery
+// then claims and reviews.
+test("S8: a contradictory recovery plan is one decision before its claim and resumes after approval", async (t) => {
+	const f = await fixture(t);
+	await f.post.replacePlanner(f.source, f.target, f.authority);
+	writeFileSync(f.post.artifacts.path(f.target), "# Corrected plan\nShip this as three PRs.\n");
+	const provider = await MockProvider.start();
+	const agent = mkdtempSync(join(tmpdir(), "cp-recovery-agent-"));
+	const model = provider.addScript("s8-recovery", [{ kind: "tool_calls", calls: [{ name: "report_verdict", args: {
+		job_id: f.target, verdict: "revise", flags: { destructive_scope: false, scope_growth: false, blocking_unknowns: false },
+		reasons: ["reviewed"], revisions: ["split the PRs"],
+	} }] }]);
+	writeFileSync(join(agent, "models.json"), JSON.stringify(provider.modelsJson()));
+	const post = new CommandPost({ home: f.scratch.path, packageRoot: REPO_ROOT,
+		parentEnv: { ...process.env, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1" } });
+	t.after(async () => { await post.shutdown(); rmSync(agent, { recursive: true, force: true }); await provider.stop(); });
+	routeNamed(f.scratch.path, [model]);
+	const claim = recoveryFile(join(f.scratch.path, paths.runDir(f.target)), "claim");
+	await assert.rejects(post.gate({ jobId: f.target, model }), /declares 3 PRs[^]*Refused before any reviewer or lease/);
+	await assert.rejects(post.gate({ jobId: f.target, model }), /Refused before any reviewer or lease/);
+	const raised = post.escalations.list({ kind: "conflicting_acceptance" });
+	assert.deepEqual([raised.length, existsSync(claim), provider.requests().length, post.gateModule().status(f.target).recovery?.remaining], [1, false, 0, 1]);
+	await post.escalations.answer(raised[0]!.id, { answer: "approve", by: "operator-quote", basis: { operator_quote: `approve ${raised[0]!.id}` } });
+	const started = await post.gate({ jobId: f.target, model });
+	assert.ok(isGateWait(started));
+	post.reviewRuns.handBack(started.key);
+	await post.reviewRuns.settled(started.key);
+	assert.deepEqual([existsSync(claim), provider.requests().length > 0], [true, true], "the approved recovery claims and reviews");
+});
+
 for (const mode of ["race", "postclaim", "spawn-failure", "postdecision", "orphan"] as const) {
 	test(`single recovery claim: ${mode}`, async (t) => {
 		const f = await fixture(t);
