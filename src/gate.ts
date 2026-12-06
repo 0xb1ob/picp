@@ -865,7 +865,7 @@ export class Gate {
 		mkdirSync(scratch, { recursive: true });
 		const inputs = gateInputs(home, jobId, artifacts, this.#options.mandates), inputDigest = inputs.digest;
 		if (recoveryArtifact) inputs.inputs.find(file => file.name === "plan.md")!.text = recoveryArtifact.artifact.toString("utf8");
-		const generation = inputs.freeze();
+		const generation = await inputs.freeze(!recoveryArtifact);
 		const artifactCopy = join(scratch, "artifact.md");
 		writeFileSync(artifactCopy, inputs.inputs.find(file => file.name === "plan.md")!.text);
 		for (const file of inputs.inputs.filter(f => f.name.startsWith("attachment-"))) writeFileSync(join(scratch, file.name), file.text);
