@@ -193,6 +193,7 @@ CI approves one. Add `required_commands` to the project's entry:
 ```
 
 - `argv` and `cwd` are the exact command; `cwd` is `.` or a path relative to the repository root. One entry per command.
+  `argv[0]` must be nonempty; a later argument may be empty (`["test", "-z", ""]`).
 - `check` is the CI job identity `<workflow>#<job>`. `app_id` is the forge app that must report it (GitHub Actions is
   `15368`). `workflow_revision` is the workflow file's blob id, `git rev-parse <commit>:<workflow>`. Leave `check`
   out of a required command that has no approved substitute.

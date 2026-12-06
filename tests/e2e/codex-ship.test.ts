@@ -170,11 +170,28 @@ test("C1: cp_dispatch freezes the registry's required commands and refuses an in
 	assert.match(text(refused), /projects\/demo\/required_commands\/0: cwd/);
 	assert.equal(existsSync(frozen), false);
 	await h.b.closeParents();
-	requireCommands(h, [mapped, unmapped]);
+	// Only argv[0] must be nonempty: an empty positional argument is part of the exact command.
+	const emptyArg = { argv: ["test", "-z", ""], cwd: "." };
+	requireCommands(h, [mapped, unmapped, emptyArg]);
 	h.setScript({ turns: [[{ kind: "tool", tool: "report_result", arguments: h.shipReport(job.id, "pr", { status: "blocked", pr_url: undefined, summary: "nothing shipped", blockers: ["none"] }) }]] });
 	const [dispatched] = (await h.run([job.dispatch({ task: "Add src/x.txt." }), h.awaitEnvelope(job.id)])).filter((end) => end.toolName === "cp_dispatch");
 	assert.notEqual(dispatched?.isError, true, text(dispatched));
-	assert.deepEqual(JSON.parse(readFileSync(frozen, "utf8")), [mapped, unmapped]);
+	assert.deepEqual(JSON.parse(readFileSync(frozen, "utf8")), [mapped, unmapped, emptyArg]);
+	assertClean(h);
+});
+
+// Scenario: two registry entries for one argv/cwd with different checks are a conflict, never a choice
+//   Given data/projects.json maps ["npm","test"] in "." to two different CI jobs, When cp_dispatch runs the ship job,
+//   Then it refuses naming both entries and freezes no snapshot.
+test("C1: cp_dispatch refuses conflicting mappings for one argv/cwd, naming both entries", { skip, timeout: 300_000 }, async (t) => {
+	const h = await shipHome(t);
+	const job = await h.job("pr", "ship");
+	const check = { workflow: ".github/workflows/ci.yml", workflow_revision: "a".repeat(40), app_id: 15368, job: "checks" };
+	requireCommands(h, [{ argv: ["npm", "test"], cwd: ".", check }, { argv: ["npm", "test"], cwd: ".", check: { ...check, job: "other" } }]);
+	const [refused] = (await h.run([job.dispatch({ task: "Add src/x.txt." })])).filter((end) => end.toolName === "cp_dispatch");
+	assert.equal(refused?.isError, true, text(refused));
+	assert.match(text(refused), /projects\/demo\/required_commands\/1: argv .* already listed at \/projects\/demo\/required_commands\/0/);
+	assert.equal(existsSync(join(h.b.home, paths.requiredCommandsFile(job.id))), false);
 	assertClean(h);
 });
 

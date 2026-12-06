@@ -11,7 +11,7 @@ import { type ForgeConfig, forgeConfigErrors, TOKEN_ENV_PATTERN } from "../forge
 /** The CI job identity: `<workflow>#<job>` from forge app `app_id`, its workflow file at blob `workflow_revision`. */
 const RequiredCommandSchema = Type.Object(
 	{
-		argv: Type.Array(Type.String({ minLength: 1, maxLength: 200 }), { minItems: 1, maxItems: 32 }),
+		argv: Type.Array(Type.String({ maxLength: 200 }), { minItems: 1, maxItems: 32 }),
 		cwd: Type.String({ minLength: 1, maxLength: 200 }),
 		check: Type.Optional(
 			Type.Object(
@@ -149,15 +149,17 @@ export function validateProjectRegistry(value: unknown): ValidationResult<Projec
 		}
 		urls.set(project.clone_url, project.name);
 		if (project.forge) errors.push(...forgeConfigErrors(project.forge).map((error) => `/projects/${project.name}: ${error}`));
-		const commands = new Set<string>();
+		const commands = new Map<string, string>();
 		for (const [index, { argv, cwd }] of (project.required_commands ?? []).entries()) {
 			const at = `/projects/${project.name}/required_commands/${index}`;
+			if (!argv[0]) errors.push(`${at}: argv[0] must name a program`);
 			if (cwd !== "." && !cwd.split("/").every((part) => part && part !== "." && part !== "..")) {
 				errors.push(`${at}: cwd ${JSON.stringify(cwd)} must be "." or a relative path inside the repository`);
 			}
 			const key = JSON.stringify([cwd, argv]);
-			if (commands.has(key)) errors.push(`${at}: argv ${JSON.stringify(argv)} in ${cwd} is already listed — one entry per command`);
-			commands.add(key);
+			const first = commands.get(key);
+			if (first) errors.push(`${at}: argv ${JSON.stringify(argv)} in ${cwd} is already listed at ${first} — one entry per command`);
+			else commands.set(key, at);
 		}
 	}
 	return errors.length === 0 ? result : { ok: false, errors };

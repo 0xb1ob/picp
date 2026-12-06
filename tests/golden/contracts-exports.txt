@@ -463,8 +463,8 @@ ProfileFrontmatterSchema	value	2f85979d5984464d	2d54d401951ab792
 Project	type	7e05ebef591d0321	-
 ProjectMandateOverride	type	7c9741e9d89295c6	-
 ProjectRegistryFile	type	0a553c9c4f643cff	-
-ProjectRegistrySchema	value	1cc8877e8fc45666	958f170eb87eeb34
-ProjectSchema	value	e939bb046296f8b2	0e290f1e96f5020d
+ProjectRegistrySchema	value	1cc8877e8fc45666	d1c20334971417fe
+ProjectSchema	value	e939bb046296f8b2	2e5b272f9f3c4165
 QUALITY_LENSES	value	9d9728612bd80e96	da1ad1cd9d71c6cc
 QUALITY_PANEL_SLOT	value	9dac97ccd7bc9dfb	e80fdef4566bcfb0
 QUESTION_ANSWER_MAX_CHARS	value	72be5ce6a6f549aa	40510175845988f1
@@ -766,7 +766,7 @@ validateNativeWaitFile	value	6904939ff402f1a4	4fe3debb68fa2b13
 validateParkIntent	value	2fabe6c00d9be687	c1d24c5c934cfe55
 validatePendingReview	value	abb72efb1e248a53	bb7e6da3ca004b8c
 validateProfile	value	5424d6763f57252c	898566305939dd12
-validateProjectRegistry	value	fa58f26413051f47	296b70514fd40150
+validateProjectRegistry	value	ecf94871b18eb1aa	296b70514fd40150
 validateQuestionRecord	value	810d0c383284cd9e	00fe3e4ae0b3e3c8
 validateReviewApproval	value	edd1cf4926c9898f	f2c461fb81590581
 validateRunStatus	value	b42a6ed06716763c	4451d6982d7be179
