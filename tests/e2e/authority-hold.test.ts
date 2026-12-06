@@ -1,10 +1,11 @@
 /**
  * Self-review A1: a refused gate or plan authority decision holds ship admission in the escalation journal. Withdrawal,
  * planner teardown, deny/replan answers and parent restarts never release it; only an affirmative operator-quote or
- * authenticated delegated cp_decide naming the live id does, or a later one in the plan's lineage. H1–H10, H15, H19.
+ * authenticated delegated cp_decide naming the live id does, or one later in its plan's lineage. H1–H10, H15, H19, H20.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -290,6 +291,30 @@ test("H9-H10, H6, H16: a schedule-run ship a real policy gate holds refuses befo
 	writeFileSync(join(b.home, paths.pipelineFile(policy.research_id)), "{ not json");
 	await b.refused(await b.ship("after corruption"), new RegExp(`pipeline file ${paths.pipelineFile(policy.research_id)} is unreadable`));
 	await b.accepted(await b.ship("other project", "other"));
+});
+
+test("H20: a stale consent never hides a fresh lineage approval of the listed ship; all stale still refuses", { skip: SKIP, timeout: 600_000 }, async (t) => {
+	const b = await pipelineBench(t, []);
+	const policy = await b.policyEscalated("digests");
+	const held = policy.held;
+	await b.post.tearDown(policy.research_id, { force: true });
+	await b.post.ledger().close(policy.research_id, "plan answered");
+	// No gate binding, so consent falls back to the artifact digest each approval recorded.
+	rmSync(join(b.home, paths.gateRunDir(policy.research_id, 1), "input-digest"), { force: true });
+	const digest = (body: string) => createHash("sha256").update(body).digest("hex");
+	const [old, current] = [`${ARTIFACT_BODY}\n# Old\n`, `${ARTIFACT_BODY}\n# Current\n`];
+	const at = (seconds: number) => isoTimestamp(new Date(Date.parse(held.created_at) + seconds * 1000));
+	// Two lineage approvals listing the ship, seeded at the journal boundary: the obsolete digest comes first.
+	const approval = (id: string, body: string, second: number) => ({ ...held, id, status: "answered", answer: "override", answered_by: "operator-quote",
+		created_at: at(second), answered_at: at(second + 1), authority_hold: { ...held.authority_hold!, artifact_sha256: digest(body) } });
+	const file = join(b.home, LAYOUT.escalationsFile);
+	const journal = JSON.parse(readFileSync(file, "utf8")) as { items: unknown[] };
+	writeFileSync(file, JSON.stringify({ ...journal, items: [...journal.items, approval("es-a20001", old, 10), approval("es-a20002", current, 20)] }));
+	writeFileSync(b.post.artifacts.file(policy.research_id), `${ARTIFACT_BODY}\n# Newer\n`);
+	await b.refused(policy.ship_id, new RegExp(`authority hold ${held.id} .*was released by es-a20002, but .*changed`));
+	// Before the fix only the first approval's stale digest was checked, so this dispatch was refused.
+	writeFileSync(b.post.artifacts.file(policy.research_id), current);
+	await b.accepted(policy.ship_id);
 });
 
 test("H19 (S6): an override in the reanchored plan's chain releases the replanned plan's hold for the ships it lists, until a later deny", { skip: SKIP, timeout: 900_000 }, async (t) => {

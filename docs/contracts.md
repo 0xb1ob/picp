@@ -5138,7 +5138,8 @@ chain, whose mandate-covered ships it still releases. `staleConsent` then runs o
 Deliberate (operator ruling on PR #934 review 2): `ship_job_ids` membership and strictly later timestamps apply only to a
 release from another hold in the lineage. A hold's own chain held a mandate-covered ship through its mandate, so answering
 it releases exactly what it held, and no hold can list a ship created after it, so membership there would hold such
-ships forever. An own-chain answer names that hold, so journal order decides it and a same-second answer releases. The hold
+ships forever. An own-chain answer names that hold, so journal order decides it and a same-second answer releases.
+Every qualifying answer is tried, so one stale consent never hides a fresh one; the ship is refused only when all are stale. The hold
 cannot be reopened: `cp_escalate action:replace escalation_id:<es-…>` on a closed, unreleased hold writes one open
 linked record (`replaces_escalation_id`, the original's affirmative ids such as `override` plus approve/deny, the same
 hold, evidence and mandate); a retry returns that

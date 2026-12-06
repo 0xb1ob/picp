@@ -47,7 +47,7 @@ function latestGateCause(home: string, researchId: string): string | undefined {
 	try { return String((JSON.parse(readFileSync(join(home, paths.gateFile(researchId, attempt)), "utf8")) as { cause?: unknown }).cause ?? "") || undefined; } catch { return undefined; }
 }
 
-/** The research job that replaced `id`: its `gate-replacement.json`, else its pipeline reanchor; undefined at the head. */
+/** The research job that replaced `id`: `gate-replacement.json`, else its pipeline reanchor; undefined at the head. */
 function lineageNext(home: string, id: string): string | undefined {
 	const links: [string, (link: unknown) => unknown][] = [
 		[`${paths.runDir(id)}/gate-replacement.json`, (link) => (link as { replacement_job_id?: unknown }).replacement_job_id],
@@ -79,35 +79,80 @@ function lineageHead(home: string, sourceId: string): string {
 	}
 }
 
+type Lineage = { releasing: Escalation[]; negatives: Escalation[] };
+
+/** One admission's index of a project's holds: roots, journal order, lineage answers once; verdicts memoized. */
+class HoldIndex {
+	readonly #roots = new Map<string, string>();
+	readonly #position = new Map<string, number>();
+	readonly #heads = new Map<string, string>();
+	readonly #later = new Map<string, Escalation | undefined>();
+	readonly #stale = new Map<string, string | undefined>();
+	readonly #answered: Escalation[];
+	readonly #home: string;
+	readonly #staleness: (hold: EscalationAuthorityHold) => string | undefined;
+	readonly items: readonly Escalation[];
+	#lineages: Map<string, Lineage> | undefined;
+
+	constructor(home: string, items: readonly Escalation[], project: string, staleness: (hold: EscalationAuthorityHold) => string | undefined) {
+		this.#home = home;
+		this.#staleness = staleness;
+		this.items = items;
+		items.forEach((entry, index) => { this.#roots.set(entry.id, holdRoot(items, entry)); this.#position.set(entry.id, index); });
+		this.#answered = items.filter((entry) => entry.authority_hold?.project === project && entry.status === "answered");
+	}
+
+	root(entry: Escalation): string { return this.#roots.get(entry.id)!; }
+	position(entry: Escalation): number { return this.#position.get(entry.id)!; }
+
+	/** The answered holds sharing `entry`'s lineage head; heads are read only once some answer releases. */
+	lineage(entry: Escalation): Lineage {
+		if (!this.#answered.some(releasesHold)) return { releasing: [], negatives: [] };
+		const head = (of: Escalation) => {
+			const source = of.authority_hold!.source_job_id;
+			if (!this.#heads.has(source)) this.#heads.set(source, lineageHead(this.#home, source));
+			return this.#heads.get(source)!;
+		};
+		if (!this.#lineages) {
+			this.#lineages = new Map();
+			for (const answer of this.#answered) {
+				const group = this.#lineages.get(head(answer)) ?? { releasing: [], negatives: [] };
+				(releasesHold(answer) ? group.releasing : group.negatives).push(answer);
+				this.#lineages.set(head(answer), group);
+			}
+		}
+		return this.#lineages.get(head(entry)) ?? { releasing: [], negatives: [] };
+	}
+
+	/** A non-releasing answer on another chain of the lineage at or after `releaser`'s. */
+	later(releaser: Escalation): Escalation | undefined {
+		if (!this.#later.has(releaser.id)) {
+			this.#later.set(releaser.id, this.lineage(releaser).negatives.find((other) => this.root(other) !== this.root(releaser) && other.answered_at! >= releaser.answered_at!));
+		}
+		return this.#later.get(releaser.id);
+	}
+
+	stale(releaser: Escalation): string | undefined {
+		if (!this.#stale.has(releaser.id)) this.#stale.set(releaser.id, this.#staleness(releaser.authority_hold!));
+		return this.#stale.get(releaser.id);
+	}
+}
+
 /**
- * Ruling es-3fdb82: the answer releasing `item` for `jobId`, on its chain (journal order) or a lineage hold listing the
- * ship (answered after `item`); `later` is a non-releasing lineage answer at or after it, which holds the ship again.
+ * Ruling es-3fdb82: answers that release `item` for `jobId`, on its chain (journal order) or a lineage hold listing the
+ * ship (answered after `item`), with no later non-releasing lineage answer; else the latest one such an answer blocks.
  */
-function holdRelease(home: string, items: readonly Escalation[], item: Escalation, jobId: string): { releaser?: Escalation; later?: Escalation } {
-	const root = holdRoot(items, item), project = item.authority_hold!.project;
+function holdRelease(index: HoldIndex, item: Escalation, jobId: string): { releasers: Escalation[]; blocked?: Escalation } {
 	// Own chain: the answer names this hold, so journal order decides (ruling on review 2); across chains a tie holds.
-	const candidates = items.filter((entry) => releasesHold(entry) && (holdRoot(items, entry) === root ? items.indexOf(entry) >= items.indexOf(item)
-		: entry.answered_at! > item.created_at && entry.authority_hold!.project === project && entry.authority_hold!.ship_job_ids?.includes(jobId)));
-	if (!candidates.length) return {};
-	const heads = new Map<string, string>();
-	const headOf = (entry: Escalation) => {
-		const source = entry.authority_hold!.source_job_id;
-		if (!heads.has(source)) heads.set(source, lineageHead(home, source));
-		return heads.get(source)!;
-	};
-	const head = headOf(item);
-	const lineage = items.filter((entry) => entry.authority_hold?.project === project && headOf(entry) === head);
-	const negatives = lineage.filter((other) => other.status === "answered" && !releasesHold(other));
-	const releasing = candidates.filter((entry) => lineage.includes(entry));
-	const laterThan = (entry: Escalation) => negatives.find((other) => holdRoot(items, other) !== holdRoot(items, entry) && other.answered_at! >= entry.answered_at!);
-	const releaser = releasing.find((entry) => !laterThan(entry));
-	if (releaser) return { releaser };
-	return releasing.length ? { releaser: releasing.at(-1), later: laterThan(releasing.at(-1)!) } : {};
+	const qualifying = index.lineage(item).releasing.filter((entry) => index.root(entry) === index.root(item) ? index.position(entry) >= index.position(item)
+		: entry.answered_at! > item.created_at && entry.authority_hold!.ship_job_ids?.includes(jobId));
+	const releasers = qualifying.filter((entry) => !index.later(entry));
+	return releasers.length || !qualifying.length ? { releasers } : { releasers, blocked: qualifying.at(-1)! };
 }
 
 /** The remedy for a hold chain: cp_decide its open record, else replace its last one. */
-function holdRemedy(items: readonly Escalation[], item: Escalation): string {
-	const chain = items.filter((entry) => holdRoot(items, entry) === holdRoot(items, item));
+function holdRemedy(index: HoldIndex, item: Escalation): string {
+	const chain = index.items.filter((entry) => index.root(entry) === index.root(item));
 	const live = chain.find((entry) => entry.status === "open");
 	const last = chain.at(-1) ?? item;
 	return live ? `cp_decide ${live.id} with an affirmative operator answer naming ${live.id}` : `cp_escalate action replace escalation_id ${last.id}, then cp_decide the replacement with an operator answer naming its own id`;
@@ -176,6 +221,7 @@ export function assertNoAuthorityHold(store: MandateStore, job: { jobId: string;
 	const items = new EscalationStore({ home: store.home }).list();
 	const scope = store.scheduleOf(job.jobId);
 	const grants = store.list();
+	const index = new HoldIndex(store.home, items, job.project, (hold) => staleConsent(store, hold));
 	for (const item of items) {
 		const hold = item.authority_hold;
 		if (!hold || hold.project !== job.project) continue;
@@ -183,17 +229,15 @@ export function assertNoAuthorityHold(store: MandateStore, job: { jobId: string;
 		// A recorded mandate that no longer exists is missing evidence: hold the whole project.
 		const covered = hold.mandate_id !== undefined && (!grant || covers(grant, { jobId: job.jobId, project: job.project, jobKind: job.kind ?? "ship", ...(job.pathHints ? { pathHints: job.pathHints } : {}), ...scope }));
 		if (!covered && !hold.ship_job_ids?.includes(job.jobId)) continue;
-		const { releaser, later } = holdRelease(store.home, items, item, job.jobId);
-		const refused = `${job.jobId}: refused before lease — authority hold ${item.id}`;
-		if (releaser && later) {
-			throw new MandateError(`${refused} (mandate ${hold.mandate_id ?? "none"}) was released by ${releaser.id}, but ${later.id} answered ${later.answer} at or after it; ${holdRemedy(items, later)}`);
-		}
-		if (releaser) {
-			const stale = staleConsent(store, releaser.authority_hold!);
-			if (stale) throw new MandateError(`${refused} (mandate ${hold.mandate_id ?? "none"}) was released${holdRoot(items, releaser) === holdRoot(items, item) ? "" : ` by ${releaser.id}`}, but ${stale}`);
-			continue;
-		}
-		throw new MandateError(`${refused} (${item.kind}, mandate ${hold.mandate_id ?? "none"}) from ${hold.source_job_id} is unreleased; withdrawal or closing the planner never releases it. ${holdRemedy(items, item)}`);
+		const { releasers, blocked } = holdRelease(index, item, job.jobId);
+		const refused = `${job.jobId}: refused before lease — authority hold ${item.id}`, mandate = `mandate ${hold.mandate_id ?? "none"}`;
+		// One stale consent never hides a fresh one: any qualifying answer whose plan still applies admits.
+		if (releasers.some((releaser) => !index.stale(releaser))) continue;
+		const last = releasers.at(-1);
+		if (last) throw new MandateError(`${refused} (${mandate}) was released${index.root(last) === index.root(item) ? "" : ` by ${last.id}`}, but ${index.stale(last)}`);
+		const later = blocked && index.later(blocked);
+		if (blocked && later) throw new MandateError(`${refused} (${mandate}) was released by ${blocked.id}, but ${later.id} answered ${later.answer} at or after it; ${holdRemedy(index, later)}`);
+		throw new MandateError(`${refused} (${item.kind}, ${mandate}) from ${hold.source_job_id} is unreleased; withdrawal or closing the planner never releases it. ${holdRemedy(index, item)}`);
 	}
 	const { links, unreadable } = pipelineLinks(store.home);
 	const ledger = existsSync(join(store.home, LAYOUT.jobsFile)) ? ledgerJobsView(store.home) : [];

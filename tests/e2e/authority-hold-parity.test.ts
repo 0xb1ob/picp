@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { CommandPost } from "../../src/command-post.ts";
-import { LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
+import { isoTimestamp, LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
 import { EscalationStore } from "../../src/escalation.ts";
 import { isGateWait, readPriorAttempts } from "../../src/gate.ts";
 import { initJobsDocument, requireJobLabels } from "../../src/ledger.ts";
@@ -383,6 +383,11 @@ test("H17: a replay of the unchanged gate attempt respects a replacement's relea
 	const records = (jobId: string) => new EscalationStore({ home: b.home }).list({ jobId }).length;
 	const kept = await releasedByReplacement(b, "replay");
 	(await b.single(`Approve ${kept.rep}.`, [[quote("approve", kept.rep, "approve", `Approve ${kept.rep}.`)]])).ok("approve");
+	// Journal times are whole seconds: order the replacement strictly before its answer, with no timer.
+	const file = join(b.home, LAYOUT.escalationsFile);
+	const journal = JSON.parse(readFileSync(file, "utf8")) as { items: { id: string; answered_at?: string }[] };
+	writeFileSync(file, JSON.stringify({ ...journal, items: journal.items.map((item) => item.id === kept.rep
+		? { ...item, created_at: isoTimestamp(new Date(Date.parse(item.answered_at!) - 1000)) } : item) }));
 	const fresh = await b.ship("fresh covered ship");
 	const before = records(kept.research_id);
 	// Before the fix the replay re-raised the released policy verdict as a new, unreleased hold that refused the ship.
