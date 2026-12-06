@@ -28,6 +28,7 @@ export function dispatchInputs(home: string, clone: string, request: DispatchReq
 		assertBriefIsSafe(task.forBrief, `task for ${request.jobId}`);
 		return { task, note: "", addenda: "" };
 	}
+	if (gate && request.attachments?.length) throw new Error(`${request.jobId}: a checkpoint handoff dispatches only its approved inputs; drop the extra attachments or gate them for a fresh decision`);
 	if (bound && (bound.gate?.jobId !== gate?.jobId || bound.gate?.digest !== gate?.digest)) throw new Error(`${request.jobId}: checkpoint source or digest differs from the bound gate`);
 	if (bound && bound.request !== key) {
 		if (live) return { task: load(), note: "", addenda: "", commit: () => { throw new Error(`${request.jobId}: stale dispatch input binding`); } };
