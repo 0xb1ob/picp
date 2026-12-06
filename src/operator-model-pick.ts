@@ -207,7 +207,7 @@ export function verifyOperatorPick(home: string, ref: OperatorModelPickReference
 	// The bridge proved the name unique at issue; the registry snapshot may have changed since, so this re-checks the fit.
 	if (!quoteNamesModel(proof.quote, model!) && !wordsFitModel(proof.quote, model!)) fail("operator_pick_fabricated", `the quote does not name ${model} as a whole provider/model token, and none of its words fit ${model}`);
 	if (existsSync(claimFile(home, "proof", proof.proof_id))) fail("operator_pick_consumed", `proof ${proof.proof_id} was already used`);
-	if (existsSync(claimFile(home, "job", jobId))) fail("operator_pick_consumed", `${jobId} already had its one operator pick; omit model to let routing decide`);
+	if (existsSync(claimFile(home, "job", jobId))) fail("operator_pick_consumed", `${jobId} already had its one operator pick; omit operator_quote to replay it, or dispatch a new job id`);
 	const stateDir = stateDirOf(home);
 	const sessionFile = proof.source.session_file;
 	if (!readOperatorSessions(join(resolve(home), layoutForHome("multi", home).sessions)).some((session) => session.file === sessionFile)) {
@@ -263,6 +263,19 @@ export function pickedJobClaim(home: string, jobId: string): OperatorModelPickCl
 		JSON.stringify(twin) === JSON.stringify(claim);
 	if (!backed) throw new RoutingError(`${jobId}: operator pick claim ${file} is unreadable or not backed by its proof; refusing rather than guessing (inspect it by hand)`);
 	return claim;
+}
+
+/** The job's spent pick again, from its claim and proof: a capability for that model (and CLI), never claimed anew. */
+export function replayJobPick(home: string, jobId: string): { pick: VerifiedPick; record: OperatorPickRecord } | undefined {
+	const claim = pickedJobClaim(home, jobId);
+	if (!claim) return undefined;
+	// SAFETY: pickedJobClaim checked this file against both proof schemas and the claim's source hash.
+	const proof = readRecord(proofFile(home, claim.proof_id)) as unknown as OperatorModelPickProof | OperatorDriverPickProof;
+	const driver = "driver" in proof ? (proof.driver as RoutingDriver) : undefined;
+	const pick: VerifiedPick = Object.freeze({ model: proof.model, proof, ...(driver ? { driver } : {}) });
+	VERIFIED.add(pick);
+	const { text: _text, ...source } = proof.source;
+	return { pick, record: { proof_id: proof.proof_id, attempt_id: claim.attempt_id, model: proof.model, quote: proof.quote, source } };
 }
 
 /** Freeze the picked attempt (worker + routing) once, before a later attempt replaces the fleet record. */

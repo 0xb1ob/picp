@@ -1,16 +1,18 @@
 /**
- * R1 D2: where an operator pick enters routing and where it never re-enters. A re-launch of the same job id (revive,
- * repair send, recovery) replays it (`sameJobPick`); a teardown re-dispatch (retry, pipeline recover) routes freshly.
+ * R1 D2: where an operator pick enters routing and where it never re-enters. Any later launch of the SAME job id
+ * (revive, repair send, recovery, teardown re-dispatch) replays its claimed pick; a new job id routes normally.
  */
 
 import type { FleetRecord, OperatorModelPickReference, OperatorPickRecord, RoutingConfig, RoutingDecision, RoutingDriver, ThinkingLevel, WorkerHandle } from "./contracts.ts";
-import { claimOperatorPick, pickedJobClaim, snapshotPickedAttempt, type VerifiedPick, verifyOperatorPick } from "./operator-model-pick.ts";
+import { claimOperatorPick, operatorPickError, replayJobPick, snapshotPickedAttempt, type VerifiedPick, verifyOperatorPick } from "./operator-model-pick.ts";
 import { requireRouted } from "./routed-models.ts";
 import { deniedFor, loadRoutingConfig, type ModelProbe, RoutingError } from "./routing.ts";
 import { driverFields } from "./dispatch-driver.ts";
 
 /** The pick fields a dispatch request carries; `pick`/`pickSpent` are set only by `withOperatorPick`. */
-export interface PickRequest { jobId: string; model?: string; driver?: RoutingDriver; operatorQuote?: OperatorModelPickReference; pick?: VerifiedPick; pickSpent?: string }
+export interface PickRequest {
+	jobId: string; model?: string; driver?: RoutingDriver; thinking?: ThinkingLevel; operatorQuote?: OperatorModelPickReference; pick?: VerifiedPick; pickSpent?: string;
+}
 
 /** cp-qmry: a v2 pick's recorded human driver override (the only switch off the configured CLI), with its source. */
 export function driverOverrideOf(pick: VerifiedPick | undefined): { driverOverride?: { driver: RoutingDriver; reason: string } } {
@@ -26,8 +28,8 @@ export function driverOverrideEvent(pick: VerifiedPick): Record<string, unknown>
 }
 
 /**
- * Verify a quote (read-only, so preview may call it), or, for an already-picked job, validate then drop the model.
- * `raw` is the caller's own model, before a schedule run overlaid its pin: the quote exempts only that model.
+ * Verify a quote (read-only, so preview may call it), or, for an already-picked job id, replay its claimed pick (model
+ * and CLI; effort: `withReplayedEffort`). `raw` is the caller's own model, before a schedule run overlaid its pin.
  */
 export function withOperatorPick<T extends PickRequest>(home: string, raw: string | undefined, request: T, config: RoutingConfig): T {
 	const { pick: _pick, pickSpent: _spent, ...clean } = request;
@@ -37,11 +39,22 @@ export function withOperatorPick<T extends PickRequest>(home: string, raw: strin
 		const pick = verifyOperatorPick(home, request.operatorQuote, { model: raw, jobId: request.jobId, config, ...(request.driver ? { driver: request.driver } : {}) });
 		return { ...clean, model: raw, pick } as T;
 	}
-	const spent = pickedJobClaim(home, request.jobId);
-	if (!spent) return clean as T;
-	if (request.model) requireRouted(config, request.model, pinned ? "the schedule run's model pin" : "model");
-	const { model: _model, ...rest } = clean;
-	return { ...rest, pickSpent: spent.attempt_id } as T;
+	const replay = replayJobPick(home, request.jobId);
+	if (!replay) return clean as T;
+	if (pinned) requireRouted(config, request.model!, "the schedule run's model pin");
+	const { model, driver } = replay.pick;
+	const consumed = (what: string): RoutingError => operatorPickError("operator_pick_consumed", `${request.jobId} already had its one operator pick ` +
+		`(${model}${driver ? ` on ${driver}` : ""}, attempt ${replay.record.attempt_id}) and a re-dispatch of that job id replays it, not ${what}; ` +
+		"omit it, or dispatch a new job id for routing to decide");
+	if (raw !== undefined && raw !== model) throw consumed(`model ${raw}`);
+	if (driver && request.driver && request.driver !== driver) throw consumed(`the ${request.driver} CLI`);
+	return { ...clean, model, pick: replay.pick, pickSpent: replay.record.attempt_id, ...(driver ? { driver } : {}) } as T;
+}
+
+/** A replayed pick keeps its attempt's effort: one that differs from the profile's was asked for explicitly then. */
+export function withReplayedEffort<T extends PickRequest>(request: T, previous: FleetRecord | undefined, profileThinking: string | undefined): T {
+	const recorded = request.pickSpent && previous?.routing?.operator_pick?.attempt_id === request.pickSpent ? previous.routing.thinking : undefined;
+	return request.thinking || !recorded || recorded === profileThinking ? request : { ...request, thinking: recorded };
 }
 
 /** Before a queued/armed request is stored: the quote must verify now, and is verified again at admission. */
@@ -49,8 +62,9 @@ export function checkStoredPick(home: string, jobId: string, model: string | und
 	if (quote) verifyOperatorPick(home, quote, { model, jobId, config: loadRoutingConfig(home), ...(driver ? { driver } : {}) });
 }
 
-/** At admission, before any side effect: freeze a picked previous attempt, then spend this request's pick. */
+/** At admission, before any side effect: a replay keeps its claimed attempt; else freeze, then spend the pick. */
 export function admitOperatorPick(home: string, request: PickRequest, previous: FleetRecord | undefined, now: Date): OperatorPickRecord | undefined {
+	if (request.pickSpent) return replayJobPick(home, request.jobId)?.record;
 	if (previous) snapshotPickedAttempt(home, previous);
 	return request.pick ? claimOperatorPick(home, request.pick, request.jobId, now) : undefined;
 }
@@ -64,13 +78,16 @@ export function decisionFields(d: RoutingDecision): Record<string, unknown> {
 /** The split: a re-launch of the SAME job id replays its backed pick; a new job id has none and routes normally. */
 export type SameJobPick = { replay: OperatorPickRecord } | { inconsistent: string } | undefined;
 
-/** The record's pick, when its job claim and worker model back it; `inconsistent` names a pick they do not back. */
+/** The record's pick when its job claim and proof back it (attempt, model, CLI); `inconsistent` names any other. */
 export function sameJobPick(home: string, record: FleetRecord & { worker: WorkerHandle }): SameJobPick {
-	const spent = pickedJobClaim(home, record.job_id);
+	const backed = replayJobPick(home, record.job_id);
 	const pick = record.routing?.operator_pick;
 	if (!pick) return undefined;
-	if (spent?.attempt_id === pick.attempt_id && pick.model === record.worker.model) return { replay: pick };
-	return { inconsistent: `the record's operator pick ${pick.model} (attempt ${pick.attempt_id}; job claim ${spent?.attempt_id ?? "missing"})` };
+	const proven = backed?.record, cli = backed?.pick.driver;
+	if (proven && pick.attempt_id === proven.attempt_id && pick.proof_id === proven.proof_id && pick.model === proven.model &&
+		record.worker.model === proven.model && (!cli || cli === (record.worker.driver ?? "pi"))) return { replay: pick };
+	const authorized = proven ? `${proven.model}${cli ? ` on ${cli}` : ""}, attempt ${proven.attempt_id}` : "missing";
+	return { inconsistent: `the record's operator pick ${pick.model} (attempt ${pick.attempt_id}; job claim and proof: ${authorized})` };
 }
 
 export interface RelaunchRoute { model: string; thinking?: ThinkingLevel; replayedPick?: string }
