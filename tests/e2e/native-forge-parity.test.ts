@@ -14,7 +14,8 @@ import { REPORT_TOOL } from "../../src/drivers/claude-spike.ts";
 import { type ClaudeStep, type ClaudeToolUse, toolResults } from "../harness/claude-mock-provider.ts";
 import { readRunEvents, waitFor } from "../harness/index.ts";
 import { isModelCall, REAL_CLAUDE } from "../harness/native-parent.ts";
-import { NATIVE, nativeWorkerHome } from "../harness/native-worker.ts";
+import { BOUND_TRANSPORT, boundPrBin, NATIVE, nativeWorkerHome } from "../harness/native-worker.ts";
+import { ProjectRegistry } from "../../src/projects.ts";
 
 type Home = Awaited<ReturnType<typeof nativeWorkerHome>>;
 // Off CI a laptop without treehouse skips by name; under CI (Actions and Dagger set CI=true) a missing tool fails.
@@ -245,6 +246,41 @@ test("NF-3: review threads are read, replied to and resolved on the job's own PR
 	assert.equal(mutations.length, 1, JSON.stringify(reads));
 	assert.match(mutations[0] ?? "", /-f id=PRRT_a /);
 	noCredentialInChild(h, id);
+	assert.equal(accepted(h.b.home, id), 1);
+});
+
+// Scenario (S5): Given a ship job dispatched with pr 7 (head bound-head), When the native worker commits and calls
+//   git_push, git_push {branch: <job id>} and pr_create, Then the first push fast-forwards bound-head through the
+//   binding, the second is refused naming bound-head, pr_create names the bound PR, and origin/<job id> never exists.
+test("NF-5: a pr-bound native implementer pushes to the bound PR head, never origin/<job id>", { skip, timeout: 300_000 }, async (t) => {
+	let id = "";
+	const h: Home = await nativeWorkerHome(t, [
+		calls({ name: "Write", input: () => ({ file_path: join(h.worktree(id), "src", "nf5.ts"), content: "export const nf5 = true;\n" }) }),
+		calls({ name: "Bash", input: { command: "git add -A && git commit -q -m nf5" } }),
+		calls(picp("git_push", {})),
+		calls(picp("git_push", () => ({ branch: id }))),
+		calls(picp("pr_create", { title: "Finish the PR", body: "Body." })),
+		calls({ name: REPORT_TOOL, input: () => blocked(id) }),
+		done,
+	]);
+	const bare = git(h.b.clone, "remote", "get-url", "origin");
+	git(h.b.clone, "push", "-q", "origin", "HEAD:refs/heads/bound-head");
+	await new ProjectRegistry({ home: h.b.home }).update("demo", { clone_url: BOUND_TRANSPORT });
+	const dir = mkdtempSync(join(tmpdir(), "cp-nf5-bound-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	boundPrBin(dir, bare, "bound-head", h.env.PATH);
+	const job = await h.job("ship", "pr");
+	id = job.id;
+	const ends = await h.run([job.dispatch("Finish the bound PR.", { pr: "7" }), h.awaitEnvelope(id)], { PATH: `${dir}${delimiter}${h.env.PATH}` });
+	assert.notEqual(ends[0]?.isError, true, text(ends[0]));
+	const results = toolResults(h.claude.requests);
+	const all = results.join("\n---\n");
+	assert.match(results[2] ?? "", /^Pushed HEAD to https:\/\/github\.com\/o\/r\/pull\/7 \(bound-head\)\./, all);
+	assert.match(results[3] ?? "", new RegExp(`^\\[error\\] Refused: git_push pushes only to origin/bound-head, this job's branch, not ${id}\\.`), all);
+	assert.match(results[4] ?? "", /^Bound to existing PR: https:\/\/github\.com\/o\/r\/pull\/7$/, all);
+	const refs = h.originRefs();
+	assert.equal(refs["refs/heads/bound-head"], git(h.worktree(id), "rev-parse", "HEAD"), JSON.stringify(refs));
+	assert.equal(refs[`refs/heads/${id}`], undefined, "origin/<job id> is untouched");
 	assert.equal(accepted(h.b.home, id), 1);
 });
 

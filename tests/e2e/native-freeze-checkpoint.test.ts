@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { type ChildProcessWithoutNullStreams, execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { type FleetRecord, layoutForHome } from "../../src/contracts.ts";
@@ -14,6 +14,7 @@ import { DrainControl, FREEZE_STEER, workerCheckpoint } from "../../src/drain.ts
 import { whichAll } from "../../src/doctor.ts";
 import { FAKE_CLAUDE_AUTH_TOKEN, startClaudeMockProvider } from "../harness/claude-mock-provider.ts";
 import { waitFor } from "../harness/index.ts";
+import { boundPrBin } from "../harness/native-worker.ts";
 
 const skip = whichAll("claude", process.env)[0] === undefined ? "claude is not on PATH" : false;
 const WORKER = join(import.meta.dirname, "..", "..", "src", "drivers", "claude-worker.ts");
@@ -102,7 +103,8 @@ test("J6 throw: a checkpoint pending when the turn throws is answered with the e
 //   Given a native ship implementer mid-turn (its model call held open) with an uncommitted file in its worktree
 //   When the parent sends the checkpoint RPC, Then claude exits, `WIP: freeze checkpoint` holds the file,
 //   agent_settled follows native_checkpoint's head, And the WIP head is on the remote job branch
-test("J6 checkpoint: a mid-turn native implementer commits its WIP, reports the head and settles idle", { skip, timeout: 120_000 }, async (t) => {
+// Bound (S5): with repair-binding.json naming PR #7 on bound-head, the WIP fast-forwards bound-head; no origin/<job id>.
+for (const bound of [false, true]) test(`J6 checkpoint${bound ? " bound" : ""}: a mid-turn native implementer commits its WIP, reports the head and settles idle`, { skip, timeout: 120_000 }, async (t) => {
 	const root = mkdtempSync(join(tmpdir(), "cp-j6-checkpoint-"));
 	let release: () => void = () => {};
 	const held = new Promise<void>((done) => (release = done));
@@ -124,18 +126,28 @@ test("J6 checkpoint: a mid-turn native implementer commits its WIP, reports the 
 	git("add", "-A");
 	git("commit", "-q", "-m", "base");
 	const base = git("rev-parse", "HEAD");
-	execFileSync("git", ["init", "-q", "--bare", join(root, "origin.git")]);
-	git("remote", "add", "origin", join(root, "origin.git"));
+	const bare = join(root, "origin.git");
+	execFileSync("git", ["init", "-q", "--bare", bare]);
+	git("remote", "add", "origin", bare);
+	const runDir = join(root, "run");
+	mkdirSync(runDir);
+	const bin = join(root, "bin");
+	mkdirSync(bin);
+	if (bound) {
+		git("switch", "-q", "-c", "bound-head");
+		git("push", "-q", "origin", "bound-head");
+		boundPrBin(bin, bare, "bound-head", process.env.PATH ?? "");
+	}
+	const binding = { repo: "o/r", number: 7, url: "https://github.com/o/r/pull/7", head: "bound-head", base: "main", headSha: base };
+	writeFileSync(join(runDir, "repair-binding.json"), JSON.stringify(bound ? binding : null));
 	writeFileSync(join(worktree, "wip.txt"), "half done\n");
 	const fakeHome = join(root, "home");
 	mkdirSync(join(fakeHome, ".claude"), { recursive: true, mode: 0o700 });
 	writeFileSync(join(fakeHome, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: provider.url, ANTHROPIC_AUTH_TOKEN: FAKE_CLAUDE_AUTH_TOKEN } }));
-	const runDir = join(root, "run");
-	mkdirSync(runDir);
 	writeFileSync(join(runDir, "system.md"), "You are a test implementer.\n");
 	worker = spawn(process.execPath, [WORKER], {
 		env: {
-			PATH: process.env.PATH ?? "", HOME: fakeHome, CP_HOME: join(root, "cp-home"), CP_JOB_ID: "cp-j6", CP_RUN_DIR: runDir, CP_WORKTREE: worktree,
+			PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`, HOME: fakeHome, CP_HOME: join(root, "cp-home"), CP_JOB_ID: "cp-j6", CP_RUN_DIR: runDir, CP_WORKTREE: worktree,
 			CP_KIND: "ship", CP_ROLE: "implementer", CP_DELIVERY: "pr", CP_NATIVE_SYSTEM_PROMPT_FILE: join(runDir, "system.md"),
 		},
 		stdio: ["pipe", "pipe", "pipe"],
@@ -159,7 +171,11 @@ test("J6 checkpoint: a mid-turn native implementer commits its WIP, reports the 
 	assert.equal(out.find((line) => line.type === "native_run")?.stop, undefined, "a frozen turn is no named failure");
 	assert.equal(checkpoint?.head, git("rev-parse", "HEAD"), JSON.stringify(checkpoint));
 	assert.deepEqual([reply(2)?.success, reply(2)?.data], [true, { head: checkpoint?.head, pushed: true }], "the RPC answers once the commit is pushed");
-	assert.equal(git("ls-remote", "origin", "refs/heads/cp-j6").split("\t")[0], checkpoint?.head, "the WIP head is on the remote job branch");
+	const remote = (ref: string) => execFileSync("git", ["ls-remote", bare, ref], { encoding: "utf8" }).split("\t")[0];
+	if (bound) {
+		assert.equal(remote("refs/heads/bound-head"), checkpoint?.head, "the WIP head fast-forwards the bound PR head");
+		assert.equal(remote("refs/heads/cp-j6"), "", "origin/<job id> is untouched");
+	} else assert.equal(git("ls-remote", "origin", "refs/heads/cp-j6").split("\t")[0], checkpoint?.head, "the WIP head is on the remote job branch");
 	assert.deepEqual([git("log", "-1", "--format=%s"), git("rev-parse", "HEAD~1"), git("status", "--porcelain")], ["WIP: freeze checkpoint", base, ""]);
 	assert.equal(git("show", "HEAD:wip.txt"), "half done");
 

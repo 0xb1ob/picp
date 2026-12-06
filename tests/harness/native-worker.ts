@@ -14,7 +14,7 @@ import { NATIVE_SESSION_FILE, readNativeSession } from "../../src/drivers/claude
 import { SCAFFOLD_MANDATE_DEFAULTS } from "../../src/mandate-defaults.ts";
 import { type ClaudeStep, FAKE_CLAUDE_AUTH_TOKEN, FAKE_NATIVE_MODEL, installClaudeStub, routeNativeModel, startClaudeMockProvider } from "./claude-mock-provider.ts";
 import { dispatchS29 } from "./dispatch-s29.ts";
-import { installGhStub } from "./gh-stub.ts";
+import { installGhStub, resolveGh } from "./gh-stub.ts";
 import { readFleet, readRunEvents, routeDriver, type ScriptStep, waitFor } from "./index.ts";
 import { REAL_CLAUDE } from "./native-parent.ts";
 
@@ -36,6 +36,26 @@ export async function startFakeWeb(t: TestContext, page: string): Promise<{ url:
 	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
 	t.after(() => new Promise<void>((done) => (server.closeAllConnections(), server.close(() => done()))));
 	return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, paths: seen };
+}
+
+export const BOUND_TRANSPORT = "https://github.com/o/r.git";
+
+/**
+ * Writes `git` and `gh` into `dir` for a PR #7 of o/r bound to `head`: origin reads as BOUND_TRANSPORT, pushes land on
+ * `bare`, gh answers the PR at `bare`'s live head and an unprotected branch; any other gh goes to `path`'s gh.
+ */
+export function boundPrBin(dir: string, bare: string, head: string, path: string): void {
+	const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+	writeFileSync(join(dir, "git"), `#!/bin/sh\ncase "$*" in
+ *"remote get-url origin"|*"remote get-url --push --all origin") echo '${BOUND_TRANSPORT}'; exit 0;;
+ *" push "*) [ "$CP_REPAIR_URL" != '${BOUND_TRANSPORT}' ] || export CP_REPAIR_URL='${bare}';;
+esac\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
+	writeFileSync(join(dir, "gh"), `#!/bin/sh\ncase "$*" in
+ 'pr view 7 --repo o/r --json '*) printf '{"number":7,"url":"https://github.com/o/r/pull/7","state":"OPEN","isDraft":true,\
+"isCrossRepository":false,"headRefName":"${head}","headRefOid":"%s","baseRefName":"main"}\\n' "$('${realGit}' --git-dir='${bare}' rev-parse '${head}')";;
+ 'api repos/o/r/branches/${head} '*) echo false;;
+ *) exec '${resolveGh(path)}' "$@";;
+esac\n`, { mode: 0o755 });
 }
 
 /** `files` seed the project repo; `settingsEnv` joins the fake settings env (fake-claude's knobs); `run`'s extra env
@@ -72,8 +92,8 @@ export async function nativeWorkerHome(
 	/** A ledger job and the parent step that dispatches it natively. */
 	async function job(kind: JobKind, delivery: Delivery = "local", profile?: string) {
 		const created = await b.ledger.create({ title: `native ${kind} ${Math.random()}`, project: "demo", delivery, kind });
-		const dispatch = (task: string): ScriptStep => ({ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: {
-			job_id: created.id, task, model: FAKE_NATIVE_MODEL, driver: "claude", queue: false, when_ready: false, ...(profile ? { profile } : {}),
+		const dispatch = (task: string, extra: Record<string, unknown> = {}): ScriptStep => ({ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: {
+			job_id: created.id, task, model: FAKE_NATIVE_MODEL, driver: "claude", queue: false, when_ready: false, ...(profile ? { profile } : {}), ...extra,
 		} }] });
 		return { id: created.id, dispatch };
 	}
