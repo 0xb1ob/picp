@@ -414,10 +414,9 @@ test("update hold: picp's report nudge to an idle unreported native worker passe
 //   Then the follow-up is delivered as the next resumed turn; on main the hold refused it (a self-deadlock)
 test("update hold: a queued follow-up to a mid-turn native worker is delivered when its turn ends", { skip, timeout: 300_000 }, async (t) => {
 	const ids: string[] = [];
-	const updateFile = () => join(h.b.home, LAYOUT.state, "update.json");
 	const hold = async () => {
 		writeFileSync(join(h.b.home, LAYOUT.data, "update.json"), JSON.stringify({ enabled: true }));
-		writeFileSync(updateFile(), JSON.stringify({ last_result: "skipped_busy", busy_since: new Date().toISOString(), to: "cc2833047290" }));
+		writeFileSync(join(h.b.home, LAYOUT.state, "update.json"), JSON.stringify({ last_result: "skipped_busy", busy_since: new Date().toISOString(), to: "cc2833047290" }));
 		// The turn ends on cp_send's queue receipt (follow_up_sent); the bound only matters on main, where it is refused.
 		await waitFor(() => readRunEvents(h.b.home, ids[0]!), (events) => events.some((event) => event.type === "follow_up_sent"), { timeoutMs: 60_000, what: "the queued follow-up's receipt" }).catch(() => undefined);
 	};
@@ -431,18 +430,16 @@ test("update hold: a queued follow-up to a mid-turn native worker is delivered w
 	h.toggle(true);
 	const job = await h.job();
 	ids.push(job.id);
-	const log = join(h.b.home, paths.eventsFile(job.id));
-	const settled = `for i in $(seq 300); do grep -qE 'native_followup_refused|agent_settled' "${log}" 2>/dev/null && break; sleep 0.2; done; sleep 1`;
+	// The first turn holds its answer until the follow-up is queued, so cp_send always lands mid-turn.
 	const ends = (await h.b.run([
 		{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "Report the repo's package name.", model: FAKE_NATIVE_MODEL, queue: false, when_ready: false, driver: "claude" } }] },
-		{ kind: "tool_calls", calls: [{ name: "bash", args: { command: h.waitFile(updateFile()) } }] },
 		{ kind: "tool_calls", calls: [{ name: "cp_send", args: { job_id: job.id, message: "Queued follow-up: also note the license." } }] },
-		{ kind: "tool_calls", calls: [{ name: "bash", args: { command: settled } }] },
 	], h.env)) as Tool[];
 	const queued = ends.find((end) => end.toolName === "cp_send");
 	assert.equal(queued?.result.details?.receipt, "queued", text(queued));
+	const outcome = (type: string) => type === "native_followup_delivered" || type === "native_followup_refused";
+	const events = await waitFor(() => readRunEvents(h.b.home, job.id), (seen) => seen.some((event) => outcome(event.type)), { timeoutMs: 120_000, what: "native_followup_delivered or native_followup_refused" });
 	assert.ok(updatePending(h.b.home), "the update hold stayed in force");
-	const events = readRunEvents(h.b.home, job.id);
 	assert.deepEqual(events.filter((event) => event.type === "native_followup_refused").map((event) => event.payload), [], "the hold refused its own worker");
 	assert.equal(events.filter((event) => event.type === "native_followup_delivered").length, 1);
 	assert.ok(h.claude.requests.some((request) => JSON.stringify(request.body).includes("Queued follow-up: also note the license.")), "the follow-up reached the model");

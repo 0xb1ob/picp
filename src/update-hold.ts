@@ -1,13 +1,11 @@
 /**
  * The update-pending dispatch hold (#396): while the updater waits on a live mid-turn worker, no fresh dispatch starts.
- * Reads `state/update.json` directly; drain.ts imports this file, whose `restartActivity` use is call-time only.
+ * Reads `state/update.json` directly: the updater imports drain.ts, which imports this file.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { LAYOUT } from "./contracts.ts";
-import { restartActivity } from "./drain.ts";
-import { FleetStore } from "./fleet.ts";
-import { readStatusFile } from "./run-artifacts.ts";
+import { type UpdateActivity, updateActivity } from "./restart-activity.ts";
 
 /** A hold older than this (from the record's `busy_since`) lapses: a stuck updater never holds dispatch for good. */
 export const UPDATE_HOLD_MAX_MS = 2 * 3_600_000;
@@ -39,16 +37,6 @@ export function updatePending(home: string, now = Date.now()): { to: string; bus
 
 /** The hold's refusal: queued and armed pumps keep their entry on it instead of dropping it. */
 export class UpdateHoldError extends Error {}
-
-/** The updater's busy set at decision time (`restartActivity`), with each job's recorded pid. */
-export type UpdateActivity = { working: string[]; scripts: string[]; pid?: (jobId: string) => number | undefined };
-
-/** The updater's own busy predicate (`restartActivity`) over `home`'s fleet now; pids indexed in one pass. */
-export function updateActivity(home: string): UpdateActivity {
-	const records = new FleetStore({ home }).list();
-	const pids = new Map(records.map((record) => [record.job_id, record.worker ? record.worker.pid : record.script_process?.pid]));
-	return { ...restartActivity(records, (jobId) => readStatusFile(home, jobId)?.phase), pid: (jobId) => pids.get(jobId) };
-}
 
 /**
  * Refuses a fresh `what` while an update waits and `activity` (default: `updateActivity`, read now) confirms a live

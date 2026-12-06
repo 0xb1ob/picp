@@ -48,7 +48,7 @@ import { PACKAGE_ROOT, resolveHome } from "../home.ts";
 import { atomicWriteJson } from "../json-store.ts";
 import { PARENT_CONTROL_BUSY, PARENT_UNSETTLED } from "../parent-diagnostics.ts";
 import { currentHost, ParentHostClient, parentHostPaths, readStopMarker } from "../parent-host.ts";
-import { updateActivity } from "../update-hold.ts";
+import { updateActivity } from "../restart-activity.ts";
 import { UPDATE_FAILURES, viewerDown } from "./health.ts";
 import { type DaemonControl, daemonControl } from "./daemon-control.ts";
 import type { RunResult } from "./install.ts";
