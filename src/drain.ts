@@ -21,8 +21,7 @@ import type { DurableWakeupEntry } from "./contracts/wakeups.ts";
 import { FleetStore, isPidAlive } from "./fleet.ts";
 import { atomicWriteJson } from "./json-store.ts";
 import { PARENT_CONTROL_BUSY } from "./parent-diagnostics.ts";
-import { readStatusFile } from "./run-artifacts.ts";
-import { assertNoUpdatePending, type UpdateActivity } from "./update-hold.ts";
+import { assertNoUpdatePending } from "./update-hold.ts";
 
 export const DRAIN_DEFAULT_TIMEOUT_S = 600;
 export const DRAIN_MAX_TIMEOUT_S = 3600;
@@ -158,17 +157,7 @@ export function assertNotDraining(home: string, what: string): void {
 /** A fresh dispatch's gate: the drain, then the update-pending hold (#396) while a worker is live and mid-turn. */
 export function assertDispatchOpen(home: string, what: string): void {
 	assertNotDraining(home, what);
-	assertNoUpdatePending(home, what, () => updateActivity(home));
-}
-
-/** The updater's own busy predicate (`restartActivity`) over `home`'s fleet now, with each job's recorded pid. */
-export function updateActivity(home: string): UpdateActivity {
-	const records = new FleetStore({ home }).list();
-	const pid = (jobId: string) => {
-		const record = records.find((entry) => entry.job_id === jobId);
-		return record?.worker ? record.worker.pid : record?.script_process?.pid;
-	};
-	return { ...restartActivity(records, (jobId) => readStatusFile(home, jobId)?.phase), pid };
+	assertNoUpdatePending(home, what);
 }
 
 export function inFlightJobs(records: readonly FleetRecord[], head: (jobId: string) => string | undefined): DrainJob[] {

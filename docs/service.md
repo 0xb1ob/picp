@@ -639,9 +639,9 @@ one result in `state/update.json` (its only writer):
   `skipped_settling`, `drain_timeout`, `fetch_failed` and a newer tip, cleared by any other result), only a script still
   skips: the run drains anyway and the drain decides (`drained`, or `drain_timeout`, whose retry then drains at
   once). While the last result is `skipped_busy` or `drain_timeout`, `busy_since` is under 2 h old and, read at
-  decision time with the updater's own predicate (`updateActivity` in `src/drain.ts`), any live worker is mid-turn,
+  decision time with the updater's own predicate (`updateActivity` in `src/update-hold.ts`), any live worker is mid-turn,
   fresh dispatches (`cp_dispatch`, queued, armed and pipeline dispatch) are refused naming the update and each
-  mid-turn worker with its pid (`src/update-hold.ts`, #396). With none left, a live script alone (it blocks only the
+  mid-turn worker, plus any live script, with its pid (#396). With none left, a live script alone (it blocks only the
   restart) or an unreadable fleet (logged), nothing is refused.
   Held queued and armed entries are kept, and a pipeline advance answers `wait` with
   the implementer dispatch deferred (retried by the next advance, never a failed step); sends, promotions,

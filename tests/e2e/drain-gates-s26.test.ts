@@ -139,8 +139,7 @@ test("S26: a pending update with no live mid-turn worker holds no dispatch, even
 	pendingUpdate(s.home.path);
 	runPhase(s.home.path, JOB, "idle");
 	assert.match(await attempt(post), /cp-held: no such job/, "no live mid-turn worker, no hold");
-	const { worker: _worker, reported_at: _reported, ...base } = post.fleet.get(JOB)!;
-	await post.fleet.add({ ...base, job_id: "cp-script", branch: "cp-script", phase: "waiting", delivery: "local", executor: "script", script_path: "scripts/check.sh", script_process: { pid: process.pid, started_at: isoTimestamp() } } as unknown as FleetRecord);
+	await liveScript(post);
 	assert.deepEqual(restartActivity(post.fleet.list(), (id) => readStatusFile(s.home.path, id)?.phase).scripts, ["cp-script"], "the updater still sees the live script");
 	assert.match(await attempt(post), /cp-held: no such job/, "a live script alone holds no dispatch");
 	const fleetFile = join(s.home.path, LAYOUT.fleetFile);
@@ -153,21 +152,29 @@ test("S26: a pending update with no live mid-turn worker holds no dispatch, even
 	assert.ok(logged.mock.calls.some((call) => /^update hold: busy workers unknown \(.*\); none confirmed, dispatch stays open$/.test(String(call.arguments[0]))), "the lookup failure is diagnosed");
 });
 
-// Scenario (S1): Given the update named a worker that has since settled while an unrelated worker is mid-turn,
-// When a fresh dispatch is decided, Then the refusal names the busy one with its pid; once it settles, dispatch opens.
+// Scenario (S1): Given the update named a worker that has since settled while an unrelated worker is mid-turn beside a
+// live script, When a fresh dispatch is decided (assertDispatchOpen's two-argument hold call), Then the refusal names
+// the busy worker and the script with pids; once the worker settles, the script alone holds nothing.
 test("S26: the update hold names the worker mid-turn at decision time and opens once it settles", { timeout: 60_000 }, async (t) => {
 	const s = await seedHeldHome({ ciState: "in_progress" });
 	createScratchLedger({ home: s.home.path });
 	const post = new CommandPost({ home: s.home.path, packageRoot: REPO_ROOT, holdsParentLock: () => true });
 	t.after(async () => { await post.shutdown(); s.repo.cleanup(); s.home.cleanup(); });
 	await holdUpdate(s.home.path);
+	await liveScript(post);
 	runPhase(s.home.path, JOB, "idle");
 	const other = await attempt(post);
-	assert.match(other, new RegExp(`waits for mid-turn workers \\(mid-turn: ${BUSY} \\(pid ${process.pid}\\); busy since`), "the refusal names the busy worker");
+	assert.match(other, new RegExp(`waits for mid-turn workers \\(mid-turn: ${BUSY} \\(pid ${process.pid}\\); script: cp-script \\(pid ${process.pid}\\); busy since`), "the refusal names the busy worker and the live script");
 	assert.doesNotMatch(other, /cp-held \(pid/, "the settled worker is not named");
 	runPhase(s.home.path, BUSY, "idle");
-	assert.match(await attempt(post), /cp-held: no such job/, "neither is mid-turn: no hold");
+	assert.match(await attempt(post), /cp-held: no such job/, "neither worker is mid-turn: the script alone holds nothing");
 });
+
+/** Add `cp-script`: a live script job (this test's pid) that blocks the updater's restart. */
+async function liveScript(post: CommandPost): Promise<void> {
+	const { worker: _worker, reported_at: _reported, ...base } = post.fleet.get(JOB)!;
+	await post.fleet.add({ ...base, job_id: "cp-script", branch: "cp-script", phase: "waiting", delivery: "local", executor: "script", script_path: "scripts/check.sh", script_process: { pid: process.pid, started_at: isoTimestamp() } } as unknown as FleetRecord);
+}
 
 /** Dispatch `JOB` through the real CommandPost entry point; the result or the refusal as text. */
 const attempt = (post: CommandPost) => post.dispatch({ jobId: JOB, task: "work" }).then((result) => JSON.stringify(result), (error: Error) => error.message);
