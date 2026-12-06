@@ -69,9 +69,9 @@ import { type DriverContext, driverFields, NativeDriverError, holdNativeSlot, li
 import { type DepsPorts, prepareNodeDeps } from "./worktree-deps.ts";
 import type { MandateStore } from "./mandate.ts";
 import { workflowHandoff } from "./implementer-exclusions.ts";
-import { assertContinuationTask, continuityInputsBlock } from "./mandate-continuity.ts";
-import { continuationBudget, continuationLimits } from "./mandate-usage.ts";
-import { MandateError, scheduleRecord } from "./mandate-accounting.ts";
+import { admitDispatch } from "./dispatch-admission.ts";
+import { continuationAdmission } from "./mandate-usage.ts";
+import { scheduleRecord } from "./mandate-accounting.ts";
 import { watchOuterProviderRetry } from "./provider-retry.ts";
 import type { PipelineRecordedRisk } from "./risk-warning.ts";
 import { composeRoutingInputs, riskGate } from "./dispatch-inputs.ts";
@@ -86,7 +86,6 @@ import { assertResourcesFree, OPS_PROFILE_NAME, opsRequest } from "./ops-jobs.ts
 import { withRunExecution } from "./schedule-native.ts";
 import { admitOperatorPick, decisionFields, driverOverrideEvent, driverOverrideOf, type PickRequest, withOperatorPick, withReplayedAttempt } from "./reroute.ts";
 import { isQuotaContinuationEligible, type QuotaEligibility } from "./quota-continuation-policy.ts";
-import { ScheduleAuthorityError } from "./schedule-authority.ts";
 import { DispatchError } from "./dispatch-error.ts";
 export { cleanupCreatedJobBranch, type JobBranchCleanup } from "./job-branch-cleanup.ts";
 
@@ -462,23 +461,9 @@ export class Dispatcher {
 
 		const readOnly = profile.frontmatter.readOnly === true, ops = request.profile === OPS_PROFILE_NAME;
 		const gate = riskGate(options.mandates, request, issue, task, { jobId: issue.id, project: labels.project, kind, readOnly, ops }, inputs, options.fleet.read().jobs);
-		let continuityNote = "", continuityLimits: string | undefined;
-		let mandateId: string | undefined, startedBy: string | undefined;
-		try {
-			const permission = await options.mandates?.assertDispatchAllowed(
-				{ jobId: issue.id, project: labels.project, kind, pathHints: [task.forInference], risk: gate.risk, readOnly, ops, evidence: gate.evidence ? [...inputs.reasons, gate.evidence] : inputs.reasons },
-				options.fleet.read().jobs,
-			);
-			mandateId = permission?.selected?.id; startedBy = permission?.run?.started_by;
-			const continuation = permission?.selected?.continuity;
-			if (continuation?.phase === "committed") {
-				assertContinuationTask(permission?.selected, issue.id, task.forInference, this.#options.home);
-				continuityNote = continuityInputsBlock(this.#options.mandates, issue.id, permission?.selected);
-				continuityLimits = continuationLimits(options.mandates, permission?.selected, issue.id, options.fleet.read().jobs);
-			}
-		} catch (error) {
-			throw (error instanceof MandateError && error.code) || (error instanceof ScheduleAuthorityError && error.code === "parallelism_full") ? error : new DispatchError((error as Error).message); // coded: dispatch queue
-		}
+		const { mandateId, startedBy, continuityNote } = await admitDispatch(options.mandates, options.home,
+			{ jobId: issue.id, project: labels.project, kind, pathHints: [task.forInference], risk: gate.risk, readOnly, ops, evidence: gate.evidence ? [...inputs.reasons, gate.evidence] : inputs.reasons },
+			options.fleet.read().jobs, task.forInference);
 
 		frozen.commit?.();
 		// --- 4. lease, then everything that can fail must clean up -----------
@@ -558,8 +543,9 @@ export class Dispatcher {
 			await options.manager.ready();
 			assertPipelineProjectionReady(options.home, issue.id);
 			let operatorPick: OperatorPickRecord | undefined;
+			const continuation = continuationAdmission(options.mandates, issue.id, options.fleet.read().jobs, "dispatch"); // budget and receipt: one snapshot
 			const managed = observeNative(options.home, options.manager.spawn({
-				budgetLimit: continuationBudget(options.mandates, issue.id, options.fleet.read().jobs, "dispatch"),
+				budgetLimit: continuation?.budget,
 				identity: {
 					jobId: issue.id, kind, delivery,
 					runDir,
@@ -679,7 +665,7 @@ export class Dispatcher {
 			await options.ledger.claim(issue.id, issue.id).then(() => options.intake?.intake(issue.id).catch(() => undefined), async (error) => { await options.fleet.remove(issue.id); throw error; });
 			return {
 				job_id: issue.id,
-				...(mandateId ? { mandate_id: mandateId } : {}), ...(continuityLimits ? { continuation: continuityLimits } : {}),
+				...(mandateId ? { mandate_id: mandateId } : {}), ...(continuation ? { continuation: continuation.limits } : {}),
 				worker: issue.id,
 				worktree: lease.path,
 				branch,
