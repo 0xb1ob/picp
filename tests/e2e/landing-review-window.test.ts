@@ -7,7 +7,7 @@ import { CommandPost } from "../../src/command-post.ts";
 import { CheckpointStore } from "../../src/checkpoint.ts";
 import { isoTimestamp, paths } from "../../src/contracts.ts";
 import { isDiffReviewWait } from "../../src/diff-review.ts";
-import { cappedVerdict, finalFixFile, readFinalFixRecord, requestFinalFix } from "../../src/final-fix.ts";
+import { acceptanceDigest, cappedVerdict, finalFixFile, readFinalFixRecord, recordFinalFixPromotion, requestFinalFix } from "../../src/final-fix.ts";
 import { IntegrationHolds } from "../../src/integration-hold.ts";
 import { addTaskAddendum } from "../../src/task-addenda.ts";
 import { routeNamed, COMMAND_POST_EXTENSION, startPiChild, git, readRunEvents, REPO_ROOT, waitFor } from "../harness/index.ts";
@@ -248,7 +248,8 @@ function approveFinalFix(s: Stack, live: { jobId: string; head: string; prUrl: s
 	if (legacy) decisions.request({ jobId: live.jobId, scope, prUrl: live.prUrl, question: "One final fix", evidence: ["S10 final finding"] });
 	else {
 		const review = { job_id: live.jobId, verdict: "revise" as const, flags: { destructive_scope: false, scope_growth: false, blocking_unknowns: false }, reasons: ["S10 final finding"] };
-		assert.match(requestFinalFix(s.home, { verdict: cappedVerdict(s.home, live.jobId)!, review, prUrl: live.prUrl })?.task_digest ?? "", /^[a-f0-9]{64}$/);
+		const taskDigest = acceptanceDigest(s.home, live.jobId);
+		assert.equal(requestFinalFix(s.home, { verdict: cappedVerdict(s.home, live.jobId)!, review, prUrl: live.prUrl, taskDigest })?.task_digest, taskDigest);
 	}
 	decisions.decide(live.jobId, true, { by: "operator-quote", scope, basis: { operator_quote: "Approve one final fix." } });
 }
@@ -313,7 +314,12 @@ for (const legacy of [false, true]) {
 	});
 }
 
-for (const change of ["send", "addendum", "addendum-legacy"] as const) {
+const amend = (s: Stack, jobId: string) => {
+	const quote = "Also update README.md in this job.";
+	return addTaskAddendum({ ledger: s.post.ledger(), jobId, text: "Also update README.md.", quote, reason: "operator scope", operatorTexts: [quote] });
+};
+
+for (const change of ["send", "addendum", "addendum-legacy", "addendum-at-merge"] as const) {
 	test(`landing final fix: a promoted fix voids on a competing ${change}, never merging on the old approval`, { skip: SKIP, timeout: 120_000 }, async (t) => {
 		// The promote already owns generation 2 and the worker is mid-fix: a direct steer needs no reopen and an
 		// addendum moves no counter, so only the send-side void and the acceptance digest keep the fix head from merging.
@@ -329,24 +335,76 @@ for (const change of ["send", "addendum", "addendum-legacy"] as const) {
 		if (change === "send") {
 			await s.post.send({ jobId: live.jobId, message: "Operator: also tidy change.txt." });
 			assert.match(readFinalFixRecord(s.home, live.jobId)?.invalidated?.reason ?? "", /direct send reached the fix generation/);
-		} else {
+		} else if (change !== "addendum-at-merge") {
 			if (change === "addendum-legacy") {
 				// A record written before acceptance binding: no decided_at.
 				const file = join(s.home, finalFixFile(live.jobId));
 				const { decided_at: _, ...old } = JSON.parse(readFileSync(file, "utf8"));
 				writeFileSync(file, JSON.stringify(old));
 			}
-			const quote = "Also update README.md in this job.";
-			await addTaskAddendum({ ledger: s.post.ledger(), jobId: live.jobId, text: "Also update README.md.", quote, reason: "operator scope", operatorTexts: [quote] });
+			await amend(s, live.jobId);
 		}
 		writeFileSync(gate, "release");
 		await waitFor(() => s.post.fleet.require(live.jobId), (record) => record.phase === "held" && !!record.reported_at, { timeoutMs: 30_000, what: "the fix reports" });
 		const head = remoteHead(s, live.jobId);
 		assert.notEqual(head, live.head, "the fix pushed a new head");
 		s.setGh({ runs: [run(176, head, "completed", "success")] });
+		if (change === "addendum-at-merge") {
+			// The operator amends while cp_integrate awaits the reminder withdrawal, after its review gate accepted the fix.
+			const withdraw = s.post.awaiting.withdraw.bind(s.post.awaiting);
+			s.post.awaiting.withdraw = async (id: string) => (await amend(s, live.jobId), withdraw(id));
+		}
 		const result = await s.post.integrate({ jobId: live.jobId });
 		assert.notEqual(result.step, "merge", JSON.stringify(result));
-		assert.match(result.reason, change === "send" ? /is void: a direct send/ : change === "addendum" ? /is void: conflicting acceptance/ : /is void: the original acceptance cannot be verified/);
+		assert.match(result.reason, change === "send" ? /is void: a direct send/ : change === "addendum-legacy" ? /is void: the original acceptance cannot be verified/ : /is void: conflicting acceptance/);
 		assert.deepEqual(mergedCalls(s.ghCalls()), [], "green CI on the fix head never merges once the fix is void");
 	});
 }
+
+test("landing final fix: an addendum during the capped review never enters the checkpoint it issues", { skip: SKIP, timeout: 120_000 }, async (t) => {
+	// The addendum lands after the fifth reviewer received its packet and before its verdict is filed: hashing the live
+	// files at filing time would let findings scored against the old task authorize the amended one.
+	const s = await startStack(t);
+	const live = await s.held("final fix review addendum", 177);
+	for (let attempt = 1; attempt <= 4; attempt++) writeWindowPass(s.home, live.jobId, live.head, "2026-01-01T00:00:00Z", { attempt, verdict: "revise", model: "mock/reviewer", reasons: [`attempt ${attempt}`] });
+	const packet = acceptanceDigest(s.home, live.jobId);
+	let amended: Promise<unknown> | undefined;
+	const reviewer = s.provider.addScript("s10-capped-reviewer", [{ kind: "tool_calls", calls: [{ name: "report_verdict", args: () => {
+		amended = amend(s, live.jobId);
+		return { job_id: live.jobId, verdict: "revise", flags: { destructive_scope: false, scope_growth: false, blocking_unknowns: false }, reasons: ["[severity: high] [confidence: high] S10 capped finding"], revisions: ["[severity: high] [confidence: high] Fix the capped finding."] };
+	} }] }]);
+	s.agentDir.writeModels(s.provider);
+	routeNamed(s.home, [reviewer]);
+	const started = await s.post.diffReview({ jobId: live.jobId, model: reviewer });
+	assert.ok(isDiffReviewWait(started));
+	s.post.reviewRuns.handBack(started.key);
+	await s.post.reviewRuns.settled(started.key);
+	await amended;
+	const scope = live.head.slice(0, 12);
+	const decisions = new CheckpointStore(s.home, { kind: "final_fix" });
+	assert.equal(decisions.get(live.jobId, { scope })?.task_digest, packet, "the checkpoint binds the packet the capped reviewer read");
+	assert.notEqual(acceptanceDigest(s.home, live.jobId), packet, "the addendum changed the live acceptance");
+	decisions.decide(live.jobId, true, { by: "operator-quote", scope, basis: { operator_quote: "Approve one final fix." } });
+	s.setGh({ integration: true, runs: [run(177, live.head, "completed", "success")] });
+	const result = await s.post.integrate({ jobId: live.jobId });
+	assert.equal(result.next, "surface", result.reason);
+	assert.match(result.reason, /conflicting acceptance/);
+	assert.equal(readFinalFixRecord(s.home, live.jobId), undefined, "no promote for the amended task");
+	assert.deepEqual(mergedCalls(s.ghCalls()), []);
+});
+
+test("landing final fix: a promote claim the parent never confirmed surfaces instead of waiting forever", { skip: SKIP, timeout: 120_000 }, async (t) => {
+	// The parent wrote its pre-delivery claim, then stopped before sending: no worker holds the promote.
+	const s = await startStack(t);
+	const live = await s.held("final fix stranded claim", 178);
+	approveFinalFix(s, live);
+	const job = s.post.fleet.require(live.jobId);
+	const checkpoint = new CheckpointStore(s.home, { kind: "final_fix" }).get(live.jobId, { scope: live.head.slice(0, 12) })!;
+	recordFinalFixPromotion(s.home, job, { capped: cappedVerdict(s.home, live.jobId)!, checkpoint }, new Date(), (job.supersessions ?? 0) + 2);
+	s.setGh({ integration: true, runs: [run(178, live.head, "completed", "success")] });
+	const result = await s.post.integrate({ jobId: live.jobId });
+	assert.equal(result.next, "surface", result.reason);
+	assert.match(result.reason, /never confirmed delivered/);
+	assert.equal(s.post.fleet.require(live.jobId).supersessions, undefined, "nothing was promoted");
+	assert.deepEqual(mergedCalls(s.ghCalls()), []);
+});

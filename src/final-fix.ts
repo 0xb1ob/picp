@@ -69,6 +69,8 @@ const FinalFixRecordSchema = Type.Object(
 		basis: Type.Optional(DecisionBasisSchema),
 		/** The acceptance consumed: a checkpoint answered differently later never inherits this promotion. */
 		decided_at: Type.Optional(IsoTimestampSchema),
+		/** Set on the pre-delivery claim, cleared once the promote's delivery is confirmed. */
+		unconfirmed: Type.Optional(Type.Literal(true)),
 		promoted_at: IsoTimestampSchema,
 		/** The envelope generation whose report is the fix. */
 		fix_generation: Type.Integer({ minimum: 1 }),
@@ -125,7 +127,7 @@ function same(a: string | undefined, b: string | undefined): boolean {
  */
 export function requestFinalFix(
 	home: string,
-	input: { verdict: DiffVerdict; review?: GateReview; prUrl?: string },
+	input: { verdict: DiffVerdict; review?: GateReview; prUrl?: string; taskDigest: string },
 ): Checkpoint | undefined {
 	const { verdict, review, prUrl } = input;
 	if (
@@ -156,7 +158,8 @@ export function requestFinalFix(
 			`Operator text only — a mandate cannot grant this. Capped review: ${paths.reviewFile(verdict.job_id, verdict.attempt)} ` +
 			`(${verdict.model}); the evidence is every finding, verbatim.`,
 		evidence: findings,
-		taskDigest: acceptanceDigest(home, verdict.job_id),
+		// The packet the capped reviewer read, never the live files at filing time.
+		taskDigest: input.taskDigest,
 	});
 }
 
@@ -267,6 +270,9 @@ export function resolveFinalFix(
 		return out("invalid", `${at} was promoted for ${record.pr_url}, not ${pr ?? "an unknown PR"}. Nothing was merged.`, record);
 	}
 	if (record.invalidated) return out("invalid", `${at} is void: ${record.invalidated.reason}. Nothing was merged.`, record);
+	if (record.unconfirmed) {
+		return out("invalid", `${at}: the promote claimed at ${record.promoted_at} was never confirmed delivered (the parent stopped mid-promote, or it is still sending), so no worker is known to hold it. The operator decides: remove ${finalFixFile(jobId)} to promote again, or merge by hand. Nothing was merged.`, record);
+	}
 	const voided = (reason: string): FinalFix =>
 		out("invalid", `${at} is void: ${reason}. Nothing was merged.`, writeRecord(home, { ...record, invalidated: { at: isoTimestamp(now), reason } }));
 	// A pre-binding record has no decided_at: its stored answer and quote must still match the checkpoint exactly.
@@ -309,7 +315,7 @@ export function finalFixMessage(fix: { capped: DiffVerdict; checkpoint: Checkpoi
 	].join("\n");
 }
 
-/** The promotion record: `generation` is the one the promote opens, never a later fleet read. */
+/** The pre-delivery claim: `generation` is the one the promote opens, never a later fleet read. */
 export function recordFinalFixPromotion(home: string, job: FleetRecord, fix: { capped: DiffVerdict; checkpoint: Checkpoint }, now: Date, generation: number): FinalFixRecord {
 	const { capped, checkpoint } = fix;
 	return writeRecord(home, {
@@ -321,6 +327,7 @@ export function recordFinalFixPromotion(home: string, job: FleetRecord, fix: { c
 		decided_by: checkpoint.decided_by ?? "operator",
 		...(checkpoint.basis ? { basis: checkpoint.basis } : {}),
 		...(checkpoint.decided_at ? { decided_at: checkpoint.decided_at } : {}),
+		unconfirmed: true,
 		promoted_at: isoTimestamp(now),
 		fix_generation: generation,
 	});
@@ -360,7 +367,16 @@ export async function promoteFinalFix(
 	const current = readFinalFixRecord(home, job.job_id) ?? claim;
 	if (current.invalidated) return { record: current, raced: current.invalidated.reason };
 	if (raced) return { record: writeRecord(home, { ...current, invalidated: { at: isoTimestamp(now), reason: raced } }), raced };
-	return { record: current };
+	const { unconfirmed: _claimed, ...confirmed } = current;
+	return { record: writeRecord(home, confirmed) };
+}
+
+/** Merge issuance: a final fix bound to `head` must still be accepted after cp_integrate's async bookkeeping. */
+export function finalFixMergeRefusal(home: string, job: FleetRecord, head: string, prUrl: string): string | undefined {
+	const record = readFinalFixRecord(home, job.job_id);
+	if (!record?.fix_head || !same(record.fix_head, head)) return undefined;
+	const fix = resolveFinalFix(home, job, head, { prUrl });
+	return fix.state === "accepted" ? undefined : fix.state === "none" ? `${job.job_id}: the final fix bound to ${head.slice(0, 12)} no longer resolves. Nothing was merged.` : fix.reason;
 }
 
 /** Single owner: any send but cp_integrate's own promote voids an unreported fix before it is delivered. */
