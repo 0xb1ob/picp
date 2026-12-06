@@ -1366,6 +1366,16 @@ test("S8-contract: contradictions are one decision before any reviewer or lease,
 	await approve(ofJob()[1]!.id);
 	assert.equal((await direct()).receipt, "accepted", "the answer for the revised inputs admits them");
 	await b.post.tearDown(job.id, { force: true });
+	const more = await b.post.ledger().create({ title: "lower bound", project: "demo", delivery: "local", kind: "ship" });
+	await assert.rejects(b.post.dispatch({ jobId: more.id, task: "Deliver more than three PRs." }), /declares 3 PRs/, "a lower bound is no negation");
+
+	b.answer = undefined;
+	const held = await handoff(b, steps, { task: BUMP, keep: true });
+	b.answer = { approved: true };
+	b.post.checkpoints.decide(held.shipId, true, { by: "operator command" });
+	const approvedHandoff = await b.post.pipeline().prepareHandoff({ research_id: held.researchId, ship_id: held.shipId });
+	await assert.rejects(b.post.dispatch({ jobId: held.shipId, ...approvedHandoff, attachments: [spec] }), /dispatches only its approved inputs/);
+	assert.equal(b.post.fleet.get(held.shipId), undefined, "an extra attachment never rides the research approval");
 	rmSync(spec);
 
 	grant(b, { exclusions: { paths: ["src/vendor"] } });

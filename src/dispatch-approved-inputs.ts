@@ -28,6 +28,7 @@ export function dispatchInputs(home: string, clone: string, request: DispatchReq
 		assertBriefIsSafe(task.forBrief, `task for ${request.jobId}`);
 		return { task, note: "", addenda: "" };
 	}
+	if (gate && request.attachments?.length) throw new Error(`${request.jobId}: a checkpoint handoff dispatches only its approved inputs; drop the extra attachments or gate them for a fresh decision`);
 	if (bound && (bound.gate?.jobId !== gate?.jobId || bound.gate?.digest !== gate?.digest)) throw new Error(`${request.jobId}: checkpoint source or digest differs from the bound gate`);
 	if (bound && bound.request !== key) {
 		if (live) return { task: load(), note: "", addenda: "", commit: () => { throw new Error(`${request.jobId}: stale dispatch input binding`); } };
@@ -68,6 +69,6 @@ export function dispatchInputs(home: string, clone: string, request: DispatchReq
 	request.deferInputs?.(stage);
 	const contract: Contract = gate ? handoffContract(home, gate, `${scope}\n${addenda}`)
 		: { slice: withGoverning(`${body.text}\n${addenda}`, files), identity: digestOf([request.jobId, files.map(f => [f.name, f.text])]) };
-	const note = () => (request.taskFile || request.attachments?.length) ? `\n\nApproved inputs (${stage()}): ${generationDir(run, stage())}\nRead these frozen files in full (Codex: use read_input by logical name): ${files.map(f => f.name).join(", ")}.` : "";
+	const note = () => `\n\nApproved inputs (${stage()}). Read each file in full with your file-read tool (Codex: read_input by logical name):\n${files.map(f => `- ${join(generationDir(run, stage()), f.name)}`).join("\n")}`;
 	return { task: { forBrief: request.taskFile ? `Task source: ${resolve(request.taskFile)} (provenance only). Read the frozen task.md.` : body.text, forInference: body.text }, get note() { return note(); }, commit, addenda, contract };
 }
