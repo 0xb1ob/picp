@@ -438,11 +438,12 @@ test("S04: blocking review promotes the real implementer on the same branch with
 	await s.review(job.id, { verdict: "revise", reasons: ["[severity: high] [confidence: high] fourth finding"], revisions: ["fourth repair"] });
 	await waitFor(() => s.provider.requests("implementer"), (requests) => JSON.stringify(requests.at(-1)?.body.messages).includes("fourth repair"), { timeoutMs: 30_000, what: "fourth repair delivered" });
 	await waitFor(() => s.post.sender.sending(job.id), (sending) => !sending, { timeoutMs: 30_000, what: "fourth repair settled" });
+	// A legacy held report after the fourth repair turn, whose mock author only acknowledged it: a final fix may only
+	// anchor on a report filed before the capped review samples its subject, and integration needs it too.
+	await s.post.fleet.patch(job.id, { phase: "held", reported_at: isoTimestamp() });
 	const capped = await s.review(job.id, { verdict: "revise", reasons, revisions });
 	const head = capped.verdict.head_sha;
 	new CheckpointStore(s.home, { kind: "final_fix" }).decide(job.id, true, { by: "operator", scope: head.slice(0, 12), basis: { operator_quote: "Approve one final fix." } });
-	// A legacy held report admits integration after the fourth repair turn, whose mock author only acknowledged it.
-	await s.post.fleet.patch(job.id, { phase: "held", reported_at: isoTimestamp() });
 	const bin = join(s.home, "bin");
 	mkdirSync(bin);
 	writeFileSync(join(bin, "gh"), `#!/usr/bin/env node\nconst a = process.argv.slice(2);\nconst pr = ${JSON.stringify({ url: "https://github.com/example/demo/pull/1", number: 1, state: "OPEN", isDraft: true, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefOid: head, headRefName: job.id, baseRefName: "main" })};\nif (a[0] === "pr" && a[1] === "view") console.log(JSON.stringify(pr));\nelse if (a[1] === "graphql" && a.join(" ").includes("requiresStatusChecks")) console.log(JSON.stringify({data:{repository:{defaultBranchRef:{branchProtectionRule:null,rules:{pageInfo:{hasNextPage:false},nodes:[]}}}}}));\nelse if (a[0] === "api") console.log(JSON.stringify(a[1].includes("/actions/workflows") ? {total_count: 0, workflows: []} : a[1].includes("/actions/runs") ? {total_count: 0, workflow_runs: []} : []));\nelse process.exit(1);\n`, { mode: 0o755 });

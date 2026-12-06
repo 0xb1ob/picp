@@ -45,7 +45,6 @@ import {
 	AWAITING_DECISION_MAX_CHARS,
 	type DiffVerdict,
 	DiffVerdictSchema,
-	type FleetRecord,
 	type IntegrationNext,
 	type IntegrationRecord,
 	IntegrationRecordSchema,
@@ -68,7 +67,7 @@ import { type CiConfiguredVerdict, ghWorkflowsArgs, readCiConfigured } from "./c
 import { CI_READ_NEEDED, CI_UNREADABLE_LABEL, ciReadDenied } from "./ci-access.ts";
 import type { InfraRerunInput, InfraRerunOutcome } from "./ci-infra-rerun.ts";
 import type { FleetStore } from "./fleet.ts";
-import { finalFixMergeRefusal, promoteFinalFix, resolveFinalFix } from "./final-fix.ts";
+import { finalFixGate, finalFixMergeRefusal } from "./final-fix.ts";
 import { atomicWriteJson } from "./json-store.ts";
 import { IntegrationHolds } from "./integration-hold.ts";
 import { advanceHeld } from "./integrate-held.ts";
@@ -644,8 +643,8 @@ export class Integrator {
 			head_sha: head,
 		});
 		// jje.5: an unreviewed draft is an intentional hold (next: review), never a merge-pending reminder.
-		if (verdict.cause === "draft") return (await this.#reviewRequired({ jobId, branch, facts, prUrl, head })) ?? this.#ready({ jobId, branch, facts, prUrl, head, cwd });
-		const handed = verdict.permission === "permitted" || verdict.permission === "pending" ? await this.#options.handoff?.({ jobId, branch, facts, prUrl, head, project: record.project, base: view.value.baseRefName?.trim() || undefined, at: "permit", verdict: ruleRequiresUpdate ? { ...verdict, cause: "behind" } : verdict, review: () => this.#reviewRequired({ jobId, branch, facts, prUrl, head }), write: (w) => this.#write(w) }) : undefined;
+		if (verdict.cause === "draft") return (await this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd })) ?? this.#ready({ jobId, branch, facts, prUrl, head, cwd });
+		const handed = verdict.permission === "permitted" || verdict.permission === "pending" ? await this.#options.handoff?.({ jobId, branch, facts, prUrl, head, project: record.project, base: view.value.baseRefName?.trim() || undefined, at: "permit", verdict: ruleRequiresUpdate ? { ...verdict, cause: "behind" } : verdict, review: () => this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd }), write: (w) => this.#write(w) }) : undefined;
 		if (handed) return handed; // human_handoff: after green (or positively no) CI, before update-branch/retry/pending; a rule-required update counts as behind, as below
 
 		if (verdict.permission === "pending" && (verdict.cause === "behind" || ruleRequiresUpdate)) {
@@ -732,7 +731,7 @@ export class Integrator {
 			});
 		}
 
-		const blocked = await this.#reviewRequired({ jobId, branch, facts, prUrl, head });
+		const blocked = await this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd });
 		if (blocked) return blocked;
 
 		// permitted: withdraw any open "merge pending" reminder, then merge.
@@ -798,6 +797,7 @@ export class Integrator {
 		facts: string[];
 		prUrl: string;
 		head: string;
+		cwd: string;
 	}): Promise<IntegrateResult | undefined> {
 		const { jobId, branch, facts, prUrl, head } = input;
 		if (readReviewPassVerdict(this.#options.home, jobId, head)) return undefined;
@@ -806,20 +806,12 @@ export class Integrator {
 		const common = { jobId, branch, step: "review" as const, prUrl, headSha: head };
 		// jje.3: at the cap, one operator-approved final fix is the only exit, never a sixth review.
 		const job = this.#options.fleet.get(jobId);
-		const fix = job ? resolveFinalFix(this.#options.home, job, head, { now: this.#now(), prUrl }) : { state: "none" as const };
-		if (fix.state === "accepted") {
-			facts.push(fix.reason);
-			return undefined;
-		}
-		if (fix.state === "approved") {
-			const promoted = await promoteFinalFix(this.#options.home, { job: job as FleetRecord, fix, send: this.#options.send, reread: () => this.#options.fleet.get(jobId), now: this.#now() });
-			if ("error" in promoted) return this.#write({ ...common, next: "surface", facts: [...facts, `final fix not promoted: ${promoted.error}`], resolveError: promoted.error, reason: `${fix.reason} The promote failed (${promoted.error}); the operator's call.` });
-			const { record, raced } = promoted;
-			if (raced) return this.#write({ ...common, next: "surface", facts: [...facts, "final fix consumed void: promotion raced a direct send"], reason: `${jobId}: the one final fix is void: ${raced}. Nothing was merged; the operator decides what follows.` });
-			this.#event(jobId, "integration_advanced", { step: "review", final_fix: "promoted", capped_head: record.capped_head, fix_generation: record.fix_generation, decided_by: record.decided_by });
-			return this.#write({ ...common, next: "resolve", facts: [...facts, `final fix promoted once (fix generation ${record.fix_generation})`], reason: `${fix.reason} Wait for its report; only that reported head may merge.` });
-		}
-		if (fix.state !== "none") return this.#write({ ...common, next: fix.state === "promoted" ? "resolve" : "surface", facts: [...facts, `review: ${fix.state} final fix`], reason: fix.reason });
+		const git = (args: readonly string[]) => this.#run(input.cwd, "git", args);
+		const fix = job ? await finalFixGate(this.#options.home, { job, head, prUrl, facts, now: this.#now(), ...(this.#options.send ? { send: this.#options.send } : {}), reread: () => this.#options.fleet.get(jobId), git }) : undefined;
+		if (fix && "admitted" in fix) return undefined;
+		const promoted = fix?.promoted;
+		if (promoted) this.#event(jobId, "integration_advanced", { step: "review", final_fix: "promoted", capped_head: promoted.capped_head, fix_generation: promoted.fix_generation, decided_by: promoted.decided_by });
+		if (fix) return this.#write({ ...common, next: fix.next, facts: [...facts, fix.fact], reason: fix.reason, ...(fix.resolveError ? { resolveError: fix.resolveError } : {}) });
 		const policy = await policyReviewHold(this.#options.home, { jobId, head, facts });
 		if (policy) return policy === "accepted" ? undefined : this.#write({ ...common, ...policy });
 		return this.#write({
@@ -890,7 +882,7 @@ export class Integrator {
 		draft?: boolean;
 	}): Promise<IntegrateResult> {
 		const { jobId, branch, facts, prUrl, head, request, cwd } = input;
-		const held = await reviewThenHandoff(() => this.#reviewRequired({ jobId, branch, facts, prUrl, head }), this.#options.handoff, { jobId, branch, facts, prUrl, head, project: input.project, at: "fallback", write: (w) => this.#write(w) });
+		const held = await reviewThenHandoff(() => this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd }), this.#options.handoff, { jobId, branch, facts, prUrl, head, project: input.project, at: "fallback", write: (w) => this.#write(w) });
 		if (held) return held;
 		if (input.draft) return this.#ready({ jobId, branch, facts, prUrl, head, cwd });
 		const checkpoints = this.#checkpoints();
@@ -1869,7 +1861,7 @@ export class Integrator {
 			return this.#write({ jobId, branch, step: "start", next: "resolve", facts: [...input.facts, fact], prUrl, ...(head ? { headSha: head } : {}),
 				reason: `${jobId}: ${fact}. The implementer is already working; wait for its report. Nothing was merged and no further promotion was sent.` });
 		}
-		const fixRefusal = head && record ? finalFixMergeRefusal(this.#options.home, record, head, prUrl) : undefined;
+		const fixRefusal = head && record ? finalFixMergeRefusal(this.#options.home, record, head, prUrl, input.facts) : undefined;
 		if (fixRefusal) return this.#write({ jobId, branch, step: "review", next: "surface", facts: [...input.facts, "final fix no longer accepted at merge issuance"], prUrl, headSha: head, reason: fixRefusal });
 		const report = readLiveReport(this.#options.home, jobId);
 		if (report.state === "absent" || report.state === "done") return undefined;

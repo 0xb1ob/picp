@@ -441,6 +441,8 @@ export class DiffReview {
 			);
 		}
 		const branch = record.branch;
+		// Pinned before the subject is sampled: only a report filed throughout this review may anchor a final fix.
+		const filed = { reported_at: record.reported_at, generation: (record.supersessions ?? 0) + 1 };
 		const clone = await this.#clone(record.project);
 		if (this.#options.fetch !== false) {
 			const fetched = await git(clone, ["fetch", "origin"]);
@@ -585,8 +587,7 @@ export class DiffReview {
 		// 5. One reviewer, a bounded packet, a scratch cwd that holds nothing else:
 		// the materialized diff, the frozen original task it was dispatched with
 		// (do8.4) and the read-only repository context (R2). All are files; none is inlined.
-		const pinned = () => ({ digest: acceptanceDigest(home, jobId), generation: (this.#options.fleet?.get(jobId)?.supersessions ?? 0) + 1 });
-		const acceptance = pinned();
+		const digest = acceptanceDigest(home, jobId);
 		const taskCopy = copyOriginalTask({ home, jobId, scratch });
 		const approved = binding(run);
 		if (approved) {
@@ -624,9 +625,11 @@ export class DiffReview {
 			},
 		});
 		writeFileSync(join(runDir, "brief.md"), brief);
-		// A final-fix checkpoint binds exactly the acceptance and report generation this packet carries.
-		const after = pinned();
-		if (after.digest !== acceptance.digest || after.generation !== acceptance.generation) throw new DiffReviewError(`${jobId}: the task, its addenda, approved inputs or report generation changed while the review packet was built; nothing was spent, review again.`);
+		// A final-fix checkpoint binds exactly this packet's acceptance and the report pinned before sampling.
+		const live = this.#options.fleet?.get(jobId);
+		const current = filed.reported_at !== undefined && live?.reported_at === filed.reported_at && (live.supersessions ?? 0) + 1 === filed.generation;
+		if (acceptanceDigest(home, jobId) !== digest || (filed.reported_at !== undefined && !current)) throw new DiffReviewError(`${jobId}: the task, its addenda, approved inputs or filed report changed while the review packet was built; nothing was spent, review again.`);
+		const acceptance = current ? { digest, generation: filed.generation } : undefined;
 
 		const recorder = RunRecorder.open({ home, jobId, dir: runDir });
 		// The decision this attempt is about to spawn, recorded once (cp-reviewer-routing).
@@ -680,7 +683,7 @@ export class DiffReview {
 					outcome: { operational: `reviewer could not run: ${(error as Error).message}` },
 					deliverRevise,
 					directive,
-					acceptance,
+					...(acceptance ? { acceptance } : {}),
 				})
 			).result;
 		}
@@ -718,7 +721,7 @@ export class DiffReview {
 				directive,
 				managedKey: key,
 				recorder,
-				acceptance,
+				...(acceptance ? { acceptance } : {}),
 			});
 
 		const reviews = this.#options.reviews;

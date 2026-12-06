@@ -320,7 +320,7 @@ const amend = (s: Stack, jobId: string) => {
 	return addTaskAddendum({ ledger: s.post.ledger(), jobId, text: "Also update README.md.", quote, reason: "operator scope", operatorTexts: [quote] });
 };
 
-for (const change of ["send", "addendum", "addendum-legacy", "addendum-at-merge"] as const) {
+for (const change of ["send", "addendum", "addendum-legacy", "addendum-at-merge", "record-missing-at-merge", "record-unreadable-at-merge"] as const) {
 	test(`landing final fix: a promoted fix voids on a competing ${change}, never merging on the old approval`, { skip: SKIP, timeout: 120_000 }, async (t) => {
 		// The promote already owns generation 2 and the worker is mid-fix: a direct steer needs no reopen and an
 		// addendum moves no counter, so only the send-side void and the acceptance digest keep the fix head from merging.
@@ -336,7 +336,7 @@ for (const change of ["send", "addendum", "addendum-legacy", "addendum-at-merge"
 		if (change === "send") {
 			await s.post.send({ jobId: live.jobId, message: "Operator: also tidy change.txt." });
 			assert.match(readFinalFixRecord(s.home, live.jobId)?.invalidated?.reason ?? "", /direct send reached the fix generation/);
-		} else if (change !== "addendum-at-merge") {
+		} else if (change === "addendum" || change === "addendum-legacy") {
 			if (change === "addendum-legacy") {
 				// A record written before acceptance binding: no decided_at.
 				const file = join(s.home, finalFixFile(live.jobId));
@@ -350,14 +350,19 @@ for (const change of ["send", "addendum", "addendum-legacy", "addendum-at-merge"
 		const head = remoteHead(s, live.jobId);
 		assert.notEqual(head, live.head, "the fix pushed a new head");
 		s.setGh({ runs: [run(176, head, "completed", "success")] });
-		if (change === "addendum-at-merge") {
-			// The operator amends while cp_integrate awaits the reminder withdrawal, after its review gate accepted the fix.
+		if (change.endsWith("-at-merge")) {
+			// While cp_integrate awaits the reminder withdrawal, after its review gate admitted the fix: the operator
+			// amends, or the promotion record is lost or torn.
+			const file = join(s.home, finalFixFile(live.jobId));
+			const late = async () => (change === "addendum-at-merge" ? amend(s, live.jobId) : change === "record-missing-at-merge" ? rmSync(file) : writeFileSync(file, "{"));
 			const withdraw = s.post.awaiting.withdraw.bind(s.post.awaiting);
-			s.post.awaiting.withdraw = async (id: string) => (await amend(s, live.jobId), withdraw(id));
+			s.post.awaiting.withdraw = async (id: string) => (await late(), withdraw(id));
 		}
 		const result = await s.post.integrate({ jobId: live.jobId });
 		assert.notEqual(result.step, "merge", JSON.stringify(result));
-		assert.match(result.reason, change === "send" ? /is void: a direct send/ : change === "addendum-legacy" ? /is void: the original acceptance cannot be verified/ : /is void: conflicting acceptance/);
+		const expected = { send: /is void: a direct send/, addendum: /is void: conflicting acceptance/, "addendum-legacy": /is void: the original acceptance cannot be verified/,
+			"addendum-at-merge": /is void: conflicting acceptance/, "record-missing-at-merge": /cannot be revalidated at merge issuance/, "record-unreadable-at-merge": /cannot be revalidated at merge issuance/ }[change];
+		assert.match(result.reason, expected);
 		assert.deepEqual(mergedCalls(s.ghCalls()), [], "green CI on the fix head never merges once the fix is void");
 	});
 }
@@ -413,6 +418,34 @@ test("landing final fix: a competing send that already re-reported never becomes
 	assert.equal(s.post.fleet.require(live.jobId).supersessions, 1, "no promote was delivered");
 	assert.ok(!JSON.stringify(s.provider.requests(`landing-${live.jobId}`).map((request) => request.body.messages)).includes("One final fix for"));
 	assert.deepEqual(mergedCalls(s.ghCalls()), []);
+});
+
+test("landing final fix: a fix built on an unreviewed push never merges despite green CI", { skip: SKIP, timeout: 120_000 }, async (t) => {
+	// B lands over reviewed A after cp_integrate sampled A but before the promote; the generation is unchanged, so the
+	// worker's fix C rides on B. Only C's single parent being A keeps B from merging under the approval.
+	const s = await startStack(t);
+	const gate = join(s.home, "base-release");
+	const live = await s.held("final fix unreviewed base", 180, { repair: true, repairGate: gate });
+	approveFinalFix(s, live);
+	await waitFor(() => s.post.manager.get(live.jobId)?.worker.busy, (busy) => busy === false, { timeoutMs: 30_000, what: "the capped worker settles" });
+	git(live.worktree, "commit", "--quiet", "--allow-empty", "-m", "unreviewed B");
+	git(live.worktree, "push", "--quiet", "origin", live.jobId);
+	const unreviewed = remoteHead(s, live.jobId);
+	const sampled = json({ number: 180, url: live.prUrl, state: "OPEN", headRefName: live.jobId, headRefOid: live.head, baseRefName: "main", mergeStateStatus: "CLEAN", mergeable: "MERGEABLE", isDraft: false });
+	s.setGh({ integration: true, runs: [run(180, live.head, "completed", "success")], routes: [{ match: "pr view", replies: [sampled] }] });
+	const promoted = await s.post.integrate({ jobId: live.jobId });
+	assert.equal(promoted.next, "resolve", promoted.reason);
+	await waitFor(() => existsSync(`${gate}.entered`), Boolean, { timeoutMs: 30_000, what: "the promoted fix is running" });
+	writeFileSync(gate, "release");
+	await waitFor(() => s.post.fleet.require(live.jobId), (record) => record.phase === "held" && !!record.reported_at, { timeoutMs: 30_000, what: "the fix reports" });
+	const head = remoteHead(s, live.jobId);
+	assert.equal(git(live.worktree, "rev-parse", `${head}^`), unreviewed, "the fix commit sits on the unreviewed push");
+	s.setGh({ routes: [], runs: [run(181, head, "completed", "success")] });
+	const result = await s.post.integrate({ jobId: live.jobId });
+	assert.notEqual(result.step, "merge", JSON.stringify(result));
+	assert.match(result.reason, /is not one commit directly on the capped head/);
+	assert.match(readFinalFixRecord(s.home, live.jobId)?.invalidated?.reason ?? "", /unreviewed base/);
+	assert.deepEqual(mergedCalls(s.ghCalls()), [], "green CI on the fix never merges the unreviewed base");
 });
 
 test("landing final fix: a promote claim the parent never confirmed surfaces instead of waiting forever", { skip: SKIP, timeout: 120_000 }, async (t) => {
