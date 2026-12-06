@@ -619,6 +619,10 @@ async function lockdownKilled(h: H) {
 	await failed(h, job.id);
 	await h.b.closeParents();
 	await workerGone(h, job.id);
+	// picp kills Codex on the failed hook's notification, racing the fake's unasked touch; under CI load the kill can land
+	// first (CX-8b, run 47614102038). These scenarios need that dirt, not the race, so leave it the touch would have.
+	const dirt = join(h.worktree(job.id), "r1.txt");
+	if (!existsSync(dirt)) writeFileSync(dirt, "");
 	return job;
 }
 

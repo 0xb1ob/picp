@@ -11,8 +11,9 @@ export function exclusionSources(store: MandateStore, jobId: string, project?: s
 	];
 }
 
-function* declaredTargets(task: string): Generator<string> {
-	let list = false;
+/** Paths a task declares under a files/edits/targets/checks list; `check` marks a checks list. */
+export function* declaredTargets(task: string): Generator<{ path: string; check: boolean }> {
+	let list = false, check = false;
 	let fence: string | undefined;
 	for (const line of task.split(/\r?\n/)) {
 		const text = line.trim();
@@ -27,15 +28,18 @@ function* declaredTargets(task: string): Generator<string> {
 			fence = marker;
 			continue;
 		}
-		const heading = /^(?:#{1,6}\s+)?(?:files|file list|edits|targets|checks)(?::\s*(.*)|\s*$)/i.exec(text);
+		const heading = /^(?:#{1,6}\s+)?(files|file list|edits|targets|checks)(?::\s*(.*)|\s*$)/i.exec(text);
 		const bullet = /^(?:[-*+]|\d+[.)])\s+(.+)$/.exec(text);
 		list = Boolean(heading || (list && bullet));
 		if (!list) continue;
-		const items = heading?.[1] ?? bullet?.[1];
+		if (heading) check = heading[1]!.toLowerCase() === "checks";
+		const items = heading?.[2] ?? bullet?.[1];
 		if (!items) continue;
 		for (const item of items.split(",")) {
-			const path = /^(?:([`'"])(.+)\1|([^\s`'"]+))$/.exec(item.trim());
-			if (path) yield (path[2] ?? path[3]!).replace(/^\.\//, "");
+			// A bare token is a path; a token with a description after it must look like one (a slash or an extension).
+			const path = /^(?:([`'"])(.+)\1|([^\s`'"]+))$/.exec(item.trim()) ??
+				/^(?:([`'"])(.+?)\1|([^\s`'"]*[/.][^\s`'"]*?)):?\s+\S/.exec(item.trim());
+			if (path) yield { path: (path[2] ?? path[3]!).replace(/^\.\//, ""), check };
 		}
 	}
 }
@@ -50,7 +54,7 @@ export function workflowHandoff(store: MandateStore, jobId: string, project: str
 		}
 		return undefined;
 	}
-	for (const path of declaredTargets(task)) {
+	for (const { path } of declaredTargets(task)) {
 		const why = exclusion(path);
 		if (why) return { refusal: `${jobId}: ${why} Split the work for operator handoff before dispatching the remaining work.` };
 	}
