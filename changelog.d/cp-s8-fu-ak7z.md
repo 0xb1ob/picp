@@ -1,0 +1,1 @@
+- Codex fixes slice 8 follow-up: a checkpoint-backed ship request that adds attachments is refused before lease; its research approval covers only the approved inputs. Lower bounds ("more than three PRs") count as PR declarations, not negations.

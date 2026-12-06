@@ -16,7 +16,7 @@ for (const state of ["stale", "missing", "current", "no-lock", "failed"] as cons
 		mkdirSync(bin);
 		const log = join(b.home, "npm-calls");
 		writeFileSync(join(bin, "npm"), `#!/bin/sh\nprintf '%s %s\\n' "$PWD" "$*" >> '${log}'\n${state === "failed" ? "echo EINTEGRITY >&2; exit 1" : "exit 0"}\n`, { mode: 0o700 });
-		writeFileSync(join(bin, "git"), `#!/bin/sh\n/usr/bin/git "$@" || exit $?\ncase "$*" in\n"switch --no-track -c "*) ${state === "stale" || state === "current" ? `mkdir -p node_modules; printf '%s' '${JSON.stringify({ packages: { "node_modules/x": { version: state === "stale" ? "1.0.0" : "2.0.0" } } })}' > node_modules/.package-lock.json` : ":"};;\nesac\n`, { mode: 0o700 });
+		writeFileSync(join(bin, "git"), `#!/bin/sh\n/usr/bin/git "$@" || exit $?\ncase "$*" in\n"switch --no-track -c "*) ${state === "stale" || state === "current" ? `mkdir -p node_modules; printf '%s' '${JSON.stringify({ packages: { "node_modules/x": { version: state === "stale" ? "1.0.0" : "2.0.0" } } })}' > node_modules/.package-lock.json; mkdir -p node_modules/x; echo '{}' > node_modules/x/package.json` : ":"};;\nesac\n`, { mode: 0o700 });
 		const job = await b.ledger.create({ title: state, project: "demo", delivery: "local", kind: "ship" });
 		const model = b.provider.addScript(`worker-${state}`, [{ kind: "text", text: "received" }]);
 		const ends = await b.run([{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "Inspect dependencies.", model, queue: false, when_ready: false } }] }], { PATH: `${bin}:${process.env.PATH}` });
