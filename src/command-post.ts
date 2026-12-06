@@ -590,9 +590,9 @@ export class CommandPost {
 			ledger: () => this.ledger(),
 			projectDir: projectDirResolver(this.registry, this.home),
 			runs: this.runs,
-			send: async (jobId, message) => {
-				const result = await this.sender.send({ jobId, message, purpose: "repair" });
-				return { receipt: result.receipt, ...(result.error ? { error: result.error } : {}) };
+			send: async (jobId, message, options) => {
+				const result = await this.sender.send({ jobId, message, purpose: "repair", ...(options?.finalFix ? { finalFixOwner: true } : {}) });
+				return { receipt: result.receipt, ...(result.error ? { error: result.error } : {}), ...(result.superseded ? { superseded: result.superseded.generation } : {}) };
 			},
 			awaiting: () => this.awaiting,
 			handoff: makeHandoff({ registry: this.registry, awaiting: () => this.awaiting, runs: this.runs, park: (jobId, facts) => this.awaitingMerge.park(jobId, facts) }), // merge_policy by record.project; a handed-off PR parks

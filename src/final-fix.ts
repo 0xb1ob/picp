@@ -29,9 +29,11 @@
  * `diff` authorization keeps its own file and meaning.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type Static, Type } from "typebox";
+import { bindingFile } from "./approved-inputs.ts";
 import { CheckpointStore } from "./checkpoint.ts";
 import {
 	type Checkpoint,
@@ -63,6 +65,10 @@ const FinalFixRecordSchema = Type.Object(
 		checkpoint: Type.String({ minLength: 1 }),
 		decided_by: Type.String({ minLength: 1 }),
 		basis: Type.Optional(DecisionBasisSchema),
+		/** The acceptance consumed: a checkpoint answered differently later never inherits this promotion. */
+		decided_at: Type.Optional(IsoTimestampSchema),
+		/** Set on the pre-delivery claim, cleared once the promote's delivery is confirmed. */
+		unconfirmed: Type.Optional(Type.Literal(true)),
 		promoted_at: IsoTimestampSchema,
 		/** The envelope generation whose report is the fix. */
 		fix_generation: Type.Integer({ minimum: 1 }),
@@ -119,7 +125,7 @@ function same(a: string | undefined, b: string | undefined): boolean {
  */
 export function requestFinalFix(
 	home: string,
-	input: { verdict: DiffVerdict; review?: GateReview; prUrl?: string },
+	input: { verdict: DiffVerdict; review?: GateReview; prUrl?: string; taskDigest: string; reportGeneration: number },
 ): Checkpoint | undefined {
 	const { verdict, review, prUrl } = input;
 	if (
@@ -150,7 +156,32 @@ export function requestFinalFix(
 			`Operator text only — a mandate cannot grant this. Capped review: ${paths.reviewFile(verdict.job_id, verdict.attempt)} ` +
 			`(${verdict.model}); the evidence is every finding, verbatim.`,
 		evidence: findings,
+		// The packet the capped reviewer read, never the live files at filing time.
+		taskDigest: input.taskDigest,
+		reportGeneration: input.reportGeneration,
 	});
+}
+
+/** The report generation the capped review scored; a pre-pinning checkpoint can only vouch for a never-reopened job. */
+function reviewedGeneration(checkpoint: Checkpoint): number {
+	return checkpoint.report_generation ?? 1;
+}
+
+/** The acceptance a review scores: frozen task, authorized addenda and approved-input binding, hashed as bytes. */
+export function acceptanceDigest(home: string, jobId: string): string {
+	const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+	const parts = [paths.originalTaskFile(jobId), paths.taskAddendaFile(jobId)].map((file) => read(join(home, file)));
+	parts.push(read(bindingFile(join(home, paths.runDir(jobId)))));
+	return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+}
+
+/** Why the checkpoint's acceptance no longer governs this job, if it does not; a legacy one fails closed once amended. */
+function acceptanceDrift(home: string, job: FleetRecord, checkpoint: Checkpoint): string | undefined {
+	if (checkpoint.task_digest) {
+		return checkpoint.task_digest === acceptanceDigest(home, job.job_id) ? undefined : "conflicting acceptance: the task, its addenda or its approved inputs changed after the capped review";
+	}
+	const amended = (job.task_generations ?? 0) > 0 || existsSync(join(home, paths.taskAddendaFile(job.job_id)));
+	return amended ? "the original acceptance cannot be verified: the checkpoint predates task binding and the task was replaced or amended" : undefined;
 }
 
 /** The fifth review, when it is a complete, reviewer-decided escalate — the only subject this exception has. */
@@ -225,10 +256,21 @@ export function resolveFinalFix(
 		return out("invalid", `${at} was approved for ${checkpoint.pr_url ?? "no PR"}, not ${pr ?? "an unknown PR"}; another PR never inherits it. Nothing was merged.`);
 	}
 	const record = readFinalFixRecord(home, jobId);
+	const generation = (job.supersessions ?? 0) + 1;
 	if (!record || record.capped_head !== capped.head_sha) {
 		// Promotion is for the capped head the human read: an unreported push before it is unreviewed code.
 		if (!same(head, capped.head_sha)) {
 			return out("invalid", `${at} cannot be promoted: the head moved to ${head.slice(0, 12)} before promotion. Nothing was merged.`);
+		}
+		// A direct send reopened the job: a promote now would share that brief's generation and report.
+		if (!job.reported_at) {
+			return out("invalid", `${at} cannot be promoted while envelope generation ${generation} is open (a direct send reopened the job); the fix is promoted only from the capped report, never into another brief. Nothing was merged.`);
+		}
+		const drift = acceptanceDrift(home, job, checkpoint);
+		if (drift) return out("invalid", `${at} cannot be promoted: ${drift}. Nothing was merged.`);
+		// A competing send that already re-reported leaves reported_at set on a report nobody reviewed.
+		if (generation !== reviewedGeneration(checkpoint)) {
+			return out("invalid", `${at} cannot be promoted: the filed report is envelope generation ${generation}, not the generation ${reviewedGeneration(checkpoint)} the capped review scored; another brief reported in between. Nothing was merged.`);
 		}
 		return out("approved", `${at} was approved by ${checkpoint.decided_by ?? "a human"}; the implementer is promoted once.`);
 	}
@@ -236,9 +278,16 @@ export function resolveFinalFix(
 		return out("invalid", `${at} was promoted for ${record.pr_url}, not ${pr ?? "an unknown PR"}. Nothing was merged.`, record);
 	}
 	if (record.invalidated) return out("invalid", `${at} is void: ${record.invalidated.reason}. Nothing was merged.`, record);
+	if (record.unconfirmed) {
+		return out("invalid", `${at}: the promote claimed at ${record.promoted_at} was never confirmed delivered (the parent stopped mid-promote, or it is still sending), so no worker is known to hold it. The operator decides: remove ${finalFixFile(jobId)} to promote again, or merge by hand. Nothing was merged.`, record);
+	}
 	const voided = (reason: string): FinalFix =>
 		out("invalid", `${at} is void: ${reason}. Nothing was merged.`, writeRecord(home, { ...record, invalidated: { at: isoTimestamp(now), reason } }));
-	const generation = (job.supersessions ?? 0) + 1;
+	// A pre-binding record has no decided_at: its stored answer and quote must still match the checkpoint exactly.
+	const answered = record.decided_by === (checkpoint.decided_by ?? "operator") && JSON.stringify(record.basis) === JSON.stringify(checkpoint.basis) && (record.decided_at ?? checkpoint.decided_at) === checkpoint.decided_at;
+	if (!answered) return voided(`conflicting acceptance: the checkpoint now reads ${checkpoint.decided_by ?? "?"} at ${checkpoint.decided_at ?? "?"}, not the promoted ${record.decided_by} at ${record.decided_at ?? "?"}`);
+	const drift = acceptanceDrift(home, job, checkpoint);
+	if (drift) return voided(drift);
 	let bound = record;
 	if (!bound.fix_head) {
 		if (generation > bound.fix_generation) return voided(`envelope generation ${generation} superseded fix generation ${bound.fix_generation} before it reported`);
@@ -274,8 +323,8 @@ export function finalFixMessage(fix: { capped: DiffVerdict; checkpoint: Checkpoi
 	].join("\n");
 }
 
-/** After the promote was delivered: the generation the fix must report in (read from the fleet after the reopen). */
-export function recordFinalFixPromotion(home: string, job: FleetRecord, fix: { capped: DiffVerdict; checkpoint: Checkpoint }, now: Date = new Date()): FinalFixRecord {
+/** The pre-delivery claim: `generation` is the one the promote opens, never a later fleet read. */
+export function recordFinalFixPromotion(home: string, job: FleetRecord, fix: { capped: DiffVerdict; checkpoint: Checkpoint }, now: Date, generation: number): FinalFixRecord {
 	const { capped, checkpoint } = fix;
 	return writeRecord(home, {
 		schema_version: SCHEMA_VERSION,
@@ -285,9 +334,114 @@ export function recordFinalFixPromotion(home: string, job: FleetRecord, fix: { c
 		checkpoint: checkpointAwaitingId(job.job_id, "final_fix", finalFixScope(capped.head_sha)),
 		decided_by: checkpoint.decided_by ?? "operator",
 		...(checkpoint.basis ? { basis: checkpoint.basis } : {}),
+		...(checkpoint.decided_at ? { decided_at: checkpoint.decided_at } : {}),
+		unconfirmed: true,
 		promoted_at: isoTimestamp(now),
-		fix_generation: (job.supersessions ?? 0) + 1,
+		fix_generation: generation,
 	});
+}
+
+type FixSender = (jobId: string, message: string, options: { finalFix: true }) => Promise<{ receipt: string; error?: string; superseded?: number }>;
+
+/**
+ * cp_integrate's one promote, from the reviewed report only. The pre-delivery claim lets any other send void it
+ * first (`voidInFlightFinalFix`); it is void unless this send reopened exactly that report.
+ */
+export async function promoteFinalFix(
+	home: string,
+	input: { job: FleetRecord; fix: { capped: DiffVerdict; checkpoint: Checkpoint }; send?: FixSender; reread: () => FleetRecord | undefined; now: Date },
+): Promise<{ error: string } | { record: FinalFixRecord; raced?: string }> {
+	const { job, fix, send, now } = input;
+	if (!send) return { error: "no sender is wired" };
+	const filed = reviewedGeneration(fix.checkpoint);
+	if ((job.supersessions ?? 0) + 1 !== filed) return { error: `the filed report is not generation ${filed}, the one the capped review scored` };
+	const claim = recordFinalFixPromotion(home, job, fix, now, filed + 1);
+	// Non-delivery is established only while the reviewed report's slot was never reopened (or was restored);
+	// otherwise the outcome is unknown and the unconfirmed claim stays for the operator.
+	const release = (error: string) => {
+		const reopened = (input.reread()?.supersessions ?? 0) + 1 !== filed;
+		if (reopened) return { error: `${error}; delivery is unknown, so the unconfirmed claim stays for the operator` };
+		if (!readFinalFixRecord(home, job.job_id)?.invalidated) rmSync(join(home, finalFixFile(job.job_id)), { force: true });
+		return { error };
+	};
+	let sent: Awaited<ReturnType<FixSender>>;
+	try {
+		sent = await send(job.job_id, finalFixMessage(fix), { finalFix: true });
+	} catch (thrown) {
+		return release((thrown as Error).message);
+	}
+	if (sent.error) return release(sent.error);
+	const reread = (input.reread()?.supersessions ?? 0) + 1;
+	const raced =
+		sent.superseded !== filed ? `the promote did not reopen the capped report (generation ${filed}); a direct send raced it, so its report never stands in for the fix`
+		: reread !== filed + 1 ? `the fleet moved to generation ${reread} before the promote into generation ${filed + 1} was confirmed`
+		: undefined;
+	const current = readFinalFixRecord(home, job.job_id) ?? claim;
+	if (current.invalidated) return { record: current, raced: current.invalidated.reason };
+	if (raced) return { record: writeRecord(home, { ...current, invalidated: { at: isoTimestamp(now), reason: raced } }), raced };
+	const { unconfirmed: _claimed, ...confirmed } = current;
+	return { record: writeRecord(home, confirmed) };
+}
+
+type Git = (args: readonly string[]) => Promise<{ status: number | null; stdout: string }>;
+/** The facts list of each cp_integrate call whose review gate a final fix admitted: merge issuance must revalidate it. */
+const admitted = new WeakSet<string[]>();
+
+/** cp_integrate's review gate at the cap: admit, promote or surface; `undefined` when no final fix applies. */
+export async function finalFixGate(
+	home: string,
+	input: { job: FleetRecord; head: string; prUrl: string; facts: string[]; now: Date; send?: FixSender; reread: () => FleetRecord | undefined; git: Git },
+): Promise<undefined | { admitted: true } | { next: "resolve" | "surface"; fact: string; reason: string; resolveError?: string; promoted?: FinalFixRecord }> {
+	const { job, head, prUrl, facts, now } = input;
+	const fix = resolveFinalFix(home, job, head, { now, prUrl });
+	if (fix.state === "none") return undefined;
+	if (fix.state === "accepted") {
+		const based = await fixBaseRefusal(home, fix, head, input.git, now);
+		if (based) return { next: "surface", fact: "final fix is not one commit on the capped head", reason: based };
+		facts.push(fix.reason);
+		admitted.add(facts);
+		return { admitted: true };
+	}
+	if (fix.state !== "approved") return { next: fix.state === "promoted" ? "resolve" : "surface", fact: `review: ${fix.state} final fix`, reason: fix.reason };
+	const promoted = await promoteFinalFix(home, { job, fix, ...(input.send ? { send: input.send } : {}), reread: input.reread, now });
+	if ("error" in promoted) return { next: "surface", fact: `final fix not promoted: ${promoted.error}`, resolveError: promoted.error, reason: `${fix.reason} The promote failed (${promoted.error}); the operator's call.` };
+	if (promoted.raced) return { next: "surface", fact: "final fix consumed void: promotion raced a direct send", reason: `${job.job_id}: the one final fix is void: ${promoted.raced}. Nothing was merged; the operator decides what follows.` };
+	const { record } = promoted;
+	return { next: "resolve", fact: `final fix promoted once (fix generation ${record.fix_generation})`, reason: `${fix.reason} Wait for its report; only that reported head may merge.`, promoted: record };
+}
+
+/** The approved fix is one commit whose only parent is the capped head; any other base is unreviewed and voids it. */
+async function fixBaseRefusal(home: string, fix: { capped: DiffVerdict; record?: FinalFixRecord }, head: string, git: Git, now: Date): Promise<string | undefined> {
+	const { capped, record } = fix;
+	await git(["fetch", "--quiet", "origin"]);
+	// The commit object's own parent headers: rev-list --parents reports none at a shallow boundary.
+	const object = await git(["cat-file", "commit", head]);
+	if (object.status !== 0) return `${capped.job_id}: the final fix ${head.slice(0, 12)} cannot be checked against the capped head (git cat-file failed). Nothing was merged.`;
+	const headers = object.stdout.split("\n\n")[0] ?? "";
+	const parents = headers.split("\n").filter((line) => line.startsWith("parent ")).map((line) => line.slice("parent ".length).trim());
+	if (parents.length === 1 && same(parents[0], capped.head_sha)) return undefined;
+	const reason = `the reported fix ${head.slice(0, 12)} is not one commit directly on the capped head ${capped.head_sha.slice(0, 12)} (parents: ${parents.map((sha) => sha.slice(0, 12)).join(", ") || "none"}), so an unreviewed base would merge with it`;
+	if (record) writeRecord(home, { ...record, invalidated: { at: isoTimestamp(now), reason } });
+	return `${capped.job_id}: one final fix at capped head ${capped.head_sha.slice(0, 12)} is void: ${reason}. Nothing was merged.`;
+}
+
+/** Merge issuance: a final fix bound to `head`, or one that admitted this call's review gate, must still be accepted. */
+export function finalFixMergeRefusal(home: string, input: { jobId: string; job: FleetRecord | undefined; head: string | undefined; prUrl: string; facts: string[] }): string | undefined {
+	const { jobId, job, head, prUrl, facts } = input;
+	const record = readFinalFixRecord(home, jobId);
+	if (!job || !head || !record?.fix_head || !same(record.fix_head, head)) {
+		return admitted.has(facts) ? `${jobId}: the final fix that admitted ${head?.slice(0, 12) ?? "this merge"} cannot be revalidated at merge issuance (its fleet row, head or record is missing, unreadable or names another head). Nothing was merged.` : undefined;
+	}
+	const fix = resolveFinalFix(home, job, head, { prUrl });
+	return fix.state === "accepted" ? undefined : fix.state === "none" ? `${job.job_id}: the final fix bound to ${head.slice(0, 12)} no longer resolves. Nothing was merged.` : fix.reason;
+}
+
+/** Single owner: any send but cp_integrate's own promote voids an unreported fix before it is delivered. */
+export function voidInFlightFinalFix(home: string, jobId: string, now: Date = new Date()): FinalFixRecord | undefined {
+	const record = readFinalFixRecord(home, jobId);
+	if (!record || record.fix_head || record.invalidated) return undefined;
+	const reason = "a direct send reached the fix generation before its report; only the approved findings may be the fix";
+	return writeRecord(home, { ...record, invalidated: { at: isoTimestamp(now), reason } });
 }
 
 /**

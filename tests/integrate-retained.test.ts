@@ -29,7 +29,7 @@ import {
 } from "../src/contracts.ts";
 import type { IntegrationNext } from "../src/contracts.ts";
 import type { ChangeRequestObservation, ObservationOutcome } from "../src/forges/adapter.ts";
-import { readFinalFixRecord, requestFinalFix } from "../src/final-fix.ts";
+import { acceptanceDigest, readFinalFixRecord, requestFinalFix } from "../src/final-fix.ts";
 import { FleetStore } from "../src/fleet.ts";
 import { IntegrationHolds } from "../src/integration-hold.ts";
 import { MainCiStore } from "../src/main-ci.ts";
@@ -870,7 +870,7 @@ function capAt(home: string, extra: { truncated?: boolean } = {}): Checkpoint | 
 	writeFileSync(join(home, paths.reviewFile(JOB_ID, REVIEW_MAX_ATTEMPTS)), JSON.stringify(capped));
 	writeShipEnvelope(home, HEAD_A);
 	const review = { job_id: JOB_ID, verdict: "revise" as const, flags: NO_FLAG, reasons: ["the retry path is untested"], revisions: ["add a test for the retry path"] };
-	return requestFinalFix(home, { verdict: capped, review, prUrl: PR_URL });
+	return requestFinalFix(home, { verdict: capped, review, prUrl: PR_URL, taskDigest: acceptanceDigest(home, JOB_ID), reportGeneration: 1 });
 }
 
 function answerFinalFix(home: string, approved: boolean, by = "operator-quote"): void {
