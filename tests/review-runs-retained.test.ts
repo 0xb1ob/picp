@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { type PendingReview, paths, SCHEMA_VERSION } from "../src/contracts.ts";
 import { listPendingReviews, type ReviewAttempt, ReviewRuns, ReviewRunsError, type ReviewWakeup } from "../src/review-runs.ts";
 import { RunRegistry } from "../src/runs.ts";
-import { createScratchHome, readRunEvents } from "./harness/index.ts";
+import { createScratchHome, readRunEvents, waitFor } from "./harness/index.ts";
 
 interface Bench {
 	home: string;
@@ -132,6 +132,58 @@ test("restart replay: a withheld verdict keeps its first-send lifetime across pa
 	await new ReviewRuns({ home: b.home, runs: b.runs, wakeup: (wakeup) => (b.sent.push(wakeup), true), now: () => clock }).sweepOrphans({}, ["cp-a"]);
 	assert.deepEqual(b.sent, [], "past the lifetime of its first send, a restart never revives it");
 	assert.ok(readRunEvents(b.home, "cp-a").some((event) => event.type === "verdict_wakeup_expired"));
+});
+
+// A port that confirms the arrival while it sends (the in-process benches) leaves nothing in flight to resend.
+test("a synchronous arrival during the send is never resent", async (t) => {
+	const b = benchOf(t);
+	let clock = new Date("2026-09-05T10:00:00Z");
+	const registry: ReviewRuns = new ReviewRuns({ home: b.home, runs: b.runs, now: () => clock,
+		wakeup: (wakeup) => (b.sent.push(wakeup), registry.confirm([ReviewRuns.deliveryKey(wakeup)]), true) });
+	const { attempt, release } = attemptOf(b);
+	const wait = registry.start(attempt);
+	registry.handBack(wait.key);
+	release("pass");
+	await registry.settled(wait.key);
+	process.env.CP_VERDICT_DELIVERY_RETRY_SECONDS = "5";
+	t.after(() => delete process.env.CP_VERDICT_DELIVERY_RETRY_SECONDS);
+	clock = new Date("2026-09-05T10:00:10Z");
+	assert.deepEqual(registry.resendDue(clock), []);
+	assert.equal(b.sent.length, 1);
+});
+
+// An accepted, unconfirmed verdict whose first retry tick lands past the suppression lifetime only leaves memory:
+// its record stays, so the next parent still replays it. A withheld one would have been expired instead.
+test("live expiry keeps the restart record of a send a transport accepted", async (t) => {
+	const b = benchOf(t);
+	let clock = new Date("2026-09-05T10:00:00Z");
+	const accepted = new ReviewRuns({ home: b.home, runs: b.runs, wakeup: () => true, now: () => clock });
+	const { attempt, release } = attemptOf(b);
+	const wait = accepted.start(attempt);
+	accepted.handBack(wait.key);
+	release("pass");
+	await accepted.settled(wait.key);
+	process.env.CP_REVIEW_SUPPRESSION_SECONDS = "60";
+	t.after(() => delete process.env.CP_REVIEW_SUPPRESSION_SECONDS);
+	clock = new Date("2026-09-05T10:02:00Z");
+	assert.deepEqual(accepted.resendDue(clock), []);
+	assert.equal(readRunEvents(b.home, "cp-a").some((event) => event.type === "verdict_wakeup_expired"), false);
+	await new ReviewRuns({ home: b.home, runs: b.runs, wakeup: (wakeup) => (b.sent.push(wakeup), true), now: () => clock }).sweepOrphans({}, ["cp-a"]);
+	assert.deepEqual(b.sent.map((wakeup) => wakeup.content), ["verdict: pass"]);
+});
+
+// A parent that died during the handback wait never ran beforeWakeup; the next parent's replay runs it before sending.
+test("replaying a never-sent verdict runs beforeWakeup before the transport", async (t) => {
+	const b = benchOf(t);
+	const first = new ReviewRuns({ home: b.home, runs: b.runs, wakeup: () => true, handbackTimeoutMs: 3_600_000 });
+	const { attempt, release } = attemptOf(b);
+	first.start(attempt);
+	release("pass");
+	await waitFor(() => existsSync(join(b.home, paths.pendingReviewFile("cp-a", "gate", 1))), (there) => !there, { timeoutMs: 5_000, what: "the decision filed" });
+	const order: string[] = [];
+	await new ReviewRuns({ home: b.home, runs: b.runs, beforeWakeup: () => void order.push("beforeWakeup"),
+		wakeup: () => (order.push("send"), true) }).sweepOrphans({}, ["cp-a"]);
+	assert.deepEqual(order, ["beforeWakeup", "send"]);
 });
 
 function seedOrphan(b: Bench, overrides: Partial<PendingReview> = {}): PendingReview {
