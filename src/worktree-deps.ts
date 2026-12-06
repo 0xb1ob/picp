@@ -65,19 +65,23 @@ export async function prepareNodeDeps(worktree: string, ports: DepsPorts = defau
 	const mapped = (commands ?? []).map(({ argv, cwd, check }) => `${JSON.stringify(argv)} in ${cwd}: ` + (check
 		? `CI check ${actionsCheckIdentity(check.workflow, check.job)} (app ${check.app_id}, workflow blob ${check.workflow_revision})`
 		: "no approved CI stand-in"));
-	// Only the operator's C1 mapping lets a CI check stand in; the parent, never the worker, verifies it on the pushed head.
+	// Only the operator's C1 mapping lets a CI check stand in; nothing at integration enforces it until C2 lands.
 	const handoff = !commands?.length
 		? `No approved command-to-check mapping exists for this project: ${blocked}`
 		: `This project's required commands and their approved stand-ins: ${mapped.join("; ")}. ` + (commands.some((c) => !c.check)
 			? `A command without a stand-in cannot be proven: ${blocked}`
-			: "Push and report without waiting on those checks: a pending run is handed off to parent integration.");
+			: "Push and report without waiting on those checks.");
 	return {
 		outcome: "failed",
 		detail,
 		note: `Dependencies in this worktree may be stale: ${detail}. Run \`npm ci\` yourself before trusting typecheck or tests. ` +
-			`If it still fails, a local run proves nothing. ${handoff} The parent owns CI verification on your exact pushed head.`,
+			`If it still fails, a local run proves nothing. ${handoff} ${MERGE_GATING}`,
 	};
 }
+
+/** The real merge gate, stated so no brief implies integration enforces a command-to-check mapping. */
+export const MERGE_GATING = "Until slice 1's C2 lands, merging is gated only by the default-branch required checks on the exact pushed head; "
+	+ "integration does not enforce any command-to-check mapping.";
 
 /**
  * The first pinned package node_modules does not satisfy (version, the lock's integrity digest or, given `present`,

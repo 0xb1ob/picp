@@ -8,6 +8,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { actionsCheckIdentity, readActionsCi } from "../../src/actions-ci.ts";
+import { MERGE_GATING } from "../../src/worktree-deps.ts";
 import { CiWatch, formatCiNotice, type CiObservation } from "../../src/ci-watch.ts";
 import { ciCompletion } from "../../src/ci-completion.ts";
 import { codexWorkerHome, FORGE_PR_URL } from "../harness/codex-worker.ts";
@@ -299,8 +300,10 @@ for (const [name, c] of Object.entries(DEPS_CASES)) {
 		const brief = readFileSync(join(s.post.home, paths.briefFile(jobId)), "utf8");
 		assert.ok(brief.includes(c.names), brief);
 		const blocked = `hand off at once, reporting status blocked with ${c.names.replace("node_modules missing: ", "")} as the missing prerequisite`;
-		assert.match(brief, /The parent owns CI verification on your exact pushed head/);
-		assert.doesNotMatch(brief, /required CI|must pass/);
+		// The brief states the real merge gate and never implies integration enforces the mapped checks (pre-C2).
+		assert.ok(brief.includes(MERGE_GATING), brief);
+		assert.ok(brief.includes("merging is gated only by the default-branch required checks on the exact pushed head"), brief);
+		assert.doesNotMatch(brief, /required CI|must pass|handed off to parent integration|parent owns CI verification|integration (?:verifies|enforces) (?:the|each) mapped/);
 		assert.deepEqual(JSON.parse(readFileSync(join(s.post.home, paths.requiredCommandsFile(jobId)), "utf8")), mapped ? commands : null);
 		if (!mapped) {
 			assert.ok(brief.includes(`No approved command-to-check mapping exists for this project: ${blocked}`), brief);
@@ -320,7 +323,7 @@ for (const [name, c] of Object.entries(DEPS_CASES)) {
 			assert.ok(brief.includes(`["npm","test"] in .: no approved CI stand-in`), brief);
 			assert.ok(brief.includes(`A command without a stand-in cannot be proven: ${blocked}`), brief);
 		} else {
-			assert.match(brief, /Push and report without waiting on those checks: a pending run is handed off to parent integration/);
+			assert.match(brief, /Push and report without waiting on those checks\./);
 			assert.doesNotMatch(brief, /status blocked/);
 		}
 	});
