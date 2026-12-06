@@ -417,10 +417,10 @@ test("H18: cp_decide refuses an off-menu answer on a hold and writes nothing; ap
 		options: [{ id: "approve", label: "approve", consequence: "proceed", cost: "none" }], recommended: "approve" });
 	const journal = () => readFileSync(join(b.home, LAYOUT.escalationsFile), "utf8");
 	const before = journal();
-	const off = await b.single(`Override ${held.rep}.`, [[quote("override", held.rep, "override", `Override ${held.rep}.`)]]);
+	const off = await b.single(`Replan ${held.rep}.`, [[quote("replan", held.rep, "replan", `Replan ${held.rep}.`)]]);
 	assert.deepEqual([store().get(held.rep)?.status, store().get(held.rep)?.answer], ["open", undefined], "H18: the replacement stays open and unanswered");
 	assert.equal(journal(), before, "H18: the refusal writes nothing");
-	off.failed("override", new RegExp(`${held.rep}: \\\\"override\\\\" is not one of its options; answer with approve or deny naming ${held.rep}`));
+	off.failed("replan", new RegExp(`${held.rep}: \\\\"replan\\\\" is not one of its options; answer with override or approve or deny naming ${held.rep}`));
 	const refused = await b.single("Dispatch the ship.", [[dispatch("held", fresh)]]);
 	refused.failed("held", new RegExp(`${fresh}: refused before lease — authority hold`));
 	b.untouched(fresh);

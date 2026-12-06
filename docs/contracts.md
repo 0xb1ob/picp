@@ -5129,9 +5129,14 @@ continuation and lease: a ship is refused when an unreleased hold in its project
 mandate covers it (a recorded mandate that no longer exists holds the whole project). Research is never held. Release is
 derived from the journal only (`releasesHold`): an `answered` record in the hold's chain whose option is `override` or
 `approve`, by `operator-quote` or `operator-delegated` with `send_id` and `delegation_rule`. Withdrawal, `deny`,
-`replan`, a mandate basis, a planner teardown, a ledger close or drop and a parent restart release nothing. The hold
+`replan`, a mandate basis, a planner teardown, a ledger close or drop and a parent restart release nothing.
+Never-stuck PR4 (S6): an affirmative answer on any hold in the plan's lineage (a gate replacement, or a pipeline reanchor
+via `superseded_by` or `pipeline-reanchor.json`) releases it too, for a ship that releasing hold's `ship_job_ids` lists,
+when the answer postdates the held record and no non-releasing answer (deny, replan, drop) in the lineage comes at or
+after it; `staleConsent` then runs on the releasing hold. The hold
 cannot be reopened: `cp_escalate action:replace escalation_id:<es-…>` on a closed, unreleased hold writes one open
-linked record (`replaces_escalation_id`, approve/deny, the same hold, evidence and mandate); a retry returns that
+linked record (`replaces_escalation_id`, the original's affirmative ids such as `override` plus approve/deny, the same
+hold, evidence and mandate); a retry returns that
 record, a closed replacement is replaced in turn, and cp_decide must name the replacement's own id; a producer re-raise of
 the same source, kind and gate attempt joins the unreleased chain the same way. An escalated policy
 pipeline (its latest gate verdict's `cause`) with no hold record refuses its ship until `cp_pipeline advance` records

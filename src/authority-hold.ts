@@ -1,13 +1,13 @@
 /**
  * Self-review A1: an unresolved gate or plan-approval authority decision holds ship admission for its linked ships and
  * every ship its recorded mandate covers. Withdrawal, planner closure, decline, drop and replan never release it; only
- * `releasesHold` on the same replacement chain does. The hold lives in the escalation journal, so it survives restarts.
+ * `releasesHold` on its chain or, for a ship it lists, later in its plan lineage does. Held in the escalation journal.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArtifactStore } from "./artifacts.ts";
-import { type EscalationAuthorityHold, LAYOUT, paths } from "./contracts.ts";
+import { type Escalation, type EscalationAuthorityHold, LAYOUT, paths } from "./contracts.ts";
 import { EscalationStore, holdRoot, releasesHold } from "./escalation.ts";
 import { gateInputDigest } from "./gate-input.ts";
 import { ledgerJobsView, parseJobLabels } from "./ledger.ts";
@@ -47,22 +47,54 @@ function latestGateCause(home: string, researchId: string): string | undefined {
 	try { return String((JSON.parse(readFileSync(join(home, paths.gateFile(researchId, attempt)), "utf8")) as { cause?: unknown }).cause ?? "") || undefined; } catch { return undefined; }
 }
 
-/** The research job a hold's plan lives in now: its source, or the last replacement `gate-replacement.json` names. */
-function lineageHead(home: string, sourceId: string): string {
-	let head = sourceId;
-	for (const seen = new Set<string>(); !seen.has(head);) {
-		seen.add(head);
-		const file = `${paths.runDir(head)}/gate-replacement.json`;
-		if (!existsSync(join(home, file))) break;
+/** The research job that replaced `id`: its `gate-replacement.json`, else its pipeline reanchor; undefined at the head. */
+function lineageNext(home: string, id: string): string | undefined {
+	const links: [string, (link: unknown) => unknown][] = [
+		[`${paths.runDir(id)}/gate-replacement.json`, (link) => (link as { replacement_job_id?: unknown }).replacement_job_id],
+		[paths.pipelineFile(id), (link) => (link as { superseded_by?: unknown }).superseded_by],
+		[paths.pipelineReanchorFile(id), (link) => Array.isArray(link) ? link[1] : undefined],
+	];
+	for (const [file, pick] of links) {
+		if (!existsSync(join(home, file))) continue;
 		try {
-			const next = String((JSON.parse(readFileSync(join(home, file), "utf8")) as { replacement_job_id?: unknown }).replacement_job_id);
-			paths.runDir(next); // refuses an id that is not job-shaped
-			head = next;
+			const next = pick(JSON.parse(readFileSync(join(home, file), "utf8")));
+			if (next === undefined && !file.endsWith("gate-replacement.json")) continue;
+			paths.runDir(String(next)); // refuses an id that is not job-shaped
+			return String(next);
 		} catch {
-			throw new MandateError(`replacement link ${file} is unreadable, so the plan an authority hold approved cannot be traced; repair it, then retry`);
+			throw new MandateError(`lineage link ${file} is unreadable, so the plan an authority hold approved cannot be traced; repair it, then retry`);
 		}
 	}
-	return head;
+	return undefined;
+}
+
+/** The research job a hold's plan lives in now: its source, or the last gate replacement or reanchor of it. */
+function lineageHead(home: string, sourceId: string): string {
+	let head = sourceId;
+	for (const seen = new Set<string>([head]); ;) {
+		const next = lineageNext(home, head);
+		if (!next || seen.has(next)) return head;
+		seen.add(next);
+		head = next;
+	}
+}
+
+/**
+ * A released hold elsewhere in `item`'s plan lineage that releases it too (S6, ruling es-3fdb82): it lists the ship,
+ * was answered after `item` was raised, and no non-releasing answer in the lineage came at or after it.
+ */
+function lineageRelease(home: string, items: readonly Escalation[], item: Escalation, releasers: readonly Escalation[]): Escalation | undefined {
+	if (!releasers.length) return undefined;
+	const heads = new Map<string, string>();
+	const headOf = (entry: Escalation) => {
+		const source = entry.authority_hold!.source_job_id;
+		if (!heads.has(source)) heads.set(source, lineageHead(home, source));
+		return heads.get(source)!;
+	};
+	const head = headOf(item);
+	const lineage = items.filter((entry) => entry.authority_hold?.project === item.authority_hold!.project && headOf(entry) === head);
+	return lineage.find((entry) => releasers.includes(entry) && entry.answered_at! > item.created_at &&
+		!lineage.some((other) => other.status === "answered" && !releasesHold(other) && (other.answered_at ?? "") >= entry.answered_at!));
 }
 
 /**
@@ -127,6 +159,7 @@ export function assertNoAuthorityHold(store: MandateStore, job: { jobId: string;
 	if (job.kind === "research") return;
 	const items = new EscalationStore({ home: store.home }).list();
 	const released = new Set(items.filter(releasesHold).map((item) => holdRoot(items, item)));
+	const releasers = items.filter((item) => releasesHold(item) && item.authority_hold!.project === job.project && item.authority_hold!.ship_job_ids?.includes(job.jobId));
 	const scope = store.scheduleOf(job.jobId);
 	const grants = store.list();
 	for (const item of items) {
@@ -136,9 +169,10 @@ export function assertNoAuthorityHold(store: MandateStore, job: { jobId: string;
 		// A recorded mandate that no longer exists is missing evidence: hold the whole project.
 		const covered = hold.mandate_id !== undefined && (!grant || covers(grant, { jobId: job.jobId, project: job.project, jobKind: job.kind ?? "ship", ...(job.pathHints ? { pathHints: job.pathHints } : {}), ...scope }));
 		if (!covered && !hold.ship_job_ids?.includes(job.jobId)) continue;
-		if (released.has(holdRoot(items, item))) {
-			const stale = staleConsent(store, hold);
-			if (stale) throw new MandateError(`${job.jobId}: refused before lease — authority hold ${item.id} (mandate ${hold.mandate_id ?? "none"}) was released, but ${stale}`);
+		const releaser = released.has(holdRoot(items, item)) ? item : lineageRelease(store.home, items, item, releasers);
+		if (releaser) {
+			const stale = staleConsent(store, releaser.authority_hold!);
+			if (stale) throw new MandateError(`${job.jobId}: refused before lease — authority hold ${item.id} (mandate ${hold.mandate_id ?? "none"}) was released${releaser === item ? "" : ` by ${releaser.id}`}, but ${stale}`);
 			continue;
 		}
 		const chain = items.filter((entry) => holdRoot(items, entry) === holdRoot(items, item));
