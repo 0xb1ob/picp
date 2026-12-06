@@ -63,6 +63,7 @@ import { attachWorkerObservers, type WorkerObserverOptions } from "./dispatch.ts
 import { loadProfile } from "./profiles.ts";
 import type { ModelProbe } from "./routing.ts";
 import { respawnRoute } from "./reroute.ts";
+import { snapshotPickedAttempt } from "./operator-model-pick.ts";
 import { resolveJobSkills } from "./job-skills.ts";
 import type { RunRegistry } from "./runs.ts";
 import type { RevivePlanOptions, RevivePlanResult, ReviveResult } from "./revive.ts";
@@ -243,7 +244,7 @@ export interface BoundedRecoveryOptions {
 	profilesDir?: string;
 	/** pi's agent dir for a redispatch's skill re-resolution; tests pass a scratch dir. */
 	skillAgentDir?: string;
-	/** The live availability probe a replayed pick's pi model is checked against (absent: always available). */
+	/** The live availability probe for a picked job's fresh route (absent: always available). */
 	probe?: () => ModelProbe;
 	/** Observer wiring for a `redispatch`'s fresh worker \u2014 the same options `Reviver` takes. */
 	intake?: WorkerObserverOptions["intake"];
@@ -512,7 +513,8 @@ export class BoundedRecovery {
 		if (!manager) throw new Error(`${jobId}: bounded recovery cannot redispatch without a manager`);
 		if (!profilesDir) throw new Error(`${jobId}: bounded recovery cannot redispatch without profilesDir`);
 		if (isScriptFleetRecord(record)) throw new Error(`${jobId} is a script job; bounded recovery cannot redispatch it`);
-		const route = respawnRoute({ home, record, ...(this.#options.probe ? { probe: this.#options.probe() } : {}), where: `the redispatch of ${jobId} on its recorded model` });
+		const route = respawnRoute({ home, profilesDir, record, ...(this.#options.probe ? { probe: this.#options.probe() } : {}), where: `the redispatch of ${jobId} on its recorded model` });
+		snapshotPickedAttempt(home, record);
 		const profile = loadProfile(profilesDir, record.worker.profile);
 		const skills = resolveJobSkills(record.skills?.map((s) => s.name), { home, agentDir: this.#options.skillAgentDir, role: record.worker.role });
 		if (!skills.ok) throw new Error(`skill_unresolved: ${skills.error}`);
@@ -563,6 +565,7 @@ export class BoundedRecovery {
 				job.phase = "waiting";
 				delete job.failure;
 				job.worker = worker;
+				if (route.routing) job.routing = route.routing;
 			});
 			return { pid: managed.worker.pid as number, session_file: sessionFile };
 		} catch (error) {

@@ -246,6 +246,18 @@ test("P8d revive plan: cp_revive over seeded fleet records refuses each unsafe s
 	tree("cp-forged"), session("cp-forged");
 	await seed("cp-forged", { routing: { inferred: false, scope: "S", risk: "low", operator_pick: { ...pick } } }, { model: "mock/unrouted" });
 	await assert.rejects(post.revivePlan("cp-forged"), /operator pick claim .* is unreadable or not backed by its proof/);
+	// A resume keeps its recorded identity or refuses it by name: an unbacked pick beside a routed worker model, and an
+	// unpicked model role deny now blocks. Negative control: treating either as plainly unpicked plans "ok".
+	tree("cp-mismatch"), session("cp-mismatch");
+	await seed("cp-mismatch", { routing: { inferred: false, scope: "S", risk: "low", operator_pick: pick } });
+	const mismatch = await post.revivePlan("cp-mismatch");
+	assert.deepEqual(mismatch.ok ? [] : [mismatch.code], ["route_refused"]);
+	assert.match(mismatch.ok ? "" : mismatch.message, /recorded model mock\/mock-model does not match the record's operator pick mock\/unrouted .*job claim missing.*never falls back/s);
+	const routing = JSON.parse(readFileSync(join(home.path, LAYOUT.routingFile), "utf8"));
+	writeFileSync(join(home.path, LAYOUT.routingFile), JSON.stringify({ ...routing, deny_by_role: { implementer: ["mock/mock-model"] } }));
+	const denied = await post.revivePlan("cp-dirty");
+	assert.deepEqual(denied.ok ? [] : [denied.code], ["route_refused"]);
+	assert.match(denied.ok ? "" : denied.message, /cp-dirty's recorded model mock\/mock-model is now denied for role implementer.*Nothing was spawned/s);
 	// An unreadable routing.json is its own error, never mislabelled model_unrouted.
 	writeFileSync(join(home.path, LAYOUT.routingFile), "{ not json");
 	await assert.rejects(post.revivePlan("cp-unrouted"), (error: unknown) => !(error instanceof ReviveError) && /routing\.json is not valid JSON/.test(String(error)));
@@ -590,6 +602,35 @@ test("R1 D2 later attempts: a retry spawns on the rubric and a third follows a c
 	assert.deepEqual([current(failed), f.post.fleet.require(failed).routing?.risk], [[picked[failed], cut], "high"]);
 	replayed(failed);
 	assert.deepEqual([retry, death, failed].map((jobId) => requests(picked[jobId]!)).concat(requests(rubricA)), [1, 2, 2, 1], "no respawn fell back to the rubric");
+});
+
+// R1 D2 (es-6bb80f): a repair cp_send relaunches a released picked author itself, after the rubric changed under it.
+// Negative control: a fresh resume route spawns the new rubric row's model and drops operator_pick.
+test("R1 D2 repair send: cp_send relaunches a released picked author on its picked model, driver and effort, spending no new pick", { skip: SKIP, timeout: 180_000 }, async (t) => {
+	const f = await bench(t);
+	writeFileSync(join(f.home, LAYOUT.budgetsFile), JSON.stringify({ ...DEFAULT_BUDGET_CONFIG, spawn_cap: 1 }));
+	const [picked, other] = [await f.job("d2-repair", "pr"), await f.job("d2-default", "pr")];
+	const filed = (jobId: string): ScriptStep[] => [{ kind: "tool_calls", calls: [{ name: "report_result", args: {
+		job_id: jobId, kind: "ship", status: "blocked", summary: "Waiting on a human.", blockers: ["a human must pick the API"] } }] }, { kind: "text", text: "filed" }, { kind: "hang" }];
+	const pickedModel = f.provider.addScript("d2-repair", filed(picked));
+	const defaultModel = f.script("d2-default", [...filed(other), { kind: "hang" }]);
+	const idle = (jobId: string) => waitFor(() => f.post.fleet.get(jobId), (record) => record?.phase === "held" && f.post.manager.get(jobId)?.worker.busy === false,
+		{ timeoutMs: 60_000, what: `${jobId} held and idle` });
+	await f.post.dispatch({ jobId: picked, task: `Brief for ${picked}.`, model: pickedModel, operatorQuote: seedOperatorPick(f.home, pickedModel, { jobId: picked }), fetch: false, toolCallCap: 100 });
+	await idle(picked);
+	const before = f.post.fleet.require(picked);
+	await f.dispatch(other, defaultModel);
+	await idle(other);
+	assert.equal(f.post.manager.get(picked), undefined, "the second dispatch released the picked author");
+	const config = JSON.parse(readFileSync(join(f.home, LAYOUT.routingFile), "utf8"));
+	writeFileSync(join(f.home, LAYOUT.routingFile), JSON.stringify({ ...config, rubric: [{ id: "d2-changed", role: "implementer", model: defaultModel }, ...config.rubric] }));
+	const [turns, defaultTurns] = [f.provider.requests("d2-repair").length, f.provider.requests("d2-default").length];
+	await f.post.send({ jobId: picked, message: "CI failed: fix it.", purpose: "repair" });
+	await waitFor(() => f.provider.requests("d2-repair").length, (n) => n > turns, { timeoutMs: 60_000, what: "the relaunched picked worker's turn" });
+	const after = f.post.fleet.require(picked);
+	assert.deepEqual([after.worker.model, after.worker.driver, after.routing], [pickedModel, before.worker.driver, before.routing], "model, driver, effort and pick kept");
+	assert.deepEqual([f.post.manager.get(picked)?.model, f.events(picked, "worker_revived").at(-1)?.replayed_pick], [pickedModel, before.routing?.operator_pick?.attempt_id]);
+	assert.deepEqual([f.events(picked, "routing_resolved").length, f.provider.requests("d2-default").length], [1, defaultTurns], "no new route, no default model");
 });
 
 test("P8d unreported bound: a spent count written to the fleet file by another store is the budget a live settle reads; the same job without it is prompted", { skip: SKIP, timeout: 120_000 }, async (t) => {

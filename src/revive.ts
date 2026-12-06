@@ -43,7 +43,7 @@ import type { NativeDriver } from "./worker-driver.ts";
 import { type FleetStore, isPidAlive } from "./fleet.ts";
 import { loadProfile } from "./profiles.ts";
 import { type ModelProbe, RoutingError } from "./routing.ts";
-import { respawnRoute, type RespawnRoute } from "./reroute.ts";
+import { resumeRoute, type ResumeRoute } from "./reroute.ts";
 import { readEventLog } from "./run-artifacts.ts";
 import type { RunRegistry } from "./runs.ts";
 import { type CarriedBounds, resolveJobHardBounds } from "./bounds.ts";
@@ -215,7 +215,7 @@ export interface ReviverOptions {
 	released?: (jobId: string) => boolean;
 	/** pi's agent dir for skill re-resolution; tests pass a scratch dir. */
 	skillAgentDir?: string;
-	/** The live availability probe a replayed pick's pi model is checked against (absent: always available). */
+	/** The live availability probe a resumed pi worker's model is checked against (absent: always available). */
 	probe?: () => ModelProbe;
 }
 
@@ -484,9 +484,9 @@ export class Reviver {
 		if (policyBlocked) return refuse(jobId, "session_policy_blocked", policyBlockedRefusal(jobId, record.worker.session_file));
 		// P6: never resume on a model routing.json does not route; R1 D2: a picked job replays its pick. Resolved before
 		// any native slot is reserved (below), so a refused route spends none.
-		let route: RespawnRoute;
+		let route: ResumeRoute;
 		try {
-			route = respawnRoute({ home: this.#options.home, record: { ...record, worker: record.worker }, ...(this.#options.probe ? { probe: this.#options.probe() } : {}), where: `the respawn of ${jobId} on its recorded model` });
+			route = resumeRoute({ home: this.#options.home, record: { ...record, worker: record.worker }, ...(this.#options.probe ? { probe: this.#options.probe() } : {}), where: `the respawn of ${jobId} on its recorded model` });
 		} catch (error) {
 			if (!(error instanceof RoutingError) || !error.refusal) throw error;
 			if (error.refusal === "unrouted") return refuse(jobId, "model_unrouted", `${error.message} Nothing was spawned: add the model to a rubric row and retry, or tear the job down and re-dispatch.`);
