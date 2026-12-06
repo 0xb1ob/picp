@@ -21,6 +21,7 @@ import { captureCheckpoint, checkpointRef, deleteCheckpoint } from "./checkpoint
 import { referencedMaterial } from "./task-references.ts";
 import { recordBaseline } from "./lease-selection.ts";
 import { dispatchInputs } from "./dispatch-approved-inputs.ts";
+import { contractRefusal, digestOf } from "./contract-conflicts.ts";
 import { boundedText } from "./approved-inputs.ts";
 import { repoMap } from "./repo-map.ts";
 import type { CommandRunner } from "./merge-ask.ts";
@@ -80,6 +81,7 @@ import { resolveJobSkills, skillsBriefNote } from "./job-skills.ts";
 import type { ResolvedSkill } from "./viewer/skill-catalog.ts";
 import { assertBranchFree, type BindPrInput, bindFromOrigin, type BoundPrFacts, boundPrNote, checkoutBoundBranch } from "./pr-bind.ts";
 import { saveRepairBinding } from "./repair-binding.ts";
+import { atomicWriteJson } from "./json-store.ts";
 import { assertResourcesFree, OPS_PROFILE_NAME, opsRequest } from "./ops-jobs.ts";
 import { withRunExecution } from "./schedule-native.ts";
 import { admitOperatorPick, decisionFields, driverOverrideEvent, driverOverrideOf, type PickRequest, withOperatorPick, withReplayedAttempt } from "./reroute.ts";
@@ -376,8 +378,10 @@ export class Dispatcher {
 		}
 		const foreign = await request.observeForeignCi?.();
 		if (foreign) request = { ...request, foreignCi: foreign.line };
-		const ownership = kind === "ship" && options.mandates ? workflowHandoff(options.mandates, issue.id, labels.project, task.forInference) : {};
+		const ownership = kind === "ship" && options.mandates ? workflowHandoff(options.mandates, issue.id, labels.project, task.forInference + frozen.addenda) : {};
 		if (ownership.refusal) throw new DispatchError(ownership.refusal);
+		const contract = kind === "ship" ? await contractRefusal(options.home, issue.id, frozen.contract ?? { slice: task.forInference, identity: digestOf([issue.id, task.forInference]) }) : undefined;
+		if (contract) throw new DispatchError(contract);
 		// picp-d0p: only a ship/pr job binds, and it takes its base from the PR.
 		if (request.pr && (kind !== "ship" || delivery !== "pr" || request.base)) throw new DispatchError(`${issue.id}: pr binds only a kind:ship delivery:pr job and takes its base from the PR — this is kind:${kind} delivery:${delivery}${request.base ? ` with base ${request.base}` : ""}; drop pr (or base)`);
 
@@ -522,6 +526,7 @@ export class Dispatcher {
 			const runDir = join(options.home, paths.runDir(issue.id));
 			mkdirSync(runDir, { recursive: true });
 			if (kind === "ship" && delivery === "pr") saveRepairBinding(runDir, bound ?? null);
+			if (kind === "ship") atomicWriteJson(join(options.home, paths.requiredCommandsFile(issue.id)), options.registry.require(labels.project).required_commands ?? null);
 			const artifactPath = join(options.home, paths.artifactDir(issue.id), delivery === "board" ? "board.json" : "report.md");
 			const brief = assembleBrief({
 				profile,

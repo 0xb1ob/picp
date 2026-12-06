@@ -17,6 +17,7 @@ import type { MandateUsageJob } from "./mandate.ts";
 import { readPriorAttempts, type GateOptions } from "./gate.ts";
 import { recoveryStatus } from "./gate-recovery.ts";
 import { isPidAlive } from "./fleet.ts";
+import { assertRecoveryContract } from "./contract-conflicts.ts";
 
 export interface RecoverySelectors {
 	job_id: string; authority_mode: "single_use" | "standing";
@@ -373,6 +374,7 @@ export async function claimRecoveryAttempt(input: {
 	if (artifact.length !== attempt.artifact_bytes || recoveryDigest(artifact) !== attempt.artifact_sha256 || recoveryDigest(task) !== attempt.task_sha256) {
 		throw new Error("recovery attempt frozen input mismatch");
 	}
+	await assertRecoveryContract(input.home, input.jobId, task, artifact);
 	const claimed = publishRecoveryBytes(file(input.home, input.jobId, input.attemptId, "claim"), recoveryJson({
 		attempt_id: input.attemptId, authority_id: attempt.authority_id,
 		attempt_sha256: recoveryDigest(recoveryJson(attempt)), gate_attempt: input.gateAttempt, owner_pid: process.pid, spawn_guard: true,
