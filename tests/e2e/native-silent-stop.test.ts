@@ -8,11 +8,16 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { LAYOUT } from "../../src/contracts.ts";
 import { whichAll } from "../../src/doctor.ts";
 import { REPORT_TOOL, runClaudeSpike, STOP_REPORT_REASON, type SpikeJob } from "../../src/drivers/claude-spike.ts";
-import { type ClaudeMockProvider, type ClaudeStep, FAKE_CLAUDE_AUTH_TOKEN, type RecordedClaudeRequest, startClaudeMockProvider, toolResults } from "../harness/claude-mock-provider.ts";
+import { childPids } from "../../src/revive.ts";
+import { type ClaudeMockProvider, type ClaudeStep, FAKE_CLAUDE_AUTH_TOKEN, FAKE_NATIVE_MODEL, type RecordedClaudeRequest, routeNativeModel, startClaudeMockProvider, toolResults } from "../harness/claude-mock-provider.ts";
+import { dispatchS29 } from "../harness/dispatch-s29.ts";
+import { readFleet, readRunEvents, routeDriver, treehouseAvailable, waitFor } from "../harness/index.ts";
 
 const skip = whichAll("claude", process.env)[0] === undefined ? "claude is not on PATH" : false;
+const hostSkip = skip || (treehouseAvailable() ? false : "treehouse is not on PATH");
 const JOB = "cp-native-silent-stop-e2e";
 const step = (name: string, input: unknown): ClaudeStep => ({ kind: "tool_use", calls: [{ name, input }] });
 const WAIT_FOR_USER = /doesn't want to take this action/;
@@ -127,4 +132,50 @@ test("Stop hook: an unreported stop with no background task is blocked once with
 		assert.equal(blockedAsks(stubborn), 1, "the one block reached the model");
 		assert.equal(stubborn.overrun(), 0, "a second stop was blocked again");
 	});
+});
+
+// Scenario: the host tells a spent report nudge from an observed death, from the native runs alone
+//   Given two native research jobs dispatched with cp_dispatch against the loopback fake
+//   When one worker is killed mid-tool-call, and the other only ever ends its turns unreported
+//   Then the first fails crash; the second is nudged once, then recorded settled_without_report and left waiting
+test("host failure: an observed death and a spent nudge classify apart through cp_dispatch", { skip: hostSkip, timeout: 420_000 }, async (t) => {
+	const b = await dispatchS29(t);
+	const ids = { dead: "", quiet: "" };
+	const descendants = (pid: number): number[] => childPids(pid).flatMap((child) => [child, ...descendants(child)]);
+	const kill = async () => {
+		const pid = readFleet(b.home).jobs.find((job) => job.job_id === ids.dead)!.worker.pid;
+		const children = descendants(pid);
+		process.kill(pid, "SIGKILL");
+		for (const child of children) process.kill(child, "SIGTERM");
+		await new Promise<void>(() => {});
+	};
+	// Past the one kill step the fake answers every request with plain text: turns that end without a report.
+	const claude = await startClaudeMockProvider([{ kind: "tool_use", calls: [{ name: "Read", input: { file_path: "/nonexistent" } }], beforeAnswer: kill }]);
+	const fakeHome = mkdtempSync(join(tmpdir(), "cp-native-classes-home-"));
+	t.after(async () => { await claude.close(); rmSync(fakeHome, { recursive: true, force: true }); });
+	mkdirSync(join(fakeHome, ".claude"), { recursive: true, mode: 0o700 });
+	writeFileSync(join(fakeHome, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: claude.url, ANTHROPIC_AUTH_TOKEN: FAKE_CLAUDE_AUTH_TOKEN } }));
+	routeNativeModel(b.home);
+	routeDriver(b.home, "claude", FAKE_NATIVE_MODEL);
+	writeFileSync(join(b.home, LAYOUT.data, "native.json"), JSON.stringify({ claude_research: true }));
+	const job = async () => (await b.ledger.create({ title: `native classes ${Math.random()}`, project: "demo", delivery: "local", kind: "research" })).id;
+	const dispatch = (id: string) => ({ kind: "tool_calls" as const, calls: [{ name: "cp_dispatch", args: {
+		job_id: id, task: "Report the repo's package name.", model: FAKE_NATIVE_MODEL, queue: false, when_ready: false, driver: "claude" } }] });
+	const failures = (id: string) => readRunEvents(b.home, id).filter((event) => event.type === "failure").map((event) => (event.payload as { class?: string }).class);
+	ids.dead = await job();
+	await b.run([dispatch(ids.dead)], { HOME: fakeHome });
+	const dead = await waitFor(() => failures(ids.dead), (seen) => seen.length > 0, { timeoutMs: 120_000, what: "the killed worker's classified exit" });
+	assert.equal(dead[0], "crash", JSON.stringify(dead));
+	await b.closeParents();
+	ids.quiet = await job();
+	await b.run([dispatch(ids.quiet)], { HOME: fakeHome });
+	const settled = (id: string) => readRunEvents(b.home, id).filter((event) => event.type === "settled_without_report");
+	const [recorded] = await waitFor(() => settled(ids.quiet), (rows) => rows.length > 0, { timeoutMs: 180_000, what: "the quiet worker's recorded settle" })
+		.catch((error: Error) => assert.fail(`${error.message}: ${readRunEvents(b.home, ids.quiet).map((event) => event.type).join(",")}`));
+	const types = readRunEvents(b.home, ids.quiet).map((event) => event.type);
+	assert.equal((recorded?.payload as { reason?: string }).reason, "the nudge to report was already spent");
+	assert.equal(types.filter((type) => type === "report_nudged").length, 1, "exactly one nudge was spent before the record");
+	assert.ok(types.indexOf("report_nudged") < types.indexOf("settled_without_report"));
+	assert.deepEqual(failures(ids.quiet), [], "a spent nudge is a record on a live worker, never a crash");
+	assert.equal(readFleet(b.home).jobs.find((row) => row.job_id === ids.quiet)?.phase, "waiting");
 });

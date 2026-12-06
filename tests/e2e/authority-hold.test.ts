@@ -101,7 +101,8 @@ async function pipelineBench(t: TestContext, gateSteps: ScriptStep[]) {
 	] }));
 	const authorizer: Authorizer = { ask: async () => undefined };
 	const post = new CommandPost({ home: home.path, packageRoot: REPO_ROOT, parentEnv: { ...process.env, ...agentDir.env }, authorizer });
-	post.reviewRuns.wakeupPort = () => true;
+	// The in-process transport is its own arrival, so a later real parent never replays these verdicts before its prompt.
+	post.reviewRuns.wakeupPort = (wakeup) => (post.reviewRuns.confirm([ReviewRuns.deliveryKey(wakeup)]), true);
 	const pools: ReturnType<typeof enableTreehouse>[] = [];
 	for (const [index, name] of ["demo", "other"].entries()) {
 		await post.registry.register({ name, clone_url: repos[index]!.remote as string, delivery: "local" });

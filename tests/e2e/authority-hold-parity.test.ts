@@ -73,7 +73,8 @@ async function bench(t: TestContext) {
 	] }));
 	const authorizer: Authorizer = { ask: async () => undefined };
 	const post = new CommandPost({ home: home.path, packageRoot: REPO_ROOT, parentEnv: { ...process.env, ...agentDir.env }, authorizer });
-	post.reviewRuns.wakeupPort = () => true;
+	// The in-process transport is its own arrival, so a later real parent never replays these verdicts before its prompt.
+	post.reviewRuns.wakeupPort = (wakeup) => (post.reviewRuns.confirm([ReviewRuns.deliveryKey(wakeup)]), true);
 	await post.registry.register({ name: "demo", clone_url: repo.remote as string, delivery: "local" });
 	const clone = post.registry.pathOf("demo");
 	execFileSync("git", ["clone", "--quiet", repo.remote as string, clone]);
