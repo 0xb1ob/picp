@@ -5,6 +5,7 @@ import { ESCALATION_NO_MANDATE, GateRecoveryReservationSchema, GateRecoveryClaim
 import { EscalationStore, kindForGate } from "./escalation.ts";
 import { MandateStore } from "./mandate.ts";
 import { parseTaskAddenda, taskAddendaText } from "./task-addenda.ts";
+import { assertRecoveryContract } from "./contract-conflicts.ts";
 
 export function recoveryTask(reservation: RecoveryReservation, buffers: readonly Buffer[], artifactPath: string): Buffer {
 	const original = reservation.inputs.findIndex((file) => file.target.endsWith("/previous-original-task.md"));
@@ -187,6 +188,7 @@ export async function claimRecovery(input: {
 	validateRecoveryAuthority(home, reservation, input.mandates);
 	input.permit();
 	const artifact = readFileSync(input.artifactPath);
+	await assertRecoveryContract(home, jobId, task, artifact);
 	const claimed = publishRecoveryBytes(recoveryFile(join(home, paths.runDir(jobId)), "claim"), recoveryJson({
 		reservation_sha256: recoveryDigest(recoveryJson(reservation)), replacement_job: jobId, attempt,
 		artifact_sha256: recoveryDigest(artifact), artifact_bytes: artifact.length,
