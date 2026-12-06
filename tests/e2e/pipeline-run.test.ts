@@ -162,7 +162,8 @@ async function bench(t: { after(fn: () => void | Promise<void>): void }, gateSte
 	});
 	state.post = post;
 	const sent: ReviewWakeup[] = [];
-	post.reviewRuns.wakeupPort = (wakeup) => (sent.push(wakeup), true);
+	// The in-process transport is its own arrival, so a later real parent never replays these verdicts before its prompt.
+	post.reviewRuns.wakeupPort = (wakeup) => (sent.push(wakeup), post.reviewRuns.confirm([ReviewRuns.deliveryKey(wakeup)]), true);
 	state.sent = sent;
 	state.settle = async (jobId, surface, attempt) => {
 		const key = ReviewRuns.key(jobId, surface, attempt);

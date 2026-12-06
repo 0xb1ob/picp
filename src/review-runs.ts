@@ -221,18 +221,20 @@ function attemptOfDirName(name: string): { surface: ReviewSurface; attempt: numb
 	return undefined;
 }
 
-/** A sent cp-verdict whose arrival nobody has observed: deleted on arrival, replayed by the next parent's sweep. */
+/** A decided cp-verdict whose arrival nobody has observed: deleted on arrival, replayed by the next parent's sweep. */
 const UNACKED_VERDICT_FILE = "verdict-unacked.json";
 type AttemptRef = Pick<ReviewWakeup, "jobId" | "surface" | "attempt">;
+/** `first_sent_at` starts the suppression lifetime across restarts; `sent` is whether any transport ever took it. */
+type UnackedVerdict = ReviewWakeup & { first_sent_at?: string; sent?: boolean };
 
 function unackedFile(home: string, at: AttemptRef): string {
 	return join(home, paths.reviewAttemptDir(at.jobId, at.surface, at.attempt), UNACKED_VERDICT_FILE);
 }
 
 /** The unacknowledged verdict stored for this attempt, when one is readable and names it. */
-function readUnacked(home: string, at: AttemptRef): ReviewWakeup | undefined {
+function readUnacked(home: string, at: AttemptRef): UnackedVerdict | undefined {
 	try {
-		const stored = JSON.parse(readFileSync(unackedFile(home, at), "utf8")) as ReviewWakeup;
+		const stored = JSON.parse(readFileSync(unackedFile(home, at), "utf8")) as UnackedVerdict;
 		const same = stored.jobId === at.jobId && stored.surface === at.surface && stored.attempt === at.attempt;
 		return same && typeof stored.content === "string" ? stored : undefined;
 	} catch {
@@ -241,7 +243,7 @@ function readUnacked(home: string, at: AttemptRef): ReviewWakeup | undefined {
 }
 
 /** Every unacknowledged verdict a job's attempt directories hold, files only. */
-function listUnacked(home: string, jobId: string): ReviewWakeup[] {
+function listUnacked(home: string, jobId: string): UnackedVerdict[] {
 	const runDir = join(home, paths.runDir(jobId));
 	if (!existsSync(runDir)) return [];
 	return readdirSync(runDir, { withFileTypes: true }).flatMap((entry) => {
@@ -434,6 +436,8 @@ export class ReviewRuns {
 				}
 			}
 		} finally {
+			// The delivery intent is durable before pending.json goes: a restart during the waits below replays it.
+			if (wakeup) this.#persist(wakeup);
 			// D8: the slot is cleared — and the file is gone — before anything is
 			// announced. `finish` has already written the decision (or failed to,
 			// in which case the next start/advance finds no decision and retries).
@@ -538,19 +542,29 @@ export class ReviewRuns {
 		this.#port = port;
 	}
 
-	#send(wakeup: ReviewWakeup, resend = false): void {
+	/** Write the unacknowledged record; a failed write costs only restart recovery, never the in-memory delivery. */
+	#persist(wakeup: ReviewWakeup, meta: Pick<UnackedVerdict, "first_sent_at" | "sent"> = {}): void {
 		try {
-			// On disk before the transport: a parent that dies before the arrival leaves it for the next one to replay.
-			if (!resend) atomicWriteJson(unackedFile(this.#options.home, wakeup), wakeup);
+			const { first_sent_at: _first, sent: _sent, ...plain } = wakeup as UnackedVerdict;
+			atomicWriteJson(unackedFile(this.#options.home, wakeup), { ...plain, ...meta });
 		} catch {
-			// The in-memory delivery below still runs; only a restart before arrival could lose this copy.
+			// Reported nowhere on purpose: the in-memory send is the delivery; this file is only its restart backstop.
 		}
+	}
+
+	/** `firstSentAt`: a replay keeps the lifetime its first send started, so restarts cannot extend it. */
+	#send(wakeup: ReviewWakeup, resend = false, firstSentAt?: number): void {
+		const stored = readUnacked(this.#options.home, wakeup);
+		const first = stored?.first_sent_at ?? isoTimestamp(this.#now());
+		if (!resend) this.#persist(wakeup, { first_sent_at: first, sent: stored?.sent === true });
 		let sent = false;
 		try {
 			sent = (this.#port ?? this.#options.wakeup)?.(wakeup) ?? false;
 		} catch {
 			sent = false;
 		}
+		// Only while still unacknowledged: an arrival confirmed during the send must not be written back.
+		if (sent && readUnacked(this.#options.home, wakeup)?.sent === false) this.#persist(wakeup, { first_sent_at: first, sent: true });
 		this.#record(wakeup.jobId, "verdict_wakeup_sent", {
 			surface: wakeup.surface,
 			attempt: wakeup.attempt,
@@ -571,7 +585,7 @@ export class ReviewRuns {
 		this.#inFlight.set(key, {
 			wakeup,
 			sentAt: at,
-			firstSentAt: existing?.firstSentAt ?? at,
+			firstSentAt: existing?.firstSentAt ?? firstSentAt ?? at,
 			resent: (resend && sent) || existing?.resent === true,
 		});
 	}
@@ -700,9 +714,18 @@ export class ReviewRuns {
 				report.finished.push(pending);
 				if (wakeup && pending.handed_back) this.#send(wakeup);
 			}
-			// A verdict the previous parent sent but never saw arrive: replayed once more, still staleness-checked.
+			// A decided verdict the previous parent never saw arrive: replayed once more, still staleness-checked.
 			for (const stored of listUnacked(this.#options.home, jobId)) {
-				if (!this.#inFlight.has(ReviewRuns.deliveryKey(stored))) this.#send(stored);
+				const live = this.#inFlight.has(ReviewRuns.deliveryKey(stored)) || this.#slots.has(ReviewRuns.key(jobId, stored.surface, stored.attempt));
+				if (live) continue;
+				const first = Date.parse(stored.first_sent_at ?? "");
+				// Withheld since its first send and past the lifetime: the expiry resendDue would have reached.
+				if (!stored.sent && this.#now().getTime() - first >= reviewSuppressionMs()) {
+					this.#record(jobId, "verdict_wakeup_expired", { surface: stored.surface, attempt: stored.attempt });
+					rmSync(unackedFile(this.#options.home, stored), { force: true });
+					continue;
+				}
+				this.#send(stored, false, Number.isFinite(first) ? first : undefined);
 			}
 		}
 		return report;

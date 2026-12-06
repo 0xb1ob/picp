@@ -798,7 +798,7 @@ test("S21: host failure events survive restart with distinct CI causes and one a
 
 
 // Scenario: a cp-verdict the previous parent sent but never saw arrive survives the restart
-//   Given a decided gate verdict handed to a transport whose parent died before the message reached its context
+//   Given one decided gate verdict sent to a transport that never delivered, and one whose parent died before sending
 //   When a new parent starts, and later a third one starts after the replay arrived
 //   Then the verdict reaches the model once with one journaled arrival, and the third parent never receives it again
 test("S11: a verdict sent before a parent restart is replayed once and deduplicated after arrival", { timeout: 120_000 }, async (t) => {
@@ -816,25 +816,35 @@ test("S11: a verdict sent before a parent restart is replayed once and deduplica
 		home.cleanup();
 	});
 	await post.registry.register({ name: "demo", clone_url: "https://github.com/o/demo.git" });
-	const jobId = "cp-s11-verdict";
-	writeFileSync(post.artifacts.path(jobId), "# Goal\nship it\n");
 	const now = isoTimestamp();
-	await post.fleet.add({ job_id: jobId, project: "demo", kind: "research", delivery: "pipeline", origin: DEFAULT_ORIGIN, phase: "held",
-		reported_at: now, worktree: home.path, branch: jobId, dispatched_at: now, usage: EMPTY_USAGE,
-		worker: { pid: 4242, session_id: "s", session_file: join(home.path, "s.jsonl"), profile: "planner", role: "planner",
-			model: "mock/planner", started_at: now, exited_at: now, exit_code: 0 } });
-	const reviewer = provider.addScript("s11-reviewer", [{ kind: "tool_calls", calls: [{ name: "report_verdict", args: {
-		job_id: jobId, verdict: "pass", flags: { destructive_scope: false, scope_growth: false, blocking_unknowns: false }, reasons: ["S11 replay"] } }] }]);
+	const reviewed = async (jobId: string) => {
+		writeFileSync(post.artifacts.path(jobId), "# Goal\nship it\n");
+		await post.fleet.add({ job_id: jobId, project: "demo", kind: "research", delivery: "pipeline", origin: DEFAULT_ORIGIN, phase: "held",
+			reported_at: now, worktree: home.path, branch: jobId, dispatched_at: now, usage: EMPTY_USAGE,
+			worker: { pid: 4242, session_id: "s", session_file: join(home.path, "s.jsonl"), profile: "planner", role: "planner",
+				model: "mock/planner", started_at: now, exited_at: now, exit_code: 0 } });
+		const reviewer = provider.addScript(`${jobId}-reviewer`, [{ kind: "tool_calls", calls: [{ name: "report_verdict", args: {
+			job_id: jobId, verdict: "pass", flags: { destructive_scope: false, scope_growth: false, blocking_unknowns: false }, reasons: ["S11 replay"] } }] }]);
+		agent.writeModels(provider);
+		routeNamed(home.path, [reviewer]);
+		const started = await post.gate({ jobId, model: reviewer });
+		assert.ok(isGateWait(started), JSON.stringify(started));
+		return started;
+	};
 	const parentModel = provider.addScript("s11-parent", [{ kind: "text", text: "Verdict read." }], { onExhausted: "repeat" });
-	agent.writeModels(provider);
-	routeNamed(home.path, [reviewer]);
 	post.reviewRuns.wakeupPort = () => true;
-	const started = await post.gate({ jobId, model: reviewer });
-	assert.ok(isGateWait(started), JSON.stringify(started));
-	post.reviewRuns.handBack(started.key);
-	await post.reviewRuns.settled(started.key);
+	const sentJob = "cp-s11-sent";
+	const sent = await reviewed(sentJob);
+	post.reviewRuns.handBack(sent.key);
+	await post.reviewRuns.settled(sent.key);
+	// Never handed back: the decision is on disk and the send still waits on the handback when the parent dies.
+	const unsentJob = "cp-s11-unsent";
+	await reviewed(unsentJob);
+	await waitFor(() => existsSync(join(home.path, paths.gateFile(unsentJob, 1))) && !existsSync(join(home.path, paths.pendingReviewFile(unsentJob, "gate", 1))),
+		Boolean, { timeoutMs: 60_000, what: "the unsent verdict decided" });
+	post.reviewRuns.wakeupPort = () => { throw new Error("the parent is gone"); };
 	await post.shutdown();
-	const delivered = () => readRunEvents(home.path, jobId).filter((event) => event.type === "verdict_wakeup_delivered");
+	const delivered = (jobId: string) => readRunEvents(home.path, jobId).filter((event) => event.type === "verdict_wakeup_delivered");
 	const requests = () => provider.requests("s11-parent");
 	const verdicts = (rows: ReturnType<typeof requests>) => JSON.stringify(rows.map((r) => r.body.messages)).split("gate attempt 1: pass").length - 1;
 	const launch = () => {
@@ -843,9 +853,11 @@ test("S11: a verdict sent before a parent restart is replayed once and deduplica
 		return child;
 	};
 	const first = launch();
-	await waitFor(() => delivered().length, (n) => n > 0, { timeoutMs: 30_000, what: "the replayed verdict arriving in the new parent" });
+	await waitFor(() => [sentJob, unsentJob].map((jobId) => delivered(jobId).length), (n) => n.every((count) => count > 0),
+		{ timeoutMs: 30_000, what: "both replayed verdicts arriving in the new parent" });
 	await first.waitFor((r) => r.type === "message_end" && JSON.stringify(r).includes("Verdict read."), 30_000);
-	assert.equal(verdicts(requests().slice(-1)), 1, "one effective verdict wake after the restart");
+	await first.waitForSettled(30_000);
+	assert.equal(verdicts(requests().slice(-1)), 2, "one effective wake per verdict after the restart");
 	await first.close();
 	const before = requests().length;
 	const second = launch();
@@ -855,7 +867,7 @@ test("S11: a verdict sent before a parent restart is replayed once and deduplica
 	await second.waitForSettled(60_000);
 	assert.ok(requests().length > before);
 	assert.equal(verdicts(requests().slice(before)), 0, "an acknowledged verdict is never replayed");
-	assert.equal(delivered().length, 1);
+	assert.deepEqual([sentJob, unsentJob].map((jobId) => delivered(jobId).length), [1, 1]);
 });
 
 test("S21: forty failed reconcile candidates retain distinct bounded notices through RPC restart", { timeout: 110_000 }, async (t) => {

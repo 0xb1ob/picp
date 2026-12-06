@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { type PendingReview, paths, SCHEMA_VERSION } from "../src/contracts.ts";
 import { listPendingReviews, type ReviewAttempt, ReviewRuns, ReviewRunsError, type ReviewWakeup } from "../src/review-runs.ts";
 import { RunRegistry } from "../src/runs.ts";
-import { createScratchHome } from "./harness/index.ts";
+import { createScratchHome, readRunEvents } from "./harness/index.ts";
 
 interface Bench {
 	home: string;
@@ -111,6 +111,29 @@ test("resendDue reads CP_VERDICT_DELIVERY_RETRY_SECONDS and CP_REVIEW_SUPPRESSIO
 	assert.deepEqual(registry.resendDue(clock), [], "suppression knob drops the key past its lifetime");
 	assert.equal(b.sent.length, 3);
 });
+// Restart replay keeps the suppression lifetime its first send started: within it a withheld verdict is replayed,
+// past it the next parent journals the expiry and never sends. Unit-level because the bound is wall-clock time.
+test("restart replay: a withheld verdict keeps its first-send lifetime across parent restarts", async (t) => {
+	const b = benchOf(t);
+	let clock = new Date("2026-09-05T10:00:00Z");
+	const withheld = new ReviewRuns({ home: b.home, runs: b.runs, wakeup: () => false, now: () => clock });
+	const { attempt, release } = attemptOf(b);
+	const wait = withheld.start(attempt);
+	withheld.handBack(wait.key);
+	release("pass");
+	await withheld.settled(wait.key);
+	process.env.CP_REVIEW_SUPPRESSION_SECONDS = "60";
+	t.after(() => delete process.env.CP_REVIEW_SUPPRESSION_SECONDS);
+	const tried: string[] = [];
+	clock = new Date("2026-09-05T10:00:30Z");
+	await new ReviewRuns({ home: b.home, runs: b.runs, wakeup: (wakeup) => (tried.push(wakeup.content), false), now: () => clock }).sweepOrphans({}, ["cp-a"]);
+	assert.deepEqual(tried, ["verdict: pass"], "within the lifetime the next parent replays it");
+	clock = new Date("2026-09-05T10:01:30Z");
+	await new ReviewRuns({ home: b.home, runs: b.runs, wakeup: (wakeup) => (b.sent.push(wakeup), true), now: () => clock }).sweepOrphans({}, ["cp-a"]);
+	assert.deepEqual(b.sent, [], "past the lifetime of its first send, a restart never revives it");
+	assert.ok(readRunEvents(b.home, "cp-a").some((event) => event.type === "verdict_wakeup_expired"));
+});
+
 function seedOrphan(b: Bench, overrides: Partial<PendingReview> = {}): PendingReview {
 	const pending: PendingReview = {
 		schema_version: SCHEMA_VERSION,

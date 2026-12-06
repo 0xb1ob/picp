@@ -4540,12 +4540,16 @@ them.
   decision is finished at `session_start` as an operational fault (the ladder
   retries); its wake-up is sent only when `handed_back` is true. The quality
   panel writes no report for an orphan: it runs again.
-- **Acknowledged arrival.** A sent `cp-verdict` is kept as
-  `verdict-unacked.json` in its attempt directory until the message is seen in
-  the parent's context, keyed `job|surface|attempt` (plus `|head` for a diff
-  review), never by the job's report generation. The same `session_start`
-  sweep replays a leftover once, staleness-checked like any wake-up; an arrival
-  or a suppression past its lifetime deletes it.
+- **Acknowledged arrival.** A decided attempt's `cp-verdict` is kept as
+  `verdict-unacked.json` in its attempt directory from the moment `finish`
+  returns it (before `pending.json` goes, the handback and `beforeWakeup`)
+  until the message is seen in the parent's context, keyed
+  `job|surface|attempt` (plus `|head` for a diff review), never by the job's
+  report generation. The same `session_start` sweep replays a leftover once,
+  staleness-checked like any wake-up. The record carries its first send time
+  and whether a transport ever took it: one withheld since its first send and
+  past `CP_REVIEW_SUPPRESSION_SECONDS` is expired at the sweep, never sent, and
+  a replay keeps that first send time, so restarts never extend the lifetime.
 - **A finish that throws.** `review_orphaned` is journaled. With no decision on
   disk, `finish` runs once more with `{ operational: "reviewer finish failed: …" }`
   (one line, at most 400 characters): the attempt is decided
