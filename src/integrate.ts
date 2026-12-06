@@ -68,7 +68,7 @@ import { type CiConfiguredVerdict, ghWorkflowsArgs, readCiConfigured } from "./c
 import { CI_READ_NEEDED, CI_UNREADABLE_LABEL, ciReadDenied } from "./ci-access.ts";
 import type { InfraRerunInput, InfraRerunOutcome } from "./ci-infra-rerun.ts";
 import type { FleetStore } from "./fleet.ts";
-import { finalFixMessage, recordFinalFixPromotion, resolveFinalFix } from "./final-fix.ts";
+import { promoteFinalFix, resolveFinalFix } from "./final-fix.ts";
 import { atomicWriteJson } from "./json-store.ts";
 import { IntegrationHolds } from "./integration-hold.ts";
 import { advanceHeld } from "./integrate-held.ts";
@@ -159,8 +159,8 @@ export interface LedgerLike {
 	close(id: string, reason: string): Promise<unknown>;
 }
 
-/** `cp_send`, as the one call this module makes on it. */
-export type IntegrateSender = (jobId: string, message: string) => Promise<{ receipt: string; error?: string }>;
+/** `cp_send`, as the one call this module makes on it; `superseded` is the filed generation it reopened, if any. */
+export type IntegrateSender = (jobId: string, message: string) => Promise<{ receipt: string; error?: string; superseded?: number }>;
 
 export interface IntegratorOptions {
 	home: string;
@@ -812,15 +812,10 @@ export class Integrator {
 			return undefined;
 		}
 		if (fix.state === "approved") {
-			let error = this.#options.send ? undefined : "no sender is wired";
-			try {
-				const sent = this.#options.send ? await this.#options.send(jobId, finalFixMessage(fix)) : undefined;
-				error ??= sent?.error;
-			} catch (thrown) {
-				error = (thrown as Error).message;
-			}
-			if (error) return this.#write({ ...common, next: "surface", facts: [...facts, `final fix not promoted: ${error}`], resolveError: error, reason: `${fix.reason} The promote failed (${error}); the operator's call.` });
-			const record = recordFinalFixPromotion(this.#options.home, this.#options.fleet.get(jobId) ?? (job as FleetRecord), fix, this.#now());
+			const promoted = await promoteFinalFix(this.#options.home, { job: job as FleetRecord, fix, send: this.#options.send, reread: () => this.#options.fleet.get(jobId), now: this.#now() });
+			if ("error" in promoted) return this.#write({ ...common, next: "surface", facts: [...facts, `final fix not promoted: ${promoted.error}`], resolveError: promoted.error, reason: `${fix.reason} The promote failed (${promoted.error}); the operator's call.` });
+			const { record, raced } = promoted;
+			if (raced) return this.#write({ ...common, next: "surface", facts: [...facts, "final fix consumed void: promotion raced a direct send"], reason: `${jobId}: the one final fix is void: ${raced}. Nothing was merged; the operator decides what follows.` });
 			this.#event(jobId, "integration_advanced", { step: "review", final_fix: "promoted", capped_head: record.capped_head, fix_generation: record.fix_generation, decided_by: record.decided_by });
 			return this.#write({ ...common, next: "resolve", facts: [...facts, `final fix promoted once (fix generation ${record.fix_generation})`], reason: `${fix.reason} Wait for its report; only that reported head may merge.` });
 		}

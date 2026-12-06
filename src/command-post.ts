@@ -591,7 +591,7 @@ export class CommandPost {
 			runs: this.runs,
 			send: async (jobId, message) => {
 				const result = await this.sender.send({ jobId, message, purpose: "repair" });
-				return { receipt: result.receipt, ...(result.error ? { error: result.error } : {}) };
+				return { receipt: result.receipt, ...(result.error ? { error: result.error } : {}), ...(result.superseded ? { superseded: result.superseded.generation } : {}) };
 			},
 			awaiting: () => this.awaiting,
 			handoff: makeHandoff({ registry: this.registry, awaiting: () => this.awaiting, runs: this.runs, park: (jobId, facts) => this.awaitingMerge.park(jobId, facts) }), // merge_policy by record.project; a handed-off PR parks

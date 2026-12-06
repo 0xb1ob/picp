@@ -7,10 +7,11 @@ import { CommandPost } from "../../src/command-post.ts";
 import { CheckpointStore } from "../../src/checkpoint.ts";
 import { isoTimestamp, paths } from "../../src/contracts.ts";
 import { isDiffReviewWait } from "../../src/diff-review.ts";
+import { readFinalFixRecord } from "../../src/final-fix.ts";
 import { IntegrationHolds } from "../../src/integration-hold.ts";
 import { routeNamed, COMMAND_POST_EXTENSION, startPiChild, git, readRunEvents, REPO_ROOT, waitFor } from "../harness/index.ts";
 import { writeWindowPass } from "../harness/review-window.ts";
-import { SKIP, run, startStack, mergedCalls } from "./landing-helpers.ts";
+import { SKIP, json, run, startStack, mergedCalls } from "./landing-helpers.ts";
 
 test("landing S15 retry: real parent delivery confirms, retries withheld verdicts and expires permanent suppression", { skip: SKIP, timeout: 100_000 }, async (t) => {
 	const s = await startStack(t, { env: { CP_VERDICT_DELIVERY_RETRY_SECONDS: "1", CP_REVIEW_SUPPRESSION_SECONDS: "32" } });
@@ -235,4 +236,45 @@ test("landing: the review deadline resumes once and rechecks current gates", { s
 	}
 });
 
-
+test("landing final fix: a direct send before promotion never lets cp_integrate merge on the old approval", { skip: SKIP, timeout: 120_000 }, async (t) => {
+	// Slice 10: the approved fix is consumed only from the capped report. A competing cp_send that reopened the job
+	// used to let the promote fold into that brief, whose report then merged as the "fix" without the approved findings.
+	const s = await startStack(t);
+	const gate = join(s.home, "direct-send-release");
+	const live = await s.held("final fix direct send", 171, { repair: true, repairGate: gate });
+	for (let attempt = 1; attempt <= 5; attempt++) writeWindowPass(s.home, live.jobId, live.head, "2026-01-01T00:00:00Z", {
+		attempt, verdict: "escalate", cause: "policy", model: "mock/reviewer", diff_stat: { files: 1, truncated: false }, reasons: ["S10 final finding"],
+	});
+	const scope = live.head.slice(0, 12);
+	const decisions = new CheckpointStore(s.home, { kind: "final_fix" });
+	decisions.request({ jobId: live.jobId, scope, prUrl: live.prUrl, question: "One final fix", evidence: ["S10 final finding"] });
+	decisions.decide(live.jobId, true, { by: "operator-quote", scope, basis: { operator_quote: "Approve one final fix." } });
+	// cp_integrate passes its phase gate on the filed report; the direct send lands while it reads CI.
+	const ciGate = join(s.home, "ci-release");
+	s.setGh({ integration: true, runs: [run(171, live.head, "completed", "success")], routes: [{ match: "actions/runs?head_sha=", replies: [{ ...json({ total_count: 1, workflow_runs: [run(171, live.head, "completed", "success")] }), untilFile: ciGate }] }] });
+	const pending = s.post.integrate({ jobId: live.jobId });
+	try {
+		await waitFor(() => s.ghCalls().some((call) => call.includes("actions/runs?head_sha=")), Boolean, { timeoutMs: 10_000, what: "cp_integrate reads CI" });
+		const direct = await s.post.send({ jobId: live.jobId, message: "Operator: also tidy change.txt." });
+		assert.equal(direct.superseded?.generation, 1, "the direct send reopened the capped report");
+		await waitFor(() => existsSync(`${gate}.entered`), Boolean, { timeoutMs: 30_000, what: "the directly sent brief is running" });
+	} finally {
+		writeFileSync(ciGate, "release");
+	}
+	const raced = await pending;
+	assert.equal(raced.next, "surface", raced.reason);
+	assert.match(raced.reason, /generation 2 is open \(a direct send reopened the job\)/);
+	assert.equal(readFinalFixRecord(s.home, live.jobId), undefined, "the approval is not consumed into another brief");
+	assert.equal(s.post.fleet.require(live.jobId).supersessions, 1, "no promote was delivered");
+	writeFileSync(gate, "release");
+	await waitFor(() => s.post.fleet.require(live.jobId), (record) => record.phase === "held" && !!record.reported_at, { timeoutMs: 30_000, what: "the direct brief reports" });
+	const head = s.repo.git("ls-remote", "origin", `refs/heads/${live.jobId}`).split("\t")[0]!.trim();
+	assert.notEqual(head, live.head, "the direct brief pushed a new head");
+	s.setGh({ routes: [], runs: [run(172, head, "completed", "success")] });
+	const moved = await s.post.integrate({ jobId: live.jobId });
+	assert.equal(moved.next, "surface", moved.reason);
+	assert.match(moved.reason, /head moved to .* before promotion/);
+	assert.equal(readFinalFixRecord(s.home, live.jobId), undefined);
+	assert.ok(!JSON.stringify(s.provider.requests(`landing-${live.jobId}`).map((request) => request.body.messages)).includes("One final fix for"), "the worker never received the promote");
+	assert.deepEqual(mergedCalls(s.ghCalls()), [], "green CI on the moved head never merges on the old approval");
+});

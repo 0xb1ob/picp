@@ -1,0 +1,1 @@
+- An approved final fix is promoted only from the capped report: a direct `cp_send` that reopened the job surfaces instead of absorbing the promote, a promote that did not reopen the capped report is consumed void, and a changed checkpoint answer or frozen task after promotion voids the fix, so `cp_integrate` never merges on the old approval (Codex fixes slice 10).
