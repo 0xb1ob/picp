@@ -9,13 +9,20 @@ import { COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratc
 import { dispatchS29 } from "../harness/dispatch-s29.ts";
 import { addTaskAddendum } from "../../src/task-addenda.ts";
 import { paths } from "../../src/contracts.ts";
+import { FleetStore } from "../../src/fleet.ts";
+import { git, leaseState } from "../harness/index.ts";
 import { chmodSync, existsSync, rmSync } from "node:fs";
 
 for (const corrupt of [false, true, "missing"] as const) {
 	test(`S28: restarted dispatch uses the bound task and attachment (corrupt=${corrupt})`, { timeout: 120_000 }, async t => {
-		const b = await dispatchS29(t), model = b.provider.addScript("snapshot", [{ kind: "text", text: "received" }]);
+		const b = await dispatchS29(t);
 		const blocker = await b.ledger.create({ title: "first", project: "demo", delivery: "local", kind: "ship" });
 		const job = await b.ledger.create({ title: "next", project: "demo", delivery: "local", kind: "ship" });
+		const model = b.provider.addScript("snapshot", [
+			{ kind: "tool_calls", calls: [{ name: "bash", args: { command: "test -z \"$(git status --porcelain --untracked-files=all)\" && echo edited >> README.md && git add -- README.md && git commit -qm edited && git push -qu origin HEAD" } }] },
+			{ kind: "tool_calls", calls: [{ name: "report_result", args: () => ({ job_id: job.id, kind: "ship", status: "done", branch: job.id, head_sha: git(b.clone, "ls-remote", "origin", `refs/heads/${job.id}`).split("\t")[0], summary: "Edited README." }) }] },
+			{ kind: "text", text: "received" },
+		]);
 		await b.ledger.addDep(job.id, blocker.id);
 		const task = join(b.home, "task.md"), file = join(b.clone, "contract.md");
 		writeFileSync(task, "task A"); writeFileSync(file, "approved A");
@@ -45,6 +52,14 @@ for (const corrupt of [false, true, "missing"] as const) {
 			await waitFor(requireBrief, s => !!s?.includes(digest), { what: "bound generation in first brief" });
 			assert.equal(readFileSync(join(b.home, paths.originalTaskFile(job.id)), "utf8"), "task A");
 			assert.equal(readFileSync(blob, "utf8"), "approved A");
+			const lease = await waitFor(() => new FleetStore({ home: b.home }).get(job.id)?.worktree, Boolean, { what: "replayed lease" });
+			await waitFor(() => new FleetStore({ home: b.home }).get(job.id)?.phase, phase => phase === "held", { what: "reported replay commit" });
+			assert.equal(git(lease!, "status", "--porcelain", "--untracked-files=all"), "");
+			assert.equal(git(lease!, "diff", "--name-only", "HEAD^", "HEAD"), "README.md");
+			await b.closeParents();
+			const [end] = await b.run([{ kind: "tool_calls", calls: [{ name: "cp_teardown", args: { job_id: job.id } }] }]);
+			assert.equal(end?.result.details?.lease_returned, true, JSON.stringify(end));
+			assert.notEqual(leaseState(b.clone, lease!), "held");
 			const frozen = readFileSync(join(root, digest, "addenda.md"), "utf8");
 			assert.match(frozen, /Approved at admission/);
 			assert.doesNotMatch(frozen, /Later journal addition/);

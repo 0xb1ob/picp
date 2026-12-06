@@ -168,6 +168,7 @@ test("CX-6a: cp_review on a codex reviews row files pi's verdict.json through re
 	const read = toolResults(h).find((entry) => entry.tool === "read");
 	assert.match(read ? resultText(read) : "", /REVIEWED-CHANGE-LINE/, "the read tool served the packet's diff");
 	assert.ok(toolResults(h).some(entry => entry.tool === "read" && resultText(entry) === "review exact A"));
+	assert.equal(existsSync(join(h.root, `src-${a}`, "approved-inputs", digest, "contract.md")), false);
 	const evidence = JSON.parse(resultText(toolResults(h).find(entry => resultText(entry).includes('"canonical_diff"'))!));
 	assert.equal(evidence.frozen_requirements, `approved-inputs/${digest}/`);
 	assert.equal(evidence.canonical_diff, "diff.md");

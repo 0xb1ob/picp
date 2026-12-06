@@ -53,6 +53,13 @@ for (const [mode, title] of [
    return result;
   };
   if (["pass", "bound", "force"].includes(mode)) {
+	   if (mode === "pass") {
+	    const input = join(live.worktree, "legacy-input.md");
+	    writeFileSync(input, "preserve this input");
+	    assert.match((await refused("dirty")).failure?.message ?? "", /legacy-input\.md/);
+	    assert.equal(readFileSync(input, "utf8"), "preserve this input");
+	    rmSync(input);
+	   }
    assert.match((await refused("review_missing")).failure?.fix ?? "", /cp_review/);
    if (mode !== "force") review("pass");
   } else if (mode === "flagged" || mode === "policy") {

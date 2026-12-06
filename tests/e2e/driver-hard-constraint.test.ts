@@ -466,7 +466,7 @@ test(T9C, { skip: ciSkip, timeout: 420_000 }, async (t) => {
 	const tool = (name: string, args: unknown) => ({ kind: "tool" as const, tool: name, arguments: args });
 	h.setScript({ turns: [
 		[
-			{ kind: "shell", command: "printf 't9c\\n' > t9c.txt" }, tool("git_commit", { message: "t9c" }),
+			{ kind: "shell", command: "printf 't9c\\n' > t9c.txt" }, tool("git_commit", { message: "t9c", paths: ["t9c.txt"] }),
 			tool("git_push", {}), tool("report_result", blocked), { kind: "message", text: "Reported." },
 		],
 		// The reviewer holds its verdict while the parent sends to the author and dispatches the unrelated job.

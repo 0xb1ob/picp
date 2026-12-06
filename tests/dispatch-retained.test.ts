@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { CommandPost } from "../src/command-post.ts";
-import { cleanupCreatedJobBranch, type DispatchResult, type GitRunner } from "../src/dispatch.ts";
+import { cleanupCreatedJobBranch, Dispatcher, type DispatchResult, type GitRunner } from "../src/dispatch.ts";
+import type { FleetRecord } from "../src/contracts.ts";
+import { loadRoutingConfig } from "../src/routing.ts";
+import { fakeWorker, fakeWorkerManager } from "./harness/fake-worker.ts";
 import { dispatchS29 } from "./harness/dispatch-s29.ts";
 import { routeNamed, git, REPO_ROOT, treehouseAvailable } from "./harness/index.ts";
 
@@ -13,8 +16,33 @@ async function bench(t: TestContext) {
 	const model = b.provider.addScript("retained", [{ kind: "text", text: "unused" }]);
 	b.agent.writeModels(b.provider);
 	const post = b.ownPost(new CommandPost({ home: b.home, packageRoot: REPO_ROOT, parentEnv: { ...process.env, ...b.agent.env } }));
-	return { ...b, model, fleet: post.fleet, dispatcher: post.dispatcher() };
+	return { ...b, model, post, fleet: post.fleet, dispatcher: post.dispatcher() };
 }
+
+test("brief delivery rollback removes a new record on refusal and restores the previous record on throw", { skip: SKIP, timeout: 120_000 }, async (t) => {
+	const b = await bench(t);
+	const job = await b.ledger.create({ title: "brief rollback", project: "demo", kind: "ship", delivery: "local" });
+	routeNamed(b.home, [b.model]);
+	let previous: FleetRecord | undefined;
+	let observed: FleetRecord | undefined;
+	const { manager } = fakeWorkerManager(b.home, 1, { spawnFn: () => ({ ...fakeWorker(), async send() {
+		observed = b.fleet.get(job.id);
+		assert.equal(observed?.phase, "waiting");
+		if (previous) throw new Error("transport rejected");
+		return { receipt: "failed", error: "brief declined" };
+	} }) as never });
+	const { profilesDir, briefsDir, registry, preflight, leases } = b.post;
+	const dispatcher = new Dispatcher({ home: b.home, ledger: b.ledger, fleet: b.fleet, profilesDir, briefsDir,
+		registry, preflight, leases, manager, routing: loadRoutingConfig(b.home), probe: b.post.probe() });
+	const request = { jobId: job.id, task: "Deliver the brief.", model: b.model };
+	await assert.rejects(dispatcher.dispatch(request), /refused the brief: brief declined/);
+	assert.equal(b.fleet.get(job.id), undefined);
+	assert.ok(observed);
+	previous = { ...observed, phase: "failed", failure: { class: "crash", message: "previous worker exited", at: observed.dispatched_at } };
+	await b.fleet.add(previous);
+	await assert.rejects(dispatcher.dispatch(request), /transport rejected/);
+	assert.deepEqual(b.fleet.get(job.id), previous);
+});
 
 function recordingGit(log: string[][]): GitRunner {
 	return async (cwd, args) => {

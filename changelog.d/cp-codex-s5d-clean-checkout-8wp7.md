@@ -1,0 +1,1 @@
+- Codex freezes preserve files present when the lease started and report the staged paths; dirty teardown names files left in place.
