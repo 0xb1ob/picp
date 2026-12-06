@@ -291,6 +291,7 @@ interface Case {
 	keep?: boolean;
 	again?: boolean;
 	implementerModel?: string;
+	plan?: string;
 }
 
 let cases = 0;
@@ -305,7 +306,7 @@ async function handoff(b: Bench, steps: ScriptStep[], c: Case) {
 	planned.set(b, nth);
 	// Only a bench's first planner runs the scripted `cat`; the shared script replays its closing text after that.
 	if (nth === 1) await artifactWritten(b, ids.researchId);
-	else writeFileSync(b.post.artifacts.file(ids.researchId), ARTIFACT_BODY);
+	if (nth > 1 || c.plan) writeFileSync(b.post.artifacts.file(ids.researchId), c.plan ?? ARTIFACT_BODY);
 	if (c.assessment) writeEnvelope(b, ids.researchId, c.assessment);
 	steps.push(verdict(ids.researchId, c.gate ?? {}));
 	const gating = await b.post.advancePipeline(ids.researchId);
@@ -1283,6 +1284,38 @@ test("P11d-mandate: a grant decides a clean plan once; a foreign project, an exc
 	assert.ok(!b.approvals.includes(auto.shipId), "no human was asked");
 	assert.match(b.post.mandates.show(issued.id), new RegExp(auto.shipId));
 	assert.equal(new ReviewApprovalStore(b.home).matches(auto.researchId, b.post.artifacts.file(auto.researchId)), true, "pinned to the artifact hash");
+});
+
+// Codex fixes slice 8: a plan declaring three PRs contradicts its one-PR ship job, so dispatch raises one decision before
+// lease; a replay raises nothing new, an operator approve admits only that job's exact contract, and a File list naming
+// an excluded path returns the split remedy instead of another decision.
+test("S8-contract: three declared PRs get one decision before lease; approval admits only its job; an excluded spec splits", { skip: SKIP, timeout: 900_000 }, async (t) => {
+	const steps: ScriptStep[] = [];
+	const b = await bench(t, steps);
+	const three = ARTIFACT_BODY.replace("# Test plan", "# Delivery\nShip this as three PRs.\n\n# Test plan");
+	const conflicts = () => b.post.escalations.list({ kind: "conflicting_acceptance" });
+	const first = await handoff(b, steps, { task: BUMP, plan: three, keep: true });
+	assert.match(first.error?.message ?? "", /declares 3 PRs[^]*Refused before lease; split the work into one job per PR/);
+	assert.equal(b.post.fleet.get(first.shipId), undefined, "refused before any lease or fleet record");
+	const [raised] = conflicts();
+	assert.deepEqual([conflicts().length, raised?.job_ids], [1, [first.shipId]]);
+	await assert.rejects(b.post.advancePipeline(first.researchId), new RegExp(raised!.id));
+	assert.equal(conflicts().length, 1, "an unchanged replay raises nothing new");
+
+	await b.post.escalations.answer(raised!.id, { answer: "approve", by: "operator-quote", basis: { operator_quote: `approve ${raised!.id}` } });
+	const admitted = await b.post.advancePipeline(first.researchId);
+	assert.deepEqual([admitted.state, admitted.dispatch?.receipt], ["implementing", "accepted"]);
+	await b.post.tearDown(first.shipId, { force: true });
+
+	const other = await handoff(b, steps, { task: BUMP, plan: three });
+	assert.match(other.error?.message ?? "", /Refused before lease/, "the approval admits only its own job");
+	assert.deepEqual(conflicts().map((item) => item.job_ids[0]), [first.shipId, other.shipId]);
+
+	grant(b, { exclusions: { paths: ["src/vendor"] } });
+	const excluded = await handoff(b, steps, { task: BUMP, plan: ARTIFACT_BODY.replace("- src/app.ts", "- src/app.ts\n- src/vendor/notes.ts") });
+	assert.match(excluded.error?.message ?? "", /src\/vendor\/notes\.ts is excluded by mandate [^]*Split the work for operator handoff/);
+	assert.equal(b.post.fleet.get(excluded.shipId), undefined);
+	assert.equal(conflicts().length, 2, "an exclusion is a split, not another decision");
 });
 
 test("P11d-plan-ask: ask_on plan_approval raises one escalation, with summaries and paths, for the selected ship grant only", { skip: SKIP, timeout: 600_000 }, async (t) => {

@@ -27,7 +27,7 @@ function* declaredTargets(task: string): Generator<string> {
 			fence = marker;
 			continue;
 		}
-		const heading = /^(?:files|edits|targets|checks):\s*(.*)$/i.exec(text);
+		const heading = /^(?:#{1,6}\s+)?(?:files|file list|edits|targets|checks)(?::\s*(.*)|\s*$)/i.exec(text);
 		const bullet = /^(?:[-*+]|\d+[.)])\s+(.+)$/.exec(text);
 		list = Boolean(heading || (list && bullet));
 		if (!list) continue;
