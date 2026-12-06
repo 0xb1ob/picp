@@ -1,10 +1,11 @@
 /**
- * The update-pending dispatch hold (#396): while the updater waits on mid-turn workers, no fresh dispatch starts.
+ * The update-pending dispatch hold (#396): while the updater waits on a live mid-turn worker, no fresh dispatch starts.
  * Reads `state/update.json` directly: the updater imports drain.ts, which imports this file.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { LAYOUT } from "./contracts.ts";
+import { type UpdateActivity, updateActivity } from "./restart-activity.ts";
 
 /** A hold older than this (from the record's `busy_since`) lapses: a stuck updater never holds dispatch for good. */
 export const UPDATE_HOLD_MAX_MS = 2 * 3_600_000;
@@ -37,12 +38,23 @@ export function updatePending(home: string, now = Date.now()): { to: string; bus
 /** The hold's refusal: queued and armed pumps keep their entry on it instead of dropping it. */
 export class UpdateHoldError extends Error {}
 
-/** Refuses a fresh `what` while an update waits on mid-turn workers; names the update, its bound and the opt-out. */
-export function assertNoUpdatePending(home: string, what: string): void {
+/**
+ * Refuses a fresh `what` while an update waits and `activity` (default: `updateActivity`, read now) confirms a live
+ * mid-turn worker, naming it and any live script with pids. Scripts alone never hold; a throwing lookup is logged.
+ */
+export function assertNoUpdatePending(home: string, what: string, activity: () => UpdateActivity = () => updateActivity(home)): void {
 	const pending = updatePending(home);
-	if (pending) {
-		throw new UpdateHoldError(
-			`refused: an auto-update to ${pending.to.slice(0, 12)} waits for mid-turn workers (busy since ${pending.busy_since}); no ${what} starts until it applies or the hold lapses at ${pending.until}. Promotions, reviews and merges stay open; data/update.json "enabled": false turns auto-update off`,
-		);
+	if (!pending) return;
+	let busy: UpdateActivity;
+	try {
+		busy = activity();
+	} catch (error) {
+		console.error(`update hold: busy workers unknown (${(error as Error).message}); none confirmed, dispatch stays open`);
+		return;
 	}
+	if (busy.working.length === 0) return;
+	const named = (label: string, ids: readonly string[]) => `${label}: ${ids.map((id) => `${id} (pid ${busy.pid?.(id) ?? "unknown"})`).join(", ")}; `;
+	throw new UpdateHoldError(
+		`refused: an auto-update to ${pending.to.slice(0, 12)} waits for mid-turn workers (${named("mid-turn", busy.working)}${busy.scripts.length ? named("script", busy.scripts) : ""}busy since ${pending.busy_since}); no ${what} starts until they settle, it applies or the hold lapses at ${pending.until}. Promotions, reviews and merges stay open; data/update.json "enabled": false turns auto-update off`,
+	);
 }

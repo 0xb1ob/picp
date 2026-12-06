@@ -5,12 +5,15 @@ import { COMMAND_POST_EXTENSION, createAgentDir, MockProvider, REPO_ROOT, startP
 import { drainFile } from "../../src/drain.ts";
 import { CommandPost } from "../../src/command-post.ts";
 import { readDrain, restartNotice } from "../../src/drain.ts";
+import { restartActivity } from "../../src/restart-activity.ts";
 import { readFileSync } from "node:fs";
 import { waitFor } from "../harness/index.ts";
 import { JOB, seedHeldHome } from "../harness/held-home.ts";
 import { RunRegistry } from "../../src/runs.ts";
-import { join } from "node:path";
-import { DEFAULT_ORIGIN, EMPTY_USAGE, LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
+import { dirname, join } from "node:path";
+import { DEFAULT_ORIGIN, EMPTY_USAGE, type FleetRecord, isoTimestamp, LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
+import { FleetStore } from "../../src/fleet.ts";
+import { initialStatus, readStatusFile } from "../../src/run-artifacts.ts";
 import { UPDATE_HOLD_MAX_MS } from "../../src/update-hold.ts";
 import { CheckpointStore } from "../../src/checkpoint.ts";
 import { atomicWriteJson } from "../../src/json-store.ts";
@@ -108,29 +111,107 @@ test("S26: an update waiting on mid-turn workers holds fresh dispatch, not sends
 	const pending = (ageMs: number) => writeFileSync(join(s.home.path, LAYOUT.state, "update.json"), JSON.stringify({ schema_version: 1, phase: "idle", fetch_failures: 0, last_result: "skipped_busy", to, busy_since: new Date(Date.now() - ageMs).toISOString() }));
 	writeFileSync(join(s.home.path, LAYOUT.data, "update.json"), JSON.stringify({ enabled: true }));
 	pending(60_000);
-	const held = new RegExp(`auto-update to ${to.slice(0, 12)} waits for mid-turn workers`);
+	runPhase(s.home.path, JOB, "working");
+	const held = new RegExp(`auto-update to ${to.slice(0, 12)} waits for mid-turn workers \\(mid-turn: ${JOB} \\(pid ${process.pid}\\); busy since`);
 	const child = startPiChild({ cwd: s.home.path, model, env: { ...agent.env, CP_HOME: s.home.path, PATH: `${s.bin}:${process.env.PATH}` }, extensions: [COMMAND_POST_EXTENSION] });
 	try {
 		const ends = (name: string) => child.eventsOfType("tool_execution_end").filter((r) => r.toolName === name).map((r) => JSON.stringify(r.result));
 		await child.prompt("Check the gates.");
 		await child.waitFor(() => ends("cp_send").length > 0, 20_000);
-		assert.match(ends("cp_dispatch")[0] ?? "", held, "a fresh dispatch is refused, naming the update");
+		assert.match(ends("cp_dispatch")[0] ?? "", held, "a fresh dispatch is refused, naming the update and the mid-turn worker with its pid");
 		assert.match(ends("cp_send")[0] ?? "", /cp-held has no live worker in this session/, "a send passes the hold and reaches its worker lookup");
 	} finally { await child.close(); agent.cleanup(); await provider.stop(); }
-	// Past the bound the hold lapses: the same dispatch passes both gates and reaches the ledger lookup.
+	// Past the bound the hold lapses even with a worker mid-turn: the same dispatch passes both gates.
 	pending(UPDATE_HOLD_MAX_MS + 60_000);
 	const post = new CommandPost({ home: s.home.path, packageRoot: REPO_ROOT, holdsParentLock: () => true });
 	try {
-		const lapsed = await post.dispatch({ jobId: JOB, task: "work" }).then((result) => JSON.stringify(result), (error: Error) => error.message);
-		assert.match(lapsed, /cp-held: no such job/, "past the bound the hold lapses");
+		assert.match(await attempt(post), /cp-held: no such job/, "past the bound the hold lapses");
 	} finally { await post.shutdown(); s.repo.cleanup(); s.home.cleanup(); }
 });
 
-/** Turn the update hold on (auto-update enabled, the updater skipped busy a minute ago) for `home`. */
-function holdUpdate(home: string): void {
+// Scenario (S1): Given an update still pending after every worker settled, When a fresh dispatch is decided,
+// Then nothing holds it (on main it stayed refused until the 2 h lapse), nor does a live script or an unreadable fleet;
+// the script still counts for the updater's restart decision, and the unreadable lookup is diagnosed on its own.
+test("S26: a pending update with no live mid-turn worker holds no dispatch, even beside a live script or an unreadable fleet", { timeout: 60_000 }, async (t) => {
+	const s = await seedHeldHome({ ciState: "in_progress" });
+	createScratchLedger({ home: s.home.path });
+	const post = new CommandPost({ home: s.home.path, packageRoot: REPO_ROOT, holdsParentLock: () => true });
+	t.after(async () => { await post.shutdown(); s.repo.cleanup(); s.home.cleanup(); });
+	pendingUpdate(s.home.path);
+	runPhase(s.home.path, JOB, "idle");
+	assert.match(await attempt(post), /cp-held: no such job/, "no live mid-turn worker, no hold");
+	await liveScript(post);
+	assert.deepEqual(restartActivity(post.fleet.list(), (id) => readStatusFile(s.home.path, id)?.phase).scripts, ["cp-script"], "the updater still sees the live script");
+	assert.match(await attempt(post), /cp-held: no such job/, "a live script alone holds no dispatch");
+	const fleetFile = join(s.home.path, LAYOUT.fleetFile);
+	const fleet = readFileSync(fleetFile, "utf8");
+	const logged = t.mock.method(console, "error", () => undefined);
+	writeFileSync(fleetFile, "{broken");
+	try {
+		assert.doesNotMatch(await attempt(post), /auto-update/, "an unreadable fleet confirms no busy worker, so it holds nothing");
+	} finally { writeFileSync(fleetFile, fleet); logged.mock.restore(); }
+	assert.ok(logged.mock.calls.some((call) => /^update hold: busy workers unknown \(.*\); none confirmed, dispatch stays open$/.test(String(call.arguments[0]))), "the lookup failure is diagnosed");
+});
+
+// Scenario (S1): Given the update named a worker that has since settled while an unrelated worker is mid-turn beside a
+// live script, When a fresh dispatch is decided (assertDispatchOpen's two-argument hold call), Then the refusal names
+// the busy worker and the script with pids; once the worker settles, the script alone holds nothing.
+test("S26: the update hold names the worker mid-turn at decision time and opens once it settles", { timeout: 60_000 }, async (t) => {
+	const s = await seedHeldHome({ ciState: "in_progress" });
+	createScratchLedger({ home: s.home.path });
+	const post = new CommandPost({ home: s.home.path, packageRoot: REPO_ROOT, holdsParentLock: () => true });
+	t.after(async () => { await post.shutdown(); s.repo.cleanup(); s.home.cleanup(); });
+	await holdUpdate(s.home.path);
+	await liveScript(post);
+	runPhase(s.home.path, JOB, "idle");
+	const other = await attempt(post);
+	assert.match(other, new RegExp(`waits for mid-turn workers \\(mid-turn: ${BUSY} \\(pid ${process.pid}\\); script: cp-script \\(pid ${process.pid}\\); busy since`), "the refusal names the busy worker and the live script");
+	assert.doesNotMatch(other, /cp-held \(pid/, "the settled worker is not named");
+	runPhase(s.home.path, BUSY, "idle");
+	assert.match(await attempt(post), /cp-held: no such job/, "neither worker is mid-turn: the script alone holds nothing");
+});
+
+/** Add `cp-script`: a live script job (this test's pid) that blocks the updater's restart. */
+async function liveScript(post: CommandPost): Promise<void> {
+	const { worker: _worker, reported_at: _reported, ...base } = post.fleet.get(JOB)!;
+	await post.fleet.add({ ...base, job_id: "cp-script", branch: "cp-script", phase: "waiting", delivery: "local", executor: "script", script_path: "scripts/check.sh", script_process: { pid: process.pid, started_at: isoTimestamp() } } as unknown as FleetRecord);
+}
+
+/** Dispatch `JOB` through the real CommandPost entry point; the result or the refusal as text. */
+const attempt = (post: CommandPost) => post.dispatch({ jobId: JOB, task: "work" }).then((result) => JSON.stringify(result), (error: Error) => error.message);
+
+const BUSY = "cp-busy-elsewhere";
+
+/** Write `jobId`'s run status with `phase`: `working` is mid-turn to the updater's predicate, `idle` settled. */
+function runPhase(home: string, jobId: string, phase: "working" | "idle"): void {
+	const file = join(home, paths.statusFile(jobId));
+	mkdirSync(dirname(file), { recursive: true });
+	writeFileSync(file, JSON.stringify({ ...initialStatus(jobId), phase }));
+}
+
+/** Seed `BUSY`: a live (this test's pid), held worker whose run is mid-turn, unrelated to any job a test dispatches. */
+async function busyWorker(home: string): Promise<void> {
+	const fleet = new FleetStore({ home });
+	if (!fleet.get(BUSY)) {
+		await fleet.add({ job_id: BUSY, project: "demo", kind: "ship", delivery: "pr", origin: DEFAULT_ORIGIN, phase: "held",
+			worker: { pid: process.pid, session_id: "sess-busy", session_file: "/nonexistent/sess-busy.jsonl", profile: "implementer",
+				role: "implementer", model: "mock/mock-model", started_at: isoTimestamp() },
+			worktree: "/tmp/worktrees/demo-busy", branch: BUSY, dispatched_at: isoTimestamp(), reported_at: isoTimestamp(), usage: EMPTY_USAGE });
+	}
+	runPhase(home, BUSY, "working");
+}
+
+/** An update pending for `home`: auto-update enabled and the updater skipped busy a minute ago. */
+function pendingUpdate(home: string): void {
 	mkdirSync(join(home, LAYOUT.data), { recursive: true });
 	writeFileSync(join(home, LAYOUT.data, "update.json"), JSON.stringify({ enabled: true }));
 	writeFileSync(join(home, LAYOUT.state, "update.json"), JSON.stringify({ schema_version: 1, phase: "idle", fetch_failures: 0, last_result: "skipped_busy", to: "cd".repeat(20), busy_since: new Date(Date.now() - 60_000).toISOString() }));
+}
+
+/** Turn the update hold on (auto-update enabled, the updater skipped busy a minute ago, `BUSY` mid-turn) for `home`. */
+async function holdUpdate(home: string): Promise<void> {
+	pendingUpdate(home);
+	await busyWorker(home);
 }
 
 test("S26: queued and armed dispatches made before the update hold survive a slot freeing under it", { timeout: 60_000 }, async (t) => {
@@ -144,7 +225,7 @@ test("S26: queued and armed dispatches made before the update hold survive a slo
 	const armed = await ledger.create({ title: "armed work", project: "demo", kind: "ship", delivery: "pr" });
 	post.dispatchQueue.enqueue(queued.id, { task: "queued" });
 	post.armedDispatches.arm(armed.id, { task: "armed" }, ["cp-landed"]);
-	holdUpdate(home.path);
+	await holdUpdate(home.path);
 	await post.dispatchQueue.drain();
 	await post.armedDispatches.release();
 	assert.deepEqual([post.dispatchQueue.ids(), post.armedDispatches.ids()], [[queued.id], [armed.id]], "both entries kept");
@@ -164,7 +245,7 @@ test("S26: an armed dispatch refused by the spawn cap as the update hold turns o
 	post.armedDispatches.arm(armed.id, { task: "armed" }, ["cp-landed"]);
 	let dispatched = 0;
 	post.dispatch = async () => {
-		holdUpdate(home.path);
+		await holdUpdate(home.path);
 		dispatched++;
 		throw new SpawnSafetyError("spawn cap reached", { code: "spawn_cap" });
 	};
@@ -193,7 +274,7 @@ test("S26: a pipeline advance under the update hold defers the implementer dispa
 	checkpoints.request({ jobId: ship.id, researchId: research.id, question: `Authorize implementation of ${ship.id}?` });
 	checkpoints.decide(ship.id, true, { by: "operator command" });
 	post.pipelines.write({ schema_version: SCHEMA_VERSION, research_id: research.id, ship_id: ship.id, project: "demo", delivery: "pr", state: "awaiting_authorization", created_at: at, updated_at: at });
-	holdUpdate(home.path);
+	await holdUpdate(home.path);
 	for (let i = 0; i < 2; i++) {
 		const step = await post.advancePipeline(research.id);
 		assert.deepEqual([step.state, step.next], ["awaiting_authorization", "wait"], step.message);

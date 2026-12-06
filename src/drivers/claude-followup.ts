@@ -9,7 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { isScriptFleetRecord, type JobKind, type Usage } from "../contracts.ts";
-import { assertDispatchOpen, assertNotDraining } from "../drain.ts";
+import { assertNotDraining } from "../drain.ts";
 import { checkBudget } from "../failures.ts";
 import { FleetStore } from "../fleet.ts";
 import { projectDenial } from "../mandate-defaults.ts";
@@ -254,10 +254,10 @@ export async function slotForQueuedTurn(slot: ReportSlotHandshake, input: { runD
 }
 
 /**
- * A native resume's admission before any claude process starts: drain and update hold, trust, per-job budget (plus
- * `pending`, unrecorded turn usage), the N3b selection. `ownPrompt` (picp's settle nudge) skips only the update hold.
+ * A native resume's admission before any claude process starts: drain, trust, per-job budget (plus `pending`,
+ * unrecorded turn usage), the N3b selection.
  */
-export async function assertNativeResume(input: { home: string; jobId: string; what: string; pending?: Usage; env?: NodeJS.ProcessEnv; ownPrompt?: boolean }): Promise<void> {
+export async function assertNativeResume(input: { home: string; jobId: string; what: string; pending?: Usage; env?: NodeJS.ProcessEnv }): Promise<void> {
 	const jobs = new FleetStore({ home: input.home }).read().jobs;
 	const record = jobs.find((job) => job.job_id === input.jobId);
 	const refuse = (why: string): never => {
@@ -265,8 +265,8 @@ export async function assertNativeResume(input: { home: string; jobId: string; w
 	};
 	if (!record || isScriptFleetRecord(record) || !record.worker.driver) return refuse("no native fleet record");
 	const spec = nativeDriverSpec(record.worker.driver as NativeDriver);
-	// The update hold stops fresh work; a nudge finishes held work, so it passes the hold, never a drain.
-	(input.ownPrompt ? assertNotDraining : assertDispatchOpen)(input.home, `${input.what} of native ${input.jobId}`);
+	// Resuming an existing job is not fresh work: the update hold never applies; a drain does.
+	assertNotDraining(input.home, `${input.what} of native ${input.jobId}`);
 	try {
 		spec.modelId(record.worker.model);
 	} catch (error) {
