@@ -42,13 +42,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { configureLayout, isoTimestamp, layoutForHome } from "../contracts.ts";
-import { type DrainRecord, liveWorkerJobs, readDrain, restartActivity } from "../drain.ts";
+import { type DrainRecord, liveWorkerJobs, readDrain } from "../drain.ts";
 import { FleetStore, isPidAlive } from "../fleet.ts";
 import { PACKAGE_ROOT, resolveHome } from "../home.ts";
 import { atomicWriteJson } from "../json-store.ts";
 import { PARENT_CONTROL_BUSY, PARENT_UNSETTLED } from "../parent-diagnostics.ts";
 import { currentHost, ParentHostClient, parentHostPaths, readStopMarker } from "../parent-host.ts";
-import { readStatusFile } from "../run-artifacts.ts";
+import { updateActivity } from "../restart-activity.ts";
 import { UPDATE_FAILURES, viewerDown } from "./health.ts";
 import { type DaemonControl, daemonControl } from "./daemon-control.ts";
 import type { RunResult } from "./install.ts";
@@ -562,7 +562,7 @@ export function hostUpdatePorts(home: string, env: NodeJS.ProcessEnv = process.e
 			const stop = readStopMarker(paths);
 			return !(stop?.by === "update" && stop.gen <= gen);
 		},
-		activity: () => restartActivity(new FleetStore({ home }).list(), (jobId) => readStatusFile(home, jobId)?.phase),
+		activity: () => updateActivity(home),
 		verify: (timeoutMs) =>
 			verifyRestart(
 				{
