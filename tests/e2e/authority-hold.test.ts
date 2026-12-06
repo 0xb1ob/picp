@@ -1,7 +1,7 @@
 /**
  * Self-review A1: a refused gate or plan authority decision holds ship admission in the escalation journal. Withdrawal,
  * planner teardown, deny/replan answers and parent restarts never release it; only an affirmative operator-quote or
- * authenticated delegated cp_decide naming the live id does. Cases H1–H10 and H15 of the approved plan.
+ * authenticated delegated cp_decide naming the live id does, or a later one in the plan's lineage. H1–H10, H15, H19.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -290,4 +290,45 @@ test("H9-H10, H6, H16: a schedule-run ship a real policy gate holds refuses befo
 	writeFileSync(join(b.home, paths.pipelineFile(policy.research_id)), "{ not json");
 	await b.refused(await b.ship("after corruption"), new RegExp(`pipeline file ${paths.pipelineFile(policy.research_id)} is unreadable`));
 	await b.accepted(await b.ship("other project", "other"));
+});
+
+test("H19 (S6): an override on the reanchored plan releases the replanned plan's hold for the ships it lists, until a later deny", { skip: SKIP, timeout: 900_000 }, async (t) => {
+	const steps: ScriptStep[] = [];
+	const b = await pipelineBench(t, steps);
+	b.post.mandates.issue({ projects: ["demo"], objective: "a1 lineage", ...GRANT, allowed_actions: ["implement"] });
+	const first = await b.policyEscalated("lineage");
+	const h1 = first.held.id;
+	const store = () => new EscalationStore({ home: b.home });
+	const parent = parents(b.home, b.provider, b.agentDir, "a1-h19");
+	(await parent(`Replan ${h1}.`, [quote("replan", h1, "replan", `Replan ${h1}.`)])).ok("replan");
+	await b.post.tearDown(first.research_id, { force: true });
+	const second = (await b.post.ledger().create({ title: "research: lineage, take 2", project: "demo", delivery: "pipeline", kind: "research" })).id;
+	await b.post.reanchorPipeline(first.research_id, second);
+	const [early, late] = [await b.ship("early ship"), await b.ship("late ship")];
+	for (const id of [early, late]) await b.post.ledger().addDep(id, second);
+	writeFileSync(b.post.artifacts.path(second), ARTIFACT_BODY);
+	steps.push(verdict(second, { verdict: "escalate", reasons: ["the plan still needs sign-off"] }));
+	assert.equal((await b.advanceThrough(second)).state, "escalated");
+	const [h2] = store().list({ kind: "conflicting_acceptance", jobId: second });
+	assert.deepEqual([...h2?.authority_hold?.ship_job_ids ?? []].sort(), [first.ship_id, early, late].sort(), "the reanchored hold lists every ship");
+
+	// The replan closed h1's chain; its replacement offers the original's affirmative id next to approve/deny.
+	(await parent(`Replace ${h1}.`, [call("replace", "cp_escalate", { action: "replace", escalation_id: h1 })])).ok("replace");
+	const r1 = store().list().find((item) => item.replaces_escalation_id === h1)!;
+	assert.deepEqual(r1.options.map((option) => option.id), ["override", "approve", "deny"]);
+	// Journal times are whole seconds, and a release must postdate r1.
+	await new Promise((resolve) => setTimeout(resolve, 1100));
+
+	// S6: the override on the reanchored plan releases h1 for the ships h2 lists; before the fix both named h1.
+	(await parent(`Override ${h2!.id}.`, [quote("override", h2!.id, "override", `Override ${h2!.id}.`)])).ok("override");
+	await b.post.ledger().close(second, "plan approved");
+	const admitted = await parent("Dispatch the ships.", [call("ship", "cp_dispatch", { job_id: first.ship_id, task: "Bump x.", fetch: false })],
+		[call("early", "cp_dispatch", { job_id: early, task: "Bump x.", fetch: false })]);
+	admitted.ok("ship", /accepted/);
+	admitted.ok("early", /accepted/);
+	for (const id of [first.ship_id, early]) await b.post.tearDown(id, { force: true });
+
+	// Earlier approve, later deny: a deny anywhere in the lineage after the release holds the ships again.
+	(await parent(`Deny ${r1.id}.`, [quote("deny", r1.id, "deny", `Deny ${r1.id}.`)])).ok("deny");
+	await b.refused(late, new RegExp(`${late}: refused before lease — authority hold ${h1} .*cp_escalate action replace escalation_id ${r1.id}`));
 });
