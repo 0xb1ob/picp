@@ -91,6 +91,7 @@ import {
 	isoTimestamp,
 	type JobPhase,
 	LAYOUT,
+	paths,
 	type Receipt,
 	SCHEMA_VERSION,
 	validateCiWatchFile,
@@ -99,6 +100,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { retryTransientRead } from "./actions-ci.ts";
+import { publishCiCompletion } from "./ci-completion.ts";
 import { CI_UNREADABLE, ciReadDenied } from "./ci-access.ts";
 import { type CiRunRef, ciRunRef, failedRunOn, failingTestsLine, formatRunRef, rerunsOn } from "./ci-run-ref.ts";
 import { parseChangeRequestUrl } from "./forge-url.ts";
@@ -687,7 +689,12 @@ export class CiWatch {
 		if (!head.sha && this.#deps.head) head = await this.#deps.head(record);
 		// The runs query is skipped once the PR's story is over (merged or closed: the REST call already says)
 		// and when no head is known, since Actions runs are read for one exact head.
-		const runs = !head.sha || pr?.merged || (pr?.state ?? "").toLowerCase() === "closed" ? [] : await retryTransientRead((timeoutMs) => this.#deps.runs(record, head.sha as string, timeoutMs));
+		const runDir = join(this.#deps.home, paths.runDir(record.job_id));
+		const openHead = !pr?.merged && pr?.state !== "closed" && head.sha;
+		const runs = !openHead ? [] : await retryTransientRead((timeoutMs) => this.#deps.runs(record, openHead, timeoutMs)).catch(error => {
+			publishCiCompletion(runDir, prUrl, openHead, "forge unreadable");
+			throw error;
+		});
 		const facts: CiFacts = {
 			jobId: record.job_id,
 			branch: record.branch,
@@ -696,6 +703,10 @@ export class CiWatch {
 			runs,
 		};
 		const derived = deriveCiEvents(facts);
+		if (openHead) {
+			const state = ciStateOf(facts);
+			publishCiCompletion(runDir, prUrl, openHead, state === "green" || state === "failed" ? state : runs.some(r => r.headSha === openHead) ? "pending" : "no workflow run", ciRunIdentity(runs, openHead));
+		}
 		const announced = this.store.announced(record.job_id);
 		const due: CiObservation[] = [];
 		const millis = now.getTime();

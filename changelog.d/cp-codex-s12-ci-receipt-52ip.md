@@ -1,0 +1,1 @@
+- Native workers can read a held PR's latest CI receipt after resuming; diff reviews include the receipt for their exact head.

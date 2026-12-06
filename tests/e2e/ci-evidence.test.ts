@@ -9,7 +9,8 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { formatCiNotice, type CiObservation } from "../../src/ci-watch.ts";
 import { CommandPost } from "../../src/command-post.ts";
-import { LAYOUT, SCHEMA_VERSION } from "../../src/contracts.ts";
+import { LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
+import { FORGE_PR_FILE, ghRead } from "../../src/drivers/native-gh-read.ts";
 import { initJobsDocument } from "../../src/ledger.ts";
 import {
 	createAgentDir,
@@ -110,7 +111,7 @@ process.exit(1);
 }
 
 /** Real CommandPost (continuation on) over a registered scratch project, treehouse pool and the scripted `gh`. */
-async function startStack(t: TestContext) {
+async function startStack(t: TestContext, continuation = true) {
 	const home = createScratchHome();
 	const repo = createScratchRepo({ name: "demo", files: { "README.md": "# demo\n" } });
 	const provider = await MockProvider.start();
@@ -140,7 +141,7 @@ async function startStack(t: TestContext) {
 		home: home.path,
 		packageRoot: REPO_ROOT,
 		parentEnv: { ...process.env, ...agentDir.env },
-		continuation: true,
+		continuation,
 		holdsParentLock: () => true,
 	});
 	t.after(async () => {
@@ -202,7 +203,7 @@ async function startStack(t: TestContext) {
 		(await waitFor(() => post.integrator.get(jobId), (record) => record !== undefined && ok(record), { timeoutMs: 90_000, what })) as Integration;
 	const promptsTo = (script: string) => provider.requests(script).map((request) => JSON.stringify(request.body.messages ?? []));
 	const ghCalls = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]) : []);
-	return { post, setGh, ship, push, report, dispatch, remoteHead, tickUntilChecked, integration, promptsTo, ghCalls };
+	return { post, reviewer, setGh, ship, push, report, dispatch, remoteHead, tickUntilChecked, integration, promptsTo, ghCalls };
 }
 
 /** Every `(run N` reference in `text`, in order. */
@@ -215,6 +216,30 @@ function ciFact(record: { facts: readonly string[] }): string {
 	assert.ok(fact, `no ci: fact in ${JSON.stringify(record.facts)}`);
 	return fact;
 }
+
+test("a pending native snapshot does not consume the same run's completion receipt", { skip: SKIP, timeout: 180_000 }, async t => {
+	const s = await startStack(t, false);
+	const url = "https://github.com/example/demo/pull/91";
+	const { jobId, model } = await s.ship("pending receipt", url);
+	const set = (status: string, conclusion: string | null) => s.setGh(jobId, { number: 91, url, runs: [run(21, "HEAD", status, conclusion)] });
+	set("in_progress", null);
+	await s.dispatch(jobId, model);
+	const head = s.remoteHead(jobId);
+	const runDir = join(s.post.home, paths.runDir(jobId));
+	writeFileSync(join(runDir, FORGE_PR_FILE), JSON.stringify({ url, number: 91 }));
+	const reader = ghRead({ job_id: jobId, runDir, worktree: s.post.fleet.require(jobId).worktree }, process.env, { statusQueries: 0 });
+	const query = { verb: "api", path: `repos/{owner}/{repo}/actions/runs?head_sha=${head}` } as const;
+	assert.match((await reader.run(query)).text, /in_progress/);
+	await s.tickUntilChecked(jobId, "pending");
+	assert.match((await reader.run({ verb: "ci receipt" })).text, /pending/);
+	set("completed", "success");
+	await s.tickUntilChecked(jobId, "completed");
+	assert.equal((await reader.run(query)).isError, true);
+	const receipt = (await reader.run({ verb: "ci receipt" })).text;
+	assert.ok(receipt.includes(`${url} on ${head}: green (run set `));
+	await s.post.diffReview({ jobId, model: s.reviewer });
+	await waitFor(() => s.promptsTo("ci-evidence-review").some(p => p.includes(receipt)), Boolean, { timeoutMs: 30_000, what: "review of the completed head" });
+});
 
 function assertNoRunLink(text: string, what: string): void {
 	assert.doesNotMatch(text, /actions\/runs\//, `${what} fabricated an Actions run link`);
