@@ -1,0 +1,1 @@
+- A torn-down ship job with an open PR re-enters with the same id: `cp_dispatch <id> pr <n>` is no longer refused `branch_exists` by its leftover local job branch, `cp_revive`/`cp_send` on the done job name that command, and no refusal asks to delete a ref.

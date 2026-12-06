@@ -7,9 +7,11 @@
  * except `checkoutBoundBranch`, which runs in the leased worktree and never deletes a ref:
  * a diverged local branch is kept on a `refs/cp-salvage/` ref before it is reset.
  */
-import { type FleetRecord, isoTimestamp, SALVAGE_REF_PREFIX } from "./contracts.ts";
+import { join } from "node:path";
+import { type FleetRecord, isoTimestamp, paths, SALVAGE_REF_PREFIX } from "./contracts.ts";
 import { parsePrUrl } from "./ci-watch.ts";
 import { DispatchError, type GitRunner } from "./dispatch.ts";
+import { recordedPr } from "./drivers/native-gh-read.ts";
 import { lastLine } from "./job-branch-cleanup.ts";
 import { githubRepoFromCloneUrl } from "./mandate.ts";
 import { type CommandRunner, MERGE_ASK_QUERY_TIMEOUT_MS, runCommand } from "./merge-ask.ts";
@@ -154,6 +156,13 @@ export async function checkoutBoundBranch(input: { git: GitRunner; worktree: str
 		throw new DispatchError(`bound branch ${head} is at ${at.slice(0, 12)}, not the PR head ${input.headSha.slice(0, 12)} — the PR moved while dispatching; dispatch again`);
 	}
 	return salvaged ? { salvaged } : {};
+}
+
+/** S3: a finished job's recorded PR names its re-entry, a same-id `cp_dispatch <id> pr <n>`; "" when none is recorded. */
+export function recordedPrReentry(home: string, record: FleetRecord): string {
+	const url = record.bound_pr?.url ?? record.receipts?.find((receipt) => receipt.kind === "pr")?.url ?? recordedPr(join(home, paths.runDir(record.job_id)))?.url;
+	const number = url ? parsePrUrl(url)?.number : undefined;
+	return number ? `; its PR ${url} is recorded: cp_dispatch ${record.job_id} pr ${number} resumes it on the PR head` : "";
 }
 
 /** One brief/original-task paragraph; it overrides the ship checklist's rebase and lease-push steps. */
