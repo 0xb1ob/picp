@@ -4546,16 +4546,20 @@ them.
   until the message is seen in the parent's context, keyed
   `job|surface|attempt` (plus `|head` for a diff review), never by the job's
   report generation. The same `session_start` sweep replays a leftover once,
-  staleness-checked like any wake-up; one never sent runs `beforeWakeup` first,
-  as the live send does. A decided attempt whose `pending.json` remains with no
-  record (a crash inside `finish`) gets its wake rebuilt from the decision
-  (gate and diff review, directive `act on next`) and replayed the same way.
-  The record carries its first send time and whether a transport ever took it:
-  one withheld since its first send and past `CP_REVIEW_SUPPRESSION_SECONDS` is
-  expired, at the sweep or live, never sent again; one a transport accepted only
-  leaves memory and stays for the next parent. A replay keeps that first send
-  time, so restarts never extend the lifetime. A registry with no wake-up
-  transport writes no record: it announces nothing, so nothing is owed.
+  staleness-checked like any wake-up; one never sent gets the live order around
+  its send (`beforeWakeup`, send, `afterWakeup`), an ordinary replay only sends.
+  A decided attempt whose `pending.json` remains with no record (a crash inside
+  `finish`) gets its wake rebuilt from the decision (gate and diff review,
+  directive `act on next`) and replayed the same way; a handed-back orphan's
+  wake is recorded before its marker is cleared. A record that cannot be written
+  keeps `pending.json` as the recoverable marker until a later write succeeds or
+  the verdict arrives. The record carries its first send time and whether any
+  transport ever took it (carried across restarts): one withheld since its first
+  send and past `CP_REVIEW_SUPPRESSION_SECONDS` is expired, at the sweep or live,
+  never sent again; one a transport accepted only leaves memory and stays for the
+  next parent. A replay keeps that first send time, so restarts never extend the
+  lifetime. A registry with no wake-up transport writes no record: it announces
+  nothing, so nothing is owed.
 - **A finish that throws.** `review_orphaned` is journaled. With no decision on
   disk, `finish` runs once more with `{ operational: "reviewer finish failed: …" }`
   (one line, at most 400 characters): the attempt is decided

@@ -298,6 +298,8 @@ export class ReviewRuns {
 	readonly #slots = new Map<string, Slot>();
 	/** Sent wake-ups nobody has confirmed yet, by `ReviewRuns.deliveryKey`. */
 	readonly #inFlight = new Map<string, InFlight>();
+	/** Attempts (`ReviewRuns.key`) whose pending.json is kept because their delivery record could not be written. */
+	readonly #retained = new Set<string>();
 	#port: WakeupPort | undefined;
 
 	constructor(options: ReviewRunsOptions) {
@@ -442,11 +444,13 @@ export class ReviewRuns {
 			}
 		} finally {
 			// The delivery intent is durable before pending.json goes: a restart during the waits below replays it.
-			if (wakeup) this.#persist(wakeup);
-			// D8: the slot is cleared — and the file is gone — before anything is
-			// announced. `finish` has already written the decision (or failed to,
-			// in which case the next start/advance finds no decision and retries).
-			this.#clear(pending);
+			// A failed write keeps pending.json as the recoverable marker until a later write or the arrival.
+			if (!wakeup || this.#persist(wakeup)) {
+				// D8: the slot is cleared — and the file is gone — before anything is
+				// announced. `finish` has already written the decision (or failed to,
+				// in which case the next start/advance finds no decision and retries).
+				this.#clear(pending);
+			} else this.#retained.add(key);
 		}
 		if (finishFailure) {
 			// D7 holds for the notice too: never before the caller holds its `wait`.
@@ -547,23 +551,43 @@ export class ReviewRuns {
 		this.#port = port;
 	}
 
-	/** Write the unacknowledged record; a failed write costs only restart recovery, never the in-memory delivery. */
-	#persist(wakeup: ReviewWakeup, meta: Pick<UnackedVerdict, "first_sent_at" | "sent"> = {}): void {
+	/** Write the unacknowledged record. True once it is durable (or nothing is owed); false when the write failed. */
+	#persist(wakeup: ReviewWakeup, meta: Pick<UnackedVerdict, "first_sent_at" | "sent"> = {}): boolean {
 		// With no transport this registry announces nothing, so there is no delivery for a later parent to recover.
-		if (!(this.#port ?? this.#options.wakeup)) return;
+		if (!(this.#port ?? this.#options.wakeup)) return true;
 		try {
 			const { first_sent_at: _first, sent: _sent, ...plain } = wakeup as UnackedVerdict;
 			atomicWriteJson(unackedFile(this.#options.home, wakeup), { ...plain, ...meta });
+			return true;
 		} catch {
-			// Reported nowhere on purpose: the in-memory send is the delivery; this file is only its restart backstop.
+			return false;
 		}
+	}
+
+	/** A pending.json kept because its record could not be written: removed once a record is durable or it arrived. */
+	#release(at: AttemptRef): void {
+		if (this.#retained.delete(ReviewRuns.key(at.jobId, at.surface, at.attempt))) {
+			rmSync(join(this.#options.home, paths.pendingReviewFile(at.jobId, at.surface, at.attempt)), { force: true });
+		}
+	}
+
+	/**
+	 * Deliver a stored or rebuilt verdict after a restart. One never sent gets the live path's order around it:
+	 * beforeWakeup, the send, then afterWakeup (the held-PR continuation); an ordinary replay only sends.
+	 */
+	async #replay(stored: UnackedVerdict): Promise<void> {
+		const first = Date.parse(stored.first_sent_at ?? "");
+		const fresh = stored.first_sent_at === undefined;
+		if (fresh) await this.#runHook("beforeWakeup", stored);
+		this.#send(stored, false, Number.isFinite(first) ? first : undefined);
+		if (fresh) await this.#runHook("afterWakeup", stored);
 	}
 
 	/** `firstSentAt`: a replay keeps the lifetime its first send started, so restarts cannot extend it. */
 	#send(wakeup: ReviewWakeup, resend = false, firstSentAt?: number): void {
 		const stored = readUnacked(this.#options.home, wakeup);
 		const first = stored?.first_sent_at ?? isoTimestamp(this.#now());
-		if (!resend) this.#persist(wakeup, { first_sent_at: first, sent: stored?.sent === true });
+		if (!resend && this.#persist(wakeup, { first_sent_at: first, sent: stored?.sent === true })) this.#release(wakeup);
 		// cp-nx7: a send is a hand-off to a queue, not evidence of arrival. Keep it
 		// until the message is observed in the parent's context, or resent once.
 		// Registered before the port: an arrival the port confirms synchronously removes it for good.
@@ -575,7 +599,8 @@ export class ReviewRuns {
 			sentAt: at,
 			firstSentAt: existing?.firstSentAt ?? firstSentAt ?? at,
 			resent: existing?.resent === true,
-			accepted: existing?.accepted === true,
+			// A transport an earlier parent used took it: still accepted, so a withheld replay never deletes its record.
+			accepted: existing?.accepted === true || stored?.sent === true,
 		};
 		this.#inFlight.set(key, entry);
 		let sent = false;
@@ -612,7 +637,10 @@ export class ReviewRuns {
 			const stored = valid ? readUnacked(this.#options.home, at) : undefined;
 			const acked = stored !== undefined && ReviewRuns.deliveryKey(stored) === key;
 			if (acked) rmSync(unackedFile(this.#options.home, at), { force: true });
-			if (this.#inFlight.delete(key) || acked) fresh.push(key);
+			if (!(this.#inFlight.delete(key) || acked)) continue;
+			fresh.push(key);
+			// Arrived: a marker kept for a failed record write must not let a restart rebuild it as unacknowledged.
+			if (valid) this.#release(at);
 		}
 		return fresh;
 	}
@@ -694,13 +722,19 @@ export class ReviewRuns {
 				if (decisionExists(this.#options.home, pending)) {
 					// A crash between the decision write and the pending delete: the decision stands and the marker is
 					// stale. With no delivery record its wake is rebuilt from that decision and replayed below.
+					const slotKey = ReviewRuns.key(pending.job_id, pending.surface, pending.attempt);
+					report.skipped.push({ pending, reason: "decision already on disk" });
 					if (!readUnacked(this.#options.home, { jobId, surface: pending.surface, attempt: pending.attempt })) {
 						let recovered: ReviewWakeup | undefined;
 						try { recovered = this.#options.recover?.(pending); } catch { recovered = undefined; }
-						if (recovered) this.#persist(recovered);
+						// Unwritable record: the marker stays recoverable and the rebuilt wake goes out now.
+						if (recovered && !this.#persist(recovered)) {
+							this.#retained.add(slotKey);
+							await this.#replay(recovered);
+							continue;
+						}
 					}
 					this.#clear(pending);
-					report.skipped.push({ pending, reason: "decision already on disk" });
 					continue;
 				}
 				const finisher = finishers[pending.surface];
@@ -721,7 +755,12 @@ export class ReviewRuns {
 					report.skipped.push({ pending, reason });
 					continue;
 				}
-				this.#clear(pending);
+				// Owed only when handed back (D7). Its intent is durable before the marker goes, so a parent that dies
+				// between this cleanup and the send leaves it for the next sweep; the replay loop below delivers it.
+				const owed = pending.handed_back ? wakeup : undefined;
+				const durable = !owed || this.#persist(owed);
+				if (durable) this.#clear(pending);
+				else this.#retained.add(ReviewRuns.key(pending.job_id, pending.surface, pending.attempt));
 				this.#record(pending.job_id, "review_orphaned", {
 					surface: pending.surface,
 					attempt: pending.attempt,
@@ -729,7 +768,7 @@ export class ReviewRuns {
 					handed_back: pending.handed_back,
 				});
 				report.finished.push(pending);
-				if (wakeup && pending.handed_back) this.#send(wakeup);
+				if (owed && !durable) await this.#replay(owed);
 			}
 			// A decided verdict the previous parent never saw arrive: replayed once more, still staleness-checked.
 			for (const stored of listUnacked(this.#options.home, jobId)) {
@@ -742,9 +781,7 @@ export class ReviewRuns {
 					rmSync(unackedFile(this.#options.home, stored), { force: true });
 					continue;
 				}
-				// Never sent: the previous parent died before (or during) beforeWakeup, so it runs first here too.
-				if (stored.first_sent_at === undefined) await this.#runHook("beforeWakeup", stored);
-				this.#send(stored, false, Number.isFinite(first) ? first : undefined);
+				await this.#replay(stored);
 			}
 		}
 		return report;

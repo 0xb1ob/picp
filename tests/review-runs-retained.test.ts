@@ -172,8 +172,9 @@ test("live expiry keeps the restart record of a send a transport accepted", asyn
 	assert.deepEqual(b.sent.map((wakeup) => wakeup.content), ["verdict: pass"]);
 });
 
-// A parent that died during the handback wait never ran beforeWakeup; the next parent's replay runs it before sending.
-test("replaying a never-sent verdict runs beforeWakeup before the transport", async (t) => {
+// A parent that died during the handback wait ran neither hook: the next parent's replay keeps the live order
+// (beforeWakeup, send, afterWakeup); a later ordinary replay of the now-sent verdict runs neither hook again.
+test("replaying a never-sent verdict runs beforeWakeup and afterWakeup around the transport, once", async (t) => {
 	const b = benchOf(t);
 	const first = new ReviewRuns({ home: b.home, runs: b.runs, wakeup: () => true, handbackTimeoutMs: 3_600_000 });
 	const { attempt, release } = attemptOf(b);
@@ -181,9 +182,79 @@ test("replaying a never-sent verdict runs beforeWakeup before the transport", as
 	release("pass");
 	await waitFor(() => existsSync(join(b.home, paths.pendingReviewFile("cp-a", "gate", 1))), (there) => !there, { timeoutMs: 5_000, what: "the decision filed" });
 	const order: string[] = [];
-	await new ReviewRuns({ home: b.home, runs: b.runs, beforeWakeup: () => void order.push("beforeWakeup"),
-		wakeup: () => (order.push("send"), true) }).sweepOrphans({}, ["cp-a"]);
-	assert.deepEqual(order, ["beforeWakeup", "send"]);
+	const restarted = () => new ReviewRuns({ home: b.home, runs: b.runs, beforeWakeup: () => void order.push("beforeWakeup"),
+		afterWakeup: () => void order.push("afterWakeup"), wakeup: () => (order.push("send"), true) });
+	await restarted().sweepOrphans({}, ["cp-a"]);
+	assert.deepEqual(order, ["beforeWakeup", "send", "afterWakeup"]);
+	await restarted().sweepOrphans({}, ["cp-a"]);
+	assert.deepEqual(order, ["beforeWakeup", "send", "afterWakeup", "send"], "an ordinary replay never retriggers the hooks");
+});
+
+// The earlier parent's transport accepted it; the restarted parent's replay is withheld and its retry tick lands past
+// the lifetime. Still accepted, its record stays: a later parent delivers it, and the arrival ends it for good.
+test("an accepted verdict survives a withheld replay's live expiry until a later replay is acknowledged", async (t) => {
+	const b = benchOf(t);
+	let clock = new Date("2026-09-05T10:00:00Z");
+	const accepted = new ReviewRuns({ home: b.home, runs: b.runs, wakeup: () => true, now: () => clock });
+	const { attempt, release } = attemptOf(b);
+	const wait = accepted.start(attempt);
+	accepted.handBack(wait.key);
+	release("pass");
+	await accepted.settled(wait.key);
+	process.env.CP_REVIEW_SUPPRESSION_SECONDS = "60";
+	t.after(() => delete process.env.CP_REVIEW_SUPPRESSION_SECONDS);
+	const withheld = new ReviewRuns({ home: b.home, runs: b.runs, wakeup: () => false, now: () => clock });
+	await withheld.sweepOrphans({}, ["cp-a"]);
+	clock = new Date("2026-09-05T10:02:00Z");
+	withheld.resendDue(clock);
+	assert.equal(readRunEvents(b.home, "cp-a").some((event) => event.type === "verdict_wakeup_expired"), false);
+	const delivering: ReviewRuns = new ReviewRuns({ home: b.home, runs: b.runs, now: () => clock, wakeup: (wakeup) => (b.sent.push(wakeup), true) });
+	await delivering.sweepOrphans({}, ["cp-a"]);
+	assert.deepEqual(b.sent.map((wakeup) => wakeup.content), ["verdict: pass"]);
+	assert.deepEqual(delivering.confirm(["cp-a|gate|1"]), ["cp-a|gate|1"]);
+	await new ReviewRuns({ home: b.home, runs: b.runs, now: () => clock, wakeup: (wakeup) => (b.sent.push(wakeup), true) }).sweepOrphans({}, ["cp-a"]);
+	assert.equal(b.sent.length, 1, "an acknowledged verdict is never replayed");
+});
+
+// A handed-back orphan is finished by the next parent, which dies after clearing its marker and before the send
+// (here: stuck in beforeWakeup). The intent was recorded first, so a third parent still delivers it once.
+test("a recovered orphan's verdict survives a second restart between marker cleanup and delivery", async (t) => {
+	const b = benchOf(t);
+	seedOrphan(b, { attempt: 1 });
+	const finisher = async () => ({ jobId: "cp-a", surface: "gate" as const, attempt: 1, content: "orphan: operational", details: {} });
+	const stuck = new ReviewRuns({ home: b.home, runs: b.runs, isAlive: () => false, wakeup: () => true,
+		beforeWakeup: () => new Promise<void>(() => {}), beforeWakeupTimeoutMs: 3_600_000 });
+	void stuck.sweepOrphans({ gate: finisher }, ["cp-a"]);
+	await waitFor(() => existsSync(join(b.home, paths.pendingReviewFile("cp-a", "gate", 1))), (there) => !there, { timeoutMs: 5_000, what: "the orphan marker cleared" });
+	await new ReviewRuns({ home: b.home, runs: b.runs, isAlive: () => false, wakeup: (wakeup) => (b.sent.push(wakeup), true) }).sweepOrphans({}, ["cp-a"]);
+	assert.deepEqual(b.sent.map((wakeup) => wakeup.content), ["orphan: operational"]);
+});
+
+// A record that cannot be written (a full disk; here a directory in its place) keeps pending.json as the marker: a
+// restart rebuilds the wake from the decision and sends it, and its arrival releases the marker for good.
+test("a failed record write keeps a recoverable marker until the verdict arrives", async (t) => {
+	const b = benchOf(t);
+	const registry = new ReviewRuns({ home: b.home, runs: b.runs, wakeup: () => true });
+	const { attempt, release } = attemptOf(b);
+	const wait = registry.start(attempt);
+	// The record's file name is internal; occupying it with a directory makes its atomic rename fail.
+	mkdirSync(join(b.home, paths.reviewAttemptDir("cp-a", "gate", 1), "verdict-unacked.json", "blocker"), { recursive: true });
+	registry.handBack(wait.key);
+	release("pass");
+	await registry.settled(wait.key);
+	const marker = join(b.home, paths.pendingReviewFile("cp-a", "gate", 1));
+	assert.ok(existsSync(marker), "the decision stays recoverable");
+	const rebuilt = { jobId: "cp-a", surface: "gate" as const, attempt: 1, content: "rebuilt: pass", details: {} };
+	const restarted = () => new ReviewRuns({ home: b.home, runs: b.runs, isAlive: () => false, recover: () => rebuilt,
+		wakeup: (wakeup) => (b.sent.push(wakeup), true) });
+	const recovering = restarted();
+	await recovering.sweepOrphans({}, ["cp-a"]);
+	assert.deepEqual(b.sent.map((wakeup) => wakeup.content), ["rebuilt: pass"]);
+	assert.ok(existsSync(marker), "unacknowledged, the marker still stands");
+	recovering.confirm(["cp-a|gate|1"]);
+	assert.equal(existsSync(marker), false, "the arrival releases it");
+	await restarted().sweepOrphans({}, ["cp-a"]);
+	assert.equal(b.sent.length, 1, "an acknowledged verdict is never rebuilt");
 });
 
 function seedOrphan(b: Bench, overrides: Partial<PendingReview> = {}): PendingReview {
