@@ -375,7 +375,7 @@ every resume re-runs admission. Teardown removes the scratch dir only after the 
 It also removes it when the recorded worker pid is gone even though no exit code was recorded (`src/teardown.ts`).
 
 **Admission.** Every resume and revive passes `assertNativeResume` before a claude process starts, in dispatch's order:
-the drain freeze and update hold, trust, the per-job budget on the recorded running total, then `assertNativeSelection`
+the drain freeze (never the update hold: a resume is not fresh work), trust, the per-job budget on the recorded running total, then `assertNativeSelection`
 (switch, research role, concurrency 1, version floor). Every N3a gate stays on in a resumed run: `runClaudeSpike` is the
 only path, with the same Bash policy, R1, lockdown, managed hooks, env allow-list and fresh `CLAUDE_CONFIG_DIR`.
 
@@ -1342,11 +1342,11 @@ and the lockdown reads the resumed thread back; no app-server lives between turn
 
 | Door | What happens |
 |---|---|
-| `cp_send` idle (`auto` or `prompt`) | admission (`assertNativeResume`: drain and update hold, model, project, per-job budget, `codexSelectionRefusal`), then one new app-server with `thread/resume` on the recorded thread; `native` starts `resuming:` |
+| `cp_send` idle (`auto` or `prompt`) | admission (`assertNativeResume`: drain (never the update hold), model, project, per-job budget, `codexSelectionRefusal`), then one new app-server with `thread/resume` on the recorded thread; `native` starts `resuming:` |
 | `cp_send` busy, `follow_up` (or `prompt`) | appended to `native-followups.jsonl`; at the turn end the queue is claimed, admitted again and delivered as the next resumed turn; `native_followup_delivered`, or `native_followup_refused` with the claim returned; a claim settles only after its turn returned; its turn starts with a reopened report slot (generation N+1, the `report_slot` handshake) |
 | `cp_send` busy, `steer` or `auto` (C2b) | `turn/steer` with the live turn id: the CLI's ack is receipt `delivered` with disposition `steered` and run event `native_steered`; `-32600` (no or another active turn) or no live turn queues as a follow-up (`queued`); once this busy period reported, a refused steer fails by name with nothing queued |
 | `cp_send` steer after the report | refused by name: a steer never reopens a filed slot. `auto` resolves to `follow_up` instead, which reopens it (`envelope_superseded`) and queues a turn |
-| settle nudge | a clean unreported turn (`completed`, lockdown ok, no error) settles; settle.ts's one nudge resumes the thread under the same admission (`ownPrompt`) |
+| settle nudge | a clean unreported turn (`completed`, lockdown ok, no error) settles; settle.ts's one nudge resumes the thread under the same admission |
 | `cp_revive` / bounded recovery | the plain native revive: `nativeReviveRefusal` needs the record's `thread_id`, then `assertNativeResume`; the respawned worker resumes the thread with picp's revive prompt ("resumed its Codex CLI thread"). Bounded recovery refuses the named stops as for Claude |
 | drain | a codex send while draining is refused as a Claude send is; there is no steer into a draining run |
 
