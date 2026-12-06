@@ -4,12 +4,15 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { formatCiNotice, type CiObservation } from "../../src/ci-watch.ts";
+import { CiWatch, formatCiNotice, type CiObservation } from "../../src/ci-watch.ts";
+import { ciCompletion } from "../../src/ci-completion.ts";
+import { codexWorkerHome, FORGE_PR_URL } from "../harness/codex-worker.ts";
 import { CommandPost } from "../../src/command-post.ts";
-import { LAYOUT, SCHEMA_VERSION } from "../../src/contracts.ts";
+import { LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
+import { FORGE_PR_FILE, ghRead } from "../../src/drivers/native-gh-read.ts";
 import { initJobsDocument } from "../../src/ledger.ts";
 import {
 	createAgentDir,
@@ -41,6 +44,8 @@ interface GhJob {
 	number: number;
 	url: string;
 	omitHead?: boolean;
+	prFailure?: boolean;
+	state?: string;
 	runs: RunRow[];
 	branchRuns?: RunRow[];
 }
@@ -82,7 +87,8 @@ if (args[0] === "pr" && args[1] === "view") {
 if (args[0] === "api" && /\\/pulls\\/\\d+$/.test(path)) {
   const number = Number(path.split("/pulls/")[1]);
   const hit = Object.entries(state).find(([, job]) => job.number === number);
-  if (hit) out({ number, html_url: hit[1].url, state: "open", merged: false, head: { ...(hit[1].omitHead ? {} : { sha: heads[hit[0]] }), ref: hit[0] } });
+  if (hit?.[1].prFailure) process.exit(1);
+  if (hit) out({ number, html_url: hit[1].url, state: hit[1].state || "open", merged: false, head: { ...(hit[1].omitHead ? {} : { sha: heads[hit[0]] }), ref: hit[0] } });
 }
 if (args[0] === "api" && path === "graphql" && args.join(" ").includes("requiresStatusChecks")) out({ data: { repository: { defaultBranchRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [] } } } } });
 if (args[0] === "api" && path.includes("/actions/runs?head_sha=")) {
@@ -110,7 +116,7 @@ process.exit(1);
 }
 
 /** Real CommandPost (continuation on) over a registered scratch project, treehouse pool and the scripted `gh`. */
-async function startStack(t: TestContext) {
+async function startStack(t: TestContext, continuation = true) {
 	const home = createScratchHome();
 	const repo = createScratchRepo({ name: "demo", files: { "README.md": "# demo\n" } });
 	const provider = await MockProvider.start();
@@ -140,7 +146,7 @@ async function startStack(t: TestContext) {
 		home: home.path,
 		packageRoot: REPO_ROOT,
 		parentEnv: { ...process.env, ...agentDir.env },
-		continuation: true,
+		continuation,
 		holdsParentLock: () => true,
 	});
 	t.after(async () => {
@@ -202,7 +208,7 @@ async function startStack(t: TestContext) {
 		(await waitFor(() => post.integrator.get(jobId), (record) => record !== undefined && ok(record), { timeoutMs: 90_000, what })) as Integration;
 	const promptsTo = (script: string) => provider.requests(script).map((request) => JSON.stringify(request.body.messages ?? []));
 	const ghCalls = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]) : []);
-	return { post, setGh, ship, push, report, dispatch, remoteHead, tickUntilChecked, integration, promptsTo, ghCalls };
+	return { post, reviewer, setGh, ship, push, report, dispatch, remoteHead, tickUntilChecked, integration, promptsTo, ghCalls };
 }
 
 /** Every `(run N` reference in `text`, in order. */
@@ -216,9 +222,77 @@ function ciFact(record: { facts: readonly string[] }): string {
 	return fact;
 }
 
+test("a pending native snapshot does not consume the same run's completion receipt", { skip: SKIP, timeout: 180_000 }, async t => {
+	const s = await startStack(t, false);
+	const url = "https://github.com/example/demo/pull/91";
+	const { jobId, model } = await s.ship("pending receipt", url);
+	const set = (status: string, conclusion: string | null) => s.setGh(jobId, { number: 91, url, runs: [run(21, "HEAD", status, conclusion)] });
+	set("in_progress", null);
+	await s.dispatch(jobId, model);
+	const head = s.remoteHead(jobId);
+	const runDir = join(s.post.home, paths.runDir(jobId));
+	writeFileSync(join(runDir, FORGE_PR_FILE), JSON.stringify({ url, number: 91 }));
+	const reader = ghRead({ job_id: jobId, runDir, worktree: s.post.fleet.require(jobId).worktree }, process.env, { statusQueries: 0 });
+	const query = { verb: "api", path: `repos/{owner}/{repo}/actions/runs?head_sha=${head}` } as const;
+	assert.match((await reader.run(query)).text, /in_progress/);
+	s.setGh(jobId, { number: 91, url, runs: [] });
+	await s.tickUntilChecked(jobId, "empty run list");
+	assert.match((await reader.run({ verb: "ci receipt" })).text, /no workflow run/);
+	s.setGh(jobId, { number: 91, url, runs: [], prFailure: true });
+	await s.tickUntilChecked(jobId, "PR read failed");
+	assert.equal((await reader.run({ verb: "ci receipt" })).text, `CI refresh for ${url}: forge unreadable; head not verified.`);
+	set("in_progress", null);
+	await s.tickUntilChecked(jobId, "pending");
+	assert.match((await reader.run({ verb: "ci receipt" })).text, /pending/);
+	set("completed", "success");
+	writeFileSync(join(runDir, "ci-completion.json"), "{");
+	await s.tickUntilChecked(jobId, "completed");
+	assert.equal((await reader.run(query)).isError, true);
+	const receipt = (await reader.run({ verb: "ci receipt" })).text;
+	assert.ok(receipt.includes(`${url} on ${head}: green (run set `));
+	await s.post.diffReview({ jobId, model: s.reviewer });
+	await waitFor(() => s.promptsTo("ci-evidence-review").some(p => p.includes(receipt)), Boolean, { timeoutMs: 30_000, what: "review of the completed head" });
+	s.setGh(jobId, { number: 91, url, runs: [{ ...run(21, "HEAD", "in_progress", null), run_attempt: 2 }] });
+	await s.tickUntilChecked(jobId, "rerun pending");
+	const rerun = (await reader.run({ verb: "ci receipt" })).text;
+	assert.match(rerun, /pending/);
+	assert.ok(rerun.includes(receipt.replace("CI observation:", "Earlier completion:")));
+	s.setGh(jobId, { number: 91, url, state: "CLOSED", runs: [] });
+	const callsBeforeClose = s.ghCalls().length;
+	assert.equal((await s.tickUntilChecked(jobId, "closed PR")).observations[0]?.event, "pr_closed");
+	assert.ok(!s.ghCalls().slice(callsBeforeClose).some(args => args[1]?.includes("/actions/runs")));
+});
+
 function assertNoRunLink(text: string, what: string): void {
 	assert.doesNotMatch(text, /actions\/runs\//, `${what} fabricated an Actions run link`);
 }
+
+test("promoted Codex worker reads completion with its recorded PR binding", { skip: SKIP, timeout: 240_000 }, async t => {
+	const h = await codexWorkerHome(t, { native: { codex_ship: true }, ship: true });
+	const job = await h.job("pr", "ship");
+	const tool = (name: string, args: Record<string, unknown>) => ({ kind: "tool" as const, tool: name, arguments: args });
+	const report = tool("report_result", h.shipReport(job.id));
+	h.setScript({ turns: [[
+		{ kind: "shell", command: "printf 'fixed\\n' > fix.txt" }, tool("git_commit", { message: "fix" }), tool("git_push", {}),
+		tool("pr_create", { title: "CI receipt", body: "Test receipt after resume." }), tool("gh_read", { verb: "pr checks" }), report,
+	], [tool("gh_read", { verb: "ci receipt" }), report]] });
+	const ready = join(h.root, "ci-ready");
+	const publish = async () => {
+		const record = await waitFor(() => h.record(job.id), r => r?.phase === "held", { timeoutMs: 60_000, what: "held native PR" });
+		assert.ok(record);
+		const head = h.git(job.id, "rev-parse", "HEAD");
+		const watch = new CiWatch({ home: h.b.home, jobs: () => [record], now: () => new Date(Date.now() + 86_400_000),
+			pr: async () => ({ merged: false, head_sha: head, url: FORGE_PR_URL }),
+			runs: async () => [{ headSha: head, status: "completed", conclusion: "success", databaseId: 21 }] });
+		assert.equal((await watch.tick()).observations[0]?.event, "ci_green");
+		writeFileSync(ready, "");
+	};
+	await Promise.all([publish(), h.run([job.dispatch(), h.awaitFile(ready), h.waitEvent(job.id, "agent_settled"),
+		{ kind: "tool_calls", calls: [{ name: "cp_send", args: { job_id: job.id, message: "Read the CI receipt and report." } }] },
+		h.waitEvent(job.id, "envelope_received", 2)])]);
+	const results = h.lines<{ tool: string; result: { contentItems: { text: string }[] } }>("tool-results.jsonl");
+	assert.ok(results.filter(r => r.tool === "gh_read").at(-1)?.result.contentItems.some(i => i.text.includes(`${FORGE_PR_URL} on ${h.git(job.id, "rev-parse", "HEAD")}: green`)));
+});
 
 test(
 	"ci evidence: wake, cp_integrate and the promote name only the current head's failing run, and none once it is gone",
@@ -254,6 +328,9 @@ test(
 			url: prUrl,
 			runs: [...green, run(5, h1, "completed", "success", "e2e"), run(6, h1, "completed", "failure"), run(8, "HEAD", "completed", "success")],
 		});
+		const receiptPath = join(stack.post.home, paths.runDir(jobId), "ci-completion.json");
+		rmSync(receiptPath);
+		mkdirSync(receiptPath);
 		const red = await stack.tickUntilChecked(jobId, "current failure");
 		assert.equal(red.observations.length, 1, JSON.stringify(red.observations));
 		const failed = red.observations[0] as CiObservation;
@@ -266,6 +343,7 @@ test(
 		assert.deepEqual(runRefs([...refused.facts, refused.reason].join("\n")), ["6"]);
 		const promote = await waitFor(() => stack.promptsTo(script).find((p) => p.includes(exact)), Boolean, { timeoutMs: 60_000, what: "the promote naming run 6" });
 		assert.deepEqual([...new Set(runRefs(promote as string))], ["6"]);
+		rmSync(receiptPath, { recursive: true });
 
 		// The promoted implementer pushes a fix: run 6 is now on a superseded head, and nothing may still name it.
 		const h2 = await waitFor(() => stack.remoteHead(jobId), (sha) => sha !== h1, { timeoutMs: 60_000, what: "the fix push" });
@@ -323,6 +401,8 @@ test(
 		stack.setGh(enterprise.jobId, { number: 71, url: gheUrl, runs: [run(16, "HEAD", "completed", "failure")] });
 		const red = await stack.tickUntilChecked(enterprise.jobId, "enterprise failure");
 		assert.deepEqual(red.observations.map((o) => [o.event, o.run_id, o.run_url]), [["ci_failed", 16, undefined]]);
+		const enterpriseReceipt = ciCompletion(join(stack.post.home, paths.runDir(enterprise.jobId)), gheUrl, stack.remoteHead(enterprise.jobId));
+		assert.ok(enterpriseReceipt?.includes(`${gheUrl} on ${stack.remoteHead(enterprise.jobId)}: failed`));
 		const wake = formatCiNotice(red.observations);
 		assert.ok(wake.includes("(run 16)"), wake);
 		assertNoRunLink(wake, "the enterprise wake");

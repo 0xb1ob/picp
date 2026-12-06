@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { ciStatusRepeatRefusal } from "../ci-wait.ts";
+import { ciCompletion } from "../ci-completion.ts";
 import { redactGithubTokens } from "../worker-credential-guard.ts";
 import type { SpikeJob } from "./native-guards.ts";
 
@@ -62,6 +63,7 @@ export function recordedPr(runDir: string): RecordedPr | undefined {
 }
 
 export const GH_READ_VERBS = [
+	"ci receipt",
 	"pr view", "pr list", "pr diff", "pr checks", "pr threads", "issue view", "issue list", "run view", "run list", "release view", "release list",
 	"repo view", "search prs", "search issues", "search commits", "api",
 ] as const;
@@ -228,7 +230,7 @@ export function ghReadDescription(owners: readonly string[] = []): string {
 		`repos/<owner>/<repo>/ (no graphql, no URL; a query goes in path). \`search prs|issues|commits\` take query terms in \`args\` and need a ` +
 		`repo:/org: qualifier or --repo/--owner. \`-R owner/repo\` reads another repo. Every repo or owner named must be this job's${theirs}. ` +
 		"`args` add read flags only: write, host, browser and watch flags and other positionals (but a release tag) are refused. " +
-		"One CI status snapshot per worker; never poll.";
+		"One live CI status snapshot per worker; never poll. After resuming, `ci receipt` reads the watcher's local observation for this PR and HEAD.";
 }
 
 /** The JSON schema of the arguments, the same limits as the Claude tool's `zod` shape. */
@@ -308,6 +310,12 @@ export function ghRead(job: ForgeJob, env: NodeJS.ProcessEnv = process.env, stat
 	return {
 		description: ghReadDescription(owners),
 		async run(args) {
+			if (args.verb === "ci receipt") {
+				if (Object.keys(args).some(k => k !== "verb" && args[k as keyof GhReadArgs] !== undefined)) return refuse("ci receipt takes no selectors");
+				const head = await exec("git", ["rev-parse", "HEAD"], job.worktree, readEnv);
+				const receipt = ciCompletion(job.runDir, recordedPr(job.runDir)?.url, head.out);
+				return { text: receipt ?? "No matching CI observation for this PR and HEAD.", isError: false };
+			}
 			if (args.verb === "pr threads") return threads(args);
 			const extra = args.args ?? [];
 			const parsed = ghReadRefusal(args.verb, extra, args.path);
