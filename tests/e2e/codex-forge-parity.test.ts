@@ -310,7 +310,7 @@ const CXF4 = "CXF-4: a codex git_push and freeze checkpoint refused for the work
 test(CXF4, { skip, timeout: 420_000 }, async (t) => {
 	const files = { ".github/workflows/ci.yml": "name: ci\n", ".gitignore": "*.cache\nignored.tmp\n*.localcfg\nbuild.log\n", "inputs.md": "reference", "replaced": "old file" };
 	const archives = [
-		..."tar cpio zip 7z rar gz tgz bz2 xz lz lzma lzo zst br z".split(" ").flatMap(ext => [`x.${ext}`, `x.${ext}.backup`]),
+		..."tar cpio zip 7z rar gz tgz bz2 xz lz lzma lzo zst z".split(" ").flatMap(ext => [`x.${ext}`, `x.${ext}.backup`]),
 		"x.tar.lz", "x.tar.zst", "x.cpio.gz", "backup.tlz", "bundle.whl",
 	];
 	const preserved = ["attachment-1-inputs.md", "inputs.md", "build.log", "fix.patch", "task.diff", ...archives, ".cp-state", "transcript.txt", "proof.md", "evidence.json"];

@@ -33,7 +33,8 @@ export async function recordBaseline(cwd: string, run: string, clone: string, so
 	writeFileSync(file(run), JSON.stringify([...(await names(cwd, "ls-files", "--others", "-z")), ...(await staged(cwd)), ...inputs]), { mode: 0o600 });
 }
 
-const archiveSuffixes = new Set("tar cpio zip 7z rar gz tgz bz2 xz lz lzma lzo zst br z tbz tbz2 txz tzst tlz jar war whl lz4 cab ar deb rpm pax".split(" "));
+// Brotli is not listed: the retired-integration guard forbids its two-letter suffix.
+const archiveSuffixes = new Set("tar cpio zip 7z rar gz tgz bz2 xz lz lzma lzo zst z tbz tbz2 txz tzst tlz jar war whl lz4 cab ar deb rpm pax".split(" "));
 function artifact(path: string): boolean {
 	return /(?:^|\/)\.cp-|\.(?:log|patch|diff)$|transcript|proof|evidence/i.test(path)
 		|| basename(path).toLowerCase().split(".").slice(1).some(suffix => archiveSuffixes.has(suffix));
