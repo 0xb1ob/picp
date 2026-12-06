@@ -74,10 +74,13 @@ export async function prepareNodeDeps(worktree: string, ports: DepsPorts = defau
 	return {
 		outcome: "failed",
 		detail,
-		note: `Dependencies in this worktree may be stale: ${detail}. Run \`npm ci\` yourself before trusting typecheck or tests. ` +
-			`If it still fails, a local run proves nothing. ${handoff} ${MERGE_GATING}`,
+		note: `Dependencies in this worktree may be stale: ${detail}. ${NO_WORKER_INSTALL} ${handoff} ${MERGE_GATING}`,
 	};
 }
+
+/** No pinned offline install exists (C1 provides none), so a failed host install is never retried by the worker. */
+export const NO_WORKER_INSTALL = "The host install failed and no offline install is provided: do not run `npm ci`, `npm install` "
+	+ "or any other network-capable install yourself; a local typecheck or test run proves nothing here.";
 
 /** The real merge gate, stated so no brief implies integration enforces a command-to-check mapping. */
 export const MERGE_GATING = "Until slice 1's C2 lands, merging is gated only by the default-branch required checks on the exact pushed head; "

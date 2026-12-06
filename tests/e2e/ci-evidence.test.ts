@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { actionsCheckIdentity, readActionsCi } from "../../src/actions-ci.ts";
-import { MERGE_GATING } from "../../src/worktree-deps.ts";
+import { MERGE_GATING, NO_WORKER_INSTALL } from "../../src/worktree-deps.ts";
 import { CiWatch, formatCiNotice, type CiObservation } from "../../src/ci-watch.ts";
 import { ciCompletion } from "../../src/ci-completion.ts";
 import { codexWorkerHome, FORGE_PR_URL } from "../harness/codex-worker.ts";
@@ -305,6 +305,9 @@ for (const [name, c] of Object.entries(DEPS_CASES)) {
 		assert.ok(brief.includes("merging is gated only by the default-branch required checks on the exact pushed head"), brief);
 		assert.doesNotMatch(brief, /required CI|must pass|handed off to parent integration|parent owns CI verification|integration (?:verifies|enforces) (?:the|each) mapped/);
 		assert.deepEqual(JSON.parse(readFileSync(join(s.post.home, paths.requiredCommandsFile(jobId)), "utf8")), mapped ? commands : null);
+		// After a failed host install no case, blocked or pushing, tells the worker to retry a network-capable install.
+		assert.ok(brief.includes(NO_WORKER_INSTALL), brief);
+		assert.doesNotMatch(brief, /Run `npm ci` yourself|If it still fails/);
 		if (!mapped) {
 			assert.ok(brief.includes(`No approved command-to-check mapping exists for this project: ${blocked}`), brief);
 			return;
