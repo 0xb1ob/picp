@@ -42,6 +42,7 @@ import { projectBaseBranch } from "./forge-runtime.ts";
 import type { NativeDriver } from "./worker-driver.ts";
 import { type FleetStore, isPidAlive } from "./fleet.ts";
 import { loadProfile } from "./profiles.ts";
+import { recordedPrReentry } from "./pr-bind.ts";
 import { type ModelProbe, RoutingError } from "./routing.ts";
 import { respawnRoute, type RespawnRoute } from "./reroute.ts";
 import { snapshotPickedAttempt } from "./operator-model-pick.ts";
@@ -452,7 +453,8 @@ export class Reviver {
 					: record.phase === "failed"
 						? `${jobId} is failed (${record.failure?.class ?? "no class recorded"}); continue it on its original lease with ` +
 							`cp_revive ${jobId} continue_failed:true (plan first) \u2014 never a takeover job or a fresh dispatch`
-						: `${jobId} is ${record.phase}; only a held, waiting or (with continue_failed) failed job with a dead worker is revivable`,
+						: `${jobId} is ${record.phase}; only a held, waiting or (with continue_failed) failed job with a dead worker is revivable` +
+							(record.phase === "done" ? recordedPrReentry(this.#options.home, record) : ""),
 			);
 		}
 

@@ -66,6 +66,7 @@ for (const state of ["clean", "unregistered", "archived", "denied", "corrupt", "
 		if (state === "denied") { assert.deepEqual(findings.map((f) => f.code), [code]); assert.match(rendered, /project demo is denied/); assert.match(rendered, /fix: the operator removes demo from deny_projects/); }
 		if (state === "corrupt") { assert.deepEqual(findings.map((f) => f.code), [code]); assert.ok(rendered.includes(join(b.home, LAYOUT.mandateDefaultsFile))); assert.match(rendered, /is not valid JSON/); }
 		if (state === "dirty-primary") assert.deepEqual(findings.map((f) => f.code), [code]);
+		if (state === "branch") { assert.doesNotMatch(rendered, /delete|remove/); assert.match(rendered, /pr <n>/); }
 		if (state === "foreign") assert.match(rendered, /treehouse return --force/);
 		if (state === "contention") { assert.ok(!findings.some((f) => f.code === "fetch_failed")); assert.match(rendered, /contention|retry/i); }
 		if (state === "unreachable") assert.ok(!findings.some((f) => f.code === "fetch_contention"));
