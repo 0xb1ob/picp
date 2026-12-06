@@ -320,7 +320,7 @@ const amend = (s: Stack, jobId: string) => {
 	return addTaskAddendum({ ledger: s.post.ledger(), jobId, text: "Also update README.md.", quote, reason: "operator scope", operatorTexts: [quote] });
 };
 
-for (const change of ["send", "addendum", "addendum-legacy", "addendum-at-merge", "record-missing-at-merge", "record-unreadable-at-merge"] as const) {
+for (const change of ["send", "addendum", "addendum-legacy", "addendum-at-merge", "record-missing-at-merge", "record-unreadable-at-merge", "fleet-row-missing-at-merge"] as const) {
 	test(`landing final fix: a promoted fix voids on a competing ${change}, never merging on the old approval`, { skip: SKIP, timeout: 120_000 }, async (t) => {
 		// The promote already owns generation 2 and the worker is mid-fix: a direct steer needs no reopen and an
 		// addendum moves no counter, so only the send-side void and the acceptance digest keep the fix head from merging.
@@ -354,14 +354,17 @@ for (const change of ["send", "addendum", "addendum-legacy", "addendum-at-merge"
 			// While cp_integrate awaits the reminder withdrawal, after its review gate admitted the fix: the operator
 			// amends, or the promotion record is lost or torn.
 			const file = join(s.home, finalFixFile(live.jobId));
-			const late = async () => (change === "addendum-at-merge" ? amend(s, live.jobId) : change === "record-missing-at-merge" ? rmSync(file) : writeFileSync(file, "{"));
+			const dropRow = () => s.post.fleet.mutate((jobs) => void jobs.splice(jobs.findIndex((job) => job.job_id === live.jobId), 1));
+			const late = async () => (change === "addendum-at-merge" ? amend(s, live.jobId) : change === "record-missing-at-merge" ? rmSync(file)
+				: change === "fleet-row-missing-at-merge" ? dropRow() : writeFileSync(file, "{"));
 			const withdraw = s.post.awaiting.withdraw.bind(s.post.awaiting);
 			s.post.awaiting.withdraw = async (id: string) => (await late(), withdraw(id));
 		}
 		const result = await s.post.integrate({ jobId: live.jobId });
 		assert.notEqual(result.step, "merge", JSON.stringify(result));
 		const expected = { send: /is void: a direct send/, addendum: /is void: conflicting acceptance/, "addendum-legacy": /is void: the original acceptance cannot be verified/,
-			"addendum-at-merge": /is void: conflicting acceptance/, "record-missing-at-merge": /cannot be revalidated at merge issuance/, "record-unreadable-at-merge": /cannot be revalidated at merge issuance/ }[change];
+			"addendum-at-merge": /is void: conflicting acceptance/, "record-missing-at-merge": /cannot be revalidated at merge issuance/, "record-unreadable-at-merge": /cannot be revalidated at merge issuance/,
+			"fleet-row-missing-at-merge": /cannot be revalidated at merge issuance/ }[change];
 		assert.match(result.reason, expected);
 		assert.deepEqual(mergedCalls(s.ghCalls()), [], "green CI on the fix head never merges once the fix is void");
 	});
@@ -462,4 +465,55 @@ test("landing final fix: a promote claim the parent never confirmed surfaces ins
 	assert.match(result.reason, /never confirmed delivered/);
 	assert.equal(s.post.fleet.require(live.jobId).supersessions, undefined, "nothing was promoted");
 	assert.deepEqual(mergedCalls(s.ghCalls()), []);
+});
+
+test("landing final fix: a shallow boundary at the fix commit never voids a valid approval", { skip: SKIP, timeout: 120_000 }, async (t) => {
+	// The integration clone holds the fix commit as a shallow boundary, so rev-list reports it parentless; its own
+	// parent header still names the capped head, so the approved fix stays valid and its merge is issued.
+	const s = await startStack(t);
+	const live = await s.held("final fix shallow boundary", 182, { repair: true });
+	approveFinalFix(s, live);
+	s.setGh({ integration: true, runs: [run(182, live.head, "completed", "success")] });
+	const promoted = await s.post.integrate({ jobId: live.jobId });
+	assert.equal(promoted.next, "resolve", promoted.reason);
+	await waitFor(() => s.post.fleet.require(live.jobId), (record) => record.phase === "held" && !!record.reported_at && record.supersessions === 1, { timeoutMs: 30_000, what: "the fix reports" });
+	const head = remoteHead(s, live.jobId);
+	assert.notEqual(head, live.head, "the fix pushed a new head");
+	const clone = s.post.registry.pathOf("demo");
+	git(clone, "fetch", "--quiet", "origin");
+	writeFileSync(join(clone, git(clone, "rev-parse", "--git-path", "shallow")), `${head}\n`);
+	assert.equal(git(clone, "rev-list", "--parents", "-n", "1", head), head, "rev-list sees no parent at the shallow boundary");
+	s.setGh({ runs: [run(183, head, "completed", "success")] });
+	const result = await s.post.integrate({ jobId: live.jobId });
+	assert.equal(readFinalFixRecord(s.home, live.jobId)?.invalidated, undefined, `the approval stands: ${result.reason}`);
+	assert.ok(mergedCalls(s.ghCalls()).some((call) => call.includes(head)), "the merge is issued for the fix head");
+});
+
+test("landing final fix: a competing reopen while the capped packet is built never anchors a final fix", { skip: SKIP, timeout: 120_000 }, async (t) => {
+	// The filed report is pinned before the subject is sampled. A direct send that reopens the job while diff-review
+	// still builds the packet (here: while it reads the PR evidence) moves that pin, so the review refuses unspawned.
+	const s = await startStack(t);
+	const live = await s.held("final fix packet reopen", 184);
+	for (let attempt = 1; attempt <= 4; attempt++) writeWindowPass(s.home, live.jobId, live.head, "2026-01-01T00:00:00Z", { attempt, verdict: "revise", model: "mock/reviewer", reasons: [`attempt ${attempt}`] });
+	const evidenceGate = join(s.home, "evidence-release");
+	s.setGh({ routes: [{ match: "pr view", replies: [{ pass: true, untilFile: evidenceGate }] }] });
+	const reviewer = s.provider.addScript("s10-packet-reviewer", [{ kind: "tool_calls", calls: [{ name: "report_verdict", args: {
+		job_id: live.jobId, verdict: "revise", flags: { destructive_scope: false, scope_growth: false, blocking_unknowns: false },
+		reasons: ["[severity: high] [confidence: high] S10 packet finding"], revisions: ["[severity: high] [confidence: high] Fix it."],
+	} }] }]);
+	s.agentDir.writeModels(s.provider);
+	routeNamed(s.home, [reviewer]);
+	await waitFor(() => s.post.manager.get(live.jobId)?.worker.busy, (busy) => busy === false, { timeoutMs: 30_000, what: "the worker settles" });
+	const review = s.post.diffReview({ jobId: live.jobId, model: reviewer });
+	review.catch(() => undefined);
+	try {
+		await waitFor(() => s.ghCalls().some((call) => call.startsWith("pr view")), Boolean, { timeoutMs: 30_000, what: "diff-review reads the PR evidence" });
+		const direct = await s.post.send({ jobId: live.jobId, message: "Operator: also tidy change.txt." });
+		assert.equal(direct.superseded?.generation, 1, "the direct send reopened the filed report");
+	} finally {
+		writeFileSync(evidenceGate, "release");
+	}
+	await assert.rejects(review, /filed report changed while the review packet was built/);
+	assert.equal(new CheckpointStore(s.home, { kind: "final_fix" }).get(live.jobId, { scope: live.head.slice(0, 12) }), undefined, "no final fix anchors on it");
+	assert.equal(s.provider.requests("s10-packet-reviewer").length, 0, "no reviewer was spawned");
 });

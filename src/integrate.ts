@@ -1861,8 +1861,8 @@ export class Integrator {
 			return this.#write({ jobId, branch, step: "start", next: "resolve", facts: [...input.facts, fact], prUrl, ...(head ? { headSha: head } : {}),
 				reason: `${jobId}: ${fact}. The implementer is already working; wait for its report. Nothing was merged and no further promotion was sent.` });
 		}
-		const fixRefusal = head && record ? finalFixMergeRefusal(this.#options.home, record, head, prUrl, input.facts) : undefined;
-		if (fixRefusal) return this.#write({ jobId, branch, step: "review", next: "surface", facts: [...input.facts, "final fix no longer accepted at merge issuance"], prUrl, headSha: head, reason: fixRefusal });
+		const fixRefusal = finalFixMergeRefusal(this.#options.home, { jobId, job: record, head, prUrl, facts: input.facts });
+		if (fixRefusal) return this.#write({ jobId, branch, step: "review", next: "surface", facts: [...input.facts, "final fix no longer accepted at merge issuance"], prUrl, ...(head ? { headSha: head } : {}), reason: fixRefusal });
 		const report = readLiveReport(this.#options.home, jobId);
 		if (report.state === "absent" || report.state === "done") return undefined;
 		const generation = (record?.supersessions ?? 0) + 1;

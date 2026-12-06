@@ -414,9 +414,11 @@ export async function finalFixGate(
 async function fixBaseRefusal(home: string, fix: { capped: DiffVerdict; record?: FinalFixRecord }, head: string, git: Git, now: Date): Promise<string | undefined> {
 	const { capped, record } = fix;
 	await git(["fetch", "--quiet", "origin"]);
-	const listed = await git(["rev-list", "--parents", "-n", "1", head]);
-	if (listed.status !== 0) return `${capped.job_id}: the final fix ${head.slice(0, 12)} cannot be checked against the capped head (git rev-list failed). Nothing was merged.`;
-	const parents = listed.stdout.trim().split(/\s+/).slice(1);
+	// The commit object's own parent headers: rev-list --parents reports none at a shallow boundary.
+	const object = await git(["cat-file", "commit", head]);
+	if (object.status !== 0) return `${capped.job_id}: the final fix ${head.slice(0, 12)} cannot be checked against the capped head (git cat-file failed). Nothing was merged.`;
+	const headers = object.stdout.split("\n\n")[0] ?? "";
+	const parents = headers.split("\n").filter((line) => line.startsWith("parent ")).map((line) => line.slice("parent ".length).trim());
 	if (parents.length === 1 && same(parents[0], capped.head_sha)) return undefined;
 	const reason = `the reported fix ${head.slice(0, 12)} is not one commit directly on the capped head ${capped.head_sha.slice(0, 12)} (parents: ${parents.map((sha) => sha.slice(0, 12)).join(", ") || "none"}), so an unreviewed base would merge with it`;
 	if (record) writeRecord(home, { ...record, invalidated: { at: isoTimestamp(now), reason } });
@@ -424,10 +426,11 @@ async function fixBaseRefusal(home: string, fix: { capped: DiffVerdict; record?:
 }
 
 /** Merge issuance: a final fix bound to `head`, or one that admitted this call's review gate, must still be accepted. */
-export function finalFixMergeRefusal(home: string, job: FleetRecord, head: string, prUrl: string, facts: string[]): string | undefined {
-	const record = readFinalFixRecord(home, job.job_id);
-	if (!record?.fix_head || !same(record.fix_head, head)) {
-		return admitted.has(facts) ?`${job.job_id}: the final fix that admitted ${head.slice(0, 12)} cannot be revalidated at merge issuance (its record is missing, unreadable or names another head). Nothing was merged.` : undefined;
+export function finalFixMergeRefusal(home: string, input: { jobId: string; job: FleetRecord | undefined; head: string | undefined; prUrl: string; facts: string[] }): string | undefined {
+	const { jobId, job, head, prUrl, facts } = input;
+	const record = readFinalFixRecord(home, jobId);
+	if (!job || !head || !record?.fix_head || !same(record.fix_head, head)) {
+		return admitted.has(facts) ? `${jobId}: the final fix that admitted ${head?.slice(0, 12) ?? "this merge"} cannot be revalidated at merge issuance (its fleet row, head or record is missing, unreadable or names another head). Nothing was merged.` : undefined;
 	}
 	const fix = resolveFinalFix(home, job, head, { prUrl });
 	return fix.state === "accepted" ? undefined : fix.state === "none" ? `${job.job_id}: the final fix bound to ${head.slice(0, 12)} no longer resolves. Nothing was merged.` : fix.reason;
