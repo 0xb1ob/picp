@@ -299,6 +299,33 @@ test("S29: failed preflight does not bind a refused task file", { timeout: 120_0
 	assert.equal(retry[0]?.result.details?.state, "dispatched", JSON.stringify(retry));
 	assert.equal(readFileSync(join(b.home, paths.originalTaskFile(job.id)), "utf8"), "corrected B");
 });
+// S8: the brief named one directory plus "Codex: use read_input", so a pi worker never opened the frozen files.
+// A mocked pi worker now reads every listed absolute path with its own read tool and gets the frozen bytes back.
+test("S29: a pi worker reads every frozen input from the absolute paths in its brief", { timeout: 120_000 }, async (t) => {
+	const b = await dispatchS29(t), artifacts = join(b.home, LAYOUT.artifacts);
+	const job = await b.ledger.create({ title: "frozen reads", project: "demo", delivery: "local", kind: "ship" });
+	const task = `Ship the slice ${job.id}.\n`, report = `# Plan ${job.id}\n\nPR6 body.\n`;
+	mkdirSync(artifacts, { recursive: true });
+	writeFileSync(join(b.home, "task.md"), task);
+	writeFileSync(join(artifacts, "report.md"), report);
+	const listed = (request: { body: { messages?: unknown } }) => [...JSON.stringify(request.body.messages).matchAll(/- (\/[^\s"\\]+\/approved-inputs\/[a-f0-9]{64}\/[^\s"\\]+)/g)].map(m => m[1]!);
+	const model = b.provider.addScript("frozen-reader", [
+		{ kind: "tool_calls", calls: [0, 1].map(i => ({ name: "read", args: (request: { body: { messages?: unknown } }) => ({ path: listed(request)[i] }) })) },
+		{ kind: "text", text: "read both" },
+	]);
+	const ends = await b.run([{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task_file: "task.md", attachments: [join(artifacts, "report.md")], model } }] }]);
+	assert.equal(ends[0]?.result.details?.state, "dispatched", JSON.stringify(ends));
+	const brief = readFileSync(join(b.home, paths.briefFile(job.id)), "utf8");
+	const frozen = listed({ body: { messages: brief } });
+	assert.deepEqual(frozen.map(p => p.split("/").at(-1)), ["task.md", "attachment-1-report.md"]);
+	assert.match(brief, /Codex: read_input/);
+	const reads = await waitFor(() => b.provider.requests("frozen-reader"), (seen) => seen.length >= 2, { timeoutMs: 60_000, what: "worker read results" });
+	const results = (reads[1]!.body.messages ?? []).filter(m => m.role === "tool").map(m => String(m.content));
+	for (const [i, body] of [task, report].entries()) {
+		assert.equal(readFileSync(frozen[i]!, "utf8"), body);
+		assert.ok(results[i]?.includes(body.trim()), `worker read ${frozen[i]}: ${results[i]}`);
+	}
+});
 test("S29: relative artifact handover preserves bytes while inline credentials refuse without echo", { timeout: 120_000 }, async (t) => {
 	const b = await dispatchS29(t);
 	const secret = "sk-ant-" + "abcdefghijklmnopqrstuvwxyz0123456789";

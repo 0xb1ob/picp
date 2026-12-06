@@ -1,0 +1,1 @@
+- S8: a dispatch brief lists every frozen approved input as an absolute path, read with the worker's own file-read tool; `read_input` is named only for Codex.
