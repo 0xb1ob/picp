@@ -195,6 +195,9 @@ test("S29 authority: headless public dispatch preserves planner provenance and c
 		routeNamed(b.home, [model]);
 		await assert.rejects(post.dispatch({ jobId: assessed.id, task, model, ...destructive }), /risk:high under ask_on/);
 		assert.equal(post.fleet.get(assessed.id), undefined);
+		routeNamed(b.home, [model]);
+		await assert.rejects(post.dispatch({ jobId: assessed.id, task, model, ...destructive }), /risk:high under ask_on/);
+		assert.equal(new EscalationStore({ home: b.home }).list({ jobId: assessed.id }).length, 1, "a repeated assessed high gates once");
 	});
 	await t.test("planner low warns with provenance", async () => {
 		const planned = await b.ledger.create({ title: "planner low", project: "demo", delivery: "local", kind: "ship" });

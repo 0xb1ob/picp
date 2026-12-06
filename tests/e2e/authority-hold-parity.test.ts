@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { CommandPost } from "../../src/command-post.ts";
-import { LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
+import { isoTimestamp, LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
 import { EscalationStore } from "../../src/escalation.ts";
 import { isGateWait, readPriorAttempts } from "../../src/gate.ts";
 import { initJobsDocument, requireJobLabels } from "../../src/ledger.ts";
@@ -384,6 +384,11 @@ test("H17: a replay of the unchanged gate attempt respects a replacement's relea
 	const records = (jobId: string) => new EscalationStore({ home: b.home }).list({ jobId }).length;
 	const kept = await releasedByReplacement(b, "replay");
 	(await b.single(`Approve ${kept.rep}.`, [[quote("approve", kept.rep, "approve", `Approve ${kept.rep}.`)]])).ok("approve");
+	// Journal times are whole seconds: order the replacement strictly before its answer, with no timer.
+	const file = join(b.home, LAYOUT.escalationsFile);
+	const journal = JSON.parse(readFileSync(file, "utf8")) as { items: { id: string; answered_at?: string }[] };
+	writeFileSync(file, JSON.stringify({ ...journal, items: journal.items.map((item) => item.id === kept.rep
+		? { ...item, created_at: isoTimestamp(new Date(Date.parse(item.answered_at!) - 1000)) } : item) }));
 	const fresh = await b.ship("fresh covered ship");
 	const before = records(kept.research_id);
 	// Before the fix the replay re-raised the released policy verdict as a new, unreleased hold that refused the ship.
@@ -418,10 +423,10 @@ test("H18: cp_decide refuses an off-menu answer on a hold and writes nothing; ap
 		options: [{ id: "approve", label: "approve", consequence: "proceed", cost: "none" }], recommended: "approve" });
 	const journal = () => readFileSync(join(b.home, LAYOUT.escalationsFile), "utf8");
 	const before = journal();
-	const off = await b.single(`Override ${held.rep}.`, [[quote("override", held.rep, "override", `Override ${held.rep}.`)]]);
+	const off = await b.single(`Replan ${held.rep}.`, [[quote("replan", held.rep, "replan", `Replan ${held.rep}.`)]]);
 	assert.deepEqual([store().get(held.rep)?.status, store().get(held.rep)?.answer], ["open", undefined], "H18: the replacement stays open and unanswered");
 	assert.equal(journal(), before, "H18: the refusal writes nothing");
-	off.failed("override", new RegExp(`${held.rep}: \\\\"override\\\\" is not one of its options; answer with approve or deny naming ${held.rep}`));
+	off.failed("replan", new RegExp(`${held.rep}: \\\\"replan\\\\" is not one of its options; answer with override or approve or deny naming ${held.rep}`));
 	const refused = await b.single("Dispatch the ship.", [[dispatch("held", fresh)]]);
 	refused.failed("held", new RegExp(`${fresh}: refused before lease — authority hold`));
 	b.untouched(fresh);
