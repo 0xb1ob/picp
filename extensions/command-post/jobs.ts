@@ -489,7 +489,7 @@ export function registerJobs(pi: ExtensionAPI, ports: JobsRegistration): void {
 		description:
 			"The job ledger: create a job (project + delivery labels are the dispatchability contract), show/list/ready/blocked, history (closed jobs, newest close first, paged, q/since/until search), " +
 			"claim, update, comment, amend scope with a verified operator quote, add or remove a blocking dependency, close or drop with a reason. Pipelines come from cp_pipeline, " +
-			"Q&A jobs from cp_ask; cp_teardown closes finished research and a done ship with no PR, cp_integrate a PR ship; a live worker is refused here.",
+			"Q&A jobs from cp_ask; cp_teardown closes finished research and a done ship with no PR (a blocked one reopens for a decision), cp_integrate a PR ship; a live worker is refused here.",
 		promptSnippet: "Record and query jobs in the ledger: create/show/list/history/ready/blocked/claim/update/comment/amend/dep_add/dep_remove/close/drop (cp_job)",
 		promptGuidelines: [
 			"Every job needs project (a registered name) and delivery (pr|local); add kind ship|research when it helps routing.",

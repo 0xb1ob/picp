@@ -160,6 +160,8 @@ test("research ledger close: a startup sweep whose fleet read throws journals le
 	const ledger: TeardownLedger = {
 		list: async () => { ledgerCalls += 1; return []; },
 		close: async () => { ledgerCalls += 1; },
+		update: async () => { ledgerCalls += 1; },
+		comment: async () => { ledgerCalls += 1; },
 	};
 	const teardown = new Teardown({ home: b.home, fleet, leases, manager: b.manager, runs: b.runs, ledger: () => ledger, journal: (input) => journaled.push(input) });
 	const outcome = await teardown.retryLedgerCloses();

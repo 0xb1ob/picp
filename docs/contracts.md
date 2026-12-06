@@ -3349,7 +3349,12 @@ research with no such reason closes as `torn down unreported`, and a ship (scrip
 no recorded PR closes as `torn down <merged|merged_head_deleted|landed_by_git|unlanded>: done — <summary headline>`.
 A ship with a recorded PR (binding, filed `pr_url`, PR receipt or the run's forge file) stays open for `cp_integrate`,
 and the result carries `reentry: "cp_dispatch <id> pr <n>"` unless that exact head merged. A blocked or unreported
-ship without a PR stays open: its recovery is a same-id re-dispatch (operator retry, `cp_pipeline recover`).
+ship without a PR returns to `open` with a `torn-down:blocked|unreported` label and a comment
+`torn down (<forced|gated>), <blocked|unreported>: <first blocker, headline, failure or "no report filed">`
+(`ledger_reopened` on the result). After teardown the row is never in_progress: `cp_next` lists it as a `blocked:`
+row "waiting on a decision" with that comment and never recommends dispatching it, so nothing re-dispatches it
+unattended. An explicit same-id `cp_dispatch` (operator retry, `cp_pipeline recover`) claims it and drops the label;
+the run dir's recovery-attempt counter is kept, so a same-id re-dispatch never re-grants a spent attempt.
 
 Order: gates → **worker shutdown (observed close)** → lease return → fleet
 `done` → ledger close → optional artifact cleanup. T17 amendment to the ported order (lease

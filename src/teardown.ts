@@ -39,7 +39,7 @@
  * claim; an unknown proof is `landing_unverified`. `force` still claims nothing.
  *
  * Order matters: gates → graceful worker shutdown with an **observed** close →
- * lease return → fleet `done` → ledger close (research, or a done ship with no PR) → artifact cleanup.
+ * lease return → fleet `done` → ledger close, or reopen for a decision (S10) → artifact cleanup.
  *
  * T17 amendment to the ported order (which returned the lease first): the
  * worker's cwd *is* the worktree, and `treehouse return` terminates lingering
@@ -172,6 +172,8 @@ export interface TeardownResult {
 	ledger_closed?: true;
 	/** S10: a ship with a recorded PR keeps its ledger row open; this resumes it on the PR head. */
 	reentry?: string;
+	/** S10: a blocked or unreported ship's row went back to `open` for a decision; the comment recorded on it. */
+	ledger_reopened?: string;
 	/** cp-c1ur N18: gitignored paths the returned worktree still holds (dependency installs excepted). */
 	ignored?: string[];
 	/** Why those entries could not be listed. */
@@ -375,6 +377,7 @@ export class Teardown {
 			...(!isScriptFleetRecord(record) && record.reported_at === undefined ? { unreported: true as const } : {}),
 			...(ledgerClose.failed[0] ? { ledger_close_error: ledgerClose.failed[0].error } : {}),
 			...(prNumber ? { reentry: `cp_dispatch ${jobId} pr ${prNumber}` } : {}),
+			...(ledgerClose.reopened?.[0] ? { ledger_reopened: ledgerClose.reopened[0].note } : {}),
 			...(ignored && "error" in ignored ? { ignored_error: ignored.error } : {}),
 			...(ignored && "entries" in ignored && ignored.entries.length ? { ignored: ignored.entries } : {}),
 			...(exitCode !== undefined ? { exit_code: exitCode } : {}),

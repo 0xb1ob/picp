@@ -17,6 +17,7 @@ import {
 import { AwaitingStore } from "./awaiting.ts";
 import { isPidAlive, readRunObservation } from "./fleet.ts";
 import { HUMAN_REVIEW_SUBJECT } from "./human-handoff.ts";
+import { TORN_DOWN_LABELS } from "./ledger-filter.ts";
 import { readMergeReceipt } from "./merges.ts";
 import { readEventLog, readStatusFile } from "./run-artifacts.ts";
 import type { JobOwner } from "./job-claims.ts";
@@ -34,10 +35,12 @@ export interface TeardownCallOptions {
 	acceptUnreported?: string;
 }
 
-/** Just enough of `Ledger` to close a job's row after a successful teardown. */
+/** Just enough of `Ledger` to close or reopen a job's row after a successful teardown. */
 export interface TeardownLedger {
 	list(filter: { status: readonly JobStatus[] }): Promise<ReadonlyArray<{ id: string; status: string; updated_at: string }>>;
 	close(id: string, reason: string): Promise<unknown>;
+	update(id: string, patch: { status: "open"; addLabels: string[]; removeLabels: string[] }): Promise<unknown>;
+	comment(id: string, text: string): Promise<unknown>;
 }
 
 /** cp-t9yr F1: an unowned worker with a live pid — nothing here can observe its close, so no option skips this. */
@@ -109,7 +112,8 @@ export function formatTeardown(result: TeardownResult): string {
 		const why = result.killed_unreported ? "killed_unreported" : result.reason ?? "forced";
 		const note = result.unreported ? ` — no report was filed for ${result.job_id}: relay "no report", never a result` : "";
 		const ledger = result.ledger_close_error ? ` — ledger close failed (${result.ledger_close_error}); re-run cp_teardown ${result.job_id} to retry`
-			: result.reentry ? ` — the job stays open on its recorded PR; re-entry: ${result.reentry}` : "";
+			: result.reentry ? ` — the job stays open on its recorded PR; re-entry: ${result.reentry}`
+			: result.ledger_reopened ? ` — ledger row reopened for a decision (${result.ledger_reopened}); cp_next lists it` : "";
 		const landing = result.landing
 			? ` — git proof: HEAD ${result.landing.head.slice(0, 12)} content found in origin/${result.landing.base_branch} at ${result.landing.witness.slice(0, 12)} (${result.landing.method}); no PR/MR merge is claimed, so close the job with cp_job close ${result.job_id} and that reason`
 			: "";
@@ -126,6 +130,7 @@ export function formatTeardown(result: TeardownResult): string {
 
 export interface LedgerCloseOutcome {
 	closed: string[];
+	reopened?: Array<{ job_id: string; note: string }>;
 	failed: Array<{ job_id: string; error: string }>;
 }
 
@@ -146,18 +151,23 @@ export function closeResearchLedgers(home: string, records: readonly FleetRecord
 }
 
 /**
- * S10: the teardown event's own close. Research as above, else `torn down unreported`; a ship (scripts included) that
- * reported done with no recorded PR closes `torn down <landed reason|unlanded>: done — <summary>`. Any other ship stays
- * open: a recorded PR is its re-entry, and a blocked or unreported ship's recovery is a same-id re-dispatch.
+ * S10: the teardown event's ledger step. Research closes as above, else `torn down unreported`; a ship that reported done
+ * with no PR closes `torn down <landed reason|unlanded>: done — <summary>`; a PR ship stays in_progress (its re-entry). A
+ * blocked or unreported ship returns to `open` with a `torn-down:` label and a comment saying why, for cp_next to list.
  */
 export function closeTornDownLedgers(home: string, record: FleetRecord, getLedger: (() => TeardownLedger) | undefined,
 	journal: ((input: DurableWakeupInput) => void) | undefined, ship: { prRecorded: boolean; landed?: string }): Promise<LedgerCloseOutcome> {
 	return closeLedgers([record], getLedger, journal, (r) => {
 		if (r.kind === "research") return researchCloseReason(home, r) ?? "torn down unreported";
-		const envelope = readFiledEnvelope(home, r.job_id);
-		const done = r.reported_at !== undefined && (envelope ? envelope.status === "done" : isScriptFleetRecord(r) && !r.failure);
-		if (ship.prRecorded || !done) return undefined;
-		return `torn down ${ship.landed ?? "unlanded"}: done — ${envelope ? headline(envelope.summary).slice(0, 200) : "script exited 0"}`;
+		if (ship.prRecorded) return undefined;
+		const envelope = r.reported_at !== undefined ? readFiledEnvelope(home, r.job_id) : undefined;
+		const done = envelope ? envelope.status === "done" : r.reported_at !== undefined && isScriptFleetRecord(r) && !r.failure;
+		if (done) return `torn down ${ship.landed ?? "unlanded"}: done — ${envelope ? headline(envelope.summary).slice(0, 200) : "script exited 0"}`;
+		const blocker = envelope?.blockers?.[0];
+		const detail = envelope ? (typeof blocker === "string" ? blocker : blocker?.question ?? headline(envelope.summary))
+			: r.failure ? `${r.failure.class}: ${r.failure.message}` : "no report filed";
+		const state = envelope ? "blocked" : "unreported";
+		return { label: `torn-down:${state}`, note: `torn down (${r.closed_reason ?? "gated"}), ${state}: ${headline(detail).slice(0, 300)}` };
 	});
 }
 
@@ -167,8 +177,11 @@ function researchCloseReason(home: string, r: FleetRecord): string | undefined {
 	return envelope && derivedCloseReason(r, envelope, latestGateVerdict(home, r.job_id));
 }
 
+/** A close reason, or a reopen to `open` under `label` with `note` as its comment. */
+type LedgerStep = string | { label: string; note: string };
+
 async function closeLedgers(records: readonly FleetRecord[], getLedger: (() => TeardownLedger) | undefined,
-	journal: ((input: DurableWakeupInput) => void) | undefined, reasonOf: (r: FleetRecord) => string | undefined): Promise<LedgerCloseOutcome> {
+	journal: ((input: DurableWakeupInput) => void) | undefined, reasonOf: (r: FleetRecord) => LedgerStep | undefined): Promise<LedgerCloseOutcome> {
 	const outcome: LedgerCloseOutcome = { closed: [], failed: [] };
 	const due = records.flatMap((r) => {
 		const reason = r.phase === "done" && r.closed_at !== undefined ? reasonOf(r) : undefined;
@@ -187,8 +200,15 @@ async function closeLedgers(records: readonly FleetRecord[], getLedger: (() => T
 		const row = rows.get(r.job_id);
 		if (!row || Date.parse(row.updated_at) > Date.parse(r.closed_at ?? "")) continue;
 		try {
-			await ledger?.close(r.job_id, reason.slice(0, 900));
-			outcome.closed.push(r.job_id);
+			if (typeof reason === "string") {
+				await ledger?.close(r.job_id, reason.slice(0, 900));
+				outcome.closed.push(r.job_id);
+			} else {
+				const removeLabels = TORN_DOWN_LABELS.filter((label) => label !== reason.label);
+				await ledger?.update(r.job_id, { status: "open", addLabels: [reason.label], removeLabels });
+				await ledger?.comment(r.job_id, reason.note);
+				(outcome.reopened ??= []).push({ job_id: r.job_id, note: reason.note });
+			}
 		} catch (error) {
 			outcome.failed.push({ job_id: r.job_id, error: firstLine(error) });
 		}

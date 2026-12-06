@@ -62,7 +62,7 @@ import {
 	validateJobsDocument,
 } from "./contracts.ts";
 import { atomicWriteJson, canonicalDir, durableAppend, queued } from "./json-store.ts";
-import { filterJobs, LABEL_PREFIX, type ListFilter } from "./ledger-filter.ts";
+import { filterJobs, LABEL_PREFIX, type ListFilter, TORN_DOWN_LABELS } from "./ledger-filter.ts";
 import { deepFreeze, FileReadCache } from "./validated-text.ts";
 export { LABEL_PREFIX, type ListFilter } from "./ledger-filter.ts";
 
@@ -641,10 +641,12 @@ export class Ledger {
 		});
 	}
 
-	/** Dispatch claim: in_progress + the worker alias that holds it. Never a deferred job: reopening one is explicit. */
+	/** Dispatch claim: in_progress + the worker alias that holds it; it ends a teardown reopen. Never a deferred job. */
 	async claim(id: string, assignee: string): Promise<Job> {
-		if ((await this.show(id)).status === "deferred") throw new LedgerError(deferredRefusal(id));
-		return this.update(id, { status: "in_progress", assignee });
+		const job = await this.show(id);
+		if (job.status === "deferred") throw new LedgerError(deferredRefusal(id));
+		const removeLabels = job.labels.filter((label) => (TORN_DOWN_LABELS as readonly string[]).includes(label));
+		return this.update(id, { status: "in_progress", assignee, ...(removeLabels.length ? { removeLabels } : {}) });
 	}
 
 	/**
