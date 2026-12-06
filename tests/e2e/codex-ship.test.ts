@@ -117,6 +117,7 @@ test("CX-7a: a codex ship job commits, pushes only its branch, opens a draft PR,
 	assert.equal(readRunStatus(h.b.home, job.id).usage.cost_usd, 0);
 	assert.match(readFileSync(join(h.b.home, paths.runDir(job.id), "codex-system-prompt.md"), "utf8"), new RegExp(CODEX_SHIP_ADDENDUM.slice(0, 60)));
 	assert.equal(h.session(job.id).base, "main", "the dispatch base reached the worker");
+	assert.equal(JSON.parse(readFileSync(join(h.b.home, paths.requiredCommandsFile(job.id)), "utf8")), null, "C1: no registry list");
 	await h.b.closeParents();
 	await workerGone(h, job.id);
 	await allScopesKilled(h);
@@ -142,6 +143,55 @@ test("Codex PR: a present executable with a failing check reports blocked", { sk
 	assert.equal(readFileSync(join(h.worktree(job.id), "check.exit"), "utf8"), "42");
 	assert.equal(envelope(h, job.id).status, "blocked");
 	assert.deepEqual(envelope(h, job.id).blockers, [`${check}: exit 42`]);
+	assertClean(h);
+});
+
+/** The operator's hand edit: `required_commands` on the one registered project in data/projects.json. */
+function requireCommands(h: H, required: unknown[]): void {
+	const file = join(h.b.home, LAYOUT.projectsFile);
+	const registry = JSON.parse(readFileSync(file, "utf8")) as { projects: Array<Record<string, unknown>> };
+	registry.projects[0]!.required_commands = required;
+	writeFileSync(file, JSON.stringify(registry));
+}
+
+// Scenario: only the host registry approves a required command's CI stand-in, frozen per ship job at dispatch
+//   Given data/projects.json lists a required command whose cwd leaves the repo, When cp_dispatch runs, Then it refuses
+//   naming the entry and freezes nothing; Given one mapped and one unmapped command, Then the run dir holds that list.
+test("C1: cp_dispatch freezes the registry's required commands and refuses an invalid entry by path", { skip, timeout: 300_000 }, async (t) => {
+	const h = await shipHome(t);
+	const job = await h.job("pr", "ship");
+	const frozen = join(h.b.home, paths.requiredCommandsFile(job.id));
+	const check = { workflow: ".github/workflows/ci.yml", workflow_revision: "a".repeat(40), app_id: 15368, job: "checks" };
+	const mapped = { argv: ["npm", "run", "typecheck"], cwd: ".", check };
+	const unmapped = { argv: ["npm", "test"], cwd: "packages/app" };
+	requireCommands(h, [{ ...unmapped, cwd: "../outside" }]);
+	const [refused] = (await h.run([job.dispatch({ task: "Add src/x.txt." })])).filter((end) => end.toolName === "cp_dispatch");
+	assert.equal(refused?.isError, true, text(refused));
+	assert.match(text(refused), /projects\/demo\/required_commands\/0: cwd/);
+	assert.equal(existsSync(frozen), false);
+	await h.b.closeParents();
+	// Only argv[0] must be nonempty: an empty positional argument is part of the exact command.
+	const emptyArg = { argv: ["test", "-z", ""], cwd: "." };
+	requireCommands(h, [mapped, unmapped, emptyArg]);
+	h.setScript({ turns: [[{ kind: "tool", tool: "report_result", arguments: h.shipReport(job.id, "pr", { status: "blocked", pr_url: undefined, summary: "nothing shipped", blockers: ["none"] }) }]] });
+	const [dispatched] = (await h.run([job.dispatch({ task: "Add src/x.txt." }), h.awaitEnvelope(job.id)])).filter((end) => end.toolName === "cp_dispatch");
+	assert.notEqual(dispatched?.isError, true, text(dispatched));
+	assert.deepEqual(JSON.parse(readFileSync(frozen, "utf8")), [mapped, unmapped, emptyArg]);
+	assertClean(h);
+});
+
+// Scenario: two registry entries for one argv/cwd with different checks are a conflict, never a choice
+//   Given data/projects.json maps ["npm","test"] in "." to two different CI jobs, When cp_dispatch runs the ship job,
+//   Then it refuses naming both entries and freezes no snapshot.
+test("C1: cp_dispatch refuses conflicting mappings for one argv/cwd, naming both entries", { skip, timeout: 300_000 }, async (t) => {
+	const h = await shipHome(t);
+	const job = await h.job("pr", "ship");
+	const check = { workflow: ".github/workflows/ci.yml", workflow_revision: "a".repeat(40), app_id: 15368, job: "checks" };
+	requireCommands(h, [{ argv: ["npm", "test"], cwd: ".", check }, { argv: ["npm", "test"], cwd: ".", check: { ...check, job: "other" } }]);
+	const [refused] = (await h.run([job.dispatch({ task: "Add src/x.txt." })])).filter((end) => end.toolName === "cp_dispatch");
+	assert.equal(refused?.isError, true, text(refused));
+	assert.match(text(refused), /projects\/demo\/required_commands\/1: argv .* already listed at \/projects\/demo\/required_commands\/0/);
+	assert.equal(existsSync(join(h.b.home, paths.requiredCommandsFile(job.id))), false);
 	assertClean(h);
 });
 
