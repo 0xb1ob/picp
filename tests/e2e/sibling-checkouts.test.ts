@@ -432,3 +432,38 @@ test("SIB-7: a linked, hard-linked or FIFO pending note is discarded by cp_send 
 	assert.equal(lstatSync(secret).nlink, 1, "the source file is preserved and only the planted link went");
 });
 
+/** Dispatches an idle pi worker, plants a pending note by `plant(note)` (verified in the same step), then cp_sends. */
+async function plantAndSend(t: TestContext, title: string, plant: (note: string) => string) {
+	const b = await dispatchS29(t);
+	const job = await research(b, title);
+	const note = join(b.home, paths.siblingsNoteFile(job.id)), script = `note-${title.replaceAll(" ", "-")}`;
+	const worker = b.provider.addScript(script, [{ kind: "text", text: "idle" }, { kind: "text", text: "ack" }]);
+	const ends = await b.run([
+		dispatch(job.id, worker),
+		calls(bash("plant", `for i in $(seq 450); do grep -q agent_settled "${join(b.home, paths.eventsFile(job.id))}" 2>/dev/null && break; sleep 0.2; done; ${plant(note)}`)),
+		calls({ id: "send", name: "cp_send", args: { job_id: job.id, message: "continue-after-plant" } }),
+	]);
+	for (const end of ends) assert.notEqual(end.isError, true, JSON.stringify(end));
+	await waitFor(() => b.provider.requests(script).length, (count) => count >= 2, { timeoutMs: 60_000, what: "the request after cp_send" });
+	const bodies = b.provider.requests(script).map((request) => JSON.stringify(request.body));
+	assert.ok(bodies.some((body) => body.includes("continue-after-plant")), "the send was delivered");
+	assert.ok(gone(note) && gone(`${note}.claimed`), "the claimed entry was released");
+	const logged = readFileSync(logOf(b, job.id), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Payload).filter((line) => line.step === "note");
+	return { bodies, logged };
+}
+
+test("SIB-8: an oversized pending note is discarded with a log line and the send is still delivered", { skip, timeout: 300_000 }, async (t) => {
+	const { bodies, logged } = await plantAndSend(t, "oversized note",
+		(note) => `head -c 70000 /dev/zero | tr '\\0' x > "${note}" && printf OVERSIZED-NOTE-SENTINEL >> "${note}" && [ "$(stat -c %s "${note}")" -gt 65536 ]`);
+	assert.ok(!bodies.some((body) => body.includes("OVERSIZED-NOTE-SENTINEL")), "the oversized note never reached the model");
+	assert.equal(logged.length, 1);
+	assert.match(String(logged[0]?.error), /oversized note/);
+});
+
+test("SIB-9: a socket pending note (ENXIO on open) is discarded with a log line and the send is still delivered", { skip, timeout: 300_000 }, async (t) => {
+	const { logged } = await plantAndSend(t, "socket note",
+		(note) => `python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "${note}" && [ -S "${note}" ]`);
+	assert.equal(logged.length, 1);
+	assert.match(String(logged[0]?.error), /unsupported note: ENXIO/);
+});
+

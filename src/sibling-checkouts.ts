@@ -3,7 +3,7 @@
  * `origin/<base>` with no fetch, `.git`, symlinks or secret paths; one refresh per dispatch and revive.
  */
 import { execFile } from "node:child_process";
-import { appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { type JobKind, type Mandate, paths, SIBLINGS_DIR_ENV } from "./contracts.ts";
@@ -196,21 +196,33 @@ export function writeSiblingsNote(home: string, jobId: string, note: string): vo
 	writeFileSync(join(home, paths.siblingsNoteFile(jobId)), note, { flag: "wx" }); // never through a planted link
 }
 
+const NOTE_MAX_BYTES = 64 * 1024;
+
 /**
- * A singly linked regular file's text; undefined for a symlink, a hard link, a FIFO, a missing path or anything else.
- * O_NONBLOCK keeps a writerless FIFO from stalling the parent's event loop before fstat rejects it.
+ * A singly linked regular file's text, read at most NOTE_MAX_BYTES; anything else (a link, FIFO, socket, oversized
+ * file or any open error) is `why` it is unsupported. O_NONBLOCK keeps a writerless FIFO from stalling the parent.
  */
-function readRegular(file: string): string | undefined {
+function readNote(file: string): { text: string } | { why: string } {
 	let fd: number;
 	try {
 		fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 	} catch (error) {
-		if (["ENOENT", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? "")) return undefined;
-		throw error;
+		return { why: `unsupported note: ${(error as NodeJS.ErrnoException).code ?? String(error)}` };
 	}
 	try {
 		const stat = fstatSync(fd);
-		return stat.isFile() && stat.nlink === 1 ? readFileSync(fd, "utf8") : undefined;
+		if (!stat.isFile() || stat.nlink !== 1) return { why: "unsupported note: not a singly linked regular file" };
+		const buffer = Buffer.alloc(NOTE_MAX_BYTES + 1);
+		let length = 0;
+		while (length < buffer.length) {
+			const read = readSync(fd, buffer, length, buffer.length - length, null);
+			if (read === 0) break;
+			length += read;
+		}
+		if (length > NOTE_MAX_BYTES) return { why: `oversized note: more than ${NOTE_MAX_BYTES} bytes` };
+		return { text: buffer.toString("utf8", 0, length) };
+	} catch (error) {
+		return { why: `unsupported note: ${(error as NodeJS.ErrnoException).code ?? String(error)}` };
 	} finally {
 		closeSync(fd);
 	}
@@ -218,7 +230,7 @@ function readRegular(file: string): string | undefined {
 
 /**
  * Takes the pending pi revive note: an atomic rename, so concurrent sends never both carry it. `settle(true)` drops it
- * once delivered; `settle(false)` puts it back for the next send. A non-regular note is discarded, never read.
+ * once delivered; `settle(false)` puts it back. An unsupported note is logged, released and dropped: the send goes on.
  */
 export function claimSiblingsNote(home: string, jobId: string): { text: string; settle: (delivered: boolean) => void } | undefined {
 	const file = join(home, paths.siblingsNoteFile(jobId));
@@ -229,10 +241,17 @@ export function claimSiblingsNote(home: string, jobId: string): { text: string; 
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
 		throw error;
 	}
-	const text = readRegular(claimed);
-	if (text === undefined) {
-		rmSync(claimed, { recursive: true, force: true });
+	const note = readNote(claimed);
+	if ("why" in note) {
+		for (const step of [() => logFailure(home, jobId, "-", "note", note.why), () => rmSync(claimed, { recursive: true, force: true })]) {
+			try {
+				step();
+			} catch {
+				// Neither a failed log line nor a stuck entry may stop the send; the next refresh removes `.claimed`.
+			}
+		}
 		return undefined;
 	}
+	const text = note.text;
 	return { text, settle: (delivered) => (delivered ? rmSync(claimed, { force: true }) : renameSync(claimed, file)) };
 }
