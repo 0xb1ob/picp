@@ -70,13 +70,14 @@ test("R-wake: routineWake reads the fleet for envelope jobs, honours the kill sw
 test("R-relay: routineRelay checks overdue first and never quiets by age; a first escalation always triggers", () => {
 	const relay = (patch: Partial<BridgeRelay>): BridgeRelay => ({ kind: "wake", stale: false, text: "t", receipt: { level: null, reached: [] }, paths: [], ...patch });
 	const escalation = relay({ kind: "escalation", escalationId: "es-abcdef", stale: true });
-	assert.equal(routineRelay(relay({ kind: "escalation", escalationId: "es-abcdef" }), "esc:es-abcdef#2", true), false, "overdue first");
-	assert.equal(routineRelay(escalation, "esc:es-abcdef", false), false, "a first, aged (stale) escalation triggers");
-	assert.equal(routineRelay(escalation, "esc:es-abcdef#2", false), true, "an escalation whose id was already delivered");
-	assert.equal(routineRelay(relay({ kind: "error", stale: true }), "error:1", false), false, "a stale error");
-	assert.equal(routineRelay(relay({ stale: true }), "wake:1", false), false, "an old wake with no flag");
-	assert.equal(routineRelay(relay({ text: "[demo] HELD PR LANDED — cp-a" }), "wake:2", false), false, "a landing with no flag");
-	assert.equal(routineRelay(relay({ routine: true }), "wake:3", false), true, "a routine wake");
-	assert.equal(routineRelay(relay({ informational: true }), "wake:4", false), true, "an informational notice");
-	assert.equal(routineRelay(relay({ kind: "send", sendId: "ps-1", routine: true }), "send:ps-1", false), true, "a delegated ruling");
+	assert.equal(routineRelay(escalation, true, true), false, "overdue first, even when an earlier relay was acked");
+	assert.equal(routineRelay(escalation, false, false), false, "a first, aged (stale) escalation triggers");
+	assert.equal(routineRelay(escalation, false, false), false, "a refresh after a discard-only predecessor triggers");
+	assert.equal(routineRelay(escalation, false, true), true, "a refresh of an escalation the operator acked");
+	assert.equal(routineRelay(relay({ kind: "error", stale: true }), false, false), false, "a stale error");
+	assert.equal(routineRelay(relay({ stale: true }), false, false), false, "an old wake with no flag");
+	assert.equal(routineRelay(relay({ text: "[demo] HELD PR LANDED — cp-a" }), false, false), false, "a landing with no flag");
+	assert.equal(routineRelay(relay({ routine: true }), false, false), true, "a routine wake");
+	assert.equal(routineRelay(relay({ informational: true }), false, false), true, "an informational notice");
+	assert.equal(routineRelay(relay({ kind: "send", sendId: "ps-1", routine: true }), false, false), true, "a delegated ruling");
 });

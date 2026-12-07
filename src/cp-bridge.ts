@@ -24,7 +24,7 @@ import { PARENT_CONTROL_BUSY, PARENT_UNSETTLED, parentDiagnostic, type ParentDia
 export { QuotaCommandSchema, quotaCommandArgs } from "./quota-continuation-command.ts";
 import { DRAIN_DEFAULT_TIMEOUT_S, type DrainCause, drainArgs } from "./drain.ts";
 import { durableIdsFromMessage, isLandedContinuation, KILLED_UNREPORTED_WAKEUP_PREFIX } from "./wakeup-outbox.ts";
-import { isLandedNotice, isRelayOnlyNotice, relayOnlyMessage, wakeRulesEnabled } from "./wake-rules.ts";
+import { isLandedNotice, isRelayOnlyNotice, relayOnlyMessage } from "./wake-rules.ts";
 import { ParentDelivery } from "./parent-delivery.ts";
 import { cleanSegmentEnd, freshTurn, type TurnBuf, wakeSpans } from "./bridge-segments.ts";
 import { idleNextKey, idleWakeGate } from "./idle-wake.ts";
@@ -593,8 +593,8 @@ export class CpBridge {
 	}
 
 	#relayLanding(text: string): void {
-		const wakes = isLandedNotice(text) && wakeRulesEnabled(this.#home); // Q2: a landing is a requested result
-		if (this.#landedUnseen(text.replace(/^\[[^\]\n]+\] /, ""))) this.#emit({ kind: "wake", stale: false, text, receipt: climb(emptyReceipt(), "owner_observed"), paths: [], ...(wakes ? {} : { informational: true }) });
+		const informational = !isLandedNotice(text); // Q2: a landing is a requested result and wakes the operator
+		if (this.#landedUnseen(text.replace(/^\[[^\]\n]+\] /, ""))) this.#emit({ kind: "wake", stale: false, text, receipt: climb(emptyReceipt(), "owner_observed"), paths: [], ...(informational ? { informational } : {}) });
 	}
 	#onEvent(event: WorkerEvent): void {
 		// RPC notifications survive startup, when quiet custom-message events have no subscriber yet.

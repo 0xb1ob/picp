@@ -86,6 +86,25 @@ test("NO-2: an outbox relay starts a turn while idle, is acked once, never hande
 	for (const tag of ["NO2-SEEDED", "NO2-MID"]) assert.equal(history.filter((text) => text.includes(tag)).length, 1, `${tag} sits once in the context`);
 });
 
+// Scenario (quiet relays QR-5, Claude CLI path): Given routine and informational relays queued before the operator
+// starts, When `data/wake-rules.json` is off, Then they start a turn; with the switch on they are appended with none.
+test("NO-QR5: the Claude CLI operator reads the kill switch at delivery: off, flagged relays trigger; on, they stay quiet", { timeout: 240_000 }, async (t) => {
+	const seed = (enabled: boolean, tag: string) => (home: string) => {
+		const layout = layoutForHome("multi", home);
+		writeFileSync(join(home, layout.data, "wake-rules.json"), JSON.stringify({ enabled }));
+		const outbox = new OperatorRelayOutbox(operatorRelayOutboxFile(join(home, layout.state)));
+		ids[tag] = [outbox.enqueue({ ...relay(`${tag}-ROUTINE wake`), routine: true }, "h"), outbox.enqueue({ ...relay(`${tag}-INFO notice`), informational: true }, "h")];
+	};
+	const ids: Record<string, string[]> = {};
+	const off = await nativeOperator(t, [{ kind: "text", text: "NOQR5 read" }], { seed: seed(false, "NOQR5OFF") });
+	const call = await off.seen("NOQR5OFF-ROUTINE");
+	assert.ok(userTexts(call).some((text) => text.includes("NOQR5OFF-INFO")), "both flagged relays ride the triggering turn");
+	const on = await nativeOperator(t, [{ kind: "text", text: "NOQR5 should not run" }], { seed: seed(true, "NOQR5ON") });
+	for (const id of ids.NOQR5ON!) await waitFor(() => acks(on.state, id), (types) => types.includes("ack"), { timeoutMs: 30_000, what: `${id} appended` });
+	await new Promise((done) => setTimeout(done, 3_000));
+	assert.equal(on.calls().length, 0, "switch on: the flagged relays start no turn");
+});
+
 /** NO-3's guarded calls against `paths` (filled once the home exists), then a plain reply. */
 const guardScript = (paths: { state: string; settings: string; workspace: string }): ClaudeStep[] => [
 	{ kind: "tool_use", calls: [

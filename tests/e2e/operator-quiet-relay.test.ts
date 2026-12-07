@@ -10,14 +10,16 @@ import { type TestContext, test } from "node:test";
 import "../harness/fake-parent-tracker.ts";
 import { saveOperatorTarget } from "../../extensions/cp-bridge/index.ts";
 import { EMPTY_USAGE, isoTimestamp, LAYOUT } from "../../src/contracts.ts";
+import { AnsweredOutbox } from "../../src/answered.ts";
 import { EscalationStore } from "../../src/escalation.ts";
 import { FleetStore } from "../../src/fleet.ts";
 import { HEADER_NUDGE } from "../../src/header-guard.ts";
+import { MandateStore } from "../../src/mandate.ts";
 import { OperatorRelayAcks, OperatorRelayOutbox, operatorRelayAcksFile, operatorRelayOutboxFile } from "../../src/operator-outbox.ts";
 import { attachParentHost, type ParentHostClient } from "../../src/parent-host.ts";
 import { activityOn, startViewer, type Tab, until } from "../harness/dashboard.ts";
 import { teardownHome } from "../harness/parent-hosts.ts";
-import { CP_BRIDGE_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, MockProvider, type RpcRecord, startPiChild, waitFor } from "../harness/index.ts";
+import { CP_BRIDGE_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, MockProvider, type RpcRecord, type ScriptStep, startPiChild, waitFor } from "../harness/index.ts";
 
 const FAKE_PARENT = resolve(import.meta.dirname, "..", "fixtures", "fake-parent.mjs");
 const OPERATOR = "#sessions?view=you&transcript=1";
@@ -42,7 +44,7 @@ const delivered = (records: readonly RpcRecord[]) => records
 async function rig(t: TestContext) {
 	const home = createScratchHome();
 	const at = isoTimestamp();
-	createScratchLedger({ home: home.path, knownProjects: Object.keys(JOBS) });
+	const { ledger } = createScratchLedger({ home: home.path, knownProjects: Object.keys(JOBS) });
 	const fleet = new FleetStore({ home: home.path });
 	for (const [project, job_id] of Object.entries(JOBS)) {
 		mkdirSync(join(dirname(join(home.path, LAYOUT.state)), "projects", project), { recursive: true });
@@ -68,8 +70,9 @@ async function rig(t: TestContext) {
 	};
 	const provider = await MockProvider.start();
 	closers.push(() => provider.stop());
+	let operators = 0;
 	const operator = (script: string[]) => {
-		const name = `op-${script.length}`;
+		const name = `op-${++operators}`;
 		const model = provider.addScript(name, script.map((text) => ({ kind: "text" as const, text })), { onExhausted: "repeat" });
 		const agent = createAgentDir({ provider, settings: { compaction: { enabled: false } } });
 		closers.push(() => agent.cleanup());
@@ -78,8 +81,21 @@ async function rig(t: TestContext) {
 		closers.unshift(() => child.close());
 		return { child, requests: () => provider.requests(name) };
 	};
+	/** A real pi parent (command-post) on the mock provider behind a host: only its model responses are scripted. */
+	const parent = async (steps: ScriptStep[]) => {
+		const model = provider.addScript("parent", steps, { onExhausted: "repeat" });
+		const agent = createAgentDir({ provider, settings: { compaction: { enabled: false } } });
+		closers.push(() => agent.cleanup());
+		const back = withEnv(agent.env);
+		closers.push(back);
+		const host = await attachParentHost({ home: home.path, mode: "multi", timeoutMs: 60_000 });
+		hosts.push(host);
+		closers.unshift(() => host.request("stop", undefined, 5_000).catch(() => undefined));
+		await host.request("start", { home: home.path, mode: "multi", model, modelExplicit: true });
+		return host;
+	};
 	const acks = new OperatorRelayAcks(operatorRelayAcksFile(state));
-	return { home: home.path, hosts, outbox, entries, entry, wake, operator, acks };
+	return { home: home.path, ledger, hosts, outbox, entries, entry, wake, parent, operator, acks };
 }
 
 const others = (tab: Tab) => tab.$$(".session-bubble.session-other");
@@ -94,11 +110,22 @@ const bodyText =(el: { querySelector(s: string): { textContent: string | null } 
 
 test("QR-1: a mixed three-project batch wakes the operator once with the actionable escalation; Activity holds all three", { timeout: 240_000 }, async (t) => {
 	const r = await rig(t);
-	const alpha = await r.wake(JOBS.alpha, ALPHA);
-	const gamma = await r.wake(JOBS.gamma, GAMMA);
-	const esc = await new EscalationStore({ home: r.home, now: () => new Date(Date.now() - 60_000) })
-		.raise({ job_ids: [JOBS.beta], kind: "product_ambiguity", question: "QR1 ship beta now or hold", options: OPTIONS, recommended: "hold" });
-	const escEntry = (await waitFor(() => r.entries().find((e) => e.id === `esc:${esc.id}`), Boolean, { timeoutMs: 30_000, what: "the host watch relays es-b" }))!;
+	const answers = new AnsweredOutbox({ home: r.home });
+	const answer = (id: string, job_id: string) => answers.enqueue({ id, type: "approval", job_id, decision: `${job_id} plan?`, answer: "approve", answered_by: "operator dialog (tui)" });
+	const escalate = { id: "qr1-esc", name: "cp_escalate", args: { job_ids: [JOBS.beta], kind: "product_ambiguity", question: "QR1 ship beta now or hold", options: OPTIONS, recommended: "hold" } };
+	// A mandate with ready work: cp_next is not quiet, so each answer starts a parent turn (wakeup-surfaces.ts).
+	const ready = await r.ledger.create({ title: "QR1 ready work", project: "alpha", kind: "ship", delivery: "local" });
+	new MandateStore(r.home).issue({ projects: Object.keys(JOBS), objective: "QR1", job_ids: [ready.id], expiry: "2099-01-01T00:00:00Z",
+		spend_cap: { usd: 100, tokens: 10_000_000 }, job_cap: 10, ask_on: [] });
+	// The real parent's answered wakes and its cp_escalate call; the escalation rides the gamma turn.
+	answer("aw-qr1-alpha", JOBS.alpha);
+	await r.parent([{ kind: "text", text: ALPHA }, { kind: "tool_calls", calls: [escalate] }, { kind: "text", text: GAMMA }]);
+	const alpha = (await waitFor(() => r.entry(ALPHA), Boolean, { timeoutMs: 60_000, what: "the alpha answered wake relayed" }))!;
+	answer("aw-qr1-gamma", JOBS.gamma);
+	const gamma = (await waitFor(() => r.entry(GAMMA), Boolean, { timeoutMs: 60_000, what: "the gamma answered wake relayed" }))!;
+	const escEntry = (await waitFor(() => r.entries().find((e) => e.relay.kind === "escalation"), Boolean, { timeoutMs: 30_000, what: "the cp_escalate relay" }))!;
+	const esc = { id: escEntry.relay.escalationId! };
+	assert.equal(r.entries().length, 3, "the three relays and nothing else");
 	const fleet = new FleetStore({ home: r.home });
 	for (const [e, job] of [[alpha, JOBS.alpha], [gamma, JOBS.gamma], [escEntry, JOBS.beta]] as const) {
 		assert.ok(e.relay.text.startsWith(`[${fleet.get(job)!.project}] `), `the header is its producing job's project: ${e.relay.text}`);
@@ -190,16 +217,46 @@ test("QR-3: an aged first escalation triggers; exactly NO-NEWS is never nudged a
 	await until(() => others(activity).filter((b) => bodyText(b) === "NO-NEWS").length, (n) => n === 1, "(a) shown with Activity on");
 });
 
-test("QR-5: routine flags set at enqueue are ignored once the kill switch is off: every entry triggers", { timeout: 180_000 }, async (t) => {
+test("QR-5: with the kill switch off, informational and routine flags set at enqueue are ignored: every entry triggers", { timeout: 240_000 }, async (t) => {
 	const r = await rig(t);
+	const off = (enabled: boolean) => {
+		mkdirSync(join(r.home, LAYOUT.data), { recursive: true });
+		writeFileSync(join(r.home, LAYOUT.data, "wake-rules.json"), JSON.stringify({ enabled }));
+	};
+	// (a) An informational-only batch, the kind that was quiet before this change.
+	const info = ["[alpha] CI GREEN — cp-a1 handled in code, no parent turn.", "[gamma] HELD PR STOPPED — cp-g1 (continuation, next: resolve)"]
+		.map((text) => r.outbox.enqueue({ kind: "wake", informational: true, stale: false, text, receipt: { level: null, reached: [] }, paths: [] }, "h"));
+	off(false);
+	const first = r.operator(["[alpha] noted"]);
+	await waitFor(first.requests, (q) => q.length === 1, { timeoutMs: 30_000, what: "(a) the informational batch triggers a turn" });
+	assert.deepEqual(delivered(first.child.records()), [info], "(a) one triggering batch");
+	await first.child.close();
+	// (b) Routine wakes tagged with the switch on, delivered after it is turned off.
+	off(true);
 	const alpha = await r.wake(JOBS.alpha, ALPHA);
 	const gamma = await r.wake(JOBS.gamma, GAMMA);
 	assert.deepEqual([alpha.relay.routine, gamma.relay.routine], [true, true], "tagging was on at enqueue");
-	mkdirSync(join(r.home, LAYOUT.data), { recursive: true });
-	writeFileSync(join(r.home, LAYOUT.data, "wake-rules.json"), JSON.stringify({ enabled: false }));
+	off(false);
 	const op = r.operator(["[alpha] cp-a2 dispatched\n\n[gamma] cp-g2 dispatched"]);
-	await waitFor(op.requests, (q) => q.length === 1, { timeoutMs: 30_000, what: "the batch triggers a turn" });
+	await waitFor(op.requests, (q) => q.length === 1, { timeoutMs: 30_000, what: "(b) the routine batch triggers a turn" });
 	await sleep(16_000);
-	assert.equal(op.requests().length, 1);
-	assert.deepEqual(delivered(op.child.records()), [[alpha.id, gamma.id]], "today's single triggering batch carries every entry");
+	assert.deepEqual([first.requests().length, op.requests().length], [1, 1]);
+	assert.deepEqual(delivered(op.child.records()), [[alpha.id, gamma.id]], "(b) today's single triggering batch carries every entry");
+});
+
+test("QR-6: an escalation refreshed after an acked relay is quiet; after a discard-only one it triggers, across a restart", { timeout: 180_000 }, async (t) => {
+	const r = await rig(t);
+	saveOperatorTarget({ home: r.home, mode: "multi", hostPid: 0, parentPid: 0 }, { PI_HOME: r.home });
+	const store = new EscalationStore({ home: r.home });
+	const raise = (question: string) => store.raise({ job_ids: [JOBS.beta], kind: "product_ambiguity", question, options: OPTIONS, recommended: "hold" });
+	const [seen, unseen] = [await raise("QR6 seen question"), await raise("QR6 unseen question")];
+	const esc = (id: string, text: string) => r.outbox.enqueue({ kind: "escalation", jobId: JOBS.beta, escalationId: id, stale: false, text, receipt: { level: null, reached: [] }, paths: [] }, "h", r.acks.fold());
+	const at = isoTimestamp();
+	r.acks.append([{ type: "ack", id: esc(seen.id, `[beta] ${seen.id} QR6 seen v1`), at }, { type: "discard", id: esc(unseen.id, `[beta] ${unseen.id} QR6 unseen v1`), reason: "named in send reply", at }]);
+	const refreshed = [esc(seen.id, `[beta] ${seen.id} QR6 seen v2`), esc(unseen.id, `[beta] ${unseen.id} QR6 unseen v2`)];
+	assert.deepEqual(refreshed, [`esc:${seen.id}#2`, `esc:${unseen.id}#2`], "both refreshes are suffixed");
+	const op = r.operator(["[beta] cp-b1 decision pending"]);
+	await waitFor(op.requests, (q) => q.length === 1, { timeoutMs: 30_000, what: "the unseen refresh triggers" });
+	await sleep(2_000);
+	assert.deepEqual(delivered(op.child.records()), [[refreshed[0]], [refreshed[1]]], "the acked family's refresh quiet first, the discard-only one triggering");
 });

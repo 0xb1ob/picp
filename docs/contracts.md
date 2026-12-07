@@ -1171,14 +1171,14 @@ review-window `HELD PR WAITING` notices (`isQuietWakeup`, N9) and relay-only
 `routineClass` (green CI, a `proceed`/`revise` gate verdict, an answer, `HELD PR WAITING` or a resolve stop, a done
 ship+pr or research+pipeline envelope by its fleet job); an unknown or unstamped trigger, any read error or the kill
 switch makes it actionable. A settled `delegated` send outcome is `routine` too. Relay-only resolve stops and CI-green
-notices stay `informational`; a `HELD PR LANDED` landing now wakes the operator (it is `informational` only with the
-switch off). At delivery `routineRelay` checks overdue first, then quiets an escalation only when its id was already
-delivered (`esc:<id>#<n>`; an answered, superseded or withdrawn one is discarded by the recheck), then a `routine` or
+notices stay `informational`; a `HELD PR LANDED` landing wakes the operator. At delivery `routineRelay` checks overdue
+first, then quiets an escalation only when an earlier entry of its `esc:<id>` family was acked (a discard is no
+proof of delivery; an answered, superseded or withdrawn escalation is discarded by the recheck), then a `routine` or
 `informational` flag. Age never quiets: a first escalation triggers however old. The consumer hands the routine
 relays over as one quiet message (appended with `triggerTurn: false`, acked on hand-off, since a quiet append fires
 no message hook) before one triggering message with the actionable ones. `data/wake-rules.json` `{"enabled":false}`,
-read on every delivery pass in both operator drivers, ignores every enqueue-time `routine` flag: one batch, quiet only
-when every relay is `informational`, as before.
+read on every delivery pass in both operator drivers (pi and the Claude CLI mount the same cp-bridge consumer),
+ignores every flag set at enqueue, `routine` and `informational` alike: the relays go out in one triggering batch.
 `agent_settled` clears busy before anything else runs.
 A non-triggering notice that no later request carried (the run's last turn was
 text-only) would be stranded, so `agent_settled` sends one triggering
