@@ -12,6 +12,7 @@ import { saveOperatorTarget } from "../../extensions/cp-bridge/index.ts";
 import { EMPTY_USAGE, isoTimestamp, LAYOUT } from "../../src/contracts.ts";
 import { AnsweredOutbox } from "../../src/answered.ts";
 import { EscalationStore } from "../../src/escalation.ts";
+import { EscalationRelayLedger, escalationRelayLedgerFile } from "../../src/escalation-backstop.ts";
 import { FleetStore } from "../../src/fleet.ts";
 import { HEADER_NUDGE } from "../../src/header-guard.ts";
 import { MandateStore } from "../../src/mandate.ts";
@@ -244,7 +245,7 @@ test("QR-5: with the kill switch off, informational and routine flags set at enq
 	assert.deepEqual(delivered(op.child.records()), [[alpha.id, gamma.id]], "(b) today's single triggering batch carries every entry");
 });
 
-test("QR-6: a refreshed escalation is quiet only after its own question reached context, across a restart", { timeout: 240_000 }, async (t) => {
+test("QR-6: a refreshed escalation is quiet only after an ack recorded its own question entering context, across a restart", { timeout: 240_000 }, async (t) => {
 	const r = await rig(t);
 	saveOperatorTarget({ home: r.home, mode: "multi", hostPid: 0, parentPid: 0 }, { PI_HOME: r.home });
 	const store = new EscalationStore({ home: r.home });
@@ -269,10 +270,16 @@ test("QR-6: a refreshed escalation is quiet only after its own question reached 
 	r.acks.append([{ type: "discard", id: esc(unseen.id, `[beta] ${unseen.id} QR6 unseen v1`), reason: "named in send reply", at: isoTimestamp() }]);
 	const refreshed = [seen, unseen, errored].map((e) => esc(e.id, `[beta] ${e.id} QR6 v2 refresh`));
 	assert.deepEqual(refreshed, [seen, unseen, errored].map((e) => `esc:${e.id}#2`), "every refresh is suffixed");
+	assert.deepEqual([r.acks.fold().questions.get(seenV1), r.acks.fold().questions.has(erroredV1)], [seen.id, false],
+		"only the question's own ack names its escalation");
+	// (4) The errored escalation's readable retry was handed over (emit line, backstop ledger) by an operator that died
+	// before the question entered context: no ack names it.
+	r.acks.append([{ type: "emit", id: refreshed[2]!, owner: "4242.deadbeef", session: "/sessions/crashed.jsonl", at: isoTimestamp() }]);
+	new EscalationRelayLedger(escalationRelayLedgerFile(r.home, "multi")).note(errored.id, "bridge");
 	const op = r.operator(["[beta] cp-b1 decisions pending"]);
-	await waitFor(op.requests, (q) => q.length === 1, { timeoutMs: 30_000, what: "the unseen and errored refreshes trigger" });
+	await waitFor(op.requests, (q) => q.length === 1, { timeoutMs: 30_000, what: "the unseen refresh and the recovered question trigger" });
 	await sleep(2_000);
 	assert.deepEqual(delivered(op.child.records()), [[refreshed[0]], [refreshed[1], refreshed[2]]],
-		"only the refresh whose question reached context is quiet; a discard-only or error-acked predecessor triggers");
+		"only the refresh whose question reached context is quiet; a discard-only, an error-acked or an unacked hand-off triggers");
 	assert.equal(op.requests().length, 1);
 });
