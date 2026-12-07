@@ -249,29 +249,46 @@ async function dispatchAndKill(b: B, jobs: Array<{ id: string; worker: string }>
 const revive = (id: string) => calls({ id: `revive-${id}`, name: "cp_revive", args: { job_id: id, confirm: true } });
 const send = (id: string) => calls({ id: `send-${id}`, name: "cp_send", args: { job_id: id, message: "continue" } });
 
-// Addendum 6(2): a non-UTF-8 file name makes the scrub walk throw (readdir decodes it lossily, lstat then misses); the
-// walk runs inside the export's cleanup block, so the partial snapshot goes on dispatch and again on revive.
-test("SIB-3(iv): a scrub walk that throws removes the partial snapshot, on dispatch and on revive", { skip, timeout: 420_000 }, async (t) => {
+// Addendum 6(2) and review 1: a symlink whose raw name `bad-\xff` decodes lossily to a regular file's `bad-�` would
+// alias it and survive the scrub; the walk must throw instead, inside the export's cleanup block, so the partial
+// snapshot goes on dispatch, on revive, and on a revive whose log append fails after the removal.
+test("SIB-3(iv): a non-UTF-8 name fails the scrub walk and removes the partial snapshot, on dispatch and on revive", { skip: nonRoot, timeout: 420_000 }, async (t) => {
 	const b = await dispatchS29(t);
 	const f = siblingFixtures(t, b.home);
 	const sib = await f.sibSetup();
-	writeFileSync(Buffer.from(`${join(sib.repo.path, "bad-")}\xff`, "latin1"), "x");
-	sib.repo.commitAll("non-utf8 name");
+	writeFileSync(join(sib.repo.path, "bad-�"), "regular\n");
+	symlinkSync("/etc/hostname", Buffer.from(`${join(sib.repo.path, "bad-")}\xff`, "latin1"));
+	sib.repo.commitAll("colliding names");
 	sib.repo.git("push", "--quiet", "origin", "main");
 	git(sib.clone, "fetch", "--quiet", "origin");
 	f.grantFor(["demo", "sib"]);
 	const job = await research(b, "walk fault");
+	const root = rootOf(b, job.id), log = logOf(b, job.id);
+	const failedExport = [{ project: "sib", why: "export failed" }];
 	const worker = b.provider.addScript("sib3iv-worker", [calls(bash("hold", "sleep 300")), { kind: "text", text: "idle" }]);
 	await dispatchAndKill(b, [{ id: job.id, worker }]);
+	assert.deepEqual(ofType(b, job.id, "siblings_prepared").map((p) => [p.at, p.skipped, p.ready]), [["dispatch", failedExport, []]]);
+	assert.ok(!existsSync(join(root, "sib")), "dispatch removed the partial snapshot");
+	assert.deepEqual(tarsUnder(root), []);
+
+	chmodSync(log, 0o444);
+	t.after(() => { if (existsSync(log)) chmodSync(log, 0o644); });
+	const refused = (await b.run([revive(job.id)])).find((end) => end.toolName === "cp_revive");
+	assert.equal(refused?.isError, true, JSON.stringify(refused));
+	assert.match(JSON.stringify(refused?.result), /EACCES/);
+	assert.ok(!existsSync(join(root, "sib")), "an unwritable log never leaves the partial snapshot behind");
+	assert.deepEqual(tarsUnder(root), []);
+	await b.closeParents();
+
+	chmodSync(log, 0o644);
 	const ends = await b.run([revive(job.id)]);
 	assert.notEqual(ends.find((end) => end.toolName === "cp_revive")?.isError, true, JSON.stringify(ends));
-	const prepared = ofType(b, job.id, "siblings_prepared");
-	assert.deepEqual(prepared.map((p) => [p.at, p.skipped, p.ready]), [["dispatch", [{ project: "sib", why: "export failed" }], []], ["revive", [{ project: "sib", why: "export failed" }], []]]);
-	const exports = readFileSync(logOf(b, job.id), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Payload).filter((line) => line.step === "export");
+	assert.deepEqual(ofType(b, job.id, "siblings_prepared").map((p) => [p.at, p.skipped, p.ready]), [["dispatch", failedExport, []], ["revive", failedExport, []]]);
+	const exports = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Payload).filter((line) => line.step === "export");
 	assert.equal(exports.length, 2);
-	for (const line of exports) assert.match(String(line.error), /ENOENT.*lstat/, "the walk itself threw");
-	assert.ok(!existsSync(join(rootOf(b, job.id), "sib")));
-	assert.deepEqual(tarsUnder(rootOf(b, job.id)), []);
+	for (const line of exports) assert.match(String(line.error), /not valid UTF-8/, "the walk itself threw");
+	assert.ok(!existsSync(join(root, "sib")));
+	assert.deepEqual(tarsUnder(root), []);
 });
 
 test("SIB-4: a re-dispatch under a narrower grant over a dangling entry leaves no snapshot, note or env", { skip: nonRoot, timeout: 420_000 }, async (t) => {

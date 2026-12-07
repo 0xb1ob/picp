@@ -56,7 +56,7 @@ import { resolveJobSkills } from "./job-skills.ts";
 import type { ResolvedSkill } from "./viewer/skill-catalog.ts";
 import type { MandateStore } from "./mandate.ts";
 import type { ProjectRegistry } from "./projects.ts";
-import { refreshSiblings, writeSiblingsNote } from "./sibling-checkouts.ts";
+import { dropSiblingsNote, refreshSiblings, writeSiblingsNote } from "./sibling-checkouts.ts";
 
 export class ReviveError extends Error {}
 
@@ -641,6 +641,8 @@ export class Reviver {
 			const selected = this.#options.mandates?.selection("dispatch", { jobId, project: record.project, kind: record.kind }, this.#options.fleet.read().jobs);
 			siblings = await refreshSiblings({ home: this.#options.home, jobId, kind: record.kind, project: record.project, grant: selected?.at.standing === "permit" ? selected.grant : undefined,
 				registry: this.#options.registry, git: this.#options.git ?? defaultGit, at: "revive", record: (k, p) => this.#options.runs.open(jobId).cp(k, p), recordNow: (k, p) => this.#options.runs.open(jobId).cp(k, p) });
+			// A pi revive sends nothing: the note is on disk before the worker exists, so its first cp_send carries it.
+			if (!record.worker.driver && siblings.note) writeSiblingsNote(this.#options.home, jobId, siblings.note);
 			// C8 (c): the list travels by file, so a large dirty tree cannot overflow the spawn's env (E2BIG).
 			const unreviewedFile = record.worker.driver ? writeNativeUnreviewed(this.#options.runs.open(jobId).runDir, plan.unreviewedChanges) : undefined;
 			await this.#options.manager.ready();
@@ -666,6 +668,7 @@ export class Reviver {
 			}));
 		} catch (error) {
 			reservation?.();
+			dropSiblingsNote(this.#options.home, jobId);
 			throw error;
 		}
 
@@ -731,7 +734,6 @@ export class Reviver {
 			await safely(() => this.#options.manager.shutdown(jobId));
 			throw new ReviveError(`revive ${jobId}: spawned but failed to record it (${(error as Error).message}); worker shut down`);
 		}
-		if (!record.worker.driver && siblings.note) writeSiblingsNote(this.#options.home, jobId, siblings.note); // a pi revive sends nothing
 		const note = [plan.unreviewedChanges ? unreviewedChangesNote(plan.unreviewedChanges) : undefined, record.worker.driver ? siblings.note : undefined].filter(Boolean).join("\n\n") || undefined;
 		const refusedPrompt = record.worker.driver ? await sendNativeRevive(managed.worker, (payload) => this.#options.runs.open(jobId).cp("prompt_sent", payload), record.kind, note) : undefined;
 		if (refusedPrompt) throw new ReviveError(`revive ${jobId}: ${refusedPrompt}`);

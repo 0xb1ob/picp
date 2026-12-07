@@ -1,7 +1,6 @@
 /**
  * Read-only snapshots of the other projects a research job's grant names (docs/contracts.md, Sibling snapshots):
- * `origin/<base>` as the canonical clone already holds it, exported with no fetch, no `.git`, no symlinks and no
- * secret paths. One refresh runs on every dispatch and revive; a stale snapshot that cannot be removed is fatal.
+ * `origin/<base>` with no fetch, `.git`, symlinks or secret paths; one refresh per dispatch and revive.
  */
 import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -72,9 +71,20 @@ export function removeSiblings(home: string, jobId: string): { path: string; rem
 	}
 }
 
-/** Drops every symlink and every path a needle matches (a dir is also tested as `<rel>/`). */
+const UTF8 = new TextDecoder("utf-8", { fatal: true });
+
+/**
+ * Drops every symlink and every path a needle matches (a dir is also tested as `<rel>/`). Names are read as bytes and
+ * a non-UTF-8 one throws: a lossy decode could alias two entries and leave one of them unexamined.
+ */
 function scrub(dir: string, rel: string, needles: readonly string[], counts: { scrubbed: number; links_dropped: number }): void {
-	for (const name of readdirSync(dir)) {
+	for (const raw of readdirSync(dir, { encoding: "buffer" })) {
+		let name: string;
+		try {
+			name = UTF8.decode(raw);
+		} catch {
+			throw new Error(`file name is not valid UTF-8 under ${rel || "."}`);
+		}
 		const path = join(dir, name);
 		const sub = rel ? `${rel}/${name}` : name;
 		const stat = lstatSync(path);
@@ -99,12 +109,12 @@ async function prepareSiblings(input: SiblingsInput): Promise<SiblingsPrepared |
 	mkdirSync(root, { recursive: true });
 	const enclosing = await git(root, ["rev-parse", "--git-dir"]);
 	if (enclosing.status === 0) {
-		logFailure(home, jobId, names.join(","), "refused", `inside a git work tree: ${enclosing.stdout.trim()}`);
 		try {
 			rmSync(root, { recursive: true, force: true });
 		} catch (error) {
 			throw new SiblingsError(`${jobId}: could not remove the sibling snapshot root at ${root}: ${(error as Error).message}`);
 		}
+		logFailure(home, jobId, names.join(","), "refused", `inside a git work tree: ${enclosing.stdout.trim()}`);
 		const note = `> **Sibling projects not provided.** Grant ${grant.id} names ${names.join(", ")}, but the snapshot directory is inside a git work tree, so no snapshots were made. Details: \`${log}\`.`;
 		return { root, ready: [], skipped: [], refused: "inside_git_work_tree", note };
 	}
@@ -137,12 +147,13 @@ async function prepareSiblings(input: SiblingsInput): Promise<SiblingsPrepared |
 			await run("tar", ["-xf", tar, "-C", dest], { timeout: TAR_TIMEOUT_MS });
 			scrub(dest, "", needles, counts);
 		} catch (error) {
-			logFailure(home, jobId, name, "export", (error as { stderr?: string }).stderr || error);
+			// Removal before diagnostics: a failing log append must never leave a partial snapshot behind.
 			try {
 				rmSync(dest, { recursive: true, force: true });
 			} catch (removal) {
 				throw new SiblingsError(`${jobId}: could not remove the partial sibling snapshot at ${dest}: ${(removal as Error).message}`);
 			}
+			logFailure(home, jobId, name, "export", (error as { stderr?: string }).stderr || error);
 			skipped.push({ project: name, why: "export failed" });
 			continue;
 		} finally {
