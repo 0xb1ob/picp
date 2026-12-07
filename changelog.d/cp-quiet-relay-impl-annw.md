@@ -1,0 +1,1 @@
+- Quiet operator relays: routine relays (green CI, gate proceed/revise, answers, held-PR waits, landed revisions, the operator's own delegated rulings) reach the operator's context without a turn and show only in Activity; actionable relays wake it alone; an exact `NO-NEWS` reply is never nudged; `data/wake-rules.json` `{"enabled":false}` restores the old delivery.

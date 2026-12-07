@@ -209,7 +209,7 @@ test("P9f-relay-recheck: a seeded outbox is rechecked at delivery, retired with 
 	assert.deepEqual(delivered(third.records()), [], "unreadable acks deliver nothing, never treated as empty");
 });
 
-test("P9f-relay-turn: relays wait out the operator's turn, routine ones go quiet apart from the actionable batch, and a batch is capped", { timeout: 150_000 }, async (t) => {
+test("P9f-relay-turn: relays wait out the operator's turn, informational ones are quiet, and a batch is capped", { timeout: 150_000 }, async (t) => {
 	const home = createScratchHome();
 	const provider = await MockProvider.start();
 	let release!: () => void;

@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { LAYOUT } from "../../src/contracts.ts";
 import type { SessionsResponse } from "../../src/viewer/api-types.ts";
-import { startViewer } from "../harness/dashboard.ts";
+import { activityOn, startViewer } from "../harness/dashboard.ts";
 import { createScratchHome } from "../harness/index.ts";
 
 const HEAD = "a".repeat(40), MERGE = "b".repeat(40);
@@ -67,7 +67,8 @@ test("P18-pr-chips: a worker transcript's PR and issue links become chips read o
 	assert.deepEqual(first.pr_chips![issue(330)]!.closed_by, { url: pr(361), number: 361 }, "an envelope's Closes #330 names its merged PR");
 	assert.equal(first.pr_chips![issue(329)]!.state, null, "no record in either index: no state");
 
-	const tab = await view.open("#sessions?view=workers&id=cp-w");
+	// Every cp-bridge row is Activity (quiet relays, Q1): the bridge job links below need it on.
+	const tab = await view.open("#sessions?view=workers&id=cp-w", undefined, activityOn());
 	const draft = await tab.find("a.pr-chip.pr-chip-draft");
 	// Full match S3 C1: "CI green"/"review running" moved from slot text to titles; the slots read glyph + name.
 	for (const part of ["#355", "✓ CI", "◌ Review"]) assert.ok(draft.textContent!.includes(part), part);

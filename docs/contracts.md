@@ -1167,10 +1167,18 @@ action is `wait`, `no_mandate` or `draining`, landed-PR continuations,
 review-window `HELD PR WAITING` notices (`isQuietWakeup`, N9) and relay-only
 `HELD PR STOPPED (next: resolve)` stops (§Rule-handled wakes) use
 `triggerTurn: false` even when idle and never increment the unseen-notice count.
-On the operator side a relay message whose every relay is `informational` (a
-bridge-relayed `HELD PR LANDED` or relay-only resolve stop) is appended with
-`triggerTurn: false` and acked on hand-off, since a quiet append fires no
-message hook; any other relay in the same message makes it triggering.
+**Quiet relays.** The bridge flags a parent wake `routine` when `routineWake` holds: every trigger passes the pure
+`routineClass` (green CI, a `proceed`/`revise` gate verdict, an answer, `HELD PR WAITING` or a resolve stop, a done
+ship+pr or research+pipeline envelope by its fleet job); an unknown or unstamped trigger, any read error or the kill
+switch makes it actionable. A settled `delegated` send outcome is `routine` too. Relay-only resolve stops and CI-green
+notices stay `informational`; a `HELD PR LANDED` landing now wakes the operator (it is `informational` only with the
+switch off). At delivery `routineRelay` checks overdue first, then quiets an escalation only when its id was already
+delivered (`esc:<id>#<n>`; an answered, superseded or withdrawn one is discarded by the recheck), then a `routine` or
+`informational` flag. Age never quiets: a first escalation triggers however old. The consumer hands the routine
+relays over as one quiet message (appended with `triggerTurn: false`, acked on hand-off, since a quiet append fires
+no message hook) before one triggering message with the actionable ones. `data/wake-rules.json` `{"enabled":false}`,
+read on every delivery pass in both operator drivers, ignores every enqueue-time `routine` flag: one batch, quiet only
+when every relay is `informational`, as before.
 `agent_settled` clears busy before anything else runs.
 A non-triggering notice that no later request carried (the run's last turn was
 text-only) would be stranded, so `agent_settled` sends one triggering
@@ -1407,7 +1415,9 @@ reply naming no id ("Done.") is never checked. The first miss in a run gets one 
 second header nudge in that run. At the next settle one line is appended to `state/operator/reply-splits.jsonl`:
 `superseded` for the original when the re-send passes, `hidden` for a `NO-PROJECT` reply, or `split` for a re-send that
 misses again, its segments tagged by ids, then the human line it answers, then the single active-mandate project,
-else `general`. Records are keyed by `session_file`, the assistant `message.timestamp` and the text block's index;
+else `general`. A reply that is exactly `NO-NEWS` once trimmed (case-sensitive; `isNoNewsReply`, shared with the
+viewer, which shows it only in Activity) is the routine reply and is never nudged; any other reply is checked as usual.
+Records are keyed by `session_file`, the assistant `message.timestamp` and the text block's index;
 the operator Full transcript applies `split` and folds `superseded`/`hidden` behind a toggle. The transcript is never
 edited. A guard failure sets the `header-guard` status line and never fails the turn.
 
