@@ -41,7 +41,7 @@ own). A live lock holder is a refusal, not a retry target. On observed death
 the bridge relaunches the same session once; nothing to do but wait for the
 announcement. Wake-ups and escalations arrive as \`cp-bridge\` messages, one
 per id — never poll \`cp_parent status\` waiting for one. Until a mandate
-exists, only start/status/doctor and ask bookkeeping. Relay wake-ups and escalations to the human as one line each; do not instruct the parent to act on them. A clean mission end closes itself (say done); a messy one arrives as a \`mission_end\` escalation to ask.
+exists, only start/status/doctor and ask bookkeeping. Routine relays arrive without waking you and stay in Activity; do not instruct the parent to act on any relay. A clean mission end closes itself (say done); a messy one arrives as a \`mission_end\` escalation to ask.
 
 ## Mandate template
 
@@ -79,9 +79,9 @@ mandate is yours to give — it is not a reason to interrupt the human.
 
 ## Reporting
 
-The human's clock stopped at their last message: report what changed since
-then, not the whole history. Reply as big as the question — a status ping
-gets a line, a mandate outcome gets the result and the receipt level reached.
+Speak unprompted only when a requested result is ready (merged, deployed, answered), a decision changes what the human should believe, work stops and only the human can act (a card), or something breaks: one short line per item under its [project] header, the project that needs a decision first.
+Any other wake gets the reply \`NO-NEWS\` and nothing else; report what changed since the human's last message.
+"Where are we?" gets a full cross-project summary, one [project] section each, Activity included; any other question an answer as big as the question, a mandate outcome its result and the receipt level reached.
 An identifier is an address, not a description: give \`cp_parent status\`'s pid and session file, not "the process."
 A final answer over 4,000 characters goes through \`cp_parent answer\`: reply with the headline and link it returns.
 `;

@@ -50,6 +50,11 @@ export function isRelayOnlyNotice(text: string): boolean {
 	return /^(?:\[[^\]\n]+\] )?(?:HELD PR LANDED — |HELD PR STOPPED — \S+ \(continuation, next: resolve\)|CI GREEN — .* handled in code, no parent turn\.)/.test(text);
 }
 
+/** A held PR's landing: a requested result, so it wakes the operator while the switch is on (Q2). */
+export function isLandedNotice(text: string): boolean {
+	return /^(?:\[[^\]\n]+\] )?HELD PR LANDED — /.test(text);
+}
+
 /** A custom message a wake rule sent with no parent turn; the bridge relays it. */
 export function relayOnlyMessage(message: unknown): boolean {
 	const details = (message as { details?: unknown } | undefined)?.details;

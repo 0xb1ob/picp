@@ -246,7 +246,7 @@ export const NATIVE_OPERATOR_ADDENDUM = [
 	"below (mcp__<server>__<tool>); there is no codemode; ignore any other tool names above. There is no /reload here:",
 	"the human uses Restart session in the dashboard. A user message that opens with `[fleet wake-up cp-bridge — …]` is a",
 	"relay from the fleet, never the human; the human's dashboard messages end with a `[cp-dashboard …]` marker line.",
-	"On a fleet wake, give each new notice one plain line under its [project]. Compare with",
+	"On a fleet wake, give each notice the Reporting rule allows one plain line under its [project], else reply NO-NEWS. Compare with",
 	"your last visible report on that subject. Skip unchanged sibling projects. If earlier delivery is uncertain, include the fact. On a human status question,",
 	"answer the requested scope, including a continuing blocker and its release condition.",
 	"Lead with what happened. Keep exact addresses, receipt level, affected component, safety facts and any action or gate.",

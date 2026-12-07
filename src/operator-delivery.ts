@@ -1,31 +1,14 @@
 /**
- * Operator relay consumer (cp-6fyl PR1): the operator session's half of the
- * relay outbox (`src/operator-outbox.ts`). One synchronous pass, `deliverDue`,
- * runs on a socket poke, the 15 s tick, `session_start`/reattach and
- * `agent_settled`, never while the operator's own turn runs. Per pass:
- * fold the outbox and the acks, recheck each pending entry (deliver, discard
- * with a reason, or stale), append every `emit`/`discard` in one write, then
- * hand pi at most two messages — one `send` outcome alone (it keeps
- * `details.send_id`) and every other relay coalesced — each carrying
- * `details.relay_ids`. A throwing hand-off appends `emit_failed`: due again.
- *
- * An id is due while neither acked nor discarded, unless this process emitted
- * it into the current session (its reservation): a new owner or session
- * re-emits, and so does an idle settle with nothing pending in pi (proof pi no
- * longer holds it) — at most once per id per consumer and session file, never a
- * third hand-off before the ack (picp-75g). While the operator compacts
- * (`busy`) a pass does nothing at all; the pass after it delivers. Nothing is
- * retired silently: every discard is a line with
- * a reason and a `retired:` note on the next message and the status line.
- * A wake is also retired when every escalation it names was decided after it
- * was queued and no job it names is failed or unknown (`handledWake`, cp-nbxo).
+ * Operator relay consumer (cp-6fyl; docs/contracts.md): one `deliverDue` pass rechecks each pending outbox entry, journals
+ * every emit/discard, then hands over a `send` outcome alone, routine relays quiet, then actionable ones triggering.
+ * Kill switch off: no relay is quiet. An id is due until acked or discarded; never a third hand-off before the ack.
  */
 import type { BridgeRelay } from "./cp-bridge.ts";
 import { formatBridgeRelay } from "./cp-bridge.ts";
 import { DRAIN_PREFIX, staleDrainOutcome } from "./drain.ts";
 import { EscalationStore } from "./escalation.ts";
 import { FleetStore } from "./fleet.ts";
-import { type AckLine, OPERATOR_RELAY_OWNER, OPERATOR_RELAY_PROTOCOL, type OperatorRelayAcks, type OperatorRelayEntry, type OperatorRelayOutbox, pendingRelays, relayIdsOfMessage } from "./operator-outbox.ts";
+import { type AckLine, OPERATOR_RELAY_OWNER, OPERATOR_RELAY_PROTOCOL, type OperatorRelayAcks, type OperatorRelayEntry, type OperatorRelayOutbox, pendingRelays, relayIdsOfMessage, relayQuestionsOfMessage } from "./operator-outbox.ts";
 import { ParentSendOutbox, receiptOf } from "./parent-outbox.ts";
 
 /** Wakes, errors and relaunch notices older than this arrive headline-only under `stale — do not act`. */
@@ -42,10 +25,11 @@ export type RelayVerdict = { deliver: BridgeRelay } | { discard: string };
 
 export interface RelayMessage {
 	content: string;
-	details: { relay_ids: string[]; send_id?: string };
+	/** `questions`: relay id → escalation id for each escalation whose own question this message carries. */
+	details: { relay_ids: string[]; send_id?: string; questions?: Record<string, string> };
 	/** The relays in this message, for the caller's own bookkeeping (the backstop ledger). */
 	relays: BridgeRelay[];
-	/** N9: every relay is `informational`; the caller appends it without a turn and acks it on hand-off. */
+	/** Every relay is routine (`routineRelay`); the caller appends it without a turn and acks it on hand-off. */
 	quiet?: boolean;
 }
 
@@ -60,9 +44,21 @@ export interface RelayConsumerPorts {
 	owner?: string;
 	/** True while the operator session compacts: nothing is rechecked, journaled or handed off; the port's owner pokes once it ends. */
 	busy?(): boolean;
+	/** The kill switch (`data/wake-rules.json`), read on every pass; false ignores every enqueue-time flag: no quiet relay. */
+	quietRelays?(): boolean;
 }
 
-interface Due { id: string; relay: BridgeRelay; queuedAt: string; overdue: boolean; direct: boolean; reclaim: boolean }
+/**
+ * Quiet at delivery: never an overdue relay; age never quiets. An escalation only when an ack recorded its own question
+ * entering context (`delivered`); one answered, retired or withdrawn is already discarded by the recheck. Else a flag.
+ */
+export function routineRelay(relay: BridgeRelay, overdue: boolean, delivered: boolean): boolean {
+	if (overdue) return false;
+	if (relay.kind === "escalation") return delivered;
+	return relay.routine === true || relay.informational === true;
+}
+
+interface Due { id: string; relay: BridgeRelay; queuedAt: string; overdue: boolean; direct: boolean; reclaim: boolean; delivered?: boolean }
 
 /**
  * cp-nbxo: a reason only when the text names an `es-` id, every named escalation was answered, superseded or
@@ -184,8 +180,9 @@ export class OperatorRelayConsumer {
 		const ids = relayIdsOfMessage(message).filter((id) => !this.#ackedHere.has(id));
 		if (ids.length === 0) return;
 		const at = this.#now().toISOString();
+		const questions = relayQuestionsOfMessage(message);
 		try {
-			this.#ports.acks().append(ids.map((id) => ({ type: "ack" as const, id, at })));
+			this.#ports.acks().append(ids.map((id) => ({ type: "ack" as const, id, at, ...(questions[id] ? { escalation: questions[id] } : {}) })));
 			for (const id of ids) {
 				this.#ackedHere.add(id);
 				this.#reclaimed.delete(id);
@@ -243,6 +240,9 @@ export class OperatorRelayConsumer {
 			else due.set(id, { id, relay: item.relay, queuedAt: item.at, overdue: item.overdue, direct: true, reclaim: false });
 		}
 		if (due.size === 0) return;
+		// Only an ack naming the escalation proves its question entered context; an ack of an error under the id does not.
+		const held = new Set(fold.questions.values());
+		for (const item of due.values()) item.delivered = held.has(item.relay.escalationId ?? "");
 		// A send reply settles after the escalations raised in its turn: read it first.
 		for (const item of due.values()) if (item.relay.kind === "send") this.replied(item.relay.text);
 		const at = this.#now();
@@ -290,12 +290,14 @@ export class OperatorRelayConsumer {
 		}
 	}
 
-	/** One `send` outcome alone, then the rest coalesced (capped; the remainder goes on the next pass). */
+	/** One `send` outcome alone, then the rest coalesced (capped; the remainder goes on the next pass): routine first. */
 	#messages(deliver: Due[], stale: Due[]): RelayMessage[] {
 		const out: RelayMessage[] = [];
+		const on = this.#ports.quietRelays?.() ?? true;
+		const quiet = (item: Due) => on && routineRelay(item.relay, item.overdue, item.delivered === true);
 		const send = deliver.find((item) => item.relay.kind === "send");
 		const retiredLine = this.#retired.length > 0 ? `\n\nretired: ${this.#retired.join("; ")}` : "";
-		if (send) out.push({ content: formatBridgeRelay(send.relay), details: { relay_ids: [send.id], ...(send.relay.sendId ? { send_id: send.relay.sendId } : {}) }, relays: [send.relay] });
+		if (send) out.push({ content: formatBridgeRelay(send.relay), details: { relay_ids: [send.id], ...(send.relay.sendId ? { send_id: send.relay.sendId } : {}) }, relays: [send.relay], ...(quiet(send) ? { quiet: true } : {}) });
 		const rest: Due[] = [];
 		let chars = 0;
 		for (const item of [...deliver.filter((each) => each.relay.kind !== "send"), ...stale]) {
@@ -304,16 +306,20 @@ export class OperatorRelayConsumer {
 			rest.push(item);
 			chars += size;
 		}
-		const fresh = rest.filter((item) => !stale.includes(item));
-		const old = rest.filter((item) => stale.includes(item));
-		if (rest.length > 0) {
+		const parts = [rest.filter(quiet), rest.filter((item) => !quiet(item))];
+		for (const part of parts.filter((each) => each.length > 0)) {
+			const fresh = part.filter((item) => !stale.includes(item));
+			const old = part.filter((item) => stale.includes(item));
 			const body = fresh.map((item) => formatBridgeRelay(item.relay)).join("\n\n---\n\n");
 			const staleBody = old.length > 0
 				? `stale — do not act (older than ${RELAY_STALE_SECONDS / 60} min; headlines only):\n${old.map((item) => `- [${item.relay.kind}${item.relay.jobId ? ` job=${item.relay.jobId}` : ""}] ${headline(item.relay.text)}`).join("\n")}`
 				: "";
-			const quiet = rest.every((item) => item.relay.informational === true);
-			out.push({ content: `${[body, staleBody].filter(Boolean).join("\n\n")}${retiredLine}`, details: { relay_ids: rest.map((item) => item.id) }, relays: fresh.map((item) => item.relay), ...(quiet ? { quiet } : {}) });
-		} else if (out[0] && retiredLine) out[0].content += retiredLine;
+			const questions = Object.fromEntries(fresh.flatMap((item) => (item.relay.kind === "escalation" && item.relay.escalationId ? [[item.id, item.relay.escalationId]] : [])));
+			const details = { relay_ids: part.map((item) => item.id), ...(Object.keys(questions).length > 0 ? { questions } : {}) };
+			out.push({ content: [body, staleBody].filter(Boolean).join("\n\n"), details, relays: fresh.map((item) => item.relay), ...(quiet(part[0]!) ? { quiet: true } : {}) });
+		}
+		const last = out[out.length - 1];
+		if (last && retiredLine) last.content += retiredLine;
 		return out;
 	}
 }

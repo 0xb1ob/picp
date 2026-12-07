@@ -652,7 +652,8 @@ test("a landed continuation reaches the operator once without a parent reply", a
 		assert.equal(wakes.length, c.relays, JSON.stringify(wakes));
 		if (c.relays === 0) return;
 		assert.equal(wakes[0]!.text, c.wake.content);
-		assert.equal(wakes[0]!.informational, true, "N9: the operator gets the notice without a turn");
+		// Q2: a landing is a requested result and wakes the operator; resolve and CI-green notices stay quiet (N9).
+		assert.equal(wakes[0]!.informational, c.name.startsWith("startup=") ? undefined : true, "N9: only non-landing notices skip a turn");
 	});
 });
 

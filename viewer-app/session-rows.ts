@@ -1,5 +1,6 @@
 import type { PrChip, SessionEntry } from "../src/viewer/api-types.ts";
 import { linkify } from "../src/viewer/linkify.ts";
+import { isNoNewsReply } from "../src/viewer/reply-split.ts";
 
 /** The browser-local calendar day of an ISO time; null when missing or unparseable, so it never opens a day. */
 export function dayKey(at: string | null | undefined): string | null {
@@ -35,8 +36,8 @@ export type Row = {kind:"entry";entry:SessionEntry} | {kind:"steps";key:string;n
 /** The prompting side of a transcript (sessions-view.ts SIDES: the user turns); everything the session says is not. */
 const OWN = new Set(["Operator","Operator → parent","Parent"]);
 export const isOwn = (e: SessionEntry) => e.kind === "via" || OWN.has(e.who);
-/** Activity: tool steps and bridge wake rows, hidden by default behind the Activity toggle (cp-b60y D). */
-export const isActivity = (e: SessionEntry) => e.kind === "tool" || (e.kind === "system" && e.bridge?.kind === "wake");
+/** Activity: tool steps, every cp-bridge relay row and a NO-NEWS reply, hidden by default behind the Activity toggle. */
+export const isActivity = (e: SessionEntry) => e.kind === "tool" || (e.kind === "system" && !!e.bridge) || (e.kind === "say" && !isOwn(e) && isNoNewsReply(e.text));
 /** A row's entries in source order. */
 const entriesOf = (row: Row): SessionEntry[] => row.kind === "entry" ? [row.entry] : row.kind === "steps" ? [...(row.notice ? [row.notice] : []), ...row.entries] : row.turns.flat().flatMap(entriesOf);
 /** The entry a row opens with: where its day pill goes. */

@@ -713,10 +713,10 @@ test("P19-bridge-steps: a wake and the calls after it are one run of steps; noti
 	assert.deepEqual([pills(shapes), shapes.$$(".session-steps-open .session-steps-card").length, shapes.$(".session-steps-link") === null], [[], 1, true], "no pills; the run's card; no job link without a recorded job");
 });
 
-// cp-b60y D: with Tools and Activity off (a fresh browser), tool steps and bridge wake rows are hidden; an escalation
-// row and the replies stay. The Activity toggle restores both and is remembered. Tools on shows everything and hides
+// cp-b60y D: with Tools and Activity off (a fresh browser), tool steps and every bridge row (quiet relays, Q1) are
+// hidden; the replies stay. The Activity toggle restores both and is remembered. Tools on shows everything and hides
 // the Activity toggle (heading and ⋯ sheet), ignoring a stored Activity on; Tools off brings it back, still clearable.
-test("P19-activity-default: tool steps and wake rows hide behind a remembered Activity toggle; other bridge rows stay", { timeout: 120_000 }, async (t) => {
+test("P19-activity-default: tool steps and every bridge row hide behind a remembered Activity toggle; replies stay", { timeout: 120_000 }, async (t) => {
 	const d = await bridged(t, (stateDir) => [
 		line("13:59", { role: "assistant", content: [{ type: "text", text: "MESSAGE-ONE" }] }),
 		wakeNotice(stateDir),
@@ -729,8 +729,8 @@ test("P19-activity-default: tool steps and wake rows hide behind a remembered Ac
 	let tab = await openTab(t, d.port, OPERATOR, new Map());
 	const toggle = () => tab.$(".session-activity-toggle")!;
 	await tab.find(".session-activity-toggle");
-	assert.deepEqual([toggle().textContent, toggle().getAttribute("aria-pressed")], ["Activity 3", "false"], "the wake and two calls are counted");
-	assert.deepEqual([tab.$$(".session-steps").length, verbs(tab)], [0, ["escalation cp-other"]], "no steps pill, no woke row; the escalation row stays");
+	assert.deepEqual([toggle().textContent, toggle().getAttribute("aria-pressed")], ["Activity 4", "false"], "the wake, the escalation and two calls are counted");
+	assert.deepEqual([tab.$$(".session-steps").length, verbs(tab)], [0, []], "no steps pill and no bridge row: the escalation row is Activity too");
 	for (const text of ["MESSAGE-ONE", "MESSAGE-TWO"]) assert.match(tab.text(), new RegExp(text));
 	tab.click(toggle());
 	await until(() => tab.$$(".session-steps").length, (n) => n === 1, "the run of steps restored");

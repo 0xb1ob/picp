@@ -326,9 +326,10 @@ export function sendRelayText(entry: ParentSendEntry, file: string): string {
 	return `send ${entry.id} has no confirmed landing (${cause}), which does not prove it never reached the parent; ${kept} Check the parent's transcript before resending.`;
 }
 
-/** The `send`-kind relay (a `BridgeRelay`) for one outcome. */
+/** The `send`-kind relay (a `BridgeRelay`) for one outcome; a settled delegated ruling is the operator's own: routine. */
 export function sendRelay(entry: ParentSendEntry, file: string) {
-	return { kind: "send" as const, sendId: entry.id, stale: false, text: sendRelayText(entry, file), receipt: receiptOf(entry), paths: [] };
+	const routine = entry.delegated === true && entry.state === "settled";
+	return { kind: "send" as const, sendId: entry.id, stale: false, ...(routine ? { routine } : {}), text: sendRelayText(entry, file), receipt: receiptOf(entry), paths: [] };
 }
 
 type SpanMark = { id: string; index: number; assistants: number; end?: number; endAssistants?: number };

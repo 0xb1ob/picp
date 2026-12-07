@@ -49,6 +49,7 @@ const RelaySchema = Type.Object({
 	escalationId: Type.Optional(Type.String()),
 	drainId: Type.Optional(Type.String()),
 	informational: Type.Optional(Type.Boolean()),
+	routine: Type.Optional(Type.Boolean()),
 	stale: Type.Boolean(),
 	text: Type.String(),
 	receipt: Type.Object({ level: Type.Union([Type.String(), Type.Null()]), reached: Type.Array(Type.String()) }),
@@ -88,11 +89,13 @@ export type AckLine =
 	| { type: "consumer"; owner: string; pid: number; session?: string; at: string; protocol: number }
 	| { type: "emit"; id: string; owner: string; session?: string; at: string }
 	| { type: "emit_failed"; id: string; owner: string; at: string }
-	| { type: "ack"; id: string; at: string }
+	| { type: "ack"; id: string; at: string; escalation?: string }
 	| { type: "discard"; id: string; reason: string; at: string };
 
 export interface RelayFold {
 	acked: Map<string, string>;
+	/** Entry id → the escalation whose own question entered context with that ack (never an error under its id). */
+	questions: Map<string, string>;
 	discarded: Map<string, { reason: string; at: string }>;
 	/** The latest emit of each id not followed by an `emit_failed`. */
 	emits: Map<string, { owner: string; session?: string; at: string }>;
@@ -101,7 +104,7 @@ export interface RelayFold {
 }
 
 export function emptyFold(): RelayFold {
-	return { acked: new Map(), discarded: new Map(), emits: new Map(), failed: new Set() };
+	return { acked: new Map(), discarded: new Map(), emits: new Map(), failed: new Set(), questions: new Map() };
 }
 
 const closedAt = (fold: RelayFold, id: string): string | undefined => fold.acked.get(id) ?? fold.discarded.get(id)?.at;
@@ -141,7 +144,10 @@ export class OperatorRelayAcks {
 				continue;
 			}
 			if (typeof line.id !== "string") continue;
-			if (line.type === "ack") fold.acked.set(line.id, line.at);
+			if (line.type === "ack") {
+				fold.acked.set(line.id, line.at);
+				if (typeof line.escalation === "string") fold.questions.set(line.id, line.escalation);
+			}
 			else if (line.type === "discard") fold.discarded.set(line.id, { reason: String(line.reason ?? ""), at: line.at });
 			else if (line.type === "emit" && typeof line.owner === "string") {
 				fold.emits.set(line.id, { owner: line.owner, ...(typeof line.session === "string" ? { session: line.session } : {}), at: line.at });
@@ -164,7 +170,7 @@ export class OperatorRelayAcks {
 		const fold = this.fold();
 		const lines: AckLine[] = [];
 		if (fold.consumer) lines.push({ type: "consumer", ...fold.consumer, protocol: OPERATOR_RELAY_PROTOCOL });
-		for (const [id, at] of fold.acked) if (keepIds.has(id)) lines.push({ type: "ack", id, at });
+		for (const [id, at] of fold.acked) if (keepIds.has(id)) lines.push({ type: "ack", id, at, ...(fold.questions.has(id) ? { escalation: fold.questions.get(id)! } : {}) });
 		for (const [id, { reason, at }] of fold.discarded) if (keepIds.has(id)) lines.push({ type: "discard", id, reason, at });
 		atomicWriteText(this.file, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
 		return true;
@@ -180,6 +186,13 @@ export function pendingRelays(outbox: OperatorRelayOutboxFile, fold: RelayFold):
 export function oldestUnacked(outbox: OperatorRelayOutboxFile, fold: RelayFold, now: Date = new Date()): { entry: OperatorRelayEntry; ageSeconds: number } | undefined {
 	const entry = pendingRelays(outbox, fold).sort((a, b) => a.queued_at.localeCompare(b.queued_at))[0];
 	return entry ? { entry, ageSeconds: Math.max(0, Math.floor((now.getTime() - Date.parse(entry.queued_at)) / 1_000)) } : undefined;
+}
+
+/** `details.questions` of a `cp-bridge` message: relay id → the escalation whose own question it carries. */
+export function relayQuestionsOfMessage(message: unknown): Record<string, string> {
+	const questions = (message as { customType?: unknown; details?: { questions?: unknown } } | undefined)?.details?.questions;
+	if ((message as { customType?: unknown } | undefined)?.customType !== "cp-bridge" || !questions || typeof questions !== "object") return {};
+	return Object.fromEntries(Object.entries(questions).filter((pair): pair is [string, string] => typeof pair[1] === "string"));
 }
 
 /** `details.relay_ids` of a `cp-bridge` message; empty for anything else. */
