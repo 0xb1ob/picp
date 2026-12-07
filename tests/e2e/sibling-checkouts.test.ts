@@ -1,7 +1,6 @@
 /**
- * Sibling snapshots (SIB-1 to SIB-6): a research job admitted or revived under a grant naming other projects gets a
- * read-only snapshot of each, through the real cp_dispatch, cp_revive, cp_send and cp_teardown of a pi parent. Only
- * the models are mocked; git and tar faults are PATH wrappers at the process boundary.
+ * Sibling snapshots (SIB-1 to SIB-7) through the real cp_dispatch, cp_revive, cp_send and cp_teardown of a pi parent:
+ * only the models are mocked; git and tar faults are PATH wrappers at the process boundary.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -398,4 +397,26 @@ test("SIB-6: a pi revive refreshes from the grant selected now: fresh snapshots 
 	const printed = toolEnd(b, n.id, `env-${n.id}`);
 	assert.ok(printed.isError && !printed.text.includes(rootOf(b, n.id)));
 	assert.equal(toolEnd(b, n.id, `ls-${n.id}`).isError, true);
+});
+
+// Review 3: a siblings-note.md planted as a symlink must never be followed: cp_send used to read its target and
+// prefix that file's contents to the worker's message, even on a job with no pending revive note.
+test("SIB-7: a linked pending-note path is discarded by cp_send and its target never reaches the worker", { skip, timeout: 300_000 }, async (t) => {
+	const b = await dispatchS29(t);
+	const job = await research(b, "linked note");
+	const secret = join(b.home, "unrelated-secret.txt"), note = join(b.home, paths.siblingsNoteFile(job.id));
+	writeFileSync(secret, "LINKED-NOTE-SENTINEL\n");
+	const worker = b.provider.addScript("sib7-worker", [{ kind: "text", text: "idle" }, { kind: "text", text: "ack" }]);
+	const ends = await b.run([
+		dispatch(job.id, worker),
+		calls(bash("link-note", `for i in $(seq 450); do grep -q agent_settled "${join(b.home, paths.eventsFile(job.id))}" 2>/dev/null && break; sleep 0.2; done; ln -s "${secret}" "${note}"`)),
+		send(job.id),
+	]);
+	for (const end of ends.filter((each) => each.toolName.startsWith("cp_"))) assert.notEqual(end.isError, true, JSON.stringify(end));
+	await waitFor(() => b.provider.requests("sib7-worker").length, (count) => count >= 2, { timeoutMs: 60_000, what: "the request after cp_send" });
+	const bodies = b.provider.requests("sib7-worker").map((request) => JSON.stringify(request.body));
+	assert.ok(bodies.some((body) => body.includes("continue")), "the send was delivered");
+	assert.ok(!bodies.some((body) => body.includes("LINKED-NOTE-SENTINEL")), "the link target never reached the model");
+	assert.ok(gone(note) && gone(`${note}.claimed`), "the planted link was discarded");
+	assert.equal(readFileSync(secret, "utf8"), "LINKED-NOTE-SENTINEL\n");
 });

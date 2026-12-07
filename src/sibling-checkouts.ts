@@ -3,7 +3,7 @@
  * `origin/<base>` with no fetch, `.git`, symlinks or secret paths; one refresh per dispatch and revive.
  */
 import { execFile } from "node:child_process";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { type JobKind, type Mandate, paths, SIBLINGS_DIR_ENV } from "./contracts.ts";
@@ -57,14 +57,15 @@ function logFailure(home: string, jobId: string, project: string, step: string, 
 	appendFileSync(log, `${JSON.stringify({ at: new Date().toISOString(), project, step, error: String(error).slice(0, 2000) })}\n`);
 }
 
-/** Removes the snapshot root and any pending note; undefined when neither exists. Never throws. */
+/** Removes the snapshot root and any pending or claimed note; undefined when none exists. Never throws. */
 export function removeSiblings(home: string, jobId: string): { path: string; removed: boolean; error?: string } | undefined {
 	const dir = join(home, paths.siblingsDir(jobId));
 	const note = join(home, paths.siblingsNoteFile(jobId));
-	if (!present(dir) && !present(note)) return undefined;
+	if (![dir, note, `${note}.claimed`].some(present)) return undefined;
 	try {
 		rmSync(dir, { recursive: true, force: true });
 		rmSync(note, { force: true });
+		rmSync(`${note}.claimed`, { force: true });
 		return { path: dir, removed: true };
 	} catch (error) {
 		return { path: dir, removed: false, error: (error as Error).message };
@@ -192,14 +193,42 @@ export async function refreshSiblings(input: SiblingsInput): Promise<{ prepared?
 }
 
 export function writeSiblingsNote(home: string, jobId: string, note: string): void {
-	writeFileSync(join(home, paths.siblingsNoteFile(jobId)), note);
+	writeFileSync(join(home, paths.siblingsNoteFile(jobId)), note, { flag: "wx" }); // never through a planted link
 }
 
-export function readSiblingsNote(home: string, jobId: string): string | undefined {
+/** A regular file's text, opened without following a link; undefined for a link, a missing path or anything else. */
+function readRegular(file: string): string | undefined {
+	let fd: number;
+	try {
+		fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+	} catch (error) {
+		if (["ENOENT", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? "")) return undefined;
+		throw error;
+	}
+	try {
+		return fstatSync(fd).isFile() ? readFileSync(fd, "utf8") : undefined;
+	} finally {
+		closeSync(fd);
+	}
+}
+
+/**
+ * Takes the pending pi revive note: an atomic rename, so concurrent sends never both carry it. `settle(true)` drops it
+ * once delivered; `settle(false)` puts it back for the next send. A non-regular note is discarded, never read.
+ */
+export function claimSiblingsNote(home: string, jobId: string): { text: string; settle: (delivered: boolean) => void } | undefined {
 	const file = join(home, paths.siblingsNoteFile(jobId));
-	return existsSync(file) ? readFileSync(file, "utf8") : undefined;
-}
-
-export function dropSiblingsNote(home: string, jobId: string): void {
-	rmSync(join(home, paths.siblingsNoteFile(jobId)), { force: true });
+	const claimed = `${file}.claimed`;
+	try {
+		renameSync(file, claimed);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		throw error;
+	}
+	const text = readRegular(claimed);
+	if (text === undefined) {
+		rmSync(claimed, { recursive: true, force: true });
+		return undefined;
+	}
+	return { text, settle: (delivered) => (delivered ? rmSync(claimed, { force: true }) : renameSync(claimed, file)) };
 }
