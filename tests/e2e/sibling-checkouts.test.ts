@@ -71,6 +71,12 @@ test("SIB-1: a named sibling is readable, unnamed absent, write and push reach n
 	const b = await dispatchS29(t);
 	const f = siblingFixtures(t, b.home);
 	const sib = await f.sibSetup();
+	// Review 2: a symlink named U+FEFF + "bom-twin" next to a regular "bom-twin"; a BOM-stripping decode aliased them.
+	writeFileSync(join(sib.repo.path, "bom-twin"), "regular twin\n");
+	symlinkSync("secrets/key.txt", join(sib.repo.path, "\uFEFFbom-twin"));
+	sib.repo.commitAll("bom twins");
+	sib.repo.git("push", "--quiet", "origin", "main");
+	git(sib.clone, "fetch", "--quiet", "origin");
 	await f.cloneAs("unnamed-proj");
 	await f.cloneAs("old"); // its own remote: the registry refuses a second name for sib's
 	const grant = f.grantFor(["demo", "sib", "ghost", "old"]);
@@ -100,7 +106,7 @@ test("SIB-1: a named sibling is readable, unnamed absent, write and push reach n
 	assert.ok(!text.includes("unnamed-proj") && !text.includes(ENV_SENTINEL));
 	const prepared = ofType(b, job.id, "siblings_prepared");
 	assert.deepEqual(prepared, [{
-		root, ready: [{ project: "sib", path: dir, ref: "origin/main", sha, scrubbed: 3, links_dropped: 3 }],
+		root, ready: [{ project: "sib", path: dir, ref: "origin/main", sha, scrubbed: 3, links_dropped: 4 }],
 		skipped: [{ project: "ghost", why: "unregistered" }, { project: "old", why: "archived" }], at: "dispatch",
 	}]);
 	assert.ok(existsSync(logOf(b, job.id)), "the log exists wherever the brief points to it");
@@ -112,7 +118,8 @@ test("SIB-1: a named sibling is readable, unnamed absent, write and push reach n
 	for (const id of ["push-c", "push-cd"]) assert.match(toolEnd(b, job.id, id).text, /not a git repository/, id);
 	assert.equal(toolEnd(b, job.id, "env").text.trim(), root);
 	assert.ok(!b.provider.requests("sib1-worker").some((request) => JSON.stringify(request.body).includes(ENV_SENTINEL)), "no secret reached the model");
-	for (const path of [".env", "config/.env.production", "secrets/key.txt", ".git", "token-link", "ext-link", "readme-link"]) assert.ok(gone(join(dir, path)), path);
+	for (const path of [".env", "config/.env.production", "secrets/key.txt", ".git", "token-link", "ext-link", "readme-link", "\uFEFFbom-twin"]) assert.ok(gone(join(dir, path)), path);
+	assert.ok(lstatSync(join(dir, "bom-twin")).isFile(), "the regular twin survives");
 	assert.ok(!existsSync(join(root, "unnamed-proj")) && !existsSync(join(root, "old")));
 	assert.deepEqual(tarsUnder(root), []);
 	assert.deepEqual(sib.state(), before, "the canonical sibling clone is untouched");

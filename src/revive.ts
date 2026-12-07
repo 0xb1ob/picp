@@ -56,7 +56,7 @@ import { resolveJobSkills } from "./job-skills.ts";
 import type { ResolvedSkill } from "./viewer/skill-catalog.ts";
 import type { MandateStore } from "./mandate.ts";
 import type { ProjectRegistry } from "./projects.ts";
-import { dropSiblingsNote, refreshSiblings, writeSiblingsNote } from "./sibling-checkouts.ts";
+import { refreshSiblings, writeSiblingsNote } from "./sibling-checkouts.ts";
 
 export class ReviveError extends Error {}
 
@@ -641,7 +641,8 @@ export class Reviver {
 			const selected = this.#options.mandates?.selection("dispatch", { jobId, project: record.project, kind: record.kind }, this.#options.fleet.read().jobs);
 			siblings = await refreshSiblings({ home: this.#options.home, jobId, kind: record.kind, project: record.project, grant: selected?.at.standing === "permit" ? selected.grant : undefined,
 				registry: this.#options.registry, git: this.#options.git ?? defaultGit, at: "revive", record: (k, p) => this.#options.runs.open(jobId).cp(k, p), recordNow: (k, p) => this.#options.runs.open(jobId).cp(k, p) });
-			// A pi revive sends nothing: the note is on disk before the worker exists, so its first cp_send carries it.
+			// A pi revive sends nothing: the note is on disk before the worker exists, so its first cp_send carries it. A
+			// failed spawn keeps it: no worker can read it, and the next refresh turns it into the removal notice.
 			if (!record.worker.driver && siblings.note) writeSiblingsNote(this.#options.home, jobId, siblings.note);
 			// C8 (c): the list travels by file, so a large dirty tree cannot overflow the spawn's env (E2BIG).
 			const unreviewedFile = record.worker.driver ? writeNativeUnreviewed(this.#options.runs.open(jobId).runDir, plan.unreviewedChanges) : undefined;
@@ -668,7 +669,6 @@ export class Reviver {
 			}));
 		} catch (error) {
 			reservation?.();
-			dropSiblingsNote(this.#options.home, jobId);
 			throw error;
 		}
 

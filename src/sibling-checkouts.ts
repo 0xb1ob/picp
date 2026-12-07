@@ -71,7 +71,8 @@ export function removeSiblings(home: string, jobId: string): { path: string; rem
 	}
 }
 
-const UTF8 = new TextDecoder("utf-8", { fatal: true });
+// ignoreBOM keeps a leading U+FEFF, so a BOM-prefixed name and its unprefixed twin stay two names.
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
  * Drops every symlink and every path a needle matches (a dir is also tested as `<rel>/`). Names are read as bytes and
