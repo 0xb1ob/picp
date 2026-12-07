@@ -209,7 +209,7 @@ test("P9f-relay-recheck: a seeded outbox is rechecked at delivery, retired with 
 	assert.deepEqual(delivered(third.records()), [], "unreadable acks deliver nothing, never treated as empty");
 });
 
-test("P9f-relay-turn: relays wait out the operator's turn, informational ones are quiet, and a batch is capped", { timeout: 150_000 }, async (t) => {
+test("P9f-relay-turn: relays wait out the operator's turn, routine ones go quiet apart from the actionable batch, and a batch is capped", { timeout: 150_000 }, async (t) => {
 	const home = createScratchHome();
 	const provider = await MockProvider.start();
 	let release!: () => void;
@@ -238,7 +238,9 @@ test("P9f-relay-turn: relays wait out the operator's turn, informational ones ar
 	release();
 	await waitFor(() => provider.requests("p9f-turn").length, (n) => n === 2, { timeoutMs: 20_000, what: "the coalesced relays trigger one turn" });
 	const coalesced = delivered(rpc.records());
-	assert.deepEqual(coalesced.map((m) => m.details.relay_ids), [quiet, during], "three relays raised during the turn go out as one message on settle");
+	assert.deepEqual(coalesced.map((m) => m.details.relay_ids), [quiet, [during[0]], [during[1], during[2]]],
+		"relays raised during the turn go out on settle: the routine one quiet, the actionable two in one triggering message");
+	assert.equal(provider.requests("p9f-turn").length, 2, "only the actionable message triggered a turn");
 	const body = JSON.stringify(provider.requests("p9f-turn")[1]!.body);
 	for (const tag of ["P9F-INFO-1", "P9F-INFO-2", "P9F-ACT-1", "P9F-ACT-2"]) assert.ok(body.includes(tag), `the quiet relays are in context: ${tag}`);
 	await rpc.waitFor((r) => r.type === "agent_settled", 20_000);
@@ -249,8 +251,8 @@ test("P9f-relay-turn: relays wait out the operator's turn, informational ones ar
 	const wakes = Array.from({ length: RELAY_COALESCE_MAX + 3 }, (_, index) => staged.enqueue(relay({ text: `P9F-W${index}` }), "h"));
 	const send = staged.enqueue(relay({ kind: "send", sendId: "ps-20300101000000-abcdef01", text: "P9F-REPLY" }), "h");
 	renameSync(staged.file, outbox.file);
-	await waitFor(() => delivered(rpc.records()).length, (n) => n === 5, { timeoutMs: 45_000, what: "the send, the capped batch and its remainder" });
-	assert.deepEqual(delivered(rpc.records()).slice(2).map((m) => m.details), [
+	await waitFor(() => delivered(rpc.records()).length, (n) => n === 6, { timeoutMs: 45_000, what: "the send, the capped batch and its remainder" });
+	assert.deepEqual(delivered(rpc.records()).slice(3).map((m) => m.details), [
 		{ relay_ids: [send], send_id: "ps-20300101000000-abcdef01" },
 		{ relay_ids: wakes.slice(0, RELAY_COALESCE_MAX) },
 		{ relay_ids: wakes.slice(RELAY_COALESCE_MAX) },

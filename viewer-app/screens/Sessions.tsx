@@ -193,8 +193,9 @@ function BridgeNotice({entry:e,clock,chips=false}: {entry:SessionEntry;clock:Com
  const b=e.bridge!;
  const lines=e.text.length ? e.text.split("\n") : [];
  const links=e.paths ?? [];
- const at=links.length ? lines.findIndex(line=>line.trim() === "paths:") : -1;
- const prose=(at < 0 ? lines : lines.slice(0,at)).join("\n").replace(/\n+$/,"");
+ // A coalesced batch carries one `paths:` block per relay: drop each block, keep every relay's prose.
+ let inPaths=false;
+ const prose=(links.length ? lines.filter(line=>line.trim() === "paths:" ? !(inPaths=true) : !(inPaths &&= line.startsWith("- "))) : lines).join("\n").replace(/\n+$/,"");
  const multi=e.text.includes("\n");
  const receipt=b.receipt?.replaceAll("_", " ");
  return <article class="session-message session-notice session-system session-bridge">

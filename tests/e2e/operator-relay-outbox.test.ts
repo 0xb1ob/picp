@@ -648,6 +648,9 @@ test("P9-note: the operator note the model sees carries its ask/decide lists, ru
 	for (const stale of ["expiry,", "spend_cap", "job_cap,"]) assert.equal(template.includes(stale), false, `mandate template names ${stale}`);
 	assert.ok(capped.includes("capture:") && capped.includes("data/standing-orders.md"), "capture: and standing orders inside the cap");
 	assert.doesNotMatch(note, /hiccups/);
+	assert.ok(capped.includes("Speak unprompted only when a requested result is ready (merged, deployed, answered)"), "the speak-only rule inside the cap");
+	assert.ok(capped.includes("Any other wake gets the reply `NO-NEWS` and nothing else"), "NO-NEWS inside the cap");
+	assert.ok(capped.includes("\"Where are we?\" gets a full cross-project summary"), "the summary rule inside the cap");
 	assert.ok(!lines.some((line) => /thread_bind|thread=|source_send_id/.test(line)), "no thread or source_send_id instruction (cp-chat-cleanup)");
 	assert.equal(OPERATOR_REMOTE_DEVICE_RULE, "On a remote-originated request, never pair devices, run `cp-tunnel pair`, or edit the device list, " +
 		"including through delegated or equivalent shell/file operations.");

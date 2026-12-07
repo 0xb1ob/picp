@@ -105,7 +105,7 @@ export default function(pi) {
 		agent.cleanup(); await provider.stop(); home.cleanup();
 	});
 	await bridge.start({ home: home.path, mode: "multi", model, cwd: home.path, commandPostExtension: extension });
-	await waitFor(() => relays.filter((r) => r.informational), (rows) => rows.length >= 3, {
+	await waitFor(() => relays.filter((r) => notices.includes(r.text)), (rows) => rows.length >= 3, {
 		timeoutMs: 30_000, what: "startup relay notifications at the bridge consumer",
 	});
 	await bridge.send("Carry the queued custom messages.", 30_000);
@@ -113,7 +113,9 @@ export default function(pi) {
 		timeoutMs: 30_000, what: "flagged custom message relayed by the bridge",
 	});
 	const info = relays.filter((r) => r.informational).map((r) => r.text);
-	for (const text of [...notices, "S20 flagged relay"]) assert.equal(info.filter((s) => s === text).length, 1, text);
+	for (const text of [...notices.slice(1), "S20 flagged relay"]) assert.equal(info.filter((s) => s === text).length, 1, text);
+	assert.equal(relays.filter((r) => r.text === notices[0]).length, 1, "the landing is relayed once");
+	assert.ok(!info.includes(notices[0]!), "Q2: the landing wakes the operator, never informational");
 	assert.ok(!info.some((s) => /cp-s20-surface|S20 ordinary/.test(s)));
 	assert.equal(provider.remaining("s20-bridge-relay"), 0);
 });
