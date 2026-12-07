@@ -306,6 +306,7 @@ export default function (pi: ExtensionAPI): void {
 		},
 		status: (line) => setStatusLine(sessionCtx, "cp-relays", line),
 		quietRelays: () => wakeRulesEnabled(relayFiles().target.home),
+		relayedEscalations: () => { const { target } = relayFiles(); return new EscalationRelayLedger(escalationRelayLedgerFile(target.home, target.mode)).ids(); },
 		busy: () => {
 			if (!compaction.compacting()) return false;
 			if (!relayPokeQueued) {

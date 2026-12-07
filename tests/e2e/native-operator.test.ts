@@ -86,21 +86,25 @@ test("NO-2: an outbox relay starts a turn while idle, is acked once, never hande
 	for (const tag of ["NO2-SEEDED", "NO2-MID"]) assert.equal(history.filter((text) => text.includes(tag)).length, 1, `${tag} sits once in the context`);
 });
 
-// Scenario (quiet relays QR-5, Claude CLI path): Given routine and informational relays queued before the operator
-// starts, When `data/wake-rules.json` is off, Then they start a turn; with the switch on they are appended with none.
+// Scenario (quiet relays QR-5, Claude CLI path): Given `data/wake-rules.json` off, When an informational-only batch and
+// then a routine-only one reach the Claude CLI operator, Then each starts a turn; with the switch on neither does.
 test("NO-QR5: the Claude CLI operator reads the kill switch at delivery: off, flagged relays trigger; on, they stay quiet", { timeout: 240_000 }, async (t) => {
-	const seed = (enabled: boolean, tag: string) => (home: string) => {
-		const layout = layoutForHome("multi", home);
-		writeFileSync(join(home, layout.data, "wake-rules.json"), JSON.stringify({ enabled }));
-		const outbox = new OperatorRelayOutbox(operatorRelayOutboxFile(join(home, layout.state)));
-		ids[tag] = [outbox.enqueue({ ...relay(`${tag}-ROUTINE wake`), routine: true }, "h"), outbox.enqueue({ ...relay(`${tag}-INFO notice`), informational: true }, "h")];
-	};
-	const ids: Record<string, string[]> = {};
-	const off = await nativeOperator(t, [{ kind: "text", text: "NOQR5 read" }], { seed: seed(false, "NOQR5OFF") });
-	const call = await off.seen("NOQR5OFF-ROUTINE");
-	assert.ok(userTexts(call).some((text) => text.includes("NOQR5OFF-INFO")), "both flagged relays ride the triggering turn");
-	const on = await nativeOperator(t, [{ kind: "text", text: "NOQR5 should not run" }], { seed: seed(true, "NOQR5ON") });
-	for (const id of ids.NOQR5ON!) await waitFor(() => acks(on.state, id), (types) => types.includes("ack"), { timeoutMs: 30_000, what: `${id} appended` });
+	const switchTo = (home: string, enabled: boolean) => writeFileSync(join(home, layoutForHome("multi", home).data, "wake-rules.json"), JSON.stringify({ enabled }));
+	const enqueue = (op: NativeOperator, flags: Partial<BridgeRelay>, tag: string) => new OperatorRelayOutbox(operatorRelayOutboxFile(op.state)).enqueue({ ...relay(tag), ...flags }, "h");
+	// Seeded before start, so the informational-only batch is one delivery pass.
+	const off = await nativeOperator(t, [{ kind: "text", text: "NOQR5 info read" }, { kind: "text", text: "NOQR5 routine read" }], { seed: (home) => {
+		switchTo(home, false);
+		const outbox = new OperatorRelayOutbox(operatorRelayOutboxFile(join(home, layoutForHome("multi", home).state)));
+		for (const tag of ["NOQR5-INFO-1 notice", "NOQR5-INFO-2 notice"]) outbox.enqueue({ ...relay(tag), informational: true }, "h");
+	} });
+	const info = await off.seen("NOQR5-INFO-1");
+	assert.ok(userTexts(info).some((text) => text.includes("NOQR5-INFO-2")), "an informational-only batch triggers one turn");
+	await waitFor(() => off.calls().length, (n) => n === 1, { timeoutMs: 30_000, what: "the first turn" });
+	enqueue(off, { routine: true }, "NOQR5-ROUTINE wake");
+	await off.seen("NOQR5-ROUTINE");
+	const on = await nativeOperator(t, [{ kind: "text", text: "NOQR5 should not run" }], { seed: (home) => switchTo(home, true) });
+	const ids = [enqueue(on, { routine: true }, "NOQR5-ON routine"), enqueue(on, { informational: true }, "NOQR5-ON info")];
+	for (const id of ids) await waitFor(() => acks(on.state, id), (types) => types.includes("ack"), { timeoutMs: 30_000, what: `${id} appended` });
 	await new Promise((done) => setTimeout(done, 3_000));
 	assert.equal(on.calls().length, 0, "switch on: the flagged relays start no turn");
 });

@@ -1172,8 +1172,9 @@ review-window `HELD PR WAITING` notices (`isQuietWakeup`, N9) and relay-only
 ship+pr or research+pipeline envelope by its fleet job); an unknown or unstamped trigger, any read error or the kill
 switch makes it actionable. A settled `delegated` send outcome is `routine` too. Relay-only resolve stops and CI-green
 notices stay `informational`; a `HELD PR LANDED` landing wakes the operator. At delivery `routineRelay` checks overdue
-first, then quiets an escalation only when an earlier entry of its `esc:<id>` family was acked (a discard is no
-proof of delivery; an answered, superseded or withdrawn escalation is discarded by the recheck), then a `routine` or
+first, then quiets an escalation only when an earlier entry of its `esc:<id>` family was acked and the escalation
+relay ledger records its own question handed over (a discard, or an acked "could not verify" error under the id, is no
+proof; an answered, superseded or withdrawn escalation is discarded by the recheck), then a `routine` or
 `informational` flag. Age never quiets: a first escalation triggers however old. The consumer hands the routine
 relays over as one quiet message (appended with `triggerTurn: false`, acked on hand-off, since a quiet append fires
 no message hook) before one triggering message with the actionable ones. `data/wake-rules.json` `{"enabled":false}`,

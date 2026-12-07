@@ -45,11 +45,13 @@ export interface RelayConsumerPorts {
 	busy?(): boolean;
 	/** The kill switch (`data/wake-rules.json`), read on every pass; false ignores every enqueue-time flag: no quiet relay. */
 	quietRelays?(): boolean;
+	/** Escalation ids whose own relay was handed over (the backstop ledger); an error relay under the id is never one. */
+	relayedEscalations?(): ReadonlySet<string>;
 }
 
 /**
- * Quiet at delivery: never an overdue relay; age never quiets. An escalation only when an earlier relay of its id was
- * acked (`delivered`); one answered, retired or withdrawn is already discarded by the recheck. Else a flag.
+ * Quiet at delivery: never an overdue relay; age never quiets. An escalation only when its question already reached
+ * context (`delivered`); one answered, retired or withdrawn is already discarded by the recheck. Else a flag.
  */
 export function routineRelay(relay: BridgeRelay, overdue: boolean, delivered: boolean): boolean {
 	if (overdue) return false;
@@ -57,7 +59,7 @@ export function routineRelay(relay: BridgeRelay, overdue: boolean, delivered: bo
 	return relay.routine === true || relay.informational === true;
 }
 
-/** `esc:<id>` families with an acked entry: proof the operator already holds that escalation. */
+/** `esc:<id>` families with an acked entry; with the ledger, proof the operator holds that escalation's question. */
 const ackedEscalations = (acked: ReadonlyMap<string, string>): Set<string> => new Set([...acked.keys()].filter((id) => id.startsWith("esc:")).map((id) => id.split("#")[0]!));
 
 interface Due { id: string; relay: BridgeRelay; queuedAt: string; overdue: boolean; direct: boolean; reclaim: boolean; delivered?: boolean }
@@ -242,7 +244,10 @@ export class OperatorRelayConsumer {
 		}
 		if (due.size === 0) return;
 		const held = ackedEscalations(fold.acked);
-		for (const item of due.values()) item.delivered = held.has(item.id.split("#")[0]!);
+		let relayed: ReadonlySet<string> = new Set();
+		try { relayed = this.#ports.relayedEscalations?.() ?? relayed; } catch { /* unreadable ledger: no refresh is quiet */ }
+		// An ack alone may be a "could not verify" error under the id (recheckRelay): the ledger proves the question.
+		for (const item of due.values()) item.delivered = held.has(item.id.split("#")[0]!) && relayed.has(item.relay.escalationId ?? "");
 		// A send reply settles after the escalations raised in its turn: read it first.
 		for (const item of due.values()) if (item.relay.kind === "send") this.replied(item.relay.text);
 		const at = this.#now();

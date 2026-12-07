@@ -4,7 +4,7 @@
  * on the mock provider, and `bin/cp-view` serving the operator transcript.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import "../harness/fake-parent-tracker.ts";
@@ -244,19 +244,35 @@ test("QR-5: with the kill switch off, informational and routine flags set at enq
 	assert.deepEqual(delivered(op.child.records()), [[alpha.id, gamma.id]], "(b) today's single triggering batch carries every entry");
 });
 
-test("QR-6: an escalation refreshed after an acked relay is quiet; after a discard-only one it triggers, across a restart", { timeout: 180_000 }, async (t) => {
+test("QR-6: a refreshed escalation is quiet only after its own question reached context, across a restart", { timeout: 240_000 }, async (t) => {
 	const r = await rig(t);
 	saveOperatorTarget({ home: r.home, mode: "multi", hostPid: 0, parentPid: 0 }, { PI_HOME: r.home });
 	const store = new EscalationStore({ home: r.home });
 	const raise = (question: string) => store.raise({ job_ids: [JOBS.beta], kind: "product_ambiguity", question, options: OPTIONS, recommended: "hold" });
-	const [seen, unseen] = [await raise("QR6 seen question"), await raise("QR6 unseen question")];
+	const [seen, unseen, errored] = [await raise("QR6 seen question"), await raise("QR6 unseen question"), await raise("QR6 errored question")];
 	const esc = (id: string, text: string) => r.outbox.enqueue({ kind: "escalation", jobId: JOBS.beta, escalationId: id, stale: false, text, receipt: { level: null, reached: [] }, paths: [] }, "h", r.acks.fold());
-	const at = isoTimestamp();
-	r.acks.append([{ type: "ack", id: esc(seen.id, `[beta] ${seen.id} QR6 seen v1`), at }, { type: "discard", id: esc(unseen.id, `[beta] ${unseen.id} QR6 unseen v1`), reason: "named in send reply", at }]);
-	const refreshed = [esc(seen.id, `[beta] ${seen.id} QR6 seen v2`), esc(unseen.id, `[beta] ${unseen.id} QR6 unseen v2`)];
-	assert.deepEqual(refreshed, [`esc:${seen.id}#2`, `esc:${unseen.id}#2`], "both refreshes are suffixed");
-	const op = r.operator(["[beta] cp-b1 decision pending"]);
-	await waitFor(op.requests, (q) => q.length === 1, { timeoutMs: 30_000, what: "the unseen refresh triggers" });
+	const first = r.operator(["[beta] cp-b1 store unreadable", "[beta] cp-b1 decision pending"]);
+	// (1) An unreadable store turns the errored escalation into a "could not verify" error under its id, then acked.
+	const stored = readFileSync(store.file, "utf8");
+	writeFileSync(store.file, "{");
+	const erroredV1 = esc(errored.id, `[beta] ${errored.id} QR6 errored v1`);
+	await waitFor(first.requests, (q) => q.length === 1, { timeoutMs: 30_000, what: "the verification error's turn" });
+	assert.ok(JSON.stringify(first.requests()[0]!.body).includes(`Could not verify escalation ${errored.id}`));
+	await first.child.waitForSettled(30_000);
+	writeFileSync(store.file, stored);
+	// (2) The seen escalation's own question reaches context.
+	const seenV1 = esc(seen.id, `[beta] ${seen.id} QR6 seen v1`);
+	await waitFor(first.requests, (q) => q.length === 2, { timeoutMs: 30_000, what: "the seen question's turn" });
+	await waitFor(() => r.acks.fold(), (fold) => fold.acked.has(erroredV1) && fold.acked.has(seenV1), { timeoutMs: 10_000, what: "both acked" });
+	await first.child.close();
+	// (3) The unseen escalation's first relay was only discarded.
+	r.acks.append([{ type: "discard", id: esc(unseen.id, `[beta] ${unseen.id} QR6 unseen v1`), reason: "named in send reply", at: isoTimestamp() }]);
+	const refreshed = [seen, unseen, errored].map((e) => esc(e.id, `[beta] ${e.id} QR6 v2 refresh`));
+	assert.deepEqual(refreshed, [seen, unseen, errored].map((e) => `esc:${e.id}#2`), "every refresh is suffixed");
+	const op = r.operator(["[beta] cp-b1 decisions pending"]);
+	await waitFor(op.requests, (q) => q.length === 1, { timeoutMs: 30_000, what: "the unseen and errored refreshes trigger" });
 	await sleep(2_000);
-	assert.deepEqual(delivered(op.child.records()), [[refreshed[0]], [refreshed[1]]], "the acked family's refresh quiet first, the discard-only one triggering");
+	assert.deepEqual(delivered(op.child.records()), [[refreshed[0]], [refreshed[1], refreshed[2]]],
+		"only the refresh whose question reached context is quiet; a discard-only or error-acked predecessor triggers");
+	assert.equal(op.requests().length, 1);
 });
