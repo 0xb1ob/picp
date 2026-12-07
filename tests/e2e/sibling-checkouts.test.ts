@@ -399,24 +399,36 @@ test("SIB-6: a pi revive refreshes from the grant selected now: fresh snapshots 
 	assert.equal(toolEnd(b, n.id, `ls-${n.id}`).isError, true);
 });
 
-// Review 3: a siblings-note.md planted as a symlink must never be followed: cp_send used to read its target and
-// prefix that file's contents to the worker's message, even on a job with no pending revive note.
-test("SIB-7: a linked pending-note path is discarded by cp_send and its target never reaches the worker", { skip, timeout: 300_000 }, async (t) => {
+// Reviews 3 and 4: a siblings-note.md planted as a symlink or a hard link to an unrelated file, or as a writerless
+// FIFO, is never read: cp_send used to prefix the target's contents, and a FIFO open blocked the whole parent. Each
+// plant is verified before its send; the parent's bounded settle is the delivery deadline.
+test("SIB-7: a linked, hard-linked or FIFO pending note is discarded by cp_send and never reaches the worker", { skip, timeout: 300_000 }, async (t) => {
 	const b = await dispatchS29(t);
-	const job = await research(b, "linked note");
+	const job = await research(b, "planted notes");
 	const secret = join(b.home, "unrelated-secret.txt"), note = join(b.home, paths.siblingsNoteFile(job.id));
+	const events = join(b.home, paths.eventsFile(job.id));
 	writeFileSync(secret, "LINKED-NOTE-SENTINEL\n");
-	const worker = b.provider.addScript("sib7-worker", [{ kind: "text", text: "idle" }, { kind: "text", text: "ack" }]);
+	const worker = b.provider.addScript("sib7-worker", ["idle", "ack-1", "ack-2", "ack-3"].map((text): ScriptStep => ({ kind: "text", text })));
+	const settled = (n: number) => `for i in $(seq 450); do [ "$(grep -c agent_settled "${events}" 2>/dev/null)" -ge ${n} ] && break; sleep 0.2; done`;
+	const plants = [
+		`ln -s "${secret}" "${note}" && [ -L "${note}" ] && [ "$(readlink "${note}")" = "${secret}" ]`,
+		`ln "${secret}" "${note}" && [ ! -L "${note}" ] && [ "$(stat -c %h "${secret}")" = 2 ]`,
+		`mkfifo "${note}" && [ -p "${note}" ]`,
+	];
 	const ends = await b.run([
 		dispatch(job.id, worker),
-		calls(bash("link-note", `for i in $(seq 450); do grep -q agent_settled "${join(b.home, paths.eventsFile(job.id))}" 2>/dev/null && break; sleep 0.2; done; ln -s "${secret}" "${note}"`)),
-		send(job.id),
+		...plants.flatMap((plant, i) => [
+			calls(bash(`plant-${i}`, `${settled(i + 1)}; ${plant}`)),
+			calls({ id: `send-${i}`, name: "cp_send", args: { job_id: job.id, message: `continue-${i}` } }),
+		]),
 	]);
-	for (const end of ends.filter((each) => each.toolName.startsWith("cp_"))) assert.notEqual(end.isError, true, JSON.stringify(end));
-	await waitFor(() => b.provider.requests("sib7-worker").length, (count) => count >= 2, { timeoutMs: 60_000, what: "the request after cp_send" });
+	for (const end of ends) assert.notEqual(end.isError, true, JSON.stringify(end));
+	await waitFor(() => b.provider.requests("sib7-worker").length, (count) => count >= 4, { timeoutMs: 60_000, what: "the request after each cp_send" });
 	const bodies = b.provider.requests("sib7-worker").map((request) => JSON.stringify(request.body));
-	assert.ok(bodies.some((body) => body.includes("continue")), "the send was delivered");
-	assert.ok(!bodies.some((body) => body.includes("LINKED-NOTE-SENTINEL")), "the link target never reached the model");
-	assert.ok(gone(note) && gone(`${note}.claimed`), "the planted link was discarded");
+	for (const i of [0, 1, 2]) assert.ok(bodies.some((body) => body.includes(`continue-${i}`)), `send ${i} was delivered`);
+	assert.ok(!bodies.some((body) => body.includes("LINKED-NOTE-SENTINEL")), "no planted note's target reached the model");
+	assert.ok(gone(note) && gone(`${note}.claimed`), "every planted note was discarded");
 	assert.equal(readFileSync(secret, "utf8"), "LINKED-NOTE-SENTINEL\n");
+	assert.equal(lstatSync(secret).nlink, 1, "the source file is preserved and only the planted link went");
 });
+

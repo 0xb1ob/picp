@@ -196,17 +196,21 @@ export function writeSiblingsNote(home: string, jobId: string, note: string): vo
 	writeFileSync(join(home, paths.siblingsNoteFile(jobId)), note, { flag: "wx" }); // never through a planted link
 }
 
-/** A regular file's text, opened without following a link; undefined for a link, a missing path or anything else. */
+/**
+ * A singly linked regular file's text; undefined for a symlink, a hard link, a FIFO, a missing path or anything else.
+ * O_NONBLOCK keeps a writerless FIFO from stalling the parent's event loop before fstat rejects it.
+ */
 function readRegular(file: string): string | undefined {
 	let fd: number;
 	try {
-		fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+		fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 	} catch (error) {
 		if (["ENOENT", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? "")) return undefined;
 		throw error;
 	}
 	try {
-		return fstatSync(fd).isFile() ? readFileSync(fd, "utf8") : undefined;
+		const stat = fstatSync(fd);
+		return stat.isFile() && stat.nlink === 1 ? readFileSync(fd, "utf8") : undefined;
 	} finally {
 		closeSync(fd);
 	}
