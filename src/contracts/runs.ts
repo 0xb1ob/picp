@@ -284,6 +284,10 @@ export const CP_EVENT_KINDS = [
 	"native_scratch_removed",
 	/** C1b: teardown deleted a codex job's recorded thread through one contained app-server (or named why not). */
 	"native_thread_deleted",
+	/** Sibling snapshots made for a research job: `{ root, ready, skipped, refused?, at }` (docs/contracts.md). */
+	"siblings_prepared",
+	/** Stale or finished sibling snapshots removed, or not: `{ path, removed, error?, at }`. */
+	"siblings_removed",
 ] as const;
 export type CpEventKind = (typeof CP_EVENT_KINDS)[number];
 export const CpEventKindSchema = StringEnum([...CP_EVENT_KINDS]);

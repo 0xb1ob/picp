@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { configureLayout, type Delivery, paths, type Usage } from "../contracts.ts";
+import { configureLayout, type Delivery, paths, SIBLINGS_DIR, SIBLINGS_DIR_ENV, type Usage } from "../contracts.ts";
 import { agentDirOf, claudeMcpSection, type CodexMcpServers, codexMcpConfig, readUserMcpServers } from "../worker-mcp.ts";
 import {
 	assertNativeResume, claimFollowUps, enqueueFollowUp, NATIVE_CODEX_SCRATCH_PREFIX, NATIVE_CODEX_SESSION_FILE, NATIVE_UNREVIEWED_FILE_ENV, type NativeSession,
@@ -221,6 +221,8 @@ async function turn(prompt: string): Promise<Turn> {
 	const skills = reviewer ? [] : absoluteDirs(SKILL_DIRS_ENV);
 	// C8 (e): read roots are a ship toolchain aid; a planner never reads the variable.
 	const readRoots = ship ? absoluteDirs(READ_ROOTS_ENV) : [];
+	// Only this run's own snapshot root, and only when dispatch or revive set it from the current grant.
+	const siblings = !ship && !reviewer && env[SIBLINGS_DIR_ENV] === join(runDir, SIBLINGS_DIR) ? [join(runDir, SIBLINGS_DIR)] : [];
 	const excludePaths = ship ? implementerExclusions(env.CP_HOME ?? "", jobId) : undefined;
 	// WP8 (G1): read each turn, before the app-server starts, so an invalid grant fails the turn closed.
 	const ghReadOwners = !ship && !reviewer ? plannerReadOwners(env.CP_HOME ?? "") : undefined;
@@ -252,7 +254,7 @@ async function turn(prompt: string): Promise<Turn> {
 			prompt, ...(env.CP_CODEX_MODEL ? { model: env.CP_CODEX_MODEL } : {}), systemPrompt, hostEnv: env, timeoutMs: RUN_TIMEOUT_MS, signal: abort.signal,
 			scratchDir: session.scratch_dir, control, childEnv: workerChildEnv(), ...(user?.mcp.names.length ? { mcp: user.mcp } : {}), ...(skills.length > 0 ? { skillDirs: skills } : {}),
 			secretFiles: workerSigning(env, worktree).secrets,
-			...(readRoots.length > 0 ? { readRoots } : {}),
+			...(readRoots.length + siblings.length > 0 ? { readRoots: [...readRoots, ...siblings] } : {}),
 			...(resumed ? { resume: { threadId: session.thread_id as string, ...(session.totals ? { baseline: session.totals } : {}) } } : {}),
 			...(env.CP_CODEX_HOME ? { codexHome: env.CP_CODEX_HOME } : {}), ...(env.CP_NATIVE_THINKING ? { effort: env.CP_NATIVE_THINKING } : {}),
 			onMessage: (method, params) => onMessage(session, base, method, params),

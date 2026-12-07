@@ -1,0 +1,1 @@
+- Research workers under a multi-project mandate get read-only snapshots of the other named projects (state/runs/<id>/siblings/), named with their source sha, on dispatch and on revive; env/secret paths and symlinks removed; protected command-post repos never snapshotted.
