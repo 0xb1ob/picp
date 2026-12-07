@@ -37,6 +37,7 @@
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assertNoAuthorityHold } from "./authority-hold.ts";
+import { dropSiblingsNote, readSiblingsNote } from "./sibling-checkouts.ts";
 import { isScriptFleetRecord, type Risk, type SendReceipt } from "./contracts.ts";
 import { assertNativeResume, NATIVE_ACK, nativeDoorRefusal } from "./drivers/claude-followup.ts";
 import { NativeDriverError } from "./drivers/claude.ts";
@@ -508,7 +509,9 @@ export class Sender {
 		this.#assertContinuationPermission(request.jobId);
 		// A native worker queues a busy prompt and starts a turn on an idle one, but refuses an idle follow_up:
 		// the busy read above can be stale by delivery, so the native follow_up travels as the verb both states take.
-		const outcome = await managed.worker.send(message, native && mode === "follow_up" ? "prompt" : mode);
+		const siblingsNote = native ? undefined : readSiblingsNote(home, request.jobId); // left by a pi revive
+		const outcome = await managed.worker.send(siblingsNote ? `${siblingsNote}\n\n${message}` : message, native && mode === "follow_up" ? "prompt" : mode);
+		if (siblingsNote && outcome.receipt !== "failed") dropSiblingsNote(home, request.jobId);
 		// A native worker that failed the prompt, for any reason, took no brief: its filed envelope stands again (N4l).
 		if (native && superseded && outcome.receipt === "failed") {
 			await restoreEnvelopeSlot({ home: this.#options.home ?? fleet.home, fleet, runs, jobId: request.jobId, reason: outcome.error ?? "the native worker failed the prompt", supersession: superseded, phase: record.phase });

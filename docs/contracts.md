@@ -2084,6 +2084,35 @@ To opt a project out, run `git config --local command-post.repoMap false` in
 its canonical clone; linked leases share that config. Set it to `true` or unset
 it to restore the default. Opt-out is checked before reading an existing cache.
 
+### Sibling snapshots (multi-project grants)
+
+A `kind:research` job whose selected grant names projects besides its own gets a read-only snapshot of each other
+project at `state/runs/<id>/siblings/<name>/` (`src/sibling-checkouts.ts`). Every `Dispatcher.dispatch` entry point
+(`cp_dispatch`, `cp_ask`, the pipeline planner, the dispatch queue, armed dependencies) and every `cp_revive` or bounded
+recovery runs the same refresh; a revive uses the grant selected at revive time. Ship jobs, reviewers, schedule runs
+and dry runs get none.
+
+- **Source.** The project's default branch (`base_branch`, else `origin/HEAD`) at the `origin/<base>` sha its canonical
+  clone already holds: `git archive` then `tar -x`, with no fetch and no ref moves. The brief names path, ref and sha.
+- **Scrub.** No `.git`; every symlink is deleted; paths matching `secrets/`, `**/.env*` or the grant's
+  `exclusions.paths` are deleted before the worker runs. Paths marked `export-ignore` are absent.
+- **Skips.** Fixed reasons only — `unregistered`, `protected command-post repo` (a registered `clone_url` or clone
+  `origin` that normalizes to `0xb1ob/pi-command-post` or `0xb1ob/pi-command-post-system`; siblings only), `denied
+  by deny_projects`, `archived`, `no canonical clone`, `default branch missing in the canonical clone`, `export
+  failed`. Each is appended to `state/runs/<id>/siblings.log`, which holds stderr and is never put in a brief.
+- **Enclosing work tree.** If `git rev-parse --git-dir` succeeds from the snapshot root, no snapshot is made, the root
+  is removed, and the brief says so; the job continues.
+- **Stale removal.** Every dispatch and revive first removes `siblings/` and `siblings-note.md` (lstat, so a dangling
+  link counts). A failed removal writes `siblings_removed {removed:false}` to the run log, then fails the dispatch or
+  revive. A failed dispatch and `cp_teardown` remove the snapshot too.
+- **Access.** `CP_SIBLINGS_DIR` is set only when this dispatch or revive made a snapshot; a Codex planner adds that
+  root (and only its own run's) to its profile as `read`.
+- **Revive note.** A native revive appends the note to its revive prompt. A pi revive sends nothing, so the note waits
+  in `siblings-note.md` and the next `cp_send` prefixes it, deleting the file once the worker takes it.
+- **Events.** `siblings_prepared { root, ready, skipped, refused?, at }`; `siblings_removed { path, removed, error?, at }`.
+- **Known limits.** No host read isolation: a planner can still read canonical clones on disk. Snapshots are as old as
+  the clone's last fetch.
+
 ## Trust policy
 
 Workers are hostile-input processors: they run inside a clone we did not write,

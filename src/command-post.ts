@@ -1222,7 +1222,7 @@ export class CommandPost {
 			profilesDir: this.profilesDir,
 			fleet: this.fleet,
 			manager: this.manager,
-			runs: this.runs, probe: () => this.probe(),
+			runs: this.runs, probe: () => this.probe(), mandates: this.mandates, registry: this.registry,
 			...this.#observers(),
 		});
 	}
