@@ -37,6 +37,10 @@ export function projectByRefs(text: string, ctx: Pick<SplitContext, "projects" |
 	return found.size === 1 ? [...found][0] : undefined;
 }
 
+export const NO_NEWS = "NO-NEWS";
+/** The operator's routine reply: exactly `NO-NEWS` once trimmed, case-sensitive; the header guard and viewer share it. */
+export const isNoNewsReply = (text: string): boolean => text.trim() === NO_NEWS;
+
 /** Whether `text` names any id or change-request URL at all (no I/O, before a resolver is built). */
 export const hasRefs = (text: string): boolean => text.search(REFS) >= 0;
 

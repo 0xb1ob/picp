@@ -1,12 +1,12 @@
 /**
  * Header guard (issue 589): an operator reply naming project work with no `[project]` header over it is forced back
  * once; the re-send's outcome goes to the sidecar the viewer reads (src/viewer/reply-splits.ts). Never edits the
- * transcript. `NO-PROJECT` accepts a reply untagged.
+ * transcript. `NO-PROJECT` accepts a reply untagged; exactly `NO-NEWS` is the routine reply and is never nudged.
  */
 import { MandateStore } from "./mandate.ts";
 import { durableAppend } from "./json-store.ts";
 import type { GuardEntry } from "./ask-guard.ts";
-import { hasRefs, projectByRefs, refProjects, splitReply, type SplitContext } from "./viewer/reply-split.ts";
+import { hasRefs, isNoNewsReply, projectByRefs, refProjects, splitReply, type SplitContext } from "./viewer/reply-split.ts";
 import { type ReplySplitRecord, replySplitsFile } from "./viewer/reply-splits.ts";
 import { operatorReplyContext } from "./viewer/sessions-view.ts";
 
@@ -64,7 +64,7 @@ export class HeaderGuard {
 		if (this.#done) return undefined;
 		const messages = (Array.isArray(contextMessages) ? contextMessages : []) as Message[];
 		const reply = lastReply(messages);
-		if (!reply || (!this.#nudged && !hasRefs(reply.text))) return undefined;
+		if (!reply || (!this.#nudged && (!hasRefs(reply.text) || isNoNewsReply(reply.text)))) return undefined;
 		const target = this.#target(), ctx: SplitContext = operatorReplyContext({ home: target.home, stateDir: target.stateDir });
 		if (!this.#nudged) {
 			if (!headerMiss(reply.text, ctx)) return undefined;

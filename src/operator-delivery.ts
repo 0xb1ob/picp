@@ -5,9 +5,11 @@
  * `agent_settled`, never while the operator's own turn runs. Per pass:
  * fold the outbox and the acks, recheck each pending entry (deliver, discard
  * with a reason, or stale), append every `emit`/`discard` in one write, then
- * hand pi at most two messages — one `send` outcome alone (it keeps
- * `details.send_id`) and every other relay coalesced — each carrying
- * `details.relay_ids`. A throwing hand-off appends `emit_failed`: due again.
+ * hand pi at most three messages — one `send` outcome alone (it keeps
+ * `details.send_id`), the other routine relays quiet, then the actionable ones
+ * triggering — each carrying `details.relay_ids`. With the kill switch off
+ * (`quietRelays`) the routine split is skipped: today's single batch. A
+ * throwing hand-off appends `emit_failed`: due again.
  *
  * An id is due while neither acked nor discarded, unless this process emitted
  * it into the current session (its reservation): a new owner or session
@@ -45,7 +47,7 @@ export interface RelayMessage {
 	details: { relay_ids: string[]; send_id?: string };
 	/** The relays in this message, for the caller's own bookkeeping (the backstop ledger). */
 	relays: BridgeRelay[];
-	/** N9: every relay is `informational`; the caller appends it without a turn and acks it on hand-off. */
+	/** Every relay is routine (`routineRelay`); the caller appends it without a turn and acks it on hand-off. */
 	quiet?: boolean;
 }
 
@@ -60,6 +62,18 @@ export interface RelayConsumerPorts {
 	owner?: string;
 	/** True while the operator session compacts: nothing is rechecked, journaled or handed off; the port's owner pokes once it ends. */
 	busy?(): boolean;
+	/** The kill switch (`data/wake-rules.json`), read on every pass; false ignores every enqueue-time `routine` flag. */
+	quietRelays?(): boolean;
+}
+
+/**
+ * Quiet at delivery: never an overdue relay; age never quiets. An escalation only once its id was delivered (`#n`);
+ * one answered, retired or withdrawn is already discarded by the recheck. Else a `routine` or `informational` flag.
+ */
+export function routineRelay(relay: BridgeRelay, id: string, overdue: boolean): boolean {
+	if (overdue) return false;
+	if (relay.kind === "escalation") return id.includes("#");
+	return relay.routine === true || relay.informational === true;
 }
 
 interface Due { id: string; relay: BridgeRelay; queuedAt: string; overdue: boolean; direct: boolean; reclaim: boolean }
@@ -290,12 +304,14 @@ export class OperatorRelayConsumer {
 		}
 	}
 
-	/** One `send` outcome alone, then the rest coalesced (capped; the remainder goes on the next pass). */
+	/** One `send` outcome alone, then the rest coalesced (capped; the remainder goes on the next pass): routine first. */
 	#messages(deliver: Due[], stale: Due[]): RelayMessage[] {
 		const out: RelayMessage[] = [];
+		const on = this.#ports.quietRelays?.() ?? true;
+		const quiet = (item: Due) => on && routineRelay(item.relay, item.id, item.overdue);
 		const send = deliver.find((item) => item.relay.kind === "send");
 		const retiredLine = this.#retired.length > 0 ? `\n\nretired: ${this.#retired.join("; ")}` : "";
-		if (send) out.push({ content: formatBridgeRelay(send.relay), details: { relay_ids: [send.id], ...(send.relay.sendId ? { send_id: send.relay.sendId } : {}) }, relays: [send.relay] });
+		if (send) out.push({ content: formatBridgeRelay(send.relay), details: { relay_ids: [send.id], ...(send.relay.sendId ? { send_id: send.relay.sendId } : {}) }, relays: [send.relay], ...(quiet(send) ? { quiet: true } : {}) });
 		const rest: Due[] = [];
 		let chars = 0;
 		for (const item of [...deliver.filter((each) => each.relay.kind !== "send"), ...stale]) {
@@ -304,16 +320,20 @@ export class OperatorRelayConsumer {
 			rest.push(item);
 			chars += size;
 		}
-		const fresh = rest.filter((item) => !stale.includes(item));
-		const old = rest.filter((item) => stale.includes(item));
-		if (rest.length > 0) {
+		// Switch off: today's one batch, quiet only when every relay is a pre-existing N9 `informational` notice.
+		const parts = on ? [rest.filter(quiet), rest.filter((item) => !quiet(item))] : [rest];
+		for (const part of parts.filter((each) => each.length > 0)) {
+			const fresh = part.filter((item) => !stale.includes(item));
+			const old = part.filter((item) => stale.includes(item));
 			const body = fresh.map((item) => formatBridgeRelay(item.relay)).join("\n\n---\n\n");
 			const staleBody = old.length > 0
 				? `stale — do not act (older than ${RELAY_STALE_SECONDS / 60} min; headlines only):\n${old.map((item) => `- [${item.relay.kind}${item.relay.jobId ? ` job=${item.relay.jobId}` : ""}] ${headline(item.relay.text)}`).join("\n")}`
 				: "";
-			const quiet = rest.every((item) => item.relay.informational === true);
-			out.push({ content: `${[body, staleBody].filter(Boolean).join("\n\n")}${retiredLine}`, details: { relay_ids: rest.map((item) => item.id) }, relays: fresh.map((item) => item.relay), ...(quiet ? { quiet } : {}) });
-		} else if (out[0] && retiredLine) out[0].content += retiredLine;
+			const silent = on ? quiet(part[0]!) : part.every((item) => item.relay.informational === true);
+			out.push({ content: [body, staleBody].filter(Boolean).join("\n\n"), details: { relay_ids: part.map((item) => item.id) }, relays: fresh.map((item) => item.relay), ...(silent ? { quiet: true } : {}) });
+		}
+		const last = out[out.length - 1];
+		if (last && retiredLine) last.content += retiredLine;
 		return out;
 	}
 }

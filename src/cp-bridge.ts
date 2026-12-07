@@ -24,11 +24,11 @@ import { PARENT_CONTROL_BUSY, PARENT_UNSETTLED, parentDiagnostic, type ParentDia
 export { QuotaCommandSchema, quotaCommandArgs } from "./quota-continuation-command.ts";
 import { DRAIN_DEFAULT_TIMEOUT_S, type DrainCause, drainArgs } from "./drain.ts";
 import { durableIdsFromMessage, isLandedContinuation, KILLED_UNREPORTED_WAKEUP_PREFIX } from "./wakeup-outbox.ts";
-import { isRelayOnlyNotice, relayOnlyMessage } from "./wake-rules.ts";
+import { isLandedNotice, isRelayOnlyNotice, relayOnlyMessage, wakeRulesEnabled } from "./wake-rules.ts";
 import { ParentDelivery } from "./parent-delivery.ts";
 import { cleanSegmentEnd, freshTurn, type TurnBuf, wakeSpans } from "./bridge-segments.ts";
 import { idleNextKey, idleWakeGate } from "./idle-wake.ts";
-import { appendHousekeeping, housekeepingKind, jobWakeGate, wakeTrigger } from "./wake-noise.ts";
+import { appendHousekeeping, housekeepingKind, jobWakeGate, routineWake, wakeTrigger } from "./wake-noise.ts";
 import { type ParentSendDelegation, messageText as textOf, parentSendFile, ParentSendOutbox, receiptOf, sendIdOfMessage } from "./parent-outbox.ts";
 import { agentDirFor } from "./viewer/skill-catalog.ts";
 import { parentGatewayKey } from "./gateway-key.ts";
@@ -76,7 +76,8 @@ export interface BridgeRelay {
 	sendId?: string;
 	escalationId?: string;
 	drainId?: string; // a drain wake's durable id: recheckRelay re-reads the live drain at delivery (cp-ukqv)
-	informational?: boolean; // N9: news with nothing to act on (a landing): delivered without a turn
+	informational?: boolean; // N9: news with nothing to act on (a resolve stop): delivered without a turn
+	routine?: boolean; // classified routine at enqueue (routineWake, a delegated ruling); the kill switch voids it
 	stale: boolean;
 	text: string;
 	receipt: BridgeReceipt;
@@ -592,7 +593,8 @@ export class CpBridge {
 	}
 
 	#relayLanding(text: string): void {
-		if (this.#landedUnseen(text.replace(/^\[[^\]\n]+\] /, ""))) this.#emit({ kind: "wake", stale: false, text, receipt: climb(emptyReceipt(), "owner_observed"), paths: [], informational: true });
+		const wakes = isLandedNotice(text) && wakeRulesEnabled(this.#home); // Q2: a landing is a requested result
+		if (this.#landedUnseen(text.replace(/^\[[^\]\n]+\] /, ""))) this.#emit({ kind: "wake", stale: false, text, receipt: climb(emptyReceipt(), "owner_observed"), paths: [], ...(wakes ? {} : { informational: true }) });
 	}
 	#onEvent(event: WorkerEvent): void {
 		// RPC notifications survive startup, when quiet custom-message events have no subscriber yet.
@@ -694,8 +696,10 @@ export class CpBridge {
 			return;
 		}
 		if (!modelError && turn.jobId && jobWakeGate(home, jobIds, triggers, journal)) { turn.envelopes.splice(0); return; }
+		const routine = !modelError && home !== undefined && routineWake(home, triggers);
 		this.#emit({
 			kind: modelError ? "error" : "wake",
+			...(routine ? { routine } : {}),
 			...(turn.jobId ? { jobId: turn.jobId, ...(modelError ? {} : { jobIds }) } : {}),
 			stale: turn.stale,
 			text: modelError ? modelError.message : withEnvelopeSummaries(text, turn.envelopes.splice(0)),

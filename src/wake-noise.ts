@@ -9,13 +9,43 @@ import { isScriptFleetRecord, LAYOUT, paths } from "./contracts.ts";
 import { EscalationStore } from "./escalation.ts";
 import { FleetStore, isPidAlive } from "./fleet.ts";
 import { atomicWriteJson } from "./json-store.ts";
-import { wakeRulesEnabled } from "./wake-rules.ts";
+import { isResolveStop, wakeRulesEnabled } from "./wake-rules.ts";
 import { type WakeupCarrier, wakeupStampOf } from "./wakeups.ts";
 
 const MAX_AGE_MS = 24 * 3_600_000;
 type Journal = (event: string, payload: Record<string, unknown>) => void;
 
-export interface WakeTrigger { kind: string; durable?: string; keys?: string[]; repeatable: boolean }
+/** A trigger's inputs to `routineClass`: `verdict` is a gate's `next` or an accepted envelope's status. */
+export interface RoutineInput { trigger: string; verdict?: string; ci?: string[]; durable?: string[]; jobId?: string; job?: { kind: string; delivery: string } }
+
+export interface WakeTrigger { kind: string; durable?: string; keys?: string[]; repeatable: boolean; facts: RoutineInput }
+
+/**
+ * Routine (quiet relay): green CI, a `proceed`/`revise` gate, an answer, HELD PR WAITING or a resolve stop, and a done
+ * ship+pr or research+pipeline envelope. Pure; any other or unstamped trigger is actionable.
+ */
+export function routineClass({ trigger, verdict, ci = [], durable = [], job }: RoutineInput): boolean {
+	if (trigger === "answered") return true;
+	if (trigger === "ci") return ci.length > 0 && ci.every((event) => event === "ci_green");
+	if (trigger === "verdict") return verdict === "proceed" || verdict === "revise";
+	if (trigger === "recovery") return durable.length > 0 && durable.every((id) => id.startsWith("continuation:window:") || isResolveStop(id));
+	if (trigger === "envelope") return verdict === "done" && ((job?.kind === "ship" && job.delivery === "pr") || (job?.kind === "research" && job.delivery === "pipeline"));
+	return false;
+}
+
+/** Every trigger is `routineClass` with its envelope's fleet job; false with the kill switch off, none, or any error. */
+export function routineWake(home: string, triggers: readonly WakeTrigger[]): boolean {
+	if (triggers.length === 0 || !wakeRulesEnabled(home)) return false;
+	try {
+		const fleet = new FleetStore({ home });
+		return triggers.every(({ facts }) => {
+			const record = facts.trigger === "envelope" && facts.jobId ? fleet.get(facts.jobId) : undefined;
+			return routineClass({ ...facts, ...(record ? { job: { kind: record.kind, delivery: record.delivery } } : {}) });
+		});
+	} catch {
+		return false;
+	}
+}
 
 /**
  * One `cp-*` message of a parent turn. Only a green CI fact, a `proceed` verdict, an unkeyed unreported notice and a
@@ -25,14 +55,19 @@ export function wakeTrigger(message: WakeupCarrier, durableIds: string[]): WakeT
 	const stamp = wakeupStampOf(message);
 	const d = (message.details ?? {}) as Record<string, unknown>;
 	const base = { kind: stamp?.kind ?? String(message.customType), ...(durableIds[0] ? { durable: durableIds[0] } : {}), ...(stamp?.keys ? { keys: [...stamp.keys] } : {}) };
-	const ci = d.ci;
+	const ci = Array.isArray(d.ci) ? d.ci.map((o) => String((o as { event?: unknown } | null)?.event)) : [];
+	const envelope = stamp?.kind === "envelope";
+	const verdict = envelope ? (d.accepted === true ? d.status : undefined) : d.next;
+	const jobId = typeof d.job_id === "string" ? d.job_id : stamp?.job_id;
+	const facts: RoutineInput = { trigger: stamp?.kind ?? "unstamped", ci, durable: [...durableIds],
+		...(typeof verdict === "string" ? { verdict } : {}), ...(envelope && jobId ? { jobId } : {}) };
 	const repeatable = !stamp ? false
-		: stamp.kind === "ci" ? Array.isArray(ci) && ci.length > 0 && ci.every((o) => (o as { event?: unknown } | null)?.event === "ci_green")
+		: stamp.kind === "ci" ? ci.length > 0 && ci.every((event) => event === "ci_green")
 		: stamp.kind === "verdict" ? d.next === "proceed"
 		: stamp.kind === "unreported" ? !(stamp.keys?.length)
 		: stamp.kind === "recovery" ? durableIds.length > 0 && durableIds.every((id) => id.startsWith("continuation:window:"))
 		: false;
-	return { ...base, repeatable };
+	return { ...base, repeatable, facts };
 }
 
 /** The job's relay-relevant state; undefined with no fleet record. Throws on an unreadable store. */
