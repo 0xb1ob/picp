@@ -62,6 +62,7 @@ import {
 	validate,
 } from "./contracts.ts";
 import { removeNativeScratch } from "./drivers/claude-followup.ts";
+import { removeSiblings } from "./sibling-checkouts.ts";
 import { deleteCodexThread } from "./drivers/codex-teardown.ts";
 import { deleteCheckpoint } from "./checkpoint-ref.ts";
 import { resolveDefaultBase } from "./default-base.ts";
@@ -314,6 +315,8 @@ export class Teardown {
 			if (record.worker.driver === "codex") runs.open(jobId).cp("native_thread_deleted", { ...(await deleteCodexThread({ sessionFile: record.worker.session_file })) });
 			runs.open(jobId).cp("native_scratch_removed", removeNativeScratch(record.worker.session_file));
 		}
+		const siblings = removeSiblings(this.#options.home, jobId);
+		if (siblings) runs.open(jobId).cp("siblings_removed", { ...siblings, at: "teardown" });
 
 		const ignored = isDirectory(record.worktree) ? await ignoredEntries((c, args) => this.#git(c, args), record.worktree) : undefined;
 		// S10: the HEAD a merge receipt must name, read while the worktree is still this job's.

@@ -4,7 +4,7 @@
  * fake `systemd-run` at the boundary. Every case checks the synthetic Codex home is untouched.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { LAYOUT, paths } from "../../src/contracts.ts";
@@ -14,6 +14,7 @@ import { AUTH_SENTINEL, fakePids, fakePrompts, fakeRpcMethods, fakeScopes, fakeS
 import { codexWorkerHome, FAKE_CODEX_REF } from "../harness/codex-worker.ts";
 import { assertOwedLateOk, liveNativeJob, owedLateOkRun } from "../harness/driven-worker.ts";
 import { readRunEvents, readRunStatus, REPO_ROOT, treehouseAvailable, waitFor } from "../harness/index.ts";
+import { SECOND_SENTINEL, siblingFixtures } from "../harness/siblings.ts";
 
 const skip = treehouseAvailable() ? false : "needs treehouse on PATH";
 const CODEX_WORKER = join(REPO_ROOT, "src", "drivers", "codex-worker.ts");
@@ -181,6 +182,37 @@ test("CX-2c: a parent close mid-turn leaves no process; cp_revive refuses with t
 	const down = ends.find((end) => end.toolName === "cp_teardown");
 	assert.notEqual(down?.isError, true, text(down));
 	assert.equal((ofType(h, job.id, "native_thread_deleted")[0]?.payload as { deleted?: boolean } | undefined)?.deleted, true);
+	assertClean(h);
+});
+
+// Scenario (A18, Codex): Given a codex planner under a grant naming sib, killed mid-turn by a parent close, When sib's
+// origin/main moves and cp_revive runs, Then the revive prompt carries the note with the new sha, the resumed run's
+// profile reads the snapshot root, and the snapshot holds the new README. Before, a revive made no snapshot at all.
+test("CX-revive: a Codex revive gets the same sibling access as a fresh dispatch", { skip, timeout: 420_000 }, async (t) => {
+	const h = await codexWorkerHome(t);
+	const f = siblingFixtures(t, h.b.home);
+	const sib = await f.sibSetup();
+	f.grantFor(["demo", "sib"]);
+	const job = await h.job();
+	h.setScript({ turns: [[{ kind: "shell", command: "sleep 300", background: true }, { kind: "hold", marker: "held" }], h.reporting(job.id)] });
+	await h.run([job.dispatch(), h.awaitFile(join(h.state, "held"))]);
+	await h.b.closeParents();
+	const pids = [...fakePids(h.state), ...appServers(h).map((each) => each.pid)];
+	await waitFor(() => pids.filter(isPidAlive), (alive) => alive.length === 0, { timeoutMs: 30_000, what: "every command and app-server pid gone" });
+	await waitFor(() => fakeScopes(h.state), (scopes) => scopes.filter((each) => each.killed !== undefined || each.collected).length >= scopes.filter((each) => each.started).length,
+		{ timeoutMs: 20_000, what: "every started scope killed or collected" });
+	const sha = sib.advance();
+	const spawned = appServers(h).length;
+	const ends = await h.run([tool("cp_revive", { job_id: job.id, confirm: true }), h.waitEvent(job.id, "envelope_received", 1)]);
+	const revived = ends.find((end) => end.toolName === "cp_revive");
+	assert.notEqual(revived?.isError, true, text(revived));
+	const prompt = fakePrompts(h.state).find((each) => each.text.includes(nativeRevivePrompt("research").slice(0, 40)));
+	assert.ok(prompt?.text.includes("Sibling projects (read-only snapshots)") && prompt.text.includes(sha), prompt?.text);
+	const root = join(h.b.home, paths.siblingsDir(job.id));
+	const profiles = appServers(h).slice(spawned).flatMap((each) => each.argv).filter((arg) => arg.startsWith("permissions."));
+	assert.ok(profiles.some((flag) => flag.includes(`${JSON.stringify(realpathSync(root))}="read"`)), JSON.stringify(profiles));
+	assert.deepEqual(ofType(h, job.id, "siblings_prepared").map((event) => (event.payload as { at?: string }).at), ["dispatch", "revive"]);
+	assert.match(readFileSync(join(root, "sib", "README.md"), "utf8"), new RegExp(SECOND_SENTINEL));
 	assertClean(h);
 });
 

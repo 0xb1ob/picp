@@ -12,6 +12,7 @@ import { LAYOUT, paths } from "../../src/contracts.ts";
 import { AUTH_SENTINEL, fakeExecuted, fakePrompts, fakeRpcMethods, fakeScopes, fakeSpawns, fakeThreads, fakeThreadTotal } from "../harness/codex-mock.ts";
 import { codexWorkerHome, FAKE_CODEX_REF } from "../harness/codex-worker.ts";
 import { readRunEvents, readRunStatus, treehouseAvailable, waitFor } from "../harness/index.ts";
+import { READ_SENTINEL, siblingFixtures } from "../harness/siblings.ts";
 
 const skip = treehouseAvailable() ? false : "needs treehouse on PATH";
 type H = Awaited<ReturnType<typeof codexWorkerHome>>;
@@ -291,6 +292,32 @@ test("CX-8e: CP_CODEX_READ_ROOTS never reaches a codex planner: no profile entry
 	await h.b.closeParents();
 	await h.run([b.dispatch(), h.awaitEnvelope(b.id), h.pause(2)], { CP_CODEX_READ_ROOTS: "not json" });
 	assert.equal(ofType(h, b.id, "envelope_received").length, 1, "a planner ignores the variable");
+	assertClean(h);
+});
+
+// Scenario (A11): Given a grant naming demo and sib, When a codex planner is dispatched, Then its profile reads its own
+//   snapshot root and its shell reads sib's README; after a narrower grant the next planner's profile names no sibling
+//   path. Before, the sandbox denied the snapshot: no read root was ever passed.
+test("CX-sib: a codex planner reads its sibling snapshots only when the current grant names them", { skip, timeout: 300_000 }, async (t) => {
+	const h = await codexWorkerHome(t);
+	const f = siblingFixtures(t, h.b.home);
+	await f.sibSetup();
+	const wide = f.grantFor(["demo", "sib"]);
+	const [a, b] = [await h.job(), await h.job()];
+	const rootA = join(h.b.home, paths.siblingsDir(a.id));
+	h.setScript({ turns: [h.reporting(a.id, [{ kind: "shell", command: `cat ${join(rootA, "sib", "README.md")}` }]), h.reporting(b.id)] });
+	await h.run([a.dispatch(), h.awaitEnvelope(a.id), h.pause(2)]);
+	assert.equal(ofType(h, a.id, "envelope_received").length, 1);
+	const profiles = appServers(h).flatMap((each) => each.argv).filter((arg) => arg.startsWith("permissions.picp_planner="));
+	assert.ok(profiles.some((flag) => flag.includes(`${JSON.stringify(realpathSync(rootA))}="read"`)), JSON.stringify(profiles));
+	assert.match(readFileSync(readRunStatus(h.b.home, a.id).transcript_file as string, "utf8"), new RegExp(READ_SENTINEL));
+	f.mandates.revoke(wide.id);
+	f.grantFor(["demo"]);
+	await h.b.closeParents();
+	await h.run([b.dispatch(), h.awaitEnvelope(b.id), h.pause(2)]);
+	assert.equal(ofType(h, b.id, "envelope_received").length, 1);
+	const siblingsB = join(paths.runDir(b.id), "siblings");
+	assert.ok(!appServers(h).some((each) => each.argv.some((arg) => arg.includes(siblingsB))), "no profile names b's sibling path");
 	assertClean(h);
 });
 

@@ -90,7 +90,7 @@ CI_WATCH_IDLE_MULTIPLIER	value	cbe2649ca1afe1cc	ef2d127de37b942b
 CI_WATCH_INTERVAL_MS	value	7167448c735abb91	d55d01d0341ed0ba
 CI_WATCH_KEEP_ANNOUNCED	value	565599989d7b8406	1a6562590ef19d10
 CI_WATCH_MAX_BACKOFF_MS	value	6ecd5f312ec3ee6a	d1d282f04815e254
-CP_EVENT_KINDS	value	f1877b5260cf51a8	160c1884d3006337
+CP_EVENT_KINDS	value	d804783de7f12887	4e76f4a2a9984f67
 Checkpoint	type	d1c462e0c6aa9937	-
 CheckpointDecision	type	1a7bb07fade60614	-
 CheckpointDecisionSchema	value	e4ce39719c2509de	fc45a9911b41c900
@@ -121,7 +121,7 @@ CiWatchJobSchema	value	bdb72f0e135d76ef	898debb712735da7
 Confidence	type	b626807470740910	-
 ContractError	class	e6cbe92ed1ab171c	e200d9d8db2fc02b
 CpEventKind	type	d73f96cfd2161fd9	-
-CpEventKindSchema	value	28b4ba70f9a2809b	4002b7664052512a
+CpEventKindSchema	value	28b4ba70f9a2809b	88370b87937fd808
 CurrentToolSchema	value	8ac5ec202fe7c032	cbcc4590e0baed94
 DEATH_MESSAGE_TYPE	value	0bd493782cc0def1	210bdf086fd1826b
 DECISION_CONTEXT_LINE_MAX_CHARS	value	5a616797cd2968ab	a512db2741cd2069
@@ -577,6 +577,8 @@ SETTING_STATUSES	value	f6e27b038ac93721	f38f590d102e0e12
 SETTING_VALUE_TYPES	value	dba70b725525ae9e	692c7f520d68a8c3
 SHIPPED_SEEN_KEEP_SESSIONS	value	fd68c8920d52c840	6b51d431df5d7f14
 SHIPPED_SEEN_MAX_IDS	value	3eb892ebd74841a1	0604cd3138feed20
+SIBLINGS_DIR	value	4913142ce4a0b2fa	5d0d6e404f8531ae
+SIBLINGS_DIR_ENV	value	09a16cc136d829f1	8241030ac038f0a6
 SKILL_NAME_PATTERN	value	4c493b4cc694f9b6	487d40de31a98d69
 STACK_ACTION_STATUSES	value	8609c07193a55628	5cc5a35a0f10a470
 STATE_WAKEUP_ANNOUNCEMENTS	value	9ece273ff642df31	3f8062a21da69e20
@@ -732,7 +734,7 @@ neverCommitFor	value	f26264cc47ebc8f5	1080a2a38c3665e6
 normalizeLegacyRoles	value	1ab16b55d306df9c	ca1e9f09ba9ac2b1
 parseCheckpointAwaitingId	value	7cb36ab1c05fe202	49477f7f3c577cb7
 parseCheckpointFileName	value	80a0472e39bfbed2	6b6eb72177de157a
-paths	value	23d468b598b3c264	c6867af3a65824ed
+paths	value	078e1101930f0f00	3ebc68748655a8f2
 planSummaryErrors	value	813cff175b953b5d	82dd7d8bde478008
 plannerBlockedRoundAction	value	f1df9ec96df23256	fe4583526a990d23
 publicUrlError	value	ce3460f5e3d44961	25a87b09646d07ac

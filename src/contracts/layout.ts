@@ -287,6 +287,9 @@ export function parseCheckpointFileName(
 	return undefined;
 }
 
+export const SIBLINGS_DIR = "siblings";
+export const SIBLINGS_DIR_ENV = "CP_SIBLINGS_DIR";
+
 /** All run-artifact and artifact-store paths, relative to the command post home. */
 export const paths = Object.freeze({
 	runDir(jobId: string): string {
@@ -519,6 +522,18 @@ export const paths = Object.freeze({
 	/** Scratch cwd handed to the reviewer: never the worktree, never the store. */
 	gateScratchDir(jobId: string, attempt: number): string {
 		return `${paths.gateRunDir(jobId, attempt)}/review`;
+	},
+	/** Read-only sibling project snapshots for a research job under a multi-project grant. */
+	siblingsDir(jobId: string): string {
+		return `${paths.runDir(jobId)}/${SIBLINGS_DIR}`;
+	},
+	/** Why a sibling was skipped or failed: stderr and fixed reasons, never shown to the worker. */
+	siblingsLog(jobId: string): string {
+		return `${paths.runDir(jobId)}/siblings.log`;
+	},
+	/** A revived pi worker's pending sibling note, prefixed to its next `cp_send`. */
+	siblingsNoteFile(jobId: string): string {
+		return `${paths.runDir(jobId)}/siblings-note.md`;
 	},
 	/** Diff-review's own attempt file, parallel to `gateFile` but never confused with it. */
 	reviewFile(jobId: string, attempt: number): string {

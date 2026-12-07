@@ -87,6 +87,7 @@ import { withRunExecution } from "./schedule-native.ts";
 import { admitOperatorPick, decisionFields, driverOverrideEvent, driverOverrideOf, type PickRequest, withOperatorPick, withReplayedAttempt } from "./reroute.ts";
 import { isQuotaContinuationEligible, type QuotaEligibility } from "./quota-continuation-policy.ts";
 import { DispatchError } from "./dispatch-error.ts";
+import { refreshSiblings, removeSiblings } from "./sibling-checkouts.ts";
 export { cleanupCreatedJobBranch, type JobBranchCleanup } from "./job-branch-cleanup.ts";
 
 /** A git invocation, injectable so the branch paths are testable without a repo. */
@@ -500,6 +501,10 @@ export class Dispatcher {
 			}
 			// t3code adoption 7: the dispatch-time HEAD, held at a hidden ref (never pushed, never restored; teardown deletes it).
 			const checkpoint = await captureCheckpoint(options.git ?? defaultGit, lease.path, issue.id);
+			const pending: Array<["siblings_prepared" | "siblings_removed", Record<string, unknown>]> = [];
+			const siblings = await refreshSiblings({ home: options.home, jobId: issue.id, kind, project: labels.project, grant: options.mandates?.get(mandateId),
+				registry: options.registry, git: options.git ?? defaultGit, at: "dispatch", record: (k, p) => pending.push([k, p]),
+				recordNow: (k, p) => { const open = this.#runs.get(issue.id); this.#runs.open(issue.id).cp(k, p); if (!open) this.#runs.close(issue.id); } });
 
 			// A pooled worktree keeps node_modules from its last job: refresh it before the worker starts. Never throws; a failure rides in the brief.
 			// One registry read feeds both the deps note and the frozen snapshot, so they cannot disagree.
@@ -530,7 +535,7 @@ export class Dispatcher {
 					task: task.forBrief + frozen.note + references + continuityNote + (ownership.note ? `\n\n${ownership.note}` : ""),
 					artifact_path: artifactPath,
 				},
-			}) + frozen.addenda + boundNote + (deps.note ? `\n\n> ${deps.note}\n` : "") + (startedBy ? `\n\n> ${startedBy}\n` : "") + (skills.length ? `\n\n> ${skillsBriefNote(skills, overridden)}\n` : "") + await repoMap({ home: options.home, project: labels.project, worktree: lease.path, git: options.git ?? defaultGit });
+			}) + frozen.addenda + boundNote + (deps.note ? `\n\n> ${deps.note}\n` : "") + (startedBy ? `\n\n> ${startedBy}\n` : "") + (skills.length ? `\n\n> ${skillsBriefNote(skills, overridden)}\n` : "") + (siblings.note ? `\n\n${siblings.note}\n` : "") + await repoMap({ home: options.home, project: labels.project, worktree: lease.path, git: options.git ?? defaultGit });
 			writeFileSync(join(options.home, paths.briefFile(issue.id)), brief);
 			// Freeze parent input for reviewer coverage, never worker-authored text; taskFile stays out of the brief.
 			const originalTaskFile = join(options.home, paths.originalTaskFile(issue.id));
@@ -538,6 +543,7 @@ export class Dispatcher {
 
 			// --- 6. spawn + first prompt ------------------------------------
 			recorder = this.#runs.open(issue.id);
+			for (const [k, p] of pending) recorder.cp(k, p);
 			if (kind === "research") mkdirSync(join(options.home, paths.artifactDir(issue.id)), { recursive: true });
 			reservation = await options.makeRoom?.(issue.id, profile.frontmatter.role).then((made) => (typeof made === "function" ? made : undefined));
 			await options.manager.ready();
@@ -561,7 +567,7 @@ export class Dispatcher {
 				sessionName: issue.id,
 				...(skills.length ? { skills: skills.map((s) => s.dir) } : {}),
 				admit: () => void (operatorPick = admitOperatorPick(options.home, request, options.fleet.get(issue.id), now())),
-				...nativeSpawn(routing, bound?.base ?? base),
+				...withEnv(nativeSpawn(routing, bound?.base ?? base), siblings.env),
 			}));
 			recorder.markSpawned({
 				pid: managed.worker.pid,
@@ -688,6 +694,7 @@ export class Dispatcher {
 			// Order matters: the branch goes before the lease, because after the
 			// lease is returned the worktree may already belong to another job.
 			await safely(() => options.manager.shutdown(issue.id));
+			safelySync(() => removeSiblings(options.home, issue.id));
 			if (branchCreatedHere) {
 				// Before `#runs.close`, so the destructive step lands in the run log
 				// while the recorder still accepts events.
@@ -760,6 +767,9 @@ async function safely(fn: () => Promise<unknown>): Promise<void> {
 		// Cleanup failures must never mask the original error.
 	}
 }
+
+const withEnv = (spawn: ReturnType<typeof nativeSpawn>, env: Record<string, string>) =>
+	Object.keys(env).length ? { ...spawn, extraEnv: { ...spawn.extraEnv, ...env } } : spawn;
 
 /** `safely` for a synchronous step, so one bad record call cannot abort a cleanup. */
 function safelySync(fn: () => unknown): void {
