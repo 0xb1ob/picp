@@ -33,12 +33,13 @@ if [ "$1" = run ]; then exec cat "$EVIDENCE_FIXTURE.$3"; fi
 [ "$4" = --json ] || exit 1
 case "$5" in
 url,body,baseRefName,headRefOid) ;;
-*statusCheckRollup) [ -z "$DENY_CHECKS" ] || { echo "GraphQL: Resource not accessible by integration (statusCheckRollup)" >&2; exit 1; } ;;
+*statusCheckRollup) [ -z "$DENY_CHECKS" ] || { echo "GraphQL: Resource not accessible by integration (statusCheckRollup)" >&2; exit 1; }
+  [ -z "$CHECKS_FIXTURE" ] || exec cat "$CHECKS_FIXTURE" ;;
 *) exit 1 ;;
 esac
 exec cat "$EVIDENCE_FIXTURE"
 `, { mode: 0o700 });
-	for (const state of ["pending", "stale SHA", "never-run", "checks denied", "fleet", "fetch failure", "no commits", "empty", "retargeted"]) {
+	for (const state of ["pending", "stale SHA", "never-run", "checks denied", "fleet", "fetch failure", "no commits", "empty", "raced", "retargeted"]) {
 		const id = `cp-evidence-${state.split(" ")[0]}`;
 		await h.heldShipJob(id);
 		const git = (...args: string[]) => execFileSync("git", ["-C", h.b.clone, ...args], { encoding: "utf8" }).trim();
@@ -69,7 +70,10 @@ exec cat "$EVIDENCE_FIXTURE"
 			statusCheckRollup: state === "never-run" ? [] : [{ status: "IN_PROGRESS", detailsUrl: `${url}123/job/456` },
 				...[`${url}1`, `${url}2`, `${url}3`, `${url}4`, "https://external.example/check"].map(detailsUrl => ({ status: "COMPLETED", conclusion: "SUCCESS", detailsUrl }))] }));
 		const unreadable = refused && state !== "empty";
-		const env = { EVIDENCE_FIXTURE: unreadable ? `${response}.missing` : response, ...(state === "checks denied" || fleet ? { DENY_CHECKS: "1" } : {}) };
+		// "raced": a push lands between the reads; the checks read sees a newer head with an empty rollup.
+		writeFileSync(`${response}.checks`, JSON.stringify({ headRefOid: "f".repeat(40), statusCheckRollup: [] }));
+		const env = { EVIDENCE_FIXTURE: unreadable ? `${response}.missing` : response, ...(state === "checks denied" || fleet ? { DENY_CHECKS: "1" } : {}),
+			...(state === "raced" ? { CHECKS_FIXTURE: `${response}.checks` } : {}) };
 		if (refused) {
 			const refusal = (await h.run([h.review(id)], env)).find(end => end.toolName === "cp_review");
 			assert.equal(refusal?.isError, true);
@@ -117,7 +121,8 @@ exec cat "$EVIDENCE_FIXTURE"
 				["2", "unverifiable", base, "different"], ["3", "unverifiable", null, "unknown"],
 				["4", "unverifiable", null, "fetch failure"], [null, "unverifiable", null, "unknown"],
 			]);
-		} else assert.equal(evidence.ci, state === "checks denied" || fleet ? "fetch failure" : state);
+		} else assert.equal(evidence.ci, state === "checks denied" || fleet ? "fetch failure" : state === "raced" ? "stale SHA" : state);
+		if (state === "raced") assert.deepEqual([evidence.observed_base, evidence.observed_head], [release, head]);
 		await h.b.closeParents();
 	}
 });
