@@ -57,7 +57,9 @@ export async function githubReviewEvidence(cwd: string, pr: string, head: string
 		observed_head: pull.headRefOid as string, untrusted_pr_body: body.slice(0, 16000), truncated: body.length > 16000 };
 	if (head !== observed.observed_head) return { ...observed, ci: "stale SHA" };
 	try {
-		const rollup = (await view("statusCheckRollup")).statusCheckRollup;
+		const { headRefOid, statusCheckRollup: rollup } = await view("headRefOid,statusCheckRollup");
+		// A push between the two reads would pair this rollup with a newer head.
+		if (headRefOid !== head) return { ...observed, ci: "stale SHA" };
 		if (!Array.isArray(rollup)) throw new Error("invalid PR checks");
 		const repo = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/\d+$/.exec(pull.url)?.[1];
 		const runs = new Map<string, Promise<string | null>>();

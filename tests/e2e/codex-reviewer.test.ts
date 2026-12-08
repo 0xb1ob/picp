@@ -16,14 +16,14 @@ import {
 import { codexWorkerHome, FAKE_CODEX_REF } from "../harness/codex-worker.ts";
 import { readRunEvents, REPO_ROOT, treehouseAvailable, waitFor } from "../harness/index.ts";
 
-const skip = process.env.CI === "true" || treehouseAvailable() ? false : "needs treehouse on PATH";
+const skip = treehouseAvailable() ? false : "needs treehouse on PATH";
 type H = Awaited<ReturnType<typeof codexWorkerHome>>;
 const FLAGS = { destructive_scope: false, scope_growth: false, blocking_unknowns: false };
 
 // Scenario (#923 regression): a fake gh that may deny statusCheckRollup. A bound (adopted) PR whose checks are denied
 // keeps its canonical base and gets a normal review; a fleet PR reviews as before; a bound PR whose identity cannot be
 // read is refused before any reviewer spawns, naming the empty repair range when no commits follow the bound head.
-test("cp_review stages repair evidence without treating missing, stale or denied checks as passes", { skip, timeout: 600_000 }, async (t) => {
+test("cp_review stages repair evidence without treating missing, stale or denied checks as passes", { skip: process.env.CI === "true" ? false : skip, timeout: 600_000 }, async (t) => {
 	const h = await codexWorkerHome(t, { native: { codex_review: true } });
 	h.reviewsRow(h.b.provider.addScript("evidence-pi", [{ kind: "text", text: "unused" }]));
 	const bin = h.env.PATH.split(":")[0]!;
@@ -38,7 +38,7 @@ url,body,baseRefName,headRefOid) ;;
 esac
 exec cat "$EVIDENCE_FIXTURE"
 `, { mode: 0o700 });
-	for (const state of ["pending", "stale SHA", "never-run", "checks denied", "fleet", "fetch failure", "no commits", "retargeted"]) {
+	for (const state of ["pending", "stale SHA", "never-run", "checks denied", "fleet", "fetch failure", "no commits", "empty", "retargeted"]) {
 		const id = `cp-evidence-${state.split(" ")[0]}`;
 		await h.heldShipJob(id);
 		const git = (...args: string[]) => execFileSync("git", ["-C", h.b.clone, ...args], { encoding: "utf8" }).trim();
@@ -52,10 +52,12 @@ exec cat "$EVIDENCE_FIXTURE"
 		git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-m", "repair");
 		const head = git("rev-parse", "HEAD");
 		git("push", "origin", `HEAD:refs/heads/${id}`);
+		// "empty": the readable bound PR's target already holds its unchanged head, so the canonical diff is empty.
+		if (state === "empty") git("push", "origin", `HEAD:refs/heads/${release}`);
 		const { saveRepairBinding } = await import("../../src/repair-binding.ts");
-		const fleet = state === "fleet", refused = state === "fetch failure" || state === "no commits";
+		const fleet = state === "fleet", refused = ["fetch failure", "no commits", "empty"].includes(state);
 		if (!fleet) {
-			saveRepairBinding(join(h.b.home, paths.runDir(id)), { head: id, base: release, headSha: state === "no commits" ? head : base,
+			saveRepairBinding(join(h.b.home, paths.runDir(id)), { head: id, base: release, headSha: state === "no commits" || state === "empty" ? head : base,
 				repo: "x/y", number: 1, url: "https://github.com/x/y/pull/1" });
 		}
 		const url = "https://github.com/x/y/actions/runs/";
@@ -66,16 +68,19 @@ exec cat "$EVIDENCE_FIXTURE"
 			baseRefName: state === "retargeted" ? "main" : release,
 			statusCheckRollup: state === "never-run" ? [] : [{ status: "IN_PROGRESS", detailsUrl: `${url}123/job/456` },
 				...[`${url}1`, `${url}2`, `${url}3`, `${url}4`, "https://external.example/check"].map(detailsUrl => ({ status: "COMPLETED", conclusion: "SUCCESS", detailsUrl }))] }));
-		const env = { EVIDENCE_FIXTURE: refused ? `${response}.missing` : response, ...(state === "checks denied" || fleet ? { DENY_CHECKS: "1" } : {}) };
+		const unreadable = refused && state !== "empty";
+		const env = { EVIDENCE_FIXTURE: unreadable ? `${response}.missing` : response, ...(state === "checks denied" || fleet ? { DENY_CHECKS: "1" } : {}) };
 		if (refused) {
 			const refusal = (await h.run([h.review(id)], env)).find(end => end.toolName === "cp_review");
 			assert.equal(refusal?.isError, true);
 			assert.match(JSON.stringify(refusal?.result.content), state === "no commits"
 				? new RegExp(`no commits since the bound head ${head}, so the repair range ${head}\\.\\.${head} is empty`)
-				: /PR target fetch failure for https:\/\/github\.com\/x\/y\/pull\/1\. No reviewer was spawned and no attempt was spent/);
+				: state === "empty"
+					? new RegExp(`Nothing to review: no commits since the bound head ${head}, and git diff origin/${release}\\.\\.\\.origin/${id} is empty`)
+					: /PR target fetch failure for https:\/\/github\.com\/x\/y\/pull\/1\. No reviewer was spawned and no attempt was spent/);
 			assert.equal(existsSync(join(h.b.home, paths.reviewRunDir(id, 1))), false, "no reviewer was spawned");
 			await h.b.closeParents();
-			if (state === "no commits") continue;
+			if (state !== "fetch failure") continue;
 			nextTurn(h, [{ kind: "tool", tool: "read", arguments: { path: "diff.md" } },
 				{ kind: "tool", tool: "report_verdict", arguments: verdict(id) }]);
 			await h.run([h.review(id)], { EVIDENCE_FIXTURE: response });

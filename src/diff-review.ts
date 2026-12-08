@@ -244,7 +244,7 @@ async function patchId(cwd: string, diff: string, range: string): Promise<string
 		child.on("close", (status) => {
 			const id = stdout.trim().split(/\s+/)[0];
 			if (status === 0 && id) resolvePromise(id);
-			else reject(new DiffReviewError(`git patch-id failed for ${range} in ${cwd}: ${stderr.trim() || (diff.trim() ? "no patch id" : `git diff ${range} is empty`)}`));
+			else reject(new DiffReviewError(`git patch-id failed for ${range} in ${cwd}: ${stderr.trim() || "no patch id"}`));
 		});
 		child.stdin.end(diff);
 	});
@@ -505,6 +505,9 @@ export class DiffReview {
 		const fullRange = `origin/${base}...origin/${branch}`;
 		const full = await git(clone, ["diff", fullRange]);
 		if (full.status !== 0) throw new DiffReviewError(`git diff ${fullRange} failed in ${clone}: ${full.stderr.trim() || "no output"}`);
+		if (!full.stdout.trim()) {
+			throw new DiffReviewError(`Nothing to review: ${repair?.headSha === headSha ? `no commits since the bound head ${headSha}, and ` : ""}git diff ${fullRange} is empty.`);
+		}
 		const currentPatchId = await patchId(clone, full.stdout, fullRange);
 		const priorPass = prior.decisions
 			.map((decision) => decision as DiffVerdict)
