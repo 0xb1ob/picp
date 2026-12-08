@@ -32,7 +32,12 @@ export async function probePi(pi: string, packageRoot: string, extensionMs = PRO
 	} catch (error) {
 		return { extension: { ok: false, detail: `probe failed: ${(error as Error).message}` } };
 	} finally {
-		rmSync(scratch, { recursive: true, force: true });
+		// A pi child that outlived its timeout can still be writing here (ENOTEMPTY): a leftover temp dir never fails the probe.
+		try {
+			rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+		} catch {
+			// best effort: the OS tmp cleaner removes it later
+		}
 	}
 }
 
