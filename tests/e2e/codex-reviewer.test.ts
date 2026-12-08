@@ -20,17 +20,26 @@ const skip = treehouseAvailable() ? false : "needs treehouse on PATH";
 type H = Awaited<ReturnType<typeof codexWorkerHome>>;
 const FLAGS = { destructive_scope: false, scope_growth: false, blocking_unknowns: false };
 
-test("cp_review stages repair evidence from one PR snapshot without treating missing or stale checks as passes", { skip, timeout: 300_000 }, async (t) => {
+// Scenario (#923 regression): a fake gh that may deny statusCheckRollup. A bound (adopted) PR whose checks are denied
+// keeps its canonical base and gets a normal review; a fleet PR reviews as before; a bound PR whose identity cannot be
+// read is refused before any reviewer spawns, naming the empty repair range when no commits follow the bound head.
+test("cp_review stages repair evidence without treating missing, stale or denied checks as passes", { skip: process.env.CI === "true" ? false : skip, timeout: 600_000 }, async (t) => {
 	const h = await codexWorkerHome(t, { native: { codex_review: true } });
 	h.reviewsRow(h.b.provider.addScript("evidence-pi", [{ kind: "text", text: "unused" }]));
 	const bin = h.env.PATH.split(":")[0]!;
 	const response = join(h.state, "pr.json");
 	writeFileSync(join(bin, "gh"), `#!/bin/sh
 if [ "$1" = run ]; then exec cat "$EVIDENCE_FIXTURE.$3"; fi
-[ "$4" = --json ] && [ "$5" = url,body,baseRefName,headRefOid,statusCheckRollup ] || exit 1
+[ "$4" = --json ] || exit 1
+case "$5" in
+url,body,baseRefName,headRefOid) ;;
+*statusCheckRollup) [ -z "$DENY_CHECKS" ] || { echo "GraphQL: Resource not accessible by integration (statusCheckRollup)" >&2; exit 1; }
+  [ -z "$CHECKS_FIXTURE" ] || exec cat "$CHECKS_FIXTURE" ;;
+*) exit 1 ;;
+esac
 exec cat "$EVIDENCE_FIXTURE"
 `, { mode: 0o700 });
-	for (const state of ["oversized", "pending", "stale SHA", "never-run", "fetch failure", "retargeted"]) {
+	for (const state of ["pending", "stale SHA", "never-run", "checks denied", "fleet", "fetch failure", "no commits", "empty", "raced", "retargeted"]) {
 		const id = `cp-evidence-${state.split(" ")[0]}`;
 		await h.heldShipJob(id);
 		const git = (...args: string[]) => execFileSync("git", ["-C", h.b.clone, ...args], { encoding: "utf8" }).trim();
@@ -38,19 +47,20 @@ exec cat "$EVIDENCE_FIXTURE"
 		const target = git("rev-parse", `origin/${id}`), base = git("rev-parse", `${target}^`);
 		const release = `release-${id}`;
 		git("checkout", "--detach", target);
-		if (state === "oversized") {
-			writeFileSync(join(h.b.clone, "release.txt"), "x".repeat(310_000));
-			git("add", "release.txt");
-			git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-m", "release content");
-		}
 		git("push", "origin", `HEAD:refs/heads/${release}`);
 		writeFileSync(join(h.b.clone, "repair.txt"), "repair-only\n");
 		git("add", "repair.txt");
 		git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-m", "repair");
 		const head = git("rev-parse", "HEAD");
 		git("push", "origin", `HEAD:refs/heads/${id}`);
+		// "empty": the readable bound PR's target already holds its unchanged head, so the canonical diff is empty.
+		if (state === "empty") git("push", "origin", `HEAD:refs/heads/${release}`);
 		const { saveRepairBinding } = await import("../../src/repair-binding.ts");
-		saveRepairBinding(join(h.b.home, paths.runDir(id)), { head: id, base: release, headSha: base, repo: "x/y", number: 1, url: "https://github.com/x/y/pull/1" });
+		const fleet = state === "fleet", refused = ["fetch failure", "no commits", "empty"].includes(state);
+		if (!fleet) {
+			saveRepairBinding(join(h.b.home, paths.runDir(id)), { head: id, base: release, headSha: state === "no commits" || state === "empty" ? head : base,
+				repo: "x/y", number: 1, url: "https://github.com/x/y/pull/1" });
+		}
 		const url = "https://github.com/x/y/actions/runs/";
 		for (const [run, event, headSha] of [[1, "push", head], [2, "push", base], [3, "pull_request", head]]) {
 			writeFileSync(`${response}.${run}`, JSON.stringify({ event, headSha }));
@@ -59,25 +69,34 @@ exec cat "$EVIDENCE_FIXTURE"
 			baseRefName: state === "retargeted" ? "main" : release,
 			statusCheckRollup: state === "never-run" ? [] : [{ status: "IN_PROGRESS", detailsUrl: `${url}123/job/456` },
 				...[`${url}1`, `${url}2`, `${url}3`, `${url}4`, "https://external.example/check"].map(detailsUrl => ({ status: "COMPLETED", conclusion: "SUCCESS", detailsUrl }))] }));
-		const failed = state === "fetch failure";
-		if (state === "oversized") {
-			await h.run([h.review(id)], { EVIDENCE_FIXTURE: `${response}.missing` });
-			const first = JSON.parse(readFileSync(join(h.b.home, paths.reviewFile(id, 1)), "utf8"));
-			assert.deepEqual([first.head_sha, first.diff_stat.truncated, first.cause], [head, true, "operational"]);
-			assert.match(first.reasons.join("\n"), /fetch failure/);
+		const unreadable = refused && state !== "empty";
+		// "raced": a push lands between the reads; the checks read sees a newer head with an empty rollup.
+		writeFileSync(`${response}.checks`, JSON.stringify({ headRefOid: "f".repeat(40), statusCheckRollup: [] }));
+		const env = { EVIDENCE_FIXTURE: unreadable ? `${response}.missing` : response, ...(state === "checks denied" || fleet ? { DENY_CHECKS: "1" } : {}),
+			...(state === "raced" ? { CHECKS_FIXTURE: `${response}.checks` } : {}) };
+		if (refused) {
+			const refusal = (await h.run([h.review(id)], env)).find(end => end.toolName === "cp_review");
+			assert.equal(refusal?.isError, true);
+			assert.match(JSON.stringify(refusal?.result.content), state === "no commits"
+				? new RegExp(`no commits since the bound head ${head}, so the repair range ${head}\\.\\.${head} is empty`)
+				: state === "empty"
+					? new RegExp(`Nothing to review: no commits since the bound head ${head}, and git diff origin/${release}\\.\\.\\.origin/${id} is empty`)
+					: /PR target fetch failure for https:\/\/github\.com\/x\/y\/pull\/1\. No reviewer was spawned and no attempt was spent/);
+			assert.equal(existsSync(join(h.b.home, paths.reviewRunDir(id, 1))), false, "no reviewer was spawned");
 			await h.b.closeParents();
+			if (state !== "fetch failure") continue;
 			nextTurn(h, [{ kind: "tool", tool: "read", arguments: { path: "diff.md" } },
 				{ kind: "tool", tool: "report_verdict", arguments: verdict(id) }]);
 			await h.run([h.review(id)], { EVIDENCE_FIXTURE: response });
-			const retry = (await h.reviewRun(id, 2)).result;
-			assert.deepEqual([retry.head_sha, retry.diff_stat.truncated, retry.verdict], [head, false, "pass"]);
+			const retry = (await h.reviewRun(id, 1)).result;
+			assert.deepEqual([retry.head_sha, retry.verdict], [head, "pass"]);
 			await h.b.closeParents();
 			continue;
 		}
 		nextTurn(h, [{ kind: "tool", tool: "read", arguments: { path: "review-evidence.json" } },
 			{ kind: "tool", tool: "read", arguments: { path: "diff.md" } },
-			{ kind: "tool", tool: "read", arguments: { path: failed ? "diff.md" : "repair-delta.md" } }, { kind: "tool", tool: "report_verdict", arguments: verdict(id) }]);
-		const results = await h.run([h.review(id)], { EVIDENCE_FIXTURE: failed ? `${response}.missing` : response });
+			{ kind: "tool", tool: "read", arguments: { path: fleet ? "diff.md" : "repair-delta.md" } }, { kind: "tool", tool: "report_verdict", arguments: verdict(id) }]);
+		const results = await h.run([h.review(id)], env);
 		if (state === "retargeted") {
 			const refusal = results.find(end => end.toolName === "cp_review");
 			assert.equal(refusal?.isError, true);
@@ -88,13 +107,13 @@ exec cat "$EVIDENCE_FIXTURE"
 		const attempt = await h.reviewRun(id);
 		const [packet, canonical, diff] = toolResults(h).filter(entry => entry.tool === "read").slice(-3);
 		assert.match(resultText(canonical!), /repair-only/);
-		if (!failed) assert.doesNotMatch(resultText(canonical!), /REVIEWED-CHANGE-LINE/);
+		if (!fleet) assert.doesNotMatch(resultText(canonical!), /REVIEWED-CHANGE-LINE/);
 		const evidence = JSON.parse(resultText(packet!));
-		assert.equal(evidence.expected_repair_base, base);
-		assert.equal(evidence.untrusted_pr_body, failed ? undefined : "body •••");
-		assert.equal(evidence.canonical_diff, failed ? "unavailable" : "diff.md");
-		assert.equal(evidence.repair_delta, failed ? "diff.md" : "repair-delta.md");
-		if (failed) assert.equal(attempt.result.cause, "operational");
+		assert.equal(evidence.expected_repair_base, fleet ? null : base);
+		if (!fleet) assert.deepEqual([evidence.untrusted_pr_body, evidence.observed_base], ["body •••", release]);
+		assert.equal(evidence.canonical_diff, "diff.md");
+		assert.equal(evidence.repair_delta, fleet ? "not applicable" : "repair-delta.md");
+		assert.deepEqual([attempt.result.verdict, attempt.result.cause], ["pass", null], JSON.stringify(attempt.result));
 		assert.match(resultText(diff!), /REVIEWED-CHANGE-LINE/);
 		if (state === "pending") {
 			assert.deepEqual(evidence.ci.map((c: Record<string, unknown>) => [c.id, c.state, c.tested_sha, c.revision]), [
@@ -102,7 +121,8 @@ exec cat "$EVIDENCE_FIXTURE"
 				["2", "unverifiable", base, "different"], ["3", "unverifiable", null, "unknown"],
 				["4", "unverifiable", null, "fetch failure"], [null, "unverifiable", null, "unknown"],
 			]);
-		} else assert.equal(evidence.ci, state);
+		} else assert.equal(evidence.ci, state === "checks denied" || fleet ? "fetch failure" : state === "raced" ? "stale SHA" : state);
+		if (state === "raced") assert.deepEqual([evidence.observed_base, evidence.observed_head], [release, head]);
 		await h.b.closeParents();
 	}
 });
