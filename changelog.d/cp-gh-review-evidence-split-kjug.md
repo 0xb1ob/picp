@@ -1,0 +1,1 @@
+- Diff review reads a PR's identity and its checks in separate `gh` calls, so a token denied `statusCheckRollup` no longer loses an adopted PR's canonical base; a bound PR whose identity cannot be read is refused before any reviewer spawns (naming an empty repair range when no commits follow the bound head), and patch-id failures name their diff range.

@@ -41,23 +41,32 @@ export async function readGhPr(run: CommandRunner, cwd: string, pr: string): Pro
 
 const STATES: Readonly<Record<string, ChangeRequestState>> = { OPEN: "open", CLOSED: "closed", MERGED: "merged" };
 
+/** PR identity and checks are separate `gh` reads: a token denied checks still yields the PR's base and head. */
 export async function githubReviewEvidence(cwd: string, pr: string, head: string) {
+	const view = (fields: string) => promisify(execFile)("gh", ["pr", "view", pr, "--json", fields],
+		{ cwd, timeout: 15_000, maxBuffer: 512_000 }).then(({ stdout }) => JSON.parse(stdout));
+	let pull;
 	try {
-		const { stdout } = await promisify(execFile)("gh", ["pr", "view", pr, "--json", "url,body,baseRefName,headRefOid,statusCheckRollup"],
-			{ cwd, timeout: 15_000, maxBuffer: 512_000 });
-		const view = JSON.parse(stdout);
-		if (!/^[a-f0-9]{40}$/.test(view.headRefOid) || typeof view.body !== "string" || !Array.isArray(view.statusCheckRollup)) {
-			throw new Error("invalid PR evidence");
-		}
-		const body = redactSecrets(view.body);
-		const repo = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/\d+$/.exec(view.url)?.[1];
+		pull = await view("url,body,baseRefName,headRefOid");
+		if (!/^[a-f0-9]{40}$/.test(pull.headRefOid) || typeof pull.body !== "string") throw new Error("invalid PR evidence");
+	} catch {
+		return { observed_base: undefined, ci: "fetch failure" };
+	}
+	const body = redactSecrets(pull.body);
+	const observed = { observed_base: typeof pull.baseRefName === "string" ? pull.baseRefName as string : null,
+		observed_head: pull.headRefOid as string, untrusted_pr_body: body.slice(0, 16000), truncated: body.length > 16000 };
+	if (head !== observed.observed_head) return { ...observed, ci: "stale SHA" };
+	try {
+		const rollup = (await view("statusCheckRollup")).statusCheckRollup;
+		if (!Array.isArray(rollup)) throw new Error("invalid PR checks");
+		const repo = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/\d+$/.exec(pull.url)?.[1];
 		const runs = new Map<string, Promise<string | null>>();
-		const checks = await Promise.all(view.statusCheckRollup.map(async (check: Record<string, string>) => {
+		const checks = await Promise.all(rollup.map(async (check: Record<string, string>) => {
 			const link = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/(\d+)(?:\/job\/(\d+))?\/?$/.exec(check.detailsUrl ?? check.targetUrl ?? "");
 			const id = link ? [link[2], link[3]].filter(Boolean).join("/job/") : null;
 			let tested: string | null = null;
 			let runFetchFailed = false;
-			if (link && repo === link[1] && check.status === "COMPLETED" && head === view.headRefOid) {
+			if (link && repo === link[1] && check.status === "COMPLETED") {
 				const key = `${link[1]}/${link[2]}`;
 				if (!runs.has(key) && runs.size < 8) {
 					runs.set(key, promisify(execFile)("gh", ["run", "view", link[2]!, "--repo", link[1]!, "--json", "event,headSha"],
@@ -77,11 +86,9 @@ export async function githubReviewEvidence(cwd: string, pr: string, head: string
 				revision: runFetchFailed ? "fetch failure" : !tested ? "unknown" : tested === head ? "matching" : "different",
 				state: state === "SUCCESS" && (!id || tested !== head) ? "unverifiable" : state };
 		}));
-		return { observed_base: typeof view.baseRefName === "string" ? view.baseRefName : null,
-			observed_head: view.headRefOid, untrusted_pr_body: body.slice(0, 16000), truncated: body.length > 16000,
-			ci: head !== view.headRefOid ? "stale SHA" : checks.length ? checks : "never-run" };
+		return { ...observed, ci: checks.length ? checks : "never-run" };
 	} catch {
-		return { ci: "fetch failure" };
+		return { ...observed, ci: "fetch failure" };
 	}
 }
 
