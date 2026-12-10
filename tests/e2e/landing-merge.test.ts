@@ -10,7 +10,7 @@ import { CommandPost } from "../../src/command-post.ts";
 import { CheckpointStore } from "../../src/checkpoint.ts";
 import { isoTimestamp, LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
 import { IntegrationHolds } from "../../src/integration-hold.ts";
-import { MainCiStore } from "../../src/main-ci.ts";
+import { MainCiStore, runMainCiTick } from "../../src/main-ci.ts";
 import { readMergeReceipt } from "../../src/merges.ts";
 import { routeNamed, CP_BRIDGE_EXTENSION, startPiChild, advanceBase, git, REPO_ROOT, type ScriptStep, waitFor } from "../harness/index.ts";
 import { writeWindowPass } from "../harness/review-window.ts";
@@ -646,4 +646,41 @@ test("P23-live-report: cp_integrate reads the live report before any merge — b
 	rmSync(join(s.home, paths.envelopeFile(absent.jobId)));
 	const gone = await s.integrate(absent.jobId);
 	assert.deepEqual([mergedCalls(gone.calls).length, /blocked|unreadable/.test(gone.text)], [1, false], "an absent report never blocks the merge");
+});
+
+test("landing: green main CI on a sha this machine merged wakes the operator once", { skip: SKIP, timeout: 600_000 }, async (t) => {
+	const s = await startStack(t);
+	s.post.mandates.issue({ projects: ["demo"], objective: "merged green wake", expiry: "2099-01-01T00:00:00Z", spend_cap: { usd: 10, tokens: 1_000_000 }, job_cap: 10 });
+	const routes = [{ match: "api user --jq .login", replies: [{ stdout: "e2e" }] }];
+	const green = (id: number, sha: string, status = "completed") => run(id, sha, status, status === "completed" ? "success" : null, { triggering_actor: { login: "e2e" }, event: "push" });
+	const wakes: string[] = [];
+	const tick = () => runMainCiTick({
+		home: s.home, projects: s.post.registry.activeNames(), pathOf: (project) => s.post.registry.pathOf(project), mandates: () => s.post.mandates.list(),
+		login: () => s.post.ghLogin(), merged: (project) => s.post.merges.mergedShas(project),
+		onError: (_project, message) => assert.fail(message), notify: () => {}, send: (_observation, text) => (wakes.push(text), true),
+	});
+	const merge = async (title: string, file: string) => {
+		const job = await s.seed(title);
+		const sha = advanceBase(s.repo, file, `${title}\n`);
+		s.setGh({ routes, prs: { ...s.gh.prs, [job.jobId]: { number: Number(job.prUrl!.split("/").pop()), url: job.prUrl! } }, merged: { ...s.gh.merged, [job.jobId]: { head: "a".repeat(40), commit: sha } } });
+		return { jobId: job.jobId, sha };
+	};
+	const first = await merge("first merge", "first.txt");
+	s.setGh({ routes, runs: [green(1, first.sha)] });
+	await tick();
+	assert.deepEqual(wakes, [], "a green main this machine did not merge needs no wake");
+	await s.post.merges.record({ jobId: first.jobId });
+	s.setGh({ runs: [green(1, first.sha, "in_progress")] });
+	await tick();
+	assert.deepEqual(wakes, [], "a pending run on the merged sha wakes nobody");
+	s.setGh({ runs: [green(1, first.sha)] });
+	await tick();
+	await tick();
+	assert.deepEqual(wakes, [`MAIN CI GREEN — demo: the merge ${first.sha.slice(0, 12)} passed main CI (ci); deploy it.`], "one wake naming project, sha and workflow");
+	const second = await merge("second merge", "second.txt");
+	await s.post.merges.record({ jobId: second.jobId });
+	s.setGh({ runs: [green(2, second.sha)] });
+	await tick();
+	assert.equal(wakes.length, 2, "the next merged sha wakes once more");
+	assert.match(wakes.join("\n"), new RegExp(`merge ${second.sha.slice(0, 12)} passed`));
 });

@@ -531,6 +531,7 @@ export function createWakeupSurfaces(
 				pathOf: (project) => post.registry.pathOf(project),
 				mandates: () => post.mandates.list(),
 				login: () => post.ghLogin(),
+				merged: (project) => post.merges.mergedShas(project),
 				...(late.mainCi?.exec ? { exec: late.mainCi.exec } : {}),
 				onError: (project, message) => post.ciWatchFailed(new Error(`main CI${project ? ` (${project})` : ""}: ${message}`)),
 				notify: (observation, text) => operatorNotify(s.live, text, observation.event === "main_ci_failed" ? "warning" : "info"),

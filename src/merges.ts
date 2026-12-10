@@ -151,6 +151,11 @@ export class MergeStore {
 		return readMergeReceipt(this.#options.home, jobId);
 	}
 
+	/** The merge commits recorded for `project`'s jobs; the main CI tick wakes once per green one. */
+	mergedShas(project: string): string[] {
+		return this.#options.fleet.read().jobs.filter((job) => job.project === project).flatMap((job) => this.get(job.job_id)?.merge_commit_sha ?? []);
+	}
+
 	/**
 	 * Observe a merge and record it. Fail-closed at every step: an unmerged PR,
 	 * an unreachable `gh`, a PR whose head branch is not this job's branch, and a
