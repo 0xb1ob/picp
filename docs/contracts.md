@@ -1169,7 +1169,8 @@ review-window `HELD PR WAITING` notices (`isQuietWakeup`, N9) and relay-only
 `HELD PR STOPPED (next: resolve)` stops (§Rule-handled wakes) use
 `triggerTurn: false` even when idle and never increment the unseen-notice count.
 **Quiet relays.** The bridge flags a parent wake `routine` when `routineWake` holds: every trigger passes the pure
-`routineClass` (green CI, a `proceed`/`revise` gate verdict, an answer, `HELD PR WAITING` or a resolve stop, a done
+`routineClass` (green CI (not on a job with an integration hold: there green CI or a `proceed` verdict is merge-ready
+for a human and actionable), a `proceed`/`revise` gate verdict, an answer, `HELD PR WAITING` or a resolve stop, a done
 ship+pr or research+pipeline envelope by its fleet job); an unknown or unstamped trigger, any read error or the kill
 switch makes it actionable. A settled `delegated` send outcome is `routine` too. Relay-only resolve stops and CI-green
 notices stay `informational`; a `HELD PR LANDED` landing wakes the operator. At delivery `routineRelay` checks overdue
