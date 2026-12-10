@@ -30,7 +30,7 @@ import {
 	publicUrlError,
 } from "../src/contracts.ts";
 import { SCAFFOLD_MANDATE_DEFAULTS } from "../src/mandate-defaults.ts";
-import { operatorCompactThreshold, operatorDriverSetting, operatorModelSetting, operatorThinkingSetting } from "../src/operator-compact.ts";
+import { operatorBusyDelivery, operatorCompactThreshold, operatorDriverSetting, operatorModelSetting, operatorThinkingSetting } from "../src/operator-compact.ts";
 import { parentDriverSetting, parentModelSetting, parentSettings, parentThinkingSetting } from "../src/parent-context.ts";
 import { loadCapacityConfig } from "../src/quota.ts";
 import { DEFAULT_ROUTING_CONFIG } from "../src/routing.ts";
@@ -76,10 +76,10 @@ const write = (home: string, owner: SettingFileOwner, body: unknown) =>
 const fieldOf = (key: SettingKey) => SETTING_FIELDS.find((field) => field.key === key) as SettingField;
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
-test("(a) catalog: 46 unique keys in SETTING_KEYS order, every default valid, everything frozen", () => {
-	assert.equal(SETTING_KEYS.length, 46);
+test("(a) catalog: 47 unique keys in SETTING_KEYS order, every default valid, everything frozen", () => {
+	assert.equal(SETTING_KEYS.length, 47);
 	assert.deepEqual(SETTING_FIELDS.map((field) => field.key), [...SETTING_KEYS]);
-	assert.equal(new Set(SETTING_KEYS).size, 46);
+	assert.equal(new Set(SETTING_KEYS).size, 47);
 	assert.ok(Object.isFrozen(SETTING_FIELDS));
 	for (const field of SETTING_FIELDS) {
 		assert.ok(field.key.startsWith(`${field.section}.`), `${field.key} sits in section ${field.section}`);
@@ -134,6 +134,8 @@ function probes(field: SettingField): unknown[] {
 			return [null, "https://dash.example.test/", "http://127.0.0.1:8766/p/", "https://u:p@x.test/", "https://@x.test/", "https://x.test/?q=1", "https://x.test/#f", "ftp://x.test/", "/boards", "", 5, true];
 		case "driver":
 			return ["pi", "claude", "native", "", null, 5, true];
+		case "enum":
+			return [...(field.enum ?? []), "bogus", "", null, 5, true];
 		case "port":
 			return [null, 1, 65535, 0, 65536, 1.5, "8767", true];
 		case "ip":
@@ -178,6 +180,8 @@ test("(c) range agreement: validateSettingValue accepts exactly what the owner s
 				? (write(home, "operator", { compact_at_tokens: 200000, thinking: value }), operatorThinkingSetting(ownerFile(home, "operator")) === (value ?? undefined))
 				: field.file_key === "model"
 				? (write(home, "operator", { compact_at_tokens: 200000, model: value }), operatorModelSetting(ownerFile(home, "operator")) === (value ?? undefined))
+				: field.file_key === "busy_delivery"
+				? (write(home, "operator", { busy_delivery: value }), operatorBusyDelivery(ownerFile(home, "operator")) === value)
 				: (write(home, "operator", { compact_at_tokens: value }), operatorCompactThreshold(ownerFile(home, "operator")) === value),
 		capacity: (field, value) => {
 			const key = (field.file_key as string).split(".")[1] as "five_hour";

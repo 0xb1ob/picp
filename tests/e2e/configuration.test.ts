@@ -792,6 +792,8 @@ function probes(field: SettingField): unknown[] {
 			return [null, "off", "max", "high", "huge", "", 5, true];
 		case "driver":
 			return ["claude", "native", "", null, 5];
+		case "enum":
+			return [...(field.enum ?? []), "bogus", "", null, 5];
 		default:
 			return [];
 	}
@@ -863,7 +865,7 @@ test("P16-settings-read: the operator session's settings_get serves the catalog 
 	const catalog = empty.catalog;
 	assert.deepEqual(catalog.map((field) => field.key), [...SETTING_KEYS]);
 	assert.deepEqual(catalog, JSON.parse(JSON.stringify(SETTING_FIELDS)));
-	assert.equal(new Set(catalog.map((field) => field.key)).size, 46);
+	assert.equal(new Set(catalog.map((field) => field.key)).size, 47);
 	for (const field of catalog) assert.ok(field.key.startsWith(`${field.section}.`), field.key);
 	assert.deepEqual(catalog.filter((field) => !field.editable).map((field) => field.key), []);
 	assert.ok(!catalog.some((field) => field.key === ("models.allow" as string)), "the retired Allowed models fence is not served");
@@ -932,6 +934,7 @@ test("P16-settings-read: the operator session's settings_get serves the catalog 
 		if (["models.parent", "models.operator", "models.parent_thinking", "models.operator_thinking"].includes(key)) return { value: null, source: "code", status: "ok" };
 		// parentDriverSetting / operatorDriverSetting read an unparsable owner, or one without `driver`, as pi.
 		if (key === "models.parent_driver" || key === "models.operator_driver") return { value: "pi", source: "code", status: "ok" };
+		if (key === "sessions.operator_busy_delivery") return { value: "steer", source: "code", status: "ok" };
 		const owner = catalog.find((field) => field.key === key)?.owner as string;
 		const disabled = ["parent", "capacity", "update", "daemon"].includes(owner);
 		return { value: null, source: "none", status: disabled ? "disabled" : "refused" };

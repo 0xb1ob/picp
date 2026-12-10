@@ -6761,7 +6761,7 @@ into the session with `pi.sendUserMessage` — exactly what the human could type
 is literal (`expandPromptTemplates` is never set, so no slash command, template or skill), idle is a new prompt,
 busy is the dashboard queue below (Send after this turn) or `deliverAs: "steer"` (Steer now), and Abort turn calls
 `ctx.abort()`. A busy-time message whose frame names no `deliver` (not a click, a command or a channel message) is a
-steer unless `data/operator.json` `busy_delivery` is `"queue"` (any other value, or no file, is `steer`, read per
+steer unless `data/operator.json` `busy_delivery` (Settings → Operator messages) is `"queue"` (any other value, or no file, is `steer`, read per
 request); the `status` op reports it as `busy_delivery`, and the composer's Enter follows it (the ⋯ menu offers the
 other way). The `status` op also reports `activity` `{tool, action?, since}` while a tool call the bridge saw start is
 running (cleared at its end and at settle; the Claude CLI operator fires it for the `cp` tools only). A click on option *Keep* of open ask `ask-abcd` sends `ask-abcd: Keep` (the reply the Awaiting
@@ -10172,7 +10172,7 @@ reports `config.budget.<profile>`.
 ## Settings catalog
 
 `src/contracts/settings.ts` is the single list of the home's per-machine settings:
-`SETTING_KEYS` and `SETTING_FIELDS` (46 fields, frozen). Each field names its section,
+`SETTING_KEYS` and `SETTING_FIELDS` (47 fields, frozen). Each field names its section,
 its owner file (or env var), its type and range, its code default, when it applies,
 what the consumer does with an invalid value (`on_invalid`), whether a later writer may
 edit it, and a label and help line. `validateSettingValue(key, value)` checks one value
@@ -10221,6 +10221,9 @@ model (provider `anthropic`, id `claude-…`), is `refused` with the reason. It 
 `models.operator_driver` ("Operator CLI") is `data/operator.json` `driver`, read the same way as
 `operatorDriverSetting` reads it; it applies at the next operator start (Restart session, which starts a clean session
 when the CLI changed).
+`sessions.operator_busy_delivery` ("While the operator is busy", Settings → Operator messages, an `enum` of `steer` or
+`queue`, default `steer`) is `data/operator.json` `busy_delivery`, read as `operatorBusyDelivery` reads it (any other
+value is steer); it applies to the next dashboard message, and restore deletes the key.
 `workers.clis` ("Worker CLIs", an `enum_list` of distinct `pi`, `claude`, `codex`, at least one) has no key of its
 own: it is the set `enabledClis` derives from `data/native.json`, in that order. pi is checked unless `pi_workers` is
 `false`; a native CLI is checked when any of its class switches is on. Its source is `file` once a class switch or

@@ -48,7 +48,11 @@ test("P9h-send-wait: wait_s 0 returns pending before the parent answers, its out
 
 	await child.prompt("Release it and tell me the reply.");
 	await settled(2);
-	assert.ok(results().some((text) => /receipt: owner_observed/.test(text) && text.includes("reply: RELEASE now")), "no wait_s: the reply comes inline");
+	const release = results().find((text) => /receipt: owner_observed/.test(text) && text.includes("reply: RELEASE now"));
+	assert.ok(release, "no wait_s: the reply comes inline");
+	const releaseId = /send: (ps-\d{14}-[0-9a-f]{8})/.exec(release)?.[1];
+	assert.ok(releaseId, "the inline result names its send id");
+	assert.equal("short_wait" in entry(releaseId)!, false, "a send without wait_s carries no short_wait");
 	await waitFor(() => provider.requests(script).length, (n) => n >= 6, { timeoutMs: 45_000, what: "the send relay's operator turn" });
 	const relayTurn = JSON.stringify(provider.requests(script)[5]!.body);
 	assert.equal(relayTurn.split("reply: WAIT0 HANG ship it").length - 1, 1, "the held reply arrives once");
