@@ -25,7 +25,9 @@ export function startKeyOf(schedule: Pick<Schedule, "id" | "trigger">, slot: Dat
 	return `${schedule.trigger.type === "watch" ? "watch" : "slot"}:${schedule.id}@${isoTimestamp(slot)}`;
 }
 
-/** Validated before any job exists: a run override wins, then the saved run defaults, then the role pin, then routing. */
+/**
+ * Validated before any job exists: a run override wins, then the saved run defaults, then the role pin, then routing.
+ */
 export function resolveExecution(policy: NativeSchedulePolicy, overrides: RunOverrides = {}): RunExecution | Refusal {
 	const errors = runOverrideErrors(overrides);
 	if (errors.length) return { refusal: `run overrides refused: ${errors.join("; ")}` };
