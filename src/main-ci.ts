@@ -26,7 +26,7 @@
  * A row in `state/main-ci.json` exists iff that project's main is latched red. The
  * CI-watch tick (`surfaceCi`) is the only writer; `cp_integrate` only reads. Wakes
  * are transition-only: one on red, one on green again, one when a foreign or
- * pre-cp-oc0m row is released.
+ * pre-cp-oc0m row is released. Plus one green wake per sha this machine merged (`state/main-ci.json` `green_woken`).
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -53,8 +53,11 @@ const MainCiEntrySchema = Type.Object(
 	{ additionalProperties: false },
 );
 export type MainCiEntry = Static<typeof MainCiEntrySchema>;
+/** A merged sha whose green main CI already woke the operator: the one-wake-per-sha dedupe. */
+const GreenWokenSchema = Type.Object({ project: Type.String({ minLength: 1, maxLength: 200 }), sha: Type.String({ pattern: "^[0-9a-f]{7,64}$" }) }, { additionalProperties: false });
+const GREEN_WOKEN_KEEP = 100;
 const MainCiFileSchema = Type.Object(
-	{ schema_version: Type.Integer({ minimum: 1 }), updated_at: IsoTimestampSchema, projects: Type.Array(MainCiEntrySchema) },
+	{ schema_version: Type.Integer({ minimum: 1 }), updated_at: IsoTimestampSchema, projects: Type.Array(MainCiEntrySchema), green_woken: Type.Optional(Type.Array(GreenWokenSchema)) },
 	{ additionalProperties: false },
 );
 export type MainCiFile = Static<typeof MainCiFileSchema>;
@@ -65,7 +68,7 @@ export function mainCiFile(home: string): string {
 	return join(canonicalDir(home), LAYOUT.state, "main-ci.json");
 }
 
-/** `state/main-ci.json`: one row per project whose main is latched red. */
+/** `state/main-ci.json`: one row per project whose main is latched red, plus the merged shas already woken green. */
 export class MainCiStore {
 	readonly file: string;
 	readonly #now: () => Date;
@@ -97,7 +100,7 @@ export class MainCiStore {
 
 	/** Set the latch. A no-op when already set for the same login: `red_since_*` never resets. A row for another (or no) login is replaced. */
 	setRed(project: string, sha: string, extra: { workflow?: string; failing?: string; login?: string } = {}): void {
-		const rows = this.#rows();
+		const { projects: rows, woken } = this.#state();
 		const existing = rows.find((row) => row.project === project);
 		if (existing && sameLogin(existing.login, extra.login)) return;
 		const row: MainCiEntry = {
@@ -108,25 +111,37 @@ export class MainCiStore {
 			...(extra.failing ? { failing: extra.failing.slice(0, 300) } : {}),
 			...(extra.login ? { login: extra.login } : {}),
 		};
-		this.#write([...rows.filter((entry) => entry.project !== project), row]);
+		this.#write([...rows.filter((entry) => entry.project !== project), row], woken);
 	}
 
 	/** Clear the latch. A no-op when it was not set. */
 	clear(project: string): void {
-		const rows = this.#rows();
+		const { projects: rows, woken } = this.#state();
 		if (!rows.some((row) => row.project === project)) return;
-		this.#write(rows.filter((row) => row.project !== project));
+		this.#write(rows.filter((row) => row.project !== project), woken);
+	}
+
+	/** Whether `sha`'s green main CI already woke the operator for `project`. */
+	greenWoken(project: string, sha: string): boolean {
+		const read = this.read();
+		return !read.ok || (read.file.green_woken ?? []).some((row) => row.project === project && row.sha === sha.toLowerCase());
+	}
+
+	/** Record the green wake; the newest `GREEN_WOKEN_KEEP` shas are kept. */
+	markGreenWoken(project: string, sha: string): void {
+		const { projects, woken } = this.#state();
+		this.#write(projects, [...woken, { project, sha: sha.toLowerCase() }].slice(-GREEN_WOKEN_KEEP));
 	}
 
 	/** Never overwrite an unreadable file: that would drop other projects' rows and re-fire their wakes. */
-	#rows(): MainCiEntry[] {
+	#state(): { projects: MainCiEntry[]; woken: Array<{ project: string; sha: string }> } {
 		const read = this.read();
 		if (!read.ok) throw new MainCiError(`${read.error}; not overwritten — fix or delete ${this.file}`);
-		return read.file.projects;
+		return { projects: read.file.projects, woken: read.file.green_woken ?? [] };
 	}
 
-	#write(projects: MainCiEntry[]): void {
-		const parsed = validate<MainCiFile>(MainCiFileSchema, { schema_version: SCHEMA_VERSION, updated_at: isoTimestamp(this.#now()), projects });
+	#write(projects: MainCiEntry[], woken: Array<{ project: string; sha: string }>): void {
+		const parsed = validate<MainCiFile>(MainCiFileSchema, { schema_version: SCHEMA_VERSION, updated_at: isoTimestamp(this.#now()), projects, ...(woken.length ? { green_woken: woken } : {}) });
 		if (!parsed.ok) throw new MainCiError(`refusing to write an invalid main-ci.json: ${parsed.errors.join("; ")}`);
 		atomicWriteJson(this.file, parsed.value);
 	}
@@ -135,7 +150,7 @@ export class MainCiStore {
 /** One red or green transition for one project. */
 export interface MainCiObservation {
 	project: string;
-	event: "main_ci_failed" | "main_ci_green" | "main_ci_released" | "main_ci_rerun";
+	event: "main_ci_failed" | "main_ci_green" | "main_ci_merged_green" | "main_ci_released" | "main_ci_rerun";
 	sha: string;
 	reason: string;
 	workflow?: string;
@@ -258,9 +273,9 @@ async function failingTestLine(cwd: string, runId: number, exec: CommandRunner, 
  * One reading for one project, counting only `countedMainRuns` for `login`.
  * Returns an observation only on a transition (absent or foreign → own red,
  * own red → green on the tip, a foreign or login-less row → released, an attempt-1 infra-only red → rerun
- * unlatched); every other reading leaves the latch untouched. Unreadable state, git or gh throws — the caller logs it.
+ * unlatched, a green tip this machine merged → one `main_ci_merged_green` per sha); every other reading leaves the latch untouched. Unreadable state, git or gh throws — the caller logs it.
  */
-export async function checkMainCi(options: { project: string; cwd: string; home: string; store: MainCiStore; login: string; exec?: CommandRunner; timeoutMs?: number }): Promise<MainCiObservation | undefined> {
+export async function checkMainCi(options: { project: string; cwd: string; home: string; store: MainCiStore; login: string; merged?: readonly string[]; exec?: CommandRunner; timeoutMs?: number }): Promise<MainCiObservation | undefined> {
 	const { project, cwd, store, login } = options;
 	const exec = options.exec ?? runCommand;
 	const timeoutMs = options.timeoutMs ?? MERGE_ASK_QUERY_TIMEOUT_MS;
@@ -277,6 +292,7 @@ export async function checkMainCi(options: { project: string; cwd: string; home:
 	}
 	const counted = countedMainRuns(runs, login);
 	const classified = classifyMainTip(tip, counted);
+	const mergedHere = (options.merged ?? []).some((sha) => shaMatches(sha, tip));
 	if (classified.status === "red" && !own) {
 		// One infra-only rerun per tip (claim `main-<project>`), never latched; attempt 2 or any refusal latches below.
 		const statusRun: StatusRunner = (dir, bin, args, opts) =>
@@ -291,12 +307,18 @@ export async function checkMainCi(options: { project: string; cwd: string; home:
 	}
 	if (classified.status === "green" && own) {
 		store.clear(project);
+		if (mergedHere) store.markGreenWoken(project, tip); // this wake already covers the merged sha
 		return { project, event: "main_ci_green", sha: tip, reason: classified.reason };
 	}
 	if (row && !own) {
 		store.clear(project);
 		const reason = row.login ? `latched for ${row.login}, this machine is ${login}` : "latched before main CI counted only this machine's own runs";
 		return { project, event: "main_ci_released", sha: row.red_since_sha, reason };
+	}
+	if (classified.status === "green" && mergedHere && !store.greenWoken(project, tip)) {
+		store.markGreenWoken(project, tip);
+		const workflow = [...new Set(counted.filter((run) => shaMatches(run.headSha, tip)).map((run) => run.workflowName).filter(Boolean))].join(", ");
+		return { project, event: "main_ci_merged_green", sha: tip, reason: classified.reason, ...(workflow ? { workflow } : {}) };
 	}
 	return undefined;
 }
@@ -306,6 +328,9 @@ export function formatMainCiNotice(observation: MainCiObservation): string {
 	const sha = observation.sha.slice(0, 12);
 	if (observation.event === "main_ci_green") {
 		return `MAIN IS GREEN AGAIN — ${observation.project}: CI passed on ${sha}. Call cp_integrate for held ${observation.project} PRs.`;
+	}
+	if (observation.event === "main_ci_merged_green") {
+		return `MAIN CI GREEN — ${observation.project}: the merge ${sha} passed main CI${observation.workflow ? ` (${observation.workflow})` : ""}; deploy it.`;
 	}
 	if (observation.event === "main_ci_released") {
 		return `MAIN CI LATCH RELEASED — ${observation.project}: red since ${sha} no longer counts (${observation.reason}). Call cp_integrate for held ${observation.project} PRs.`;
@@ -333,6 +358,8 @@ export async function runMainCiTick(options: {
 	pathOf: (project: string) => string;
 	mandates: () => readonly Mandate[];
 	login: () => Promise<string>;
+	/** The merge commits this machine recorded for `project`; a green tip among them wakes once. */
+	merged?: (project: string) => readonly string[];
 	now?: () => string;
 	exec?: CommandRunner;
 	onError: (project: string | undefined, message: string) => void;
@@ -355,7 +382,7 @@ export async function runMainCiTick(options: {
 		try {
 			const cwd = options.pathOf(project);
 			if (!existsSync(cwd)) continue;
-			const observation = await checkMainCi({ project, cwd, home: options.home, store, login, ...(options.exec ? { exec: options.exec } : {}) });
+			const observation = await checkMainCi({ project, cwd, home: options.home, store, login, ...(options.merged ? { merged: options.merged(project) } : {}), ...(options.exec ? { exec: options.exec } : {}) });
 			if (!observation) continue;
 			observations.push(observation);
 			const text = formatMainCiNotice(observation);

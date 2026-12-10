@@ -1,0 +1,1 @@
+- The main CI tick now wakes the operator once when main goes green on a commit this machine merged (project, sha, workflow), deduped per sha in `state/main-ci.json`; red behaviour is unchanged and a green main this machine did not merge stays silent.
