@@ -1397,6 +1397,50 @@ test("P13c native policy and run options: add saves a report-only revision 1 or 
 	assert.equal(readFileSync(runsFile, "utf8"), JSON.stringify({ schema_version: 99, runs: [] }), "a refused read rewrites nothing");
 });
 
+// A5 (multi-project schedules, slice 1): saved run_defaults freeze into each run and reach dispatch; a run_now override
+// wins. The saved driver is the job's explicit CLI, so a pi-routed home refuses the claude job instead of running pi.
+test("MP run defaults: a saved model, thinking and driver reach every run's dispatch, and a run_now override wins", { timeout: 240_000 }, async (t) => {
+	const h = await schedulesHome(t, { files: { "scripts/tidy.sh": "echo tidied\n" } });
+	// Mock models serve thinking off only, so a second routed model shows the override winning over the saved one.
+	const worker = h.model("worker", [{ kind: "text", text: "MP worker received." }]);
+	const saved = h.model("saved", [{ kind: "text", text: "MP saved model received." }]);
+	routeNamed(h.home, [worker, saved], { seed: "template" });
+	const add = (name: string, run_defaults: Record<string, unknown>, extra: Record<string, unknown> = {}) => schedule(name, {
+		action: "add", name, project: "demo", manual: true, title: `${name} report`, kind: "research", delivery: "answer", operator_quote: `Add the ${name} schedule.`, run_defaults, ...extra,
+	});
+	const names = ["saved", "overridden", "claude", "scripted"];
+	const parent = await h.parent(`MP: ${names.map((name) => `Add the ${name} schedule.`).join(" ")}`, [
+		{ kind: "tool_calls", calls: [
+			add("saved", { model: saved, thinking: "off" }), add("overridden", { model: saved, thinking: "off" }), add("claude", { driver: "claude" }),
+			add("scripted", { model: saved }, { kind: "ship", delivery: "local", script_path: "scripts/tidy.sh" }),
+		] },
+		{ kind: "tool_calls", calls: [
+			schedule("run-saved", () => ({ action: "run_now", id: h.idOf("saved") })),
+			schedule("run-overridden", () => ({ action: "run_now", id: h.idOf("overridden"), overrides: { model: worker } })),
+			schedule("run-claude", () => ({ action: "run_now", id: h.idOf("claude") })),
+		] },
+	]);
+	const results = ends(parent);
+	for (const name of ["saved", "overridden", "claude"]) assertCall(results, name, "ok", /native policy revision 1 saved and active/);
+	assertCall(results, "scripted", "refused", /\/run_defaults: a script_path recipe runs no model/);
+	assert.deepEqual((h.runs().activePolicy(h.idOf("saved")) as NativeSchedulePolicy).run_defaults, { model: saved, thinking: "off" });
+	assertCall(results, "run-saved", "ok", new RegExp(`fired: created cp-\\S+ under run .*\\(native policy rev 1; model ${saved}, thinking off, parallelism`));
+	assertCall(results, "run-overridden", "ok", new RegExp(`model ${worker}, thinking off, parallelism`));
+	assertCall(results, "run-claude", "ok", /\(native policy rev 1; driver claude, parallelism/);
+	const runOf = (name: string) => h.runs().openRun(h.idOf(name))!;
+	assert.deepEqual(runOf("saved").execution?.requested, {}, "saved defaults are effective, never requested");
+	assert.deepEqual(runOf("overridden").execution?.requested, { model: worker });
+	const fleetOf = (id: string | null) => (existsSync(join(h.stateDir, "fleet.json")) ? readFleet(h.home).jobs : []).find((job) => job.job_id === id);
+	for (const [name, model] of [["saved", saved], ["overridden", worker]] as const) {
+		const record = await waitFor(() => fleetOf(runOf(name).anchor_job_id), Boolean, { timeoutMs: 60_000, what: `${name}'s worker` });
+		assert.deepEqual([record?.worker?.model, record?.routing?.thinking], [model, "off"], `${name}: the frozen execution reaches dispatch`);
+	}
+	const claude = runOf("claude").anchor_job_id;
+	const refusal = await waitFor(() => h.ledger.read().jobs.find((job) => job.id === claude)?.comments?.find((comment) => comment.text.startsWith("dispatch refused")), Boolean, { timeoutMs: 60_000, what: "the claude job's refused dispatch" });
+	assert.match(refusal!.text, /configured to run on pi .*a parent's driver choice is not an override/, "the saved driver reached dispatch as an explicit CLI");
+	assert.equal(fleetOf(claude), undefined, "the claude job never ran on pi");
+});
+
 /** A native cp-self-review schedule on a fresh home, and one mock model that files each reader's or S1's report. */
 async function selfReviewHome(t: TestContext, env?: NodeJS.ProcessEnv) {
 	const h = await schedulesHome(t, { env });

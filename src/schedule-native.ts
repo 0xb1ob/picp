@@ -25,14 +25,18 @@ export function startKeyOf(schedule: Pick<Schedule, "id" | "trigger">, slot: Dat
 	return `${schedule.trigger.type === "watch" ? "watch" : "slot"}:${schedule.id}@${isoTimestamp(slot)}`;
 }
 
-/** Validated before any job exists: a run override wins, then the saved role pin, then routing. */
+/** Validated before any job exists: a run override wins, then the saved run defaults, then the role pin, then routing. */
 export function resolveExecution(policy: NativeSchedulePolicy, overrides: RunOverrides = {}): RunExecution | Refusal {
 	const errors = runOverrideErrors(overrides);
 	if (errors.length) return { refusal: `run overrides refused: ${errors.join("; ")}` };
 	if (policy.recipe.script_path !== undefined && (overrides.model !== undefined || overrides.thinking !== undefined)) return { refusal: "a script_path recipe runs no model: model and thinking overrides are refused" };
+	const chosen = { ...policy.run_defaults, ...overrides };
 	return {
 		requested: structuredClone(overrides),
-		effective: { ...(overrides.model ? { model: overrides.model } : {}), ...(overrides.thinking ? { thinking: overrides.thinking } : {}), parallelism: overrides.parallelism ?? policy.limits.parallelism },
+		effective: {
+			...(chosen.model ? { model: chosen.model } : {}), ...(chosen.thinking ? { thinking: chosen.thinking } : {}), ...(chosen.driver ? { driver: chosen.driver } : {}),
+			parallelism: overrides.parallelism ?? policy.limits.parallelism,
+		},
 	};
 }
 
@@ -40,7 +44,7 @@ export function resolveExecution(policy: NativeSchedulePolicy, overrides: RunOve
 function unroutedRun(policy: NativeSchedulePolicy, execution: RunExecution, routing: () => RoutingConfig): Refusal | undefined {
 	const pins = policy.model_policy.mode === "pinned" && policy.recipe.script_path === undefined ? policy.model_policy.by_role : {};
 	const named = execution.effective.model
-		? [["run override model", execution.effective.model] as const]
+		? [[execution.requested.model ? "run override model" : `schedule ${policy.schedule_id} run_defaults.model`, execution.effective.model] as const]
 		: Object.entries(pins).map(([role, model]) => [`schedule ${policy.schedule_id} model_policy.by_role.${role}`, model] as const);
 	try {
 		for (const [where, model] of named) if (model) requireRouted(routing(), model, where);
@@ -63,13 +67,14 @@ export function runModelFor(run: ScheduleRun, role: "planner" | "implementer" | 
 	return run.execution?.effective.model ?? pins[role];
 }
 
-/** A member's dispatch uses the run's frozen model and thinking; a conflicting per-job argument is replaced. */
-export function withRunExecution<T extends { jobId: string; model?: string; thinking?: unknown }>(request: T, runs: ScheduleRunStore | undefined, kind: JobKind): T {
+/** A member's dispatch uses the run's frozen model, thinking and driver; a conflicting per-job argument is replaced. */
+export function withRunExecution<T extends { jobId: string; model?: string; thinking?: unknown; driver?: unknown }>(request: T, runs: ScheduleRunStore | undefined, kind: JobKind): T {
 	const run = nativeRunOf(runs, request.jobId);
 	if (!run) return request;
 	const model = runModelFor(run, kind === "research" ? "planner" : "implementer");
 	const thinking = run.execution?.effective.thinking as T["thinking"] | undefined;
-	return { ...request, ...(model ? { model } : {}), ...(thinking ? { thinking } : {}) };
+	const driver = run.execution?.effective.driver as T["driver"] | undefined;
+	return { ...request, ...(model ? { model } : {}), ...(thinking ? { thinking } : {}), ...(driver ? { driver } : {}) };
 }
 
 interface StartInput {
@@ -104,7 +109,7 @@ async function ensureAnchor(input: StartInput, run: ScheduleRun): Promise<string
 }
 
 const executionLine = (execution: RunExecution): string =>
-	[execution.effective.model ? `model ${execution.effective.model}` : "", execution.effective.thinking ? `thinking ${execution.effective.thinking}` : "", `parallelism ${execution.effective.parallelism}`].filter(Boolean).join(", ");
+	[execution.effective.model ? `model ${execution.effective.model}` : "", execution.effective.thinking ? `thinking ${execution.effective.thinking}` : "", execution.effective.driver ? `driver ${execution.effective.driver}` : "", `parallelism ${execution.effective.parallelism}`].filter(Boolean).join(", ");
 
 /** One native start in the fire lane: a replayed key returns its run, an open run refuses, nothing is asked. */
 export async function nativeStart(input: StartInput): Promise<NativeStarted | Refusal> {

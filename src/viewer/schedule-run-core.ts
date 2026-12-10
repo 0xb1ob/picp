@@ -1,7 +1,7 @@
 /** Read-only, dependency-free schedule run contracts; P2a writes are inert. */
 import { existsSync, readFileSync } from "node:fs";
 import { boolean, ISO_SECOND, line, lines, number, object, oneOf, pattern, SCHEDULE_ID, text, type Check } from "./schedule-core.ts";
-import { isNativePolicy, RUN_THINKING_LEVELS, runOverrideErrors, schedulePolicyErrors, type RunOverrides, type SchedulePolicy } from "./schedule-policy.ts";
+import { isNativePolicy, RUN_DRIVERS, RUN_THINKING_LEVELS, runOverrideErrors, schedulePolicyErrors, type RunOverrides, type SchedulePolicy } from "./schedule-policy.ts";
 
 export class ScheduleRunError extends Error {}
 export const SCHEDULE_RUN_ID = /^run-[0-9]{14}-[0-9a-f]{6}$/;
@@ -17,7 +17,7 @@ export interface RiskPreapprovedRow {
 	at: string; job_id: string; use: "dispatch" | "promote"; decided_by: "operator-delegated" | "operator"; quote_sha: string; evidence: string[];
 }
 /** Frozen at start: the requested run-only overrides and the choices every dispatch of this run uses. */
-export interface RunExecution { requested: RunOverrides; effective: { model?: string; thinking?: RunOverrides["thinking"]; parallelism: number } }
+export interface RunExecution { requested: RunOverrides; effective: { model?: string; thinking?: RunOverrides["thinking"]; driver?: RunOverrides["driver"]; parallelism: number } }
 export interface ScheduleRun {
 	schema_version: 1; id: string; schedule_id: string; policy_revision: number; policy: SchedulePolicy;
 	trigger: { via: "slot" | "watch" | "dashboard" | "cp_schedule"; at: string; slot?: string; missed?: boolean; request_id?: string; tool_call_id?: string; quote_sha?: string };
@@ -60,7 +60,7 @@ const runShape = object({
 	"start_key?": pattern(RUN_START_KEY),
 	"execution?": object({
 		requested: (v, p, e) => e.push(...runOverrideErrors(v).map((error) => `${p}${error}`)),
-		effective: object({ "model?": line(200), "thinking?": oneOf(RUN_THINKING_LEVELS), parallelism: number(1, 32, true) }),
+		effective: object({ "model?": line(200), "thinking?": oneOf(RUN_THINKING_LEVELS), "driver?": oneOf(RUN_DRIVERS), parallelism: number(1, 32, true) }),
 	}),
 	anchor_job_id: nullable(jobId), members: array(member), phase: oneOf(["accepted", "running", "closed"]), outcome: oneOf([null, "completed", "partial", "refused"]),
 	started_at: at, deadline_at: at, "closed_at?": at,
