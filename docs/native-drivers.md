@@ -1075,7 +1075,7 @@ Recovery: delete `data/gh-read.json`, switch
   and `sha256` in `pin.json`; review the `SKILL.md` diff for new level rows or worked examples.
 - **Pinned by** `tests/e2e/native-worker-tools.test.ts` NP-8a (Claude), `tests/e2e/codex-worker.test.ts` CX-1a and
   `tests/e2e/codex-reviewer.test.ts` CX-6a (Codex), `tests/e2e/worker-packages-p8f.test.ts` (pi) and
-  `tests/ponytail-pin.test.ts` (a pin mismatch throws).
+  CX-1r in `tests/e2e/codex-worker.test.ts` (a pin mismatch throws).
 - **Recovery.** Revert.
 
 ## Codex CLI workers (C0–C8)

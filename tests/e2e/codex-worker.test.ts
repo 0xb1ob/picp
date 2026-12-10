@@ -102,9 +102,8 @@ test("CX-1a: a codex research job reports once through cp_dispatch, counts token
 	assertClean(h);
 });
 
-// Scenario: the shared Ponytail call keeps the role contract first and stops on a SKILL.md that no longer matches its pin.
-// Codex (codexSpawnOptions) and pi (WorkerManager) both call withPonytail uncaught, so a mismatch refuses the start. A copy
-// of the module beside a tampered vendor/ponytail stands in: no entry point can tamper the real vendor file.
+// Scenario: withPonytail keeps the contract first and throws on a SKILL.md that no longer matches its pin; Codex and pi
+// call it uncaught, so the start is refused. A module copy beside a tampered vendor/ponytail stands in.
 test("CX-1r: withPonytail keeps the contract first, and a SKILL.md that no longer matches its pin throws", async () => {
 	const prompt = withPonytail("ROLE CONTRACT\n\n");
 	assert.ok(prompt.startsWith("ROLE CONTRACT\n\nPONYTAIL MODE ACTIVE — level: full\n"));
