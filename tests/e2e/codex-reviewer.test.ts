@@ -203,6 +203,7 @@ test("CX-6a: cp_review on a codex reviews row files pi's verdict.json through re
 	assert.ok((JSON.parse(readFileSync(join(native.run, "status.json"), "utf8")) as { usage: { total_tokens: number } }).usage.total_tokens > 0, "tokens are measured");
 	const threads = fakeThreads(h.state);
 	assert.deepEqual(threads.map((each) => [each.method, each.dynamicTools, each.mcpServers]), [["thread/start", ["find", "grep", "read", "report_verdict"], []]]);
+	assert.match(threads[0]?.developerInstructions ?? "", /PONYTAIL MODE ACTIVE — level: full[\s\S]*the contract wins/, "the reviewer runs Ponytail too");
 	assert.ok(hookedServers(h).length >= 2 && hookedServers(h).every((each) => shellOff(each.argv)), "the trust probe and the turn run with the shell off");
 	const deleted = events.find((event) => event.type === "native_thread_deleted")?.payload;
 	assert.equal(deleted?.deleted, true, JSON.stringify(deleted));

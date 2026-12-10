@@ -29,7 +29,8 @@ async function spawned(f: PackageBench, slug: string, kind: "ship" | "research",
 	const pid = f.post.fleet.require(jobId).worker.pid as number;
 	// pi retitles its process, so /proc cmdline no longer holds the argv; the manager keeps the exec'd one.
 	const args = f.post.manager.get(jobId)?.plan.args ?? [];
-	return { jobId, args, env: environ(pid), tools: flagValues(args, "--tools").join(",").split(","), offered: offeredTools(f.provider.requests(slug)[0]) };
+	return { jobId, args, env: environ(pid), tools: flagValues(args, "--tools").join(",").split(","), offered: offeredTools(f.provider.requests(slug)[0]),
+		system: JSON.stringify(f.provider.requests(slug)[0]?.body.messages?.filter((message) => message.role === "system")) };
 }
 
 test("P8f packages: each dispatched role loads only its installed packages and their tools, never caveman, a skill file or a never-list skill; an operator-named skill reaches its own job", { skip: SKIP, timeout: 300_000 }, async (t) => {
@@ -63,6 +64,8 @@ test("P8f packages: each dispatched role loads only its installed packages and t
 	assert.deepEqual(flagValues(planner.args, "-e"), [WORKER_REPORTER_EXTENSION, ext.lens, ext.web], "a planner: pi-lens and pi-web-access");
 	assert.deepEqual(flagValues(qa.args, "-e"), [WORKER_REPORTER_EXTENSION, ext.lens, ext.web], "qa is the planner role");
 	for (const [name, worker] of Object.entries(roles)) {
+		assert.ok(worker.system.includes("PONYTAIL MODE ACTIVE — level: full"), `${name}: the pi system prompt carries the Ponytail ruleset`);
+		assert.equal(worker.env.PONYTAIL_DEFAULT_MODE, "full", `${name}: Ponytail's level reaches the pi child`);
 		assert.ok(worker.args.includes("--no-extensions") && worker.args.includes("--no-skills"), `${name}: discovery stays off`);
 		for (const flag of LENS_FLAGS) assert.ok(worker.args.includes(flag), `${name}: pi-lens runs headless with ${flag}`);
 		assert.ok(worker.env.PI_LENS_HOME, `${name}: pi-lens logs are pinned out of the worktree`);
