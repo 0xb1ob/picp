@@ -882,13 +882,15 @@ or gate `pending.json`; live means `S.phase` working or starting):
    an `H` younger than `STUCK_HOLD_HOURS` (`held by operator: <H.reason>`). Neither ever reads Automated review
    or reaches ST-10.
 5. Automated review, the first that matches: `P`; `Q`; `I.next` review; `I.next` wait at step `ci`; `I.next`
-   advance, retry or wait; `I.next` resolve; a parked pending event; or a held job with no `I`. A parked job's
-   `integration.json` (`next: wait`, written by `cp_integrate`) is skipped, because the awaiting-merge watch owns it.
+   advance, retry or wait; `I.next` resolve; a parked pending event; or a held non-research job with no `I`. A
+   parked job's `integration.json` (`next: wait`, written by `cp_integrate`) is skipped, because the awaiting-merge
+   watch owns it.
 6. Waiting for team, the rest: `I.next` surface whose reason carries `REVIEW_WAIT`
    (`reviewDecision=REVIEW_REQUIRED|CHANGES_REQUESTED`, from `src/merge-permission.ts`) reads `merge waits on team
-   review`; an `E` younger than `STUCK_HOLD_HOURS` reads `awaiting operator: <kind> (<es-id>)`. The group lists the
+   review`; an `E` younger than `STUCK_HOLD_HOURS` reads `awaiting operator: <kind> (<es-id>)`; a held, reported
+   research (or plan) job reads `reported, awaiting close` (its session waits on `cp_teardown`). The group lists the
    team rows (`with team`, `merge waits on team review`) first, then the operator rows (`held by operator`, `awaiting
-   operator`), each kind in fleet order; there is no sixth group.
+   operator`, `reported, awaiting close`), each kind in fleet order; there is no sixth group.
 7. No match: the row gets no group and renders after the groups. It is never hidden and never guessed.
 
 The thresholds are exported constants: `STUCK_SILENT_SECONDS` = 1800 (mirrors `WEDGED_TOOL_CALL_SECONDS`),

@@ -122,7 +122,7 @@ function classify(state: ViewerState, id: string, J: Json, shared: Shared, now: 
   : stepNext && PICP_NEXT.has(stepNext) ? `integrating: ${str(step?.step) ?? "?"}`
   : stepNext === "resolve" ? "repair handed to implementer"
   : pending ? `team event: ${words(pending.kind)}`
-  : J.phase === "held" && !I ? "review not started" : undefined;
+  : J.phase === "held" && !I && J.kind !== "research" ? "review not started" : undefined;
  if (auto) {
   const at = [step?.updated_at, pending?.observed_at].find(timestamp);
   const from = at ? Date.parse(at) : P ?? [Q?.queued_at, J.reported_at].filter(timestamp).map((t) => Date.parse(t))[0];
@@ -132,6 +132,8 @@ function classify(state: ViewerState, id: string, J: Json, shared: Shared, now: 
  }
  if (next === "surface" && REVIEW_WAIT.test(reason)) return { group: "waiting_for_team", reason: "merge waits on team review" };
  if (oldest) return { group: "waiting_for_team", reason: `awaiting operator: ${words(oldest.kind)} (${oldest.id})` };
+ // A reported research or plan job has no PR to review: only the parent's cp_teardown is left.
+ if (J.phase === "held" && J.kind === "research" && str(J.reported_at)) return { group: "waiting_for_team", reason: "reported, awaiting close" };
  return undefined;
 }
 

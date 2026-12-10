@@ -232,6 +232,35 @@ test("FG-7: a capped job that passed, or is held for the operator, is never Stuc
 	assert.equal(tab.$(".session-sidebar .fleet-group-stuck"), null, "no Stuck group");
 });
 
+// Scenario FG-8: Given a reported planner (pipeline) and a reported research job (local), both held with an idle
+//   session and no integration record, When the parent view loads, Then both wait under Waiting for team as
+//   `reported, awaiting close`, not Automated review, even past STUCK_PICP_STEP_HOURS; a research job whose gate is
+//   running and a held ship with no record still read Automated review. Regression: cp-pkx6 and cp-operator-wake-stall-4pl9.
+test("FG-8: a reported research or plan job awaiting close is never Automated review", { timeout: 120_000 }, async (t) => {
+	const research = (id: string, delivery: string) =>
+		job(id, "held", { kind: "research", delivery, reported_at: ago(8 * HOUR), worker: { profile: "planner", role: "planner", model: "acme/x" } });
+	const d = await viewer(t, { at: PINNED, seed: (stateDir) => {
+		write(join(stateDir, "fleet.json"), { jobs: [
+			research("cp-plan-done", "pipeline"), research("cp-research-done", "local"), research("cp-research-gating", "local"),
+			job("cp-ship-unreviewed", "held", { reported_at: ago(HOUR) }),
+		] });
+		for (const id of ["cp-plan-done", "cp-research-done", "cp-research-gating", "cp-ship-unreviewed"]) status(stateDir, id, "idle");
+		write(run(stateDir, "cp-research-gating", "gate-1", "pending.json"), { attempt: 1 });
+	} });
+	assert.deepEqual(groupsOf((await sessions(d)).workers), {
+		"cp-plan-done": { group: "waiting_for_team", reason: "reported, awaiting close" },
+		"cp-research-done": { group: "waiting_for_team", reason: "reported, awaiting close" },
+		"cp-research-gating": { group: "automated_review", reason: "review running" },
+		"cp-ship-unreviewed": { group: "automated_review", reason: "review not started" },
+	});
+	const tab = await d.open("#sessions?view=parent");
+	await tab.find(".session-sidebar .fleet-group-waiting_for_team");
+	assert.deepEqual(shown(tab, ".session-sidebar").map((g) => [g.group, g.rows]), [
+		["automated_review", ["cp-research-gating", "cp-ship-unreviewed"]],
+		["waiting_for_team", ["cp-plan-done", "cp-research-done"]],
+	]);
+});
+
 // Scenario FG-3: Given the category fixture, When Done is opened and In progress collapsed, Then Done's rows link to
 //   their job pages and a collapsed group renders no rows; the choice survives a reopen, and opening a worker of a
 //   collapsed group shows that group open whatever its stored state.
