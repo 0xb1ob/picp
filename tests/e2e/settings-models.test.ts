@@ -72,8 +72,8 @@ test("the Settings payload answers while the model list is still loading", { tim
 	assert.deepEqual([list.pi.models, list.pi.loading, list.pi.listed_at, list.claude.loading], [null, true, null, true]);
 	const tab = await h.view.open("#settings");
 	const ui = await page(tab);
-	assert.deepEqual(tab.$$("section.settings-section > h2").map((h2) => h2.textContent).slice(0, 11), [
-		"Model routing", "Parent and operator models", "Grant defaults", "Job limits", "Job bounds", "Auto-compaction", "Reviews",
+	assert.deepEqual(tab.$$("section.settings-section > h2").map((h2) => h2.textContent).slice(0, 12), [
+		"Model routing", "Parent and operator models", "Operator messages", "Grant defaults", "Job limits", "Job bounds", "Auto-compaction", "Reviews",
 		"Provider quota", "Automatic updates", "Dashboard address", "Boards",
 	]);
 	assert.deepEqual(tab.$$(".settings-models").map((el) => [el.closest("section")?.getAttribute("aria-label"), el.getAttribute("data-models"), el.querySelector("p[role=status]")?.textContent]), [

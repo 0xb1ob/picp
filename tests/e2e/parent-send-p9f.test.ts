@@ -215,6 +215,36 @@ test("P9f-send-reconcile: a restart lands, requeues or names each injected send,
 	assert.match(relayed(silent.id), /reached the parent at \S+ but got no reply \(no reply within 24 h of landing\)/);
 });
 
+// Scenario: Given sends made with a wait below the default (`cp_parent send wait_s`), When one is still open 4 min
+// after queued_at, Then the host sweep relays its one pending notice as an error relay (never quiet: it wakes the
+// operator); a default-wait send of the same age gets none until 10 min. Catches a sweep that ignores short_wait.
+test("P9f-send-short-wait: a short-wait send's pending notice fires after 3 min, a default send's only after 10", { timeout: 120_000 }, async (t) => {
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => { release = resolve; });
+	t.after(() => release());
+	const f = await fixture(t, [{ kind: "hang", until: gate }, { kind: "text", text: "P9F late." }], "p9f-short");
+	const bridge = await f.start();
+	const quick = await bridge.send("P9F quick", 0);
+	assert.equal(quick.pending, quick.send_id, "a zero wait returns pending at once");
+	const byId = () => new Map(f.entries().map((entry) => [entry.id, entry]));
+	assert.equal(byId().get(quick.send_id!)?.short_wait, true, "a wait below the default is stamped on disk");
+	const box = new ParentSendOutbox({ file: f.sends, now: () => new Date(Date.now() - 4 * 60_000) });
+	const short = box.enqueue("P9F short", {}, true);
+	const plain = box.enqueue("P9F plain");
+	box.markInjected([short.id, plain.id]);
+	box.markLanded([short.id, plain.id]);
+	assert.equal("short_wait" in byId().get(plain.id)!, false, "a default send carries no short_wait");
+	bridge.sweepSends();
+	bridge.sweepSends();
+	const notices = (id: string) => f.relays.filter((relay) => relay.kind === "error" && relay.text.startsWith(`send ${id} still`));
+	assert.equal(notices(short.id).length, 1, "one notice at 4 min, never two");
+	assert.match(notices(short.id)[0]!.text, /still landed after 4 min: landed, awaiting reply\. Do not resend/);
+	assert.equal(notices(short.id)[0]!.routine, undefined, "an error relay is never quiet: it starts an operator turn");
+	assert.match(String(byId().get(short.id)?.pending_notice_at), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/, "stamped, so a restart never repeats it");
+	assert.deepEqual(notices(plain.id), [], "a default-wait send waits the full 10 min");
+	assert.deepEqual(notices(quick.send_id!), [], "the live short send is younger than 3 min");
+});
+
 test("P9f-send-ladder: a transient failure retries the same send id up to the ladder's cap, counted per send and kept on disk", { timeout: 120_000 }, async (t) => {
 	const f = await fixture(t, [{ kind: "text", text: "P9F plain." }, { kind: "error", status: 503, message: "P9F service unavailable", repeat: MAX_OUTER_RETRIES + 1 },
 		{ kind: "error", status: 503, message: "P9F service unavailable" }, { kind: "text", text: "P9F recovered." }], "p9f-ladder");

@@ -80,6 +80,8 @@ export const ParentSendEntrySchema = Type.Object(
 		owner_observed_at: Type.Optional(IsoTimestampSchema),
 		/** The one "still pending after 10 min" notice was relayed (cp-6fyl B1). */
 		pending_notice_at: Type.Optional(IsoTimestampSchema),
+		/** Sent with a wait below the default (`cp_parent send wait_s`): its pending notice comes sooner. */
+		short_wait: Type.Optional(Type.Literal(true)),
 	},
 	{ additionalProperties: false },
 );
@@ -482,7 +484,7 @@ export class ParentSendOutbox {
 		return moved;
 	}
 
-	enqueue(text: string, delegation: ParentSendDelegation = {}): ParentSendEntry {
+	enqueue(text: string, delegation: ParentSendDelegation = {}, shortWait = false): ParentSendEntry {
 		const checked = validate<ParentSendDelegation>(ParentSendDelegationSchema, delegation);
 		if (!checked.ok) throw new ParentSendOutboxError(`invalid send delegation: ${checked.errors.join("; ")}`);
 		const rule = normalizeSendRule(delegation.delegation_rule);
@@ -499,6 +501,7 @@ export class ParentSendOutbox {
 			queued_at: isoTimestamp(now),
 			state: "queued",
 			attempts: 0,
+			...(shortWait ? { short_wait: true as const } : {}),
 		};
 		this.#mutate((entries) => {
 			entries.push(entry);

@@ -308,7 +308,7 @@ test("P20-settings-relay: the session's outcomes pass through with no viewer lin
 	const status = await view.get("/api/settings");
 	assert.equal(status.status, 200);
 	assert.deepEqual([status.body.enabled, status.body.running, status.body.supported, status.body.writable], [true, true, true, true]);
-	assert.equal((status.body.catalog as unknown[]).length, 46);
+	assert.equal((status.body.catalog as unknown[]).length, 47);
 	const native = (status.body.catalog as { key: string; help: string }[]).find((field) => field.key === "workers.native_claude_research")?.help ?? "";
 	for (const said of [/only when a routing rule .*driver "claude" and this switch is on/, /Off stops new native jobs and refuses resumes and revives .*never move to pi/, /off then on clears a remembered sign-in, lockdown or no-reset limit block/]) assert.match(native, said);
 	assert.ok(!("available_models" in status.body), "the model list has its own read, /api/settings/models");
@@ -461,9 +461,9 @@ async function settingsTab(t: TestContext, options: TabOptions = {}) {
 test("P20-settings-page: four sections; Save posts If-Match, the control token and only the drafted keys; a 412 keeps the draft", { timeout: 120_000 }, async (t) => {
 	const ui = await settingsTab(t);
 	assert.deepEqual(ui.tab.$$("section.settings-section > h2").map((h) => h.textContent), [
-		"Model routing", "Parent and operator models", "Grant defaults", "Job limits", "Job bounds", "Auto-compaction", "Reviews",
+		"Model routing", "Parent and operator models", "Operator messages", "Grant defaults", "Job limits", "Job bounds", "Auto-compaction", "Reviews",
 		"Provider quota", "Automatic updates", "Dashboard address", "Boards", "Devices",
-	], "the eleven settings sections, then the served page's Devices");
+	], "the twelve settings sections, then the served page's Devices");
 	assert.doesNotMatch(ui.tab.text(), /Allowed models/, "the retired fence is gone from the page");
 	assert.equal(ui.section("Model routing").querySelectorAll("li.settings-rule").length, 4, "one row per shipped rubric entry");
 	const people = ui.section("Parent and operator models");

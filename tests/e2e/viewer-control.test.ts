@@ -1050,6 +1050,33 @@ test("P17-composer: open asks render no decisions panel in the chat; it sends, s
 	assert.ok(failure.closest(".session-pending-failed")!.querySelector(".session-pending-again"), "a failed send offers Send again");
 });
 
+// Scenario: the busy operator's instant acknowledgement and steer-by-default composer (operator UX options 2 and 3)
+//   Given a busy session running `cp_parent send` whose busy_delivery is steer   When the operator chat opens
+//   Then the header says Working · cp_parent send · m:ss, Enter steers, and the ⋯ menu's Send after this turn
+//   holds a message whose bubble says what it waits behind
+test("P17-composer-busy: the header names the running tool, Enter steers by default, and a held bubble says what it waits behind", { timeout: 180_000 }, async (t) => {
+	const d = await dashboard(t);
+	const transcript = join(d.home, "operator-transcript.jsonl");
+	write(transcript, "");
+	write(operatorSessionsFile(join(d.stateDir, "sessions")), `${JSON.stringify({ at: AT, session_file: transcript })}\n`);
+	const session = await operatorSession(t, d.stateDir, () => false, { busyDelivery: () => "steer" });
+	session.control.toolStarted({ toolCallId: "call-1", toolName: "cp_parent", args: { action: "send" } });
+	const tab = await d.open(OPERATOR);
+	await tab.waitText(/Working · cp_parent send · \d+:\d\d/);
+	await tab.waitText(/Session busy — Enter steers into this turn; or send after it, or abort/);
+	assert.ok(await tab.find(".operator-composer-send", (b) => b.getAttribute("aria-label") === "Steer now"), "busy: Enter steers");
+	assert.deepEqual(tab.$$(".operator-composer-menu button").map((b) => b.textContent), ["Send after this turn", "Abort turn"]);
+	tab.type(await tab.find("textarea"), "steer by default");
+	tab.click(await tab.find(".operator-composer-send", (b) => !b.hasAttribute("disabled")));
+	await until(() => session.injected.at(-1), (row) => row?.[1] === "steer", "the default steer");
+	tab.type(await tab.find("textarea"), "after this turn");
+	tab.click(await tab.find(".operator-composer-menu button", (b) => b.textContent === "Send after this turn" && !b.hasAttribute("disabled")));
+	const detail = await tab.find(".session-pending-detail", (p) => /lands after this turn$/.test(p.textContent ?? ""));
+	assert.match(detail.textContent ?? "", /^Working · cp_parent send · \d+:\d\d · lands after this turn$/, "from status facts only");
+	assert.match(detail.closest(".session-pending")?.querySelector(".session-pending-badge")?.textContent ?? "", /^Queued · \d of \d$/, "with its position");
+	assert.deepEqual(posts(tab, MESSAGE).map((r) => JSON.parse(r.body!).deliver), ["steer", "followUp"]);
+});
+
 test("P17-composer-start: offline the composer holds a message and offers each launcher; Start in tmux opens the composer once a session serves", { timeout: 180_000 }, async (t) => {
 	const box = toolbox(t, ["tmux", "herdr"]);
 	box.reply({ "herdr status server": { stdout: JSON.stringify({ status: "running", running: true }) } });

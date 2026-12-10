@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import type { ControlView, PendingSend, QueueOutcome } from "../control.ts";
-import { controlReady } from "../control.ts";
+import { controlReady, workingLine } from "../control.ts";
 import { restartInFlight } from "../restart-control.ts";
 import { time } from "../format.ts";
 import { Markdown } from "./Markdown.tsx";
@@ -12,7 +12,8 @@ export function PendingBubble({send,position,total,control,viewing,truncated}: {
  const failed = send.state === "failed";
  const attachments = Object.entries(send.body).flatMap(([field,ids])=>(field === "images" || field === "files") && Array.isArray(ids) ? ids.map(id=>({id:String(id),label:field === "images" ? "Image" : "File"})) : []);
  const state = failed ? "Failed" : send.state === "delivered" ? "Delivered · waiting for transcript" : `Queued · ${position} of ${total}`;
- const detail = send.state === "sending" ? "Sending…" : send.state === "held" ? "Held until an operator session attaches" : null;
+ const working = send.state === "queued" ? workingLine(control.status) : null;
+ const detail = send.state === "sending" ? "Sending…" : send.state === "held" ? "Held until an operator session attaches" : working && `${working} · ${send.body.deliver === "steer" ? "steers into this turn" : "lands after this turn"}`;
  // cp-y43c: only while the dashboard still holds it; once the session takes it, Edit and Cancel send go away.
  const changeable = send.editable === true && send.state === "queued" && !!control.edit && !!control.cancel && controlReady(control.status) && control.status.running;
  const settle = (outcome: QueueOutcome) => { setBusy(false); if ("error" in outcome) setNote(outcome.error); else { setDraft(null); setNote(null); } };

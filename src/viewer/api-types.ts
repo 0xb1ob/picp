@@ -98,6 +98,10 @@ export interface ControlStatusResponse {
  parent_restart?: ParentRestartStatus;
  /** Running only, full match S6: true when this session's cp-bridge takes dashboard commands; absent otherwise. */
  commands?: boolean;
+ /** Running only: the tool call the busy session runs now and since when; absent while idle or from an older bridge. */
+ activity?: {tool: string; action?: string; since: string};
+ /** Running only: how a busy-time Enter goes (data/operator.json `busy_delivery`); an older bridge omits it (queue). */
+ busy_delivery?: "steer" | "queue";
 }
 /** `POST /api/operator/upload` stored an attachment: 201 with its upload id (the composer sends ids, never bytes). */
 export interface OperatorUploadResponse { id: string; mime: string; bytes: number; expires_at: string; url: string; name?: string }

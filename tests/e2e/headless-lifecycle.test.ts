@@ -400,7 +400,7 @@ async function queuedThroughCompaction(t: { after(fn: () => unknown): void }, sc
 	t.after(() => home.cleanup());
 	const settings = join(home.path, LAYOUT.data, "operator.json");
 	mkdirSync(dirname(settings), { recursive: true });
-	writeFileSync(settings, JSON.stringify({ compact_at_tokens: automatic ? 100_000_000 : 1 }));
+	writeFileSync(settings, JSON.stringify({ compact_at_tokens: automatic ? 100_000_000 : 1, busy_delivery: "queue" }));
 	const dropper = join(home.path, "dashboard-drop.ts");
 	const dropLog = join(home.path, "dashboard-drops.log");
 	writeFileSync(dropper, DASHBOARD_DROP);
@@ -434,13 +434,13 @@ async function queuedThroughCompaction(t: { after(fn: () => unknown): void }, sc
 	rpc.send({ type: "prompt", id: "run", message: "Queue compaction, then finish your reply." });
 	await waitFor(() => provider.requests(script).length, (n) => n >= 2, { timeoutMs: 30_000, what: "the reply turn to be in flight" });
 	// Rearm only the automatic-request variant; a queued self_compact needs the trigger raised before settlement.
-	writeFileSync(settings, JSON.stringify({ compact_at_tokens: automatic ? 1 : 100_000_000 }));
+	writeFileSync(settings, JSON.stringify({ compact_at_tokens: automatic ? 1 : 100_000_000, busy_delivery: "queue" }));
 	const sent = await controlRequest(control, "send", { kind: "message", text: "list the validator owner wallets" });
 	assert.ok(sent.ok && (sent.result as { state: string }).state === "queued", JSON.stringify(sent));
 	const id = (sent.result as { id: string }).id;
 	if (automatic) {
 		await waitFor(() => provider.requests(script).length, (n) => n >= 4, { timeoutMs: 30_000, what: "compact-request tool reply" });
-		writeFileSync(settings, JSON.stringify({ compact_at_tokens: 100_000_000 }));
+		writeFileSync(settings, JSON.stringify({ compact_at_tokens: 100_000_000, busy_delivery: "queue" }));
 	}
 	await rpc.waitFor((r) => r.type === "compaction_start", 30_000);
 	const edited = await controlRequest(control, "queue_edit", { id, text: "list the validator owner wallets" });

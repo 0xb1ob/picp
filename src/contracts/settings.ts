@@ -78,7 +78,7 @@ export type SettingApplies = (typeof SETTING_APPLIES)[number];
 
 export const SETTING_VALUE_TYPES = [
 	"integer", "number", "nullable_number", "boolean", "enum_list", "string_list", "model_ref", "thinking_level", "rubric",
-	"url", "driver", "port", "ip",
+	"url", "driver", "port", "ip", "enum",
 ] as const;
 export type SettingValueType = (typeof SETTING_VALUE_TYPES)[number];
 
@@ -101,6 +101,7 @@ export const SETTING_KEYS = [
 	"sessions.tool_call_cap",
 	"sessions.parent_compact_at_tokens",
 	"sessions.operator_compact_at_tokens",
+	"sessions.operator_busy_delivery",
 	"models.rubric",
 	"models.parent",
 	"models.operator",
@@ -184,7 +185,7 @@ const CODEX_HELP =
 	" An Auto rule (no driver) on such a model runs there too, and on pi when the Codex CLI refuses it." +
 	" Tokens only: cost reads unknown, so token caps are the bound. Off stops new jobs and refuses resumes and revives; they never move to pi.";
 
-/** The 46 fields, in `SETTING_KEYS` order. */
+/** The 47 fields, in `SETTING_KEYS` order. */
 export const SETTING_FIELDS: readonly SettingField[] = deepFreeze([
 	...group("grants", "mandate-defaults", { applies: "next_grant", on_invalid: "refuse" }, {
 		expiry_hours: { file_key: "expiry_hours", type: "number", minimum: 0.1, maximum: 720, default: 8, label: "Grant expiry (hours)", help: "How long a new grant stands before it must be re-issued." },
@@ -215,6 +216,9 @@ export const SETTING_FIELDS: readonly SettingField[] = deepFreeze([
 	}),
 	...group("sessions", "operator", { applies: "next_compaction_check", on_invalid: "default" }, {
 		operator_compact_at_tokens: { file_key: "compact_at_tokens", type: "integer", minimum: 1, maximum: SAFE_MAX, default: 200000, label: "Operator compaction threshold (tokens)", help: "Context size at which the operator session compacts; an invalid value keeps the default, 150000 when the Operator CLI is the Claude CLI." },
+	}),
+	...group("sessions", "operator", { applies: "next_viewer_request", on_invalid: "default" }, {
+		operator_busy_delivery: { file_key: "busy_delivery", type: "enum", enum: ["steer", "queue"], default: "steer", label: "While the operator is busy", help: "steer: a message sent mid-turn joins the running turn at its next tool boundary. queue: it waits until the turn ends, editable until then. Applies to the next message; any other value is steer." },
 	}),
 	...group("models", "routing", { applies: "next_dispatch", on_invalid: "refuse" }, {
 		rubric: { file_key: "rubric", type: "rubric", max_items: 64, default: [], label: "Worker models", help: "Model, fallbacks, thinking and CLI per rubric row (Auto, or a pin to one checked worker CLI); restore puts back the shipped rows." },
@@ -336,6 +340,7 @@ export function settingValueSchema(field: SettingField): TSchema {
 		case "url":
 			return Type.Union([Type.String(), Type.Null()]);
 		case "driver":
+		case "enum":
 			return StringEnum([...(field.enum ?? [])]);
 		case "port":
 			return Type.Union([Type.Integer(bounds), Type.Null()]);

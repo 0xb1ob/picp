@@ -26,6 +26,8 @@ import type { WorkerProcess, WorkerTranscript } from "./worker-process.ts";
 
 /** A send still not terminal this long after `queued_at` gets one visible notice (cp-6fyl B1). */
 export const SEND_NOTICE_SECONDS = 600;
+/** The same notice for a send made with a wait below the default: the operator chose not to hold its turn for it. */
+export const SHORT_WAIT_NOTICE_SECONDS = 180;
 
 type OuterRetryEvent =
 	| "outer_retry_attempt"
@@ -102,8 +104,8 @@ export class ParentDelivery {
 	 * On disk first, then injected. An outcome inside `timeoutMs` is the tool
 	 * result; a later one arrives as a `send` relay with the same id (`pending`).
 	 */
-	async send(text: string, timeoutMs: number, delegation: ParentSendDelegation = {}): Promise<ParentSendReceipt> {
-		const entry = this.outbox.enqueue(text, delegation);
+	async send(text: string, timeoutMs: number, delegation: ParentSendDelegation = {}, shortWait = false): Promise<ParentSendReceipt> {
+		const entry = this.outbox.enqueue(text, delegation, shortWait);
 		const pending = { send_id: entry.id, pending: entry.id };
 		const proc = this.#host.liveProc();
 		if (!proc) return { level: null, reached: [], ...pending };
@@ -342,14 +344,16 @@ export class ParentDelivery {
 
 	/**
 	 * cp-6fyl B1, on the host tick whether or not a parent runs: queued sends past their bound expire, a landed
-	 * send with no reply 24 h after landing ends, and a send still open 10 min after `queued_at` gets one notice.
+	 * send with no reply 24 h after landing ends, and a send still open 10 min after `queued_at` (3 min for a
+	 * `short_wait` one) gets one notice.
 	 */
 	sweep(now: Date = new Date()): void {
 		try {
 			for (const entry of this.outbox.expireStale()) this.relay(entry);
 			const landed = this.outbox.landedOlderThan(PARENT_SEND_MAX_AGE_HOURS, now).map((entry) => entry.id);
 			for (const entry of this.outbox.markUndeliverable(landed, `no reply within ${PARENT_SEND_MAX_AGE_HOURS} h of landing`)) this.relay(entry);
-			for (const entry of this.outbox.overdue(SEND_NOTICE_SECONDS, now)) {
+			for (const entry of this.outbox.overdue(SHORT_WAIT_NOTICE_SECONDS, now)) {
+				if (!entry.short_wait && now.getTime() - Date.parse(entry.queued_at) <= SEND_NOTICE_SECONDS * 1_000) continue;
 				if (!this.outbox.markPendingNotice(entry.id)) continue;
 				const proc = this.#host.liveProc();
 				const why = !proc ? "parent not running" : entry.state === "landed" ? "landed, awaiting reply" : proc.busy ? "parent busy" : "waiting for the parent";

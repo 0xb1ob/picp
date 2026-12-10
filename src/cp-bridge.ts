@@ -307,12 +307,14 @@ export class CpBridge {
 	 * by id. H1 (Pier 2.6)'s outer ladder runs inside the delivery under the same
 	 * send id, in the background: a transient failure is resumed with
 	 * `RESUME_NUDGE` (never `text` again), so the caller never blocks on its delays.
+	 * An explicit `timeoutMs` below the default (`cp_parent send wait_s`) marks the send `short_wait`.
 	 */
-	async send(text: string, timeoutMs = this.#options?.settleTimeoutMs ?? DEFAULT_BRIDGE_SETTLE_MS, delegation: ParentSendDelegation = {}): Promise<BridgeReceipt> {
+	async send(text: string, timeoutMs?: number, delegation: ParentSendDelegation = {}): Promise<BridgeReceipt> {
 		if (this.#autoControl) await this.#autoControl;
 		if (!this.#delivery || this.#stopping) throw new CpBridgeError("parent is not running; call cp_parent start");
 		if (this.#controlBusy) throw new CpBridgeError("parent control is in progress; send later");
-		return this.#delivery.send(text, timeoutMs, delegation);
+		const wait = timeoutMs ?? this.#options?.settleTimeoutMs ?? DEFAULT_BRIDGE_SETTLE_MS;
+		return this.#delivery.send(text, wait, delegation, timeoutMs !== undefined && timeoutMs < DEFAULT_BRIDGE_SETTLE_MS);
 	}
 
 	/**

@@ -671,6 +671,25 @@ test("Operator CLI: with compact_at_tokens absent the operator threshold in forc
 	assert.equal(await inForce(), "In force: 200000 tokens, from code");
 });
 
+// Scenario: Given a hand-set busy_delivery queue in data/operator.json, When another operator setting is saved, Then
+//   the key survives and reads queue from file; set to steer then queue from Settings, the next save keeps it too;
+//   restore deletes it and steer (code) is in force. Catches a write that rebuilds the file from catalog keys alone.
+test("Operator messages: a Settings save keeps busy_delivery, hand-set or saved from Settings; restore puts back steer", { timeout: 120_000 }, async (t) => {
+	const h = await home(t, (root) => put(join(root, LAYOUT.data, "operator.json"), JSON.stringify({ busy_delivery: "queue" })));
+	const saved = (changes: Record<string, unknown>) => h.post("/api/settings/apply", { changes }).then((reply) => assert.equal(reply.status, 200, JSON.stringify(reply.body)));
+	await saved({ "models.operator_thinking": "low" });
+	assert.deepEqual(h.json(`${LAYOUT.data}/operator.json`), { busy_delivery: "queue", thinking: "low" }, "a hand-set queue survives");
+	assert.deepEqual(await h.field("sessions.operator_busy_delivery"), { key: "sessions.operator_busy_delivery", value: "queue", source: "file", status: "ok" });
+	await saved({ "sessions.operator_busy_delivery": "steer" });
+	await saved({ "sessions.operator_busy_delivery": "queue" });
+	await saved({ "sessions.operator_compact_at_tokens": 175000 });
+	assert.equal(h.json(`${LAYOUT.data}/operator.json`).busy_delivery, "queue", "a Settings-set queue survives the next save");
+	assert.equal((await h.post("/api/settings/apply", { changes: { "sessions.operator_busy_delivery": "later" } })).status, 400, "only steer or queue");
+	assert.equal((await h.post("/api/settings/restore", { keys: ["sessions.operator_busy_delivery"] })).status, 200);
+	assert.equal("busy_delivery" in h.json(`${LAYOUT.data}/operator.json`), false);
+	assert.deepEqual(await h.field("sessions.operator_busy_delivery"), { key: "sessions.operator_busy_delivery", value: "steer", source: "code", status: "ok" });
+});
+
 // Scenario (review 1): Given a home worker-clis-v1 left all-claude with pi unchecked (pi_workers false), When pi is
 //   checked again under Worker CLIs, or Model routing is restored, Then pi_workers goes; the check keeps the claude
 //   switches and pins, and the restore also drops them and puts every rule back to Auto.

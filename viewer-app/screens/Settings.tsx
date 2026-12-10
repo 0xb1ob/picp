@@ -26,6 +26,7 @@ const ROW_LABEL: Record<string, string> = {"planner-default": "Planner", "implem
 const rowName = (id: string) => ROW_LABEL[id] ? `${ROW_LABEL[id]} (${id})` : id;
 const GRANTS: SettingKey[] = ["grants.expiry_hours", "grants.spend_usd", "grants.spend_tokens", "grants.token_ceiling", "grants.job_cap", "grants.dispatch_parallelism", "grants.allowed_actions", "grants.ask_on", "grants.exclude_paths"];
 const COMPACTION: SettingKey[] = ["sessions.parent_compact_at_tokens", "sessions.operator_compact_at_tokens"];
+const OPERATOR_MESSAGES: SettingKey[] = ["sessions.operator_busy_delivery"];
 const VIEWER: SettingKey[] = ["viewer.public_url", "viewer.strict_host"];
 const BOARDS: SettingKey[] = ["boards.port", "boards.host", "boards.index", "boards.public_url"];
 const LIMITS: SettingKey[] = ["budgets.per_job_cost_usd", "budgets.per_job_tokens", "budgets.warn_ratio", "budgets.spawn_cap", "budgets.claude_max_concurrent"];
@@ -243,7 +244,7 @@ function Field({field, value, source, error, set, disabled, models, choices}: {f
    ? <ModelSelect id={id} label={field.label} value={typeof value === "string" ? value : ""} set={next => set(next || null)} models={choices?.models ?? models} unset disabled={disabled} outside={choices?.cli === "claude" && choices.native && typeof value === "string" && !choices.native.test(value) ? "not a Claude model" : undefined}/>
    : field.type === "thinking_level"
    ? <select id={id} value={typeof value === "string" ? value : ""} disabled={disabled} onChange={event => set(event.currentTarget.value || null)}><option value="">(unset)</option>{typeof value === "string" && choices && !choices.efforts.includes(value) && <option value={value}>{value}</option>}{(choices?.efforts ?? THINKING).map(level => <option key={level} value={level}>{level}</option>)}</select>
-   : field.type === "driver"
+   : field.type === "driver" || field.type === "enum"
    ? <select id={id} value={typeof value === "string" ? value : ""} disabled={disabled} onChange={event => set(event.currentTarget.value)}>{(field.enum ?? []).map(cli => <option key={cli} value={cli}>{CLI_LABEL[cli] ?? cli}</option>)}</select>
    : field.type === "url"
    ? <input id={id} type="text" inputMode="url" spellcheck={false} autoComplete="off" placeholder="https://dash.example.test/" value={typeof value === "string" ? value : ""} aria-invalid={error ? true : undefined} disabled={disabled} onInput={event => set(event.currentTarget.value.trim() || null)}/>
@@ -374,6 +375,9 @@ export function Settings({view, children}: {view: SettingsView; children?: Compo
    <ApplyStatus rows={data.model_apply ?? []}/>
    {view.restart && <div class="settings-restart"><p class="settings-meta" role="status">Parent CLI saved: the parent keeps its current CLI until it restarts. Restart it here once the fleet is drained.</p><ParentRestart status={view.control}/></div>}
    {view.operatorRestart && <div class="settings-restart"><p class="settings-meta" role="status">Operator CLI saved: this operator session keeps its current CLI until it restarts. Use Restart session once it is idle.</p>{shell.control && <RestartSession control={shell.control}/>}</div>}
+  </Section>
+  <Section title="Operator messages" help="How a dashboard message sent while the operator is mid-turn is delivered (data/operator.json busy_delivery)." keys={OPERATOR_MESSAGES} drafts={drafts} setDrafts={setDrafts} view={view} restore={{keys: OPERATOR_MESSAGES}} restoreText="Restore steer (a busy-time message joins the running turn)?" disabled={disabled} invalid={invalid(OPERATOR_MESSAGES)}>
+   {OPERATOR_MESSAGES.map(field)}
   </Section>
   <Section title="Grant defaults" help="What a new grant starts with (data/mandate-defaults.json); grants already issued keep theirs." keys={GRANTS} drafts={drafts} setDrafts={setDrafts} view={view} restore={{section: "grants"}} restoreText="Restore every grant default?" disabled={disabled} invalid={invalid(GRANTS)}>
    {GRANTS.map(field)}

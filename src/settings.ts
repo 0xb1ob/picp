@@ -186,6 +186,13 @@ function thinkingView(read: OwnerRead<unknown>): View {
 	return raw === undefined ? { value: null, source: "code", status: "ok" } : { value: null, source: "code", status: "fallback", diagnostic: "invalid thinking level; ignored" };
 }
 
+/** `sessions.operator_busy_delivery` as `operatorBusyDelivery` reads it: `queue` or `steer` from file, else steer. */
+function busyDeliveryView(read: OwnerRead<unknown>): View {
+	const raw = at(parsed(read.text), "busy_delivery");
+	if (raw?.json === "steer" || raw?.json === "queue") return { value: raw.json, source: "file", status: "ok" };
+	return raw === undefined ? { value: "steer", source: "code", status: "ok" } : { value: "steer", source: "code", status: "fallback", diagnostic: "busy_delivery must be steer or queue; steer applies" };
+}
+
 /**
  * `models.<role>_driver` as `parentDriverSetting` / `operatorDriverSetting` read it: absent, null or bad JSON is pi.
  * A claude operator also needs a model to resolve (the file's, else `CP_OPERATOR_MODEL`), as its launch does.
@@ -309,6 +316,7 @@ const OWNERS: Record<SettingFileOwner, Owner> = {
 			out.views["models.operator"] = modelView("models.operator", read, env);
 			out.views["models.operator_thinking"] = thinkingView(read);
 			out.views["models.operator_driver"] = driverView(read, "operator", env);
+			out.views["sessions.operator_busy_delivery"] = busyDeliveryView(read);
 			return out;
 		},
 	},

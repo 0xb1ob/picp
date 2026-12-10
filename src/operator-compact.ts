@@ -69,6 +69,12 @@ export function operatorThinkingSetting(settingsFile: string): ThinkingLevel | u
 	return validate(ThinkingLevelSchema, thinking).ok ? (thinking as ThinkingLevel) : undefined;
 }
 
+/** `busy_delivery` in the operator settings file: `queue` holds a busy-time message until the turn ends; else steer. */
+export function operatorBusyDelivery(settingsFile: string): "steer" | "queue" {
+	try { return (JSON.parse(readFileSync(settingsFile, "utf8")) as { busy_delivery?: unknown } | null)?.busy_delivery === "queue" ? "queue" : "steer"; }
+	catch { return "steer"; }
+}
+
 export type OperatorDriver = "pi" | "claude";
 
 /**

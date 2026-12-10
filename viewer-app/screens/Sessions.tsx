@@ -27,7 +27,7 @@ import { VersionBadge } from "../components/VersionBadge.tsx";
 import { badgeView } from "../use-version.ts";
 import { RestartSession, restartShown } from "../components/RestartSession.tsx";
 import { ParentRestart } from "../components/ParentRestart.tsx";
-import { type ControlView, controlReady } from "../control.ts";
+import { type ControlView, controlReady, workingLine } from "../control.ts";
 import { useViewportFit } from "../viewport-fit.ts";
 import { useAnswering } from "../components/Answering.tsx";
 import { dayKey, dayStarts, isActivity, isOwn, lastDay, rollups, type Row, rowHead, rows } from "../session-rows.ts";
@@ -90,7 +90,7 @@ function headerState(data: SessionsResponse, status: ControlView["status"] | und
  if (history) return {text: "Historical transcript", dot: "unknown"};
  const state = !status ? "Checking status" : "error" in status ? "Status unavailable" : !status.enabled ? "Dashboard control off" : status.offline ? "Offline"
   : !status.running ? "Not running" : status.busy === true ? "Working" : status.busy === false ? "Idle" : "Status unknown";
- return {text: `${state} · ${modelText(data.operator_context ?? {})}`, dot: state === "Working" ? "working" : state === "Idle" ? "idle" : "unknown"};
+ return {text: `${state === "Working" ? workingLine(status) ?? state : state} · ${modelText(data.operator_context ?? {})}`, dot: state === "Working" ? "working" : state === "Idle" ? "idle" : "unknown"};
 }
 function readStored(key: string): string | null {
  if (typeof window === "undefined") return null;
