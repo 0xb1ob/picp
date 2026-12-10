@@ -99,7 +99,8 @@ export async function advanceFanout(ports: FanoutPorts, runId: string): Promise<
 	}
 	const { targets, refused } = picked;
 	const archived = ports.archivedProjects();
-	const earlier = runs.runs().filter((other) => other.schedule_id === run!.schedule_id && other.id !== run!.id).flatMap((other) => other.members);
+	// A closed run's members are all closed, so only open earlier runs can hold a target.
+	const earlier = runs.runs().filter((other) => other.schedule_id === run!.schedule_id && other.id !== run!.id && other.phase !== "closed").flatMap((other) => other.members);
 	const created: string[] = [], skipped: string[] = [];
 	for (const { project, params } of targets) {
 		const role = `${TARGET}${project}`;

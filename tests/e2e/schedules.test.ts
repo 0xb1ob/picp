@@ -82,7 +82,7 @@ async function schedulesHome(t: TestContext, options: { held?: boolean; cloneUrl
 		return id;
 	};
 	return {
-		home: home.path, stateDir, ledger: scratch.ledger, provider, schedules, idOf, model, clone,
+		home: home.path, stateDir, ledger: scratch.ledger, provider, schedules, idOf, model, clone, agentDir: agent.path,
 		runs: () => openScheduleRunStore(home.path),
 		grants: () => new MandateStore(home.path).list(),
 		/** Resolves after `count` scheduler ticks begun after this call checkpointed cron schedule `name` (last_checked_at).
@@ -1473,7 +1473,8 @@ function fanoutOf(h: Awaited<ReturnType<typeof schedulesHome>>, name: string) {
 // child, an unlisted pick is refused by name on the anchor, and an add or a hand-labelled job outside the list is refused.
 test("MP gate: a read-only gate picks 2 of 3 listed projects, exactly those get a pr child, and an unlisted project is refused", { timeout: 300_000 }, async (t) => {
 	const h = await schedulesHome(t, { projects: ["a", "b", "x"] });
-	const { runs, member, job, add } = fanoutOf(h, "multi");
+	const { runs, member, job, add, settled } = fanoutOf(h, "multi");
+	let stray = "";
 	const gate = h.model("gate", [{ kind: "tool_calls", calls: [{ name: "report_result", args: () => {
 		const id = member(runs()[0], "gate")!, dir = join(h.stateDir, "artifacts", id), report = join(dir, "report.md");
 		mkdirSync(dir, { recursive: true });
@@ -1494,6 +1495,8 @@ test("MP gate: a read-only gate picks 2 of 3 listed projects, exactly those get 
 		// The expansion's one wake runs this turn.
 		{ kind: "tool_calls", calls: [{ id: "label", name: "cp_job", args: () => ({ action: "create", project: "x", kind: "ship", delivery: "pr", title: "x by hand", labels: [`schedule:${h.idOf("multi")}`] }) }] },
 		{ kind: "text", text: "Done." },
+		{ kind: "tool_calls", calls: [{ id: "stray", name: "cp_dispatch", args: () => ({ job_id: stray, task: "Fix it." }) }] },
+		{ kind: "text", text: "Refused." },
 	]);
 	assertCall(ends(parent), "unhomed", "refused", /home project demo must be listed/);
 	assert.equal(h.schedules().some((entry) => entry.name === "unhomed"), false, "a refused add writes no schedule");
@@ -1514,6 +1517,56 @@ test("MP gate: a read-only gate picks 2 of 3 listed projects, exactly those get 
 	assert.match(job(run.anchor_job_id)!.close_reason ?? "", /^expanded: created a cp-\S+, b cp-\S+; refused x: not listed/);
 	assert.equal(wakes(parent).length, 1, "one wake: the expansion");
 	assert.match(JSON.stringify(wakes(parent)[0]!.message), new RegExp(`fan-out run ${run.id} expanded: .*Call cp_next`));
+	// Authority's own project rule, behind the label rule: a member seeded in unlisted x is refused path_excluded at dispatch.
+	await settled(parent, "Done.");
+	const seeded = await h.ledger.create({ title: "stray x", project: "x", kind: "ship", delivery: "pr", labels: [`schedule:${h.idOf("multi")}`] });
+	await h.runs().admitMember(run.id, { job_id: (stray = seeded.id), role: null, admitted_at: seeded.created_at });
+	await parent.prompt("MP: dispatch the stray job.");
+	await settled(parent, "Refused.");
+	assertCall(ends(parent), "stray", "refused", /job project is outside this policy/);
+	assert.deepEqual(runs()[0]!.authority_log.at(-1), { at: runs()[0]!.authority_log.at(-1)!.at, use: "dispatch", job_id: stray, decision: "refuse", code: "path_excluded" });
+});
+
+// The gate's failure paths and the archived skip: an oversized targets.json and a gate closed without delivery each drop
+// the anchor with no child; an archived listed project is skipped by name while the home still gets its child.
+test("MP gate edges: an oversized targets file or an undelivered gate drops the anchor, and an archived target is skipped", { timeout: 300_000 }, async (t) => {
+	const h = await schedulesHome(t, { projects: ["a"], env: FAST_TICK });
+	const bad = fanoutOf(h, "bad"), lost = fanoutOf(h, "lost"), parked = fanoutOf(h, "parked");
+	const oversized = h.model("oversized", [{ kind: "tool_calls", calls: [{ name: "report_result", args: () => {
+		const id = bad.member(bad.runs()[0], "gate")!, dir = join(h.stateDir, "artifacts", id), report = join(dir, "report.md");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "targets.json"), JSON.stringify({ targets: [{ project: "a", params: "p".repeat(1001) }] }));
+		writeFileSync(report, "Target a.\n");
+		return { job_id: id, kind: "research", status: "done", summary: `${id} picked targets.`, artifact_path: report, plan_summary: MINIMAL_PLAN_SUMMARY };
+	} }] }]);
+	routeNamed(h.home, [oversized], { seed: "template" });
+	const gated = { projects: ["demo", "a"], gate: "Pick.", limits: { child_jobs: 4 } };
+	const parent = await h.parent("MP: Add the bad schedule. Add the lost schedule. Add the parked schedule.", [
+		{ kind: "tool_calls", calls: [bad.add("add-bad", gated), lost.add("add-lost", gated), parked.add("add-parked", { projects: ["demo", "a"], limits: { child_jobs: 3 } })] },
+		{ kind: "tool_calls", calls: [
+			schedule("run-bad", () => ({ action: "run_now", id: h.idOf("bad"), overrides: { model: oversized, thinking: "off" } })),
+			// A worker CLI this home does not run: the gate's dispatch is refused, so it never starts.
+			schedule("run-lost", () => ({ action: "run_now", id: h.idOf("lost"), overrides: { driver: "claude" } })),
+		] },
+		{ kind: "text", text: "Started." },
+		{ kind: "tool_calls", calls: [{ id: "drop-gate", name: "cp_job", args: () => ({ action: "drop", job_id: lost.member(lost.runs()[0], "gate"), reason: "no CLI for it" }) }] },
+		{ kind: "tool_calls", calls: [{ id: "archive", name: "cp_project", args: { action: "archive", name: "a" } }] },
+		{ kind: "tool_calls", calls: [schedule("run-parked", () => ({ action: "run_now", id: h.idOf("parked") }))] },
+		{ kind: "text", text: "Dropped and archived." },
+		{ kind: "text", text: "Noted the expansion." },
+	]);
+	const anchorClose = (of: typeof bad) => waitFor(() => of.job(of.runs()[0]?.anchor_job_id)?.close_reason, Boolean, { timeoutMs: 60_000, what: "the anchor's close" });
+	assert.match((await anchorClose(bad))!, /^dropped: fan-out run run-\S+: gate cp-\S+: targets\.json: each target is \{"project": string, "params": string of at most 1000 characters\}/);
+	const lostGate = lost.member(lost.runs()[0], "gate");
+	await waitFor(() => lost.job(lostGate)?.comments.some((comment) => comment.text.startsWith("dispatch refused")), Boolean, { timeoutMs: 60_000, what: "the lost gate's refused dispatch" });
+	await parent.prompt("MP: Drop the lost gate, archive a, then run parked.");
+	await parked.settled(parent, "Noted the expansion.");
+	assertCall(ends(parent), "archive", "ok", /a archived/);
+	assert.match((await anchorClose(lost))!, new RegExp(`^dropped: fan-out run run-\\S+: gate ${lostGate} closed without delivery \\(dropped: no CLI for it\\)`));
+	assert.match((await anchorClose(parked))!, /^expanded: created demo cp-\S+; skipped a: archived/);
+	const targets = (of: typeof bad) => of.runs()[0]!.members.map((entry) => entry.role).filter((role) => role?.startsWith("target:"));
+	assert.deepEqual([targets(bad), targets(lost), targets(parked)], [[], [], ["target:demo"]]);
+	assert.equal(wakes(parent).length, 1, "only the expansion wakes the parent");
 });
 
 // A2: dedupe is per (schedule, project). A target with an open child of this schedule is skipped by name, the other
@@ -1547,37 +1600,47 @@ test("MP dedupe: a project with an open child of the schedule is skipped by name
 });
 
 // A3: limits.child_usd refuses one child at its own spend while a sibling is still admitted; the run's usd refuses all.
+// The sibling's priced worker crosses child_usd live: exactly one SCHEDULE CHILD CAP wake, keyed child_usd=<job>.
 test("MP caps: a child over child_usd is refused while a sibling is admitted, and over the run's usd every child is refused", { timeout: 300_000 }, async (t) => {
 	const h = await schedulesHome(t, { projects: ["a", "b"] });
 	const { runs, member, settled, add } = fanoutOf(h, "caps");
-	// The admitted sibling's worker stays in its first model call: no report, so no wake shifts the parent's script.
-	const worker = h.model("worker", [{ kind: "hang" }]);
+	// One $3 model call, then the worker stays in its next call: no report, so no envelope wake shifts the script.
+	const worker = h.model("worker", [{ kind: "tool_calls", calls: [{ name: "bash", args: { command: "true" } }], usage: { prompt_tokens: 3, completion_tokens: 0 } }, { kind: "hang" }]);
 	routeNamed(h.home, [worker], { seed: "template" });
 	const dispatch = (id: string, project: string): MockToolCall => ({ id, name: "cp_dispatch", args: () => ({ job_id: member(runs()[0], `target:${project}`), task: "Fix it." }) });
 	const parent = await h.parent("MP: Add the caps schedule.", [
-		{ kind: "tool_calls", calls: [add("add", { projects: ["demo", "a", "b"], limits: { usd: 5, child_usd: 2, child_jobs: 4 } })] },
+		{ kind: "tool_calls", calls: [add("add", { projects: ["demo", "a", "b"], limits: { usd: 10, child_usd: 2, child_jobs: 4 } })] },
 		{ kind: "tool_calls", calls: [schedule("run", () => ({ action: "run_now", id: h.idOf("caps"), overrides: { model: worker, thinking: "off" } }))] },
 		{ kind: "text", text: "Started." },
 		{ kind: "text", text: "Noted the expansion." },
 		{ kind: "tool_calls", calls: [dispatch("over-child", "a")] },
 		{ kind: "tool_calls", calls: [dispatch("sibling", "demo")] },
 		{ kind: "text", text: "Dispatched." },
+		{ kind: "text", text: "Noted the child cap." },
 		{ kind: "tool_calls", calls: [dispatch("over-run", "b")] },
 		{ kind: "text", text: "Done." },
 	]);
 	await settled(parent, "Noted the expansion.");
 	assert.equal((h.runs().activePolicy(h.idOf("caps")) as NativeSchedulePolicy).limits.child_usd, 2);
-	const a = member(runs()[0], "target:a")!, fleet = new FleetStore({ home: h.home }), now = isoTimestamp();
+	// Priced after every model is written (h.model rewrites models.json): $1 per input token for the worker only.
+	const file = join(h.agentDir, "models.json"), models = JSON.parse(readFileSync(file, "utf8")) as { providers: Record<string, { models: Array<{ id: string; cost: unknown }> }> };
+	for (const entry of models.providers[MOCK_PROVIDER_ID]!.models) if (worker.endsWith(`/${entry.id}`)) entry.cost = { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 };
+	writeFileSync(file, JSON.stringify(models));
+	const a = member(runs()[0], "target:a")!, demo = member(runs()[0], "target:demo")!, fleet = new FleetStore({ home: h.home }), now = isoTimestamp();
 	await fleet.add({
 		job_id: a, project: "a", kind: "ship", delivery: "pr", origin: DEFAULT_ORIGIN, phase: "failed", failure: { class: "crash", message: "seeded spend", at: now },
 		dispatched_at: now, usage: { ...EMPTY_USAGE, cost_usd: 2.5 }, branch: a, worktree: join(h.home, "recycled", a),
 		worker: { pid: process.pid, session_id: "seeded", session_file: join(h.home, "seeded.jsonl"), profile: "implementer", role: "implementer", model: worker, started_at: now },
 	});
 	await parent.prompt("MP: dispatch a, then demo.");
-	await settled(parent, "Dispatched.");
+	await settled(parent, "Noted the child cap.");
 	assertCall(ends(parent), "over-child", "refused", /per-child USD cap reached/);
 	assertCall(ends(parent), "sibling", "ok", /cp-/);
-	await fleet.patch(a, { usage: { ...EMPTY_USAGE, cost_usd: 5 } });
+	assert.deepEqual(runs()[0]!.cap_notices, [`child_usd=${demo}`], "one per-child notice, and no run-level one");
+	const capWakes = parent.records().filter((r) => r.type === "message_start" && JSON.stringify(r.message).includes("SCHEDULE CHILD CAP"));
+	assert.equal(capWakes.length, 1);
+	assert.match(JSON.stringify(capWakes[0]!.message), new RegExp(`SCHEDULE CHILD CAP — run-\\S+ \\(${demo}, usd\\)`));
+	await fleet.patch(a, { usage: { ...EMPTY_USAGE, cost_usd: 10 } });
 	await parent.prompt("MP: dispatch b.");
 	await settled(parent, "Done.");
 	assertCall(ends(parent), "over-run", "refused", /schedule-run run-\S+: USD cap reached/);
