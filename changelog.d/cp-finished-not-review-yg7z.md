@@ -1,0 +1,1 @@
+- Dashboard Fleet groups: a reported research or plan job still waiting for its close now shows under Waiting for team as `reported, awaiting close`. It no longer shows under Automated review as `review not started`, and it no longer turns Stuck after 6 h.

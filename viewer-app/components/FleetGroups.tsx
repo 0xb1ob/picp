@@ -16,8 +16,8 @@ function readCollapsed(): Set<string> {
  } catch { /* Unreadable: the default below. */ }
  return new Set(["done"]);
 }
-/** Waiting for team lists the team's rows first, then the operator's (holds, escalations); each keeps its order. */
-const byOperator = (w: SessionRow): number => /^(?:held by operator|awaiting operator):/.test(w.fleet_group?.reason ?? "") ? 1 : 0;
+/** Waiting for team lists the team's rows first, then the operator's (holds, escalations, closes), each in order. */
+const byOperator = (w: SessionRow): number => /^(?:held by operator:|awaiting operator:|reported, awaiting close$)/.test(w.fleet_group?.reason ?? "") ? 1 : 0;
 function rememberCollapsed(ids: Set<string>) {
  try { window.localStorage?.setItem(COLLAPSED_KEY, JSON.stringify([...ids])); } catch (error) { console.warn(`fleet groups not persisted: ${(error as Error).message}`); }
 }
