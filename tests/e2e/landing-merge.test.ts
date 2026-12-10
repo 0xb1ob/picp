@@ -10,11 +10,11 @@ import { CommandPost } from "../../src/command-post.ts";
 import { CheckpointStore } from "../../src/checkpoint.ts";
 import { isoTimestamp, LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
 import { IntegrationHolds } from "../../src/integration-hold.ts";
-import { MainCiStore, runMainCiTick } from "../../src/main-ci.ts";
+import { MainCiStore } from "../../src/main-ci.ts";
 import { readMergeReceipt } from "../../src/merges.ts";
 import { routeNamed, CP_BRIDGE_EXTENSION, startPiChild, advanceBase, git, REPO_ROOT, type ScriptStep, waitFor } from "../harness/index.ts";
 import { writeWindowPass } from "../harness/review-window.ts";
-import { SKIP, type Reply, type Route, run, json, runsBody, startStack, mergedCalls, deployJobs } from "./landing-helpers.ts";
+import { SKIP, type Reply, type Route, type RunRow, run, json, runsBody, setupJob, startStack, mergedCalls, deployJobs } from "./landing-helpers.ts";
 
 test("landing: a reviewed green head merges once, records, tears down and closes from forge facts", { skip: SKIP, timeout: 600_000 }, async (t) => {
 	for (const bound of [false, true]) await t.test(bound ? "bound branch" : "job branch", async (t) => {
@@ -648,39 +648,63 @@ test("P23-live-report: cp_integrate reads the live report before any merge — b
 	assert.deepEqual([mergedCalls(gone.calls).length, /blocked|unreadable/.test(gone.text)], [1, false], "an absent report never blocks the merge");
 });
 
-test("landing: green main CI on a sha this machine merged wakes the operator once", { skip: SKIP, timeout: 600_000 }, async (t) => {
+test("landing: green main CI on any sha this machine merged wakes the operator once, through the parent's timer", { skip: SKIP, timeout: 600_000 }, async (t) => {
 	const s = await startStack(t);
 	s.post.mandates.issue({ projects: ["demo"], objective: "merged green wake", expiry: "2099-01-01T00:00:00Z", spend_cap: { usd: 10, tokens: 1_000_000 }, job_cap: 10 });
 	const routes = [{ match: "api user --jq .login", replies: [{ stdout: "e2e" }] }];
-	const green = (id: number, sha: string, status = "completed") => run(id, sha, status, status === "completed" ? "success" : null, { triggering_actor: { login: "e2e" }, event: "push" });
-	const wakes: string[] = [];
-	const tick = () => runMainCiTick({
-		home: s.home, projects: s.post.registry.activeNames(), pathOf: (project) => s.post.registry.pathOf(project), mandates: () => s.post.mandates.list(),
-		login: () => s.post.ghLogin(), merged: (project) => s.post.merges.mergedShas(project),
-		onError: (_project, message) => assert.fail(message), notify: () => {}, send: (_observation, text) => (wakes.push(text), true),
-	});
-	const merge = async (title: string, file: string) => {
+	const ci = (id: number, sha: string, conclusion: string | null = "success") => run(id, sha, conclusion ? "completed" : "in_progress", conclusion, { triggering_actor: { login: "e2e" }, event: "push" });
+	const file = join(s.home, LAYOUT.state, "main-ci.json");
+	const woken = () => (existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")).green_woken ?? []) : []).map((row: { sha: string }) => row.sha);
+	let tip = "";
+	const merge = async (title: string, name: string) => {
 		const job = await s.seed(title);
-		const sha = advanceBase(s.repo, file, `${title}\n`);
-		s.setGh({ routes, prs: { ...s.gh.prs, [job.jobId]: { number: Number(job.prUrl!.split("/").pop()), url: job.prUrl! } }, merged: { ...s.gh.merged, [job.jobId]: { head: "a".repeat(40), commit: sha } } });
-		return { jobId: job.jobId, sha };
+		tip = advanceBase(s.repo, name, `${title}\n`);
+		s.setGh({ routes, prs: { ...s.gh.prs, [job.jobId]: { number: Number(job.prUrl!.split("/").pop()), url: job.prUrl! } } });
+		return { jobId: job.jobId, sha: tip };
 	};
+	// The forge reports the merge only now, with its runs already set: a timer tick never sees a recorded sha with stale runs.
+	const land = async (runs: RunRow[], ...jobs: Array<{ jobId: string; sha: string }>) => {
+		s.setGh({ runs, merged: { ...s.gh.merged, ...Object.fromEntries(jobs.map((job) => [job.jobId, { head: "a".repeat(40), commit: job.sha }])) } });
+		for (const job of jobs) await s.post.merges.record({ jobId: job.jobId });
+	};
+	const observe = async (runs: RunRow[], extra: { jobs?: Record<string, Array<Record<string, unknown>>> } = {}) => {
+		const reads = () => s.ghCalls().filter((call) => call.includes(`head_sha=${tip}`)).length;
+		const before = reads();
+		s.setGh({ routes, runs, ...extra });
+		await waitFor(reads, (count) => count >= before + 2, { timeoutMs: 30_000, what: "two main CI timer reads" });
+	};
+	const wakeCount = (text: string) => s.parentMessages().split(text).length - 1;
+	const merged = (sha: string, workflow = "ci") => `MAIN CI GREEN — demo: the merge ${sha.slice(0, 12)} passed main CI (${workflow}); deploy it.`;
 	const first = await merge("first merge", "first.txt");
-	s.setGh({ routes, runs: [green(1, first.sha)] });
-	await tick();
-	assert.deepEqual(wakes, [], "a green main this machine did not merge needs no wake");
-	await s.post.merges.record({ jobId: first.jobId });
-	s.setGh({ runs: [green(1, first.sha, "in_progress")] });
-	await tick();
-	assert.deepEqual(wakes, [], "a pending run on the merged sha wakes nobody");
-	s.setGh({ runs: [green(1, first.sha)] });
-	await tick();
-	await tick();
-	assert.deepEqual(wakes, [`MAIN CI GREEN — demo: the merge ${first.sha.slice(0, 12)} passed main CI (ci); deploy it.`], "one wake naming project, sha and workflow");
-	const second = await merge("second merge", "second.txt");
-	await s.post.merges.record({ jobId: second.jobId });
-	s.setGh({ runs: [green(2, second.sha)] });
-	await tick();
-	assert.equal(wakes.length, 2, "the next merged sha wakes once more");
-	assert.match(wakes.join("\n"), new RegExp(`merge ${second.sha.slice(0, 12)} passed`));
+	s.setGh({ routes, runs: [] });
+	await s.parent("Observe the CI timer.", [{ kind: "text", text: "Observing." }], async () => {
+		await observe([ci(1, first.sha)]);
+		assert.deepEqual(woken(), [], "a green main this machine did not merge needs no wake");
+		await land([ci(1, first.sha, null)], first);
+		await observe([ci(1, first.sha, null)]);
+		assert.deepEqual(woken(), [], "a pending run on the merged sha wakes nobody");
+		await observe([ci(1, first.sha)]);
+		await waitFor(() => wakeCount(merged(first.sha)), (count) => count === 1, { timeoutMs: 30_000, what: "merged tip green wake reaches parent" });
+		await observe([ci(1, first.sha)]);
+		assert.deepEqual(woken(), [first.sha], "one wake per merged sha");
+		const second = await merge("second merge", "second.txt");
+		const third = await merge("third merge", "third.txt");
+		await land([ci(2, second.sha), ci(3, third.sha, null)], second, third);
+		await observe([ci(2, second.sha), ci(3, third.sha, null)]);
+		await waitFor(() => wakeCount(merged(second.sha)), (count) => count === 1, { timeoutMs: 30_000, what: "non-tip merged sha green wake reaches parent" });
+		assert.deepEqual(woken(), [first.sha, second.sha], "the pending tip waits; the sha it superseded wakes");
+		await observe([ci(2, second.sha), ci(3, third.sha)]);
+		await waitFor(() => wakeCount(merged(third.sha)), (count) => count === 1, { timeoutMs: 30_000, what: "tip green wake reaches parent" });
+		assert.equal(wakeCount(merged(second.sha)), 1, "a sha never wakes twice");
+		const fourth = await merge("fourth merge", "fourth.txt");
+		s.setGh({ jobs: { 4: [setupJob("Run suite (typecheck + tests)")] } });
+		await land([ci(4, fourth.sha, "failure")], fourth);
+		await observe([ci(4, fourth.sha, "failure")]);
+		await waitFor(s.parentMessages, (body) => body.includes("MAIN IS RED"), { timeoutMs: 30_000, what: "red merged tip latches" });
+		await observe([ci(5, fourth.sha)]);
+		const again = `MAIN IS GREEN AGAIN — demo: CI passed on ${fourth.sha.slice(0, 12)} (ci). Call cp_integrate for held demo PRs.`;
+		await waitFor(() => wakeCount(again), (count) => count === 1, { timeoutMs: 30_000, what: "red-then-green merged sha wake names its workflow" });
+		assert.equal(wakeCount(merged(fourth.sha)), 0, "the green-again wake is the one wake for that sha");
+		assert.equal(woken().at(-1), fourth.sha);
+	});
 });

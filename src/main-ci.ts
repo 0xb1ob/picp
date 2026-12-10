@@ -26,7 +26,8 @@
  * A row in `state/main-ci.json` exists iff that project's main is latched red. The
  * CI-watch tick (`surfaceCi`) is the only writer; `cp_integrate` only reads. Wakes
  * are transition-only: one on red, one on green again, one when a foreign or
- * pre-cp-oc0m row is released. Plus one green wake per sha this machine merged (`state/main-ci.json` `green_woken`).
+ * pre-cp-oc0m row is released. Plus one green wake per sha this machine merged, tip or not, deduped in
+ * `state/main-ci.json` `green_woken` and naming its workflow.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -56,6 +57,8 @@ export type MainCiEntry = Static<typeof MainCiEntrySchema>;
 /** A merged sha whose green main CI already woke the operator: the one-wake-per-sha dedupe. */
 const GreenWokenSchema = Type.Object({ project: Type.String({ minLength: 1, maxLength: 200 }), sha: Type.String({ pattern: "^[0-9a-f]{7,64}$" }) }, { additionalProperties: false });
 const GREEN_WOKEN_KEEP = 100;
+/** The newest merged shas a tick re-reads for a green wake; an older unwoken one is dropped, never chased. */
+const MERGED_LOOKBACK = 5;
 const MainCiFileSchema = Type.Object(
 	{ schema_version: Type.Integer({ minimum: 1 }), updated_at: IsoTimestampSchema, projects: Type.Array(MainCiEntrySchema), green_woken: Type.Optional(Type.Array(GreenWokenSchema)) },
 	{ additionalProperties: false },
@@ -273,7 +276,9 @@ async function failingTestLine(cwd: string, runId: number, exec: CommandRunner, 
  * One reading for one project, counting only `countedMainRuns` for `login`.
  * Returns an observation only on a transition (absent or foreign → own red,
  * own red → green on the tip, a foreign or login-less row → released, an attempt-1 infra-only red → rerun
- * unlatched, a green tip this machine merged → one `main_ci_merged_green` per sha); every other reading leaves the latch untouched. Unreadable state, git or gh throws — the caller logs it.
+ * unlatched, a green sha this machine merged, tip or one of the newest `MERGED_LOOKBACK`, → one
+ * `main_ci_merged_green` per sha); every other reading leaves the latch untouched.
+ * Unreadable state, git or gh throws — the caller logs it.
  */
 export async function checkMainCi(options: { project: string; cwd: string; home: string; store: MainCiStore; login: string; merged?: readonly string[]; exec?: CommandRunner; timeoutMs?: number }): Promise<MainCiObservation | undefined> {
 	const { project, cwd, store, login } = options;
@@ -284,12 +289,16 @@ export async function checkMainCi(options: { project: string; cwd: string; home:
 	const row = read.file.projects.find((entry) => entry.project === project);
 	const own = row !== undefined && row.login !== undefined && sameLogin(row.login, login);
 	const tip = await readMainTip(cwd, exec, timeoutMs);
-	let runs: MainRun[];
-	try {
-		runs = await readActionsCi({ cwd, exec, sha: tip, branch: "main", timeoutMs: options.timeoutMs ?? ACTIONS_CI_TIMEOUT_MS });
-	} catch (error) {
-		throw new MainCiError(`gh api …/actions/runs unreadable: ${(error as Error).message.slice(0, 400)}`);
-	}
+	const readRuns = async (sha: string): Promise<MainRun[]> => {
+		try {
+			return await readActionsCi({ cwd, exec, sha, branch: "main", timeoutMs: options.timeoutMs ?? ACTIONS_CI_TIMEOUT_MS });
+		} catch (error) {
+			throw new MainCiError(`gh api …/actions/runs unreadable: ${(error as Error).message.slice(0, 400)}`);
+		}
+	};
+	const workflowsOf = (sha: string, counted: readonly MainRun[]): string =>
+		[...new Set(counted.filter((run) => shaMatches(run.headSha, sha)).map((run) => run.workflowName).filter(Boolean))].join(", ");
+	const runs = await readRuns(tip);
 	const counted = countedMainRuns(runs, login);
 	const classified = classifyMainTip(tip, counted);
 	const mergedHere = (options.merged ?? []).some((sha) => shaMatches(sha, tip));
@@ -307,8 +316,10 @@ export async function checkMainCi(options: { project: string; cwd: string; home:
 	}
 	if (classified.status === "green" && own) {
 		store.clear(project);
-		if (mergedHere) store.markGreenWoken(project, tip); // this wake already covers the merged sha
-		return { project, event: "main_ci_green", sha: tip, reason: classified.reason };
+		if (!mergedHere) return { project, event: "main_ci_green", sha: tip, reason: classified.reason };
+		store.markGreenWoken(project, tip); // this wake already covers the merged sha, so it names the workflow
+		const workflow = workflowsOf(tip, counted);
+		return { project, event: "main_ci_green", sha: tip, reason: classified.reason, ...(workflow ? { workflow } : {}) };
 	}
 	if (row && !own) {
 		store.clear(project);
@@ -317,8 +328,18 @@ export async function checkMainCi(options: { project: string; cwd: string; home:
 	}
 	if (classified.status === "green" && mergedHere && !store.greenWoken(project, tip)) {
 		store.markGreenWoken(project, tip);
-		const workflow = [...new Set(counted.filter((run) => shaMatches(run.headSha, tip)).map((run) => run.workflowName).filter(Boolean))].join(", ");
+		const workflow = workflowsOf(tip, counted);
 		return { project, event: "main_ci_merged_green", sha: tip, reason: classified.reason, ...(workflow ? { workflow } : {}) };
+	}
+	// A merged sha that is no longer the tip still wakes once when its own CI goes green. Never latches.
+	for (const sha of (options.merged ?? []).slice(-MERGED_LOOKBACK).reverse()) {
+		if (shaMatches(sha, tip) || store.greenWoken(project, sha)) continue;
+		const older = countedMainRuns(await readRuns(sha), login);
+		const verdict = classifyMainTip(sha, older);
+		if (verdict.status !== "green") continue;
+		store.markGreenWoken(project, sha);
+		const workflow = workflowsOf(sha, older);
+		return { project, event: "main_ci_merged_green", sha, reason: verdict.reason, ...(workflow ? { workflow } : {}) };
 	}
 	return undefined;
 }
@@ -327,7 +348,7 @@ export async function checkMainCi(options: { project: string; cwd: string; home:
 export function formatMainCiNotice(observation: MainCiObservation): string {
 	const sha = observation.sha.slice(0, 12);
 	if (observation.event === "main_ci_green") {
-		return `MAIN IS GREEN AGAIN — ${observation.project}: CI passed on ${sha}. Call cp_integrate for held ${observation.project} PRs.`;
+		return `MAIN IS GREEN AGAIN — ${observation.project}: CI passed on ${sha}${observation.workflow ? ` (${observation.workflow})` : ""}. Call cp_integrate for held ${observation.project} PRs.`;
 	}
 	if (observation.event === "main_ci_merged_green") {
 		return `MAIN CI GREEN — ${observation.project}: the merge ${sha} passed main CI${observation.workflow ? ` (${observation.workflow})` : ""}; deploy it.`;
@@ -358,7 +379,7 @@ export async function runMainCiTick(options: {
 	pathOf: (project: string) => string;
 	mandates: () => readonly Mandate[];
 	login: () => Promise<string>;
-	/** The merge commits this machine recorded for `project`; a green tip among them wakes once. */
+	/** The merge commits this machine recorded for `project`, oldest first; each wakes once when its main CI is green. */
 	merged?: (project: string) => readonly string[];
 	now?: () => string;
 	exec?: CommandRunner;

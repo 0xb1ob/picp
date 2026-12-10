@@ -151,9 +151,10 @@ export class MergeStore {
 		return readMergeReceipt(this.#options.home, jobId);
 	}
 
-	/** The merge commits recorded for `project`'s jobs; the main CI tick wakes once per green one. */
+	/** The merge commits recorded for `project`'s jobs, oldest first; torn-down jobs stay in the fleet, so they count. */
 	mergedShas(project: string): string[] {
-		return this.#options.fleet.read().jobs.filter((job) => job.project === project).flatMap((job) => this.get(job.job_id)?.merge_commit_sha ?? []);
+		const receipts = this.#options.fleet.read().jobs.filter((job) => job.project === project).flatMap((job) => this.get(job.job_id) ?? []);
+		return receipts.sort((a, b) => a.recorded_at.localeCompare(b.recorded_at)).map((receipt) => receipt.merge_commit_sha);
 	}
 
 	/**
