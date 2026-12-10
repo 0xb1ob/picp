@@ -654,7 +654,8 @@ test("landing: green main CI on any sha this machine merged wakes the operator o
 	const routes = [{ match: "api user --jq .login", replies: [{ stdout: "e2e" }] }];
 	const ci = (id: number, sha: string, conclusion: string | null = "success") => run(id, sha, conclusion ? "completed" : "in_progress", conclusion, { triggering_actor: { login: "e2e" }, event: "push" });
 	const file = join(s.home, LAYOUT.state, "main-ci.json");
-	const woken = () => (existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")).green_woken ?? []) : []).map((row: { sha: string }) => row.sha);
+	const wokenAll = (): string[] => (existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")).green_woken ?? []) : []).map((row: { sha: string }) => row.sha);
+	const woken = () => wokenAll().filter((sha) => sha !== old.sha);
 	let tip = "";
 	const merge = async (title: string, name: string) => {
 		const job = await s.seed(title);
@@ -662,24 +663,28 @@ test("landing: green main CI on any sha this machine merged wakes the operator o
 		s.setGh({ routes, prs: { ...s.gh.prs, [job.jobId]: { number: Number(job.prUrl!.split("/").pop()), url: job.prUrl! } } });
 		return { jobId: job.jobId, sha: tip };
 	};
-	// The forge reports the merge only now, with its runs already set: a timer tick never sees a recorded sha with stale runs.
+	// The forge reports the merge only now, with its runs set: a timer tick never sees a recorded sha with stale runs.
 	const land = async (runs: RunRow[], ...jobs: Array<{ jobId: string; sha: string }>) => {
-		s.setGh({ runs, merged: { ...s.gh.merged, ...Object.fromEntries(jobs.map((job) => [job.jobId, { head: "a".repeat(40), commit: job.sha }])) } });
+		s.setGh({ runs: [oldRun, ...runs], merged: { ...s.gh.merged, ...Object.fromEntries(jobs.map((job) => [job.jobId, { head: "a".repeat(40), commit: job.sha }])) } });
 		for (const job of jobs) await s.post.merges.record({ jobId: job.jobId });
 	};
 	const observe = async (runs: RunRow[], extra: { jobs?: Record<string, Array<Record<string, unknown>>> } = {}) => {
 		const reads = () => s.ghCalls().filter((call) => call.includes(`head_sha=${tip}`)).length;
 		const before = reads();
-		s.setGh({ routes, runs, ...extra });
+		s.setGh({ routes, runs: [oldRun, ...runs], ...extra });
 		await waitFor(reads, (count) => count >= before + 2, { timeoutMs: 30_000, what: "two main CI timer reads" });
 	};
 	const wakeCount = (text: string) => s.parentMessages().split(text).length - 1;
 	const merged = (sha: string, workflow = "ci") => `MAIN CI GREEN — demo: the merge ${sha.slice(0, 12)} passed main CI (${workflow}); deploy it.`;
+	// Merged before the green wake existed, its CI green: the parent's first tick must seed it as woken, not wake.
+	const old = await merge("old merge", "old.txt");
+	const oldRun = ci(9, old.sha);
+	await land([], old);
 	const first = await merge("first merge", "first.txt");
-	s.setGh({ routes, runs: [] });
 	await s.parent("Observe the CI timer.", [{ kind: "text", text: "Observing." }], async () => {
 		await observe([ci(1, first.sha)]);
 		assert.deepEqual(woken(), [], "a green main this machine did not merge needs no wake");
+		assert.deepEqual(wokenAll(), [old.sha], "a merge recorded before the first tick is seeded as woken");
 		await land([ci(1, first.sha, null)], first);
 		await observe([ci(1, first.sha, null)]);
 		assert.deepEqual(woken(), [], "a pending run on the merged sha wakes nobody");
@@ -706,5 +711,13 @@ test("landing: green main CI on any sha this machine merged wakes the operator o
 		await waitFor(() => wakeCount(again), (count) => count === 1, { timeoutMs: 30_000, what: "red-then-green merged sha wake names its workflow" });
 		assert.equal(wakeCount(merged(fourth.sha)), 0, "the green-again wake is the one wake for that sha");
 		assert.equal(woken().at(-1), fourth.sha);
+		const fifth = await merge("fifth merge", "fifth.txt");
+		const sixth = await merge("sixth merge", "sixth.txt");
+		await land([ci(6, sixth.sha), ci(5, fifth.sha, null)], fifth, sixth);
+		await waitFor(() => wakeCount(merged(sixth.sha)), (count) => count === 1, { timeoutMs: 30_000, what: "newer merged tip wakes first" });
+		await observe([ci(5, fifth.sha), ci(6, sixth.sha)]);
+		await waitFor(woken, (shas) => shas.includes(fifth.sha), { timeoutMs: 30_000, what: "the older sha is marked woken silently" });
+		assert.equal(wakeCount(merged(fifth.sha)), 0, "a sha older than the newest woken merge never gets a deploy-it wake");
+		assert.equal(wakeCount(merged(old.sha)), 0, "a seeded sha never wakes");
 	});
 });
