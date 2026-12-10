@@ -5,6 +5,7 @@
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { headCi, jobHead, mergeReceipt, quiescent, recordedReview, withTeam } from "./overview-jobs.ts";
+import { SHA } from "./git-read.ts";
 import { strings, timestamp } from "./overview-read.ts";
 import { fleetJobs, isLiveWorker, isSafeId, num, obj, readObject, readStatus, str, type Json, type SessionRow, type ViewerState } from "./sessions.ts";
 import { lastPurpose, PENDING_REVIEW_FILE } from "./worker-role.ts";
@@ -66,7 +67,10 @@ function classify(state: ViewerState, id: string, J: Json, shared: Shared, now: 
  const parked = obj(J.awaiting_merge), pending = obj(parked?.pending);
  const next = str(I?.next), reason = str(I?.reason) ?? "";
  const ciRow = shared.ciRows.find((r) => r.job_id === id);
- const head = jobHead(state, J, ciRow), short = head ? head.slice(0, 12) : "unknown head";
+ // No parked, CI or envelope head: the integration record's, else the newest review's (the head last reviewed).
+ const reviewed = recordedReview(state, id, null).attempts.sort((a, b) => parseInt(a.slice(7)) - parseInt(b.slice(7))).at(-1);
+ const recorded = [I?.head_sha, reviewed && readObject(join(run, reviewed))?.head_sha].find((v): v is string => typeof v === "string" && SHA.test(v));
+ const head = jobHead(state, J, ciRow) ?? recorded ?? null, short = head ? head.slice(0, 12) : "unknown head";
 
  if (J.phase === "failed") {
   const message = (str(obj(S?.failure)?.message) ?? str(obj(J.failure)?.message) ?? str(obj(J.failure)?.class))?.split("\n").find((l) => l.trim())?.trim();
@@ -77,7 +81,9 @@ function classify(state: ViewerState, id: string, J: Json, shared: Shared, now: 
  if (pending?.kind === "closed_unmerged") return stuck("PR closed without merge");
  if (next === "surface" && !REVIEW_WAIT.test(reason)) return stuck(`merge refused: ${clip(reason.startsWith(`${id}: `) ? reason.slice(id.length + 2) : reason, 80)}`);
  const { review, attempts } = recordedReview(state, id, head);
- if (attempts.length >= REVIEW_CAP && review?.verdict !== "pass") return stuck(`${attempts.length} reviews, no pass on ${short}`);
+ // A capped job parked on the operator (merge, delta read, hold) waits on a person: never Stuck for its reviews.
+ const onOperator = H !== undefined || quiescent(J) || E.length > 0;
+ if (attempts.length >= REVIEW_CAP && review?.verdict !== "pass" && !onOperator) return stuck(`${attempts.length} reviews, no pass on ${short}`);
  if (!live && headCi(state, id, ciRow, head) === "failed") {
   let purpose: string | null = null;
   try { purpose = lastPurpose(join(run, "events.jsonl")); } catch { /* No run log: no repair recorded. */ }
