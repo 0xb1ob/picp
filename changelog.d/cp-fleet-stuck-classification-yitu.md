@@ -1,0 +1,1 @@
+- The dashboard Fleet no longer files a job under Stuck for "5 reviews, no pass" when its latest review passed or it is held for the operator (shown as held by operator), and the label names the recorded head (integration record, else the last review) instead of "unknown head".

@@ -866,7 +866,9 @@ or gate `pending.json`; live means `S.phase` working or starting):
    - ST-2: an `E` of kind `loop_exhausted` or `budget_exhausted`.
    - ST-3: `J.awaiting_merge.pending.kind` is `closed_unmerged`.
    - ST-4: `I.next` is `surface` and `I.reason` lacks the team-review token. Reason: `merge refused: …`.
-   - ST-5: `REVIEW_CAP` review attempts and no pass on the current head.
+   - ST-5: `REVIEW_CAP` review attempts and no pass on the current head, unless the job waits on the operator (`H`,
+     a quiescent parked job or an open `E`). With no parked, CI or envelope head, the head is `I.head_sha`, else the
+     newest review's.
    - ST-6: CI failed on the head with no live worker, after a resolve attempt or a `repair` send.
    - ST-7: a waiting job whose run exited with no `reported_at`, or `J.unreported_settles` ≥ `UNREPORTED_SETTLE_CAP`.
    - ST-8: a live, non-retrying worker whose last activity or tool update is `STUCK_SILENT_SECONDS` old.

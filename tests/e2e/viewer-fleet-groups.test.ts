@@ -201,6 +201,37 @@ test("FG-2: every stuck rule fires with its one-line reason, the meta line kept"
 	assert.equal(tab.$(".session-sidebar .fleet-group-stuck .fleet-group-count")?.textContent, "13");
 });
 
+// Scenario FG-7: Given three jobs at the review cap — a live one whose review 5 passed with no head recorded but the
+//   review's, and two operator-held ones (head moved past a pass; review 5 with no verdict) — When the parent view
+//   loads, Then none is Stuck: the live one is In progress, the held ones wait on the operator, and the dashboard
+//   renders no Stuck group.
+test("FG-7: a capped job that passed, or is held for the operator, is never Stuck", { timeout: 120_000 }, async (t) => {
+	const MOVED = "b7c78c7b7c78c7b7c78c7b7c78c7b7c78c7b7c78";
+	const reviews = (id: string, verdicts: (string | undefined)[], heads: string[], stateDir: string) =>
+		verdicts.forEach((verdict, i) => write(run(stateDir, id, `review-${i + 1}.json`), { job_id: id, attempt: i + 1, head_sha: heads[i], ...(verdict ? { verdict } : {}), diff_stat: { truncated: false }, decided_at: ago(6000 - i) }));
+	const d = await viewer(t, { at: PINNED, seed: (stateDir) => {
+		write(join(stateDir, "fleet.json"), { jobs: [job("cp-cap-live", "waiting"), job("cp-cap-moved", "held"), job("cp-cap-nopass", "held")] });
+		status(stateDir, "cp-cap-live", "working", { last_activity_at: ago(60) });
+		status(stateDir, "cp-cap-moved", "exited");
+		status(stateDir, "cp-cap-nopass", "exited");
+		reviews("cp-cap-live", ["revise", "revise", "revise", "revise", "pass"], Array(5).fill(HEAD), stateDir);
+		reviews("cp-cap-moved", ["revise", "revise", "revise", "revise", "pass"], Array(5).fill(HEAD), stateDir);
+		write(run(stateDir, "cp-cap-moved", "envelope.json"), { envelope: { head_sha: MOVED } });
+		reviews("cp-cap-nopass", ["revise", "revise", "pass", "pass", undefined], Array(5).fill(HEAD), stateDir);
+		envelope(stateDir, "cp-cap-nopass");
+		for (const id of ["cp-cap-moved", "cp-cap-nopass"]) write(run(stateDir, id, "integration-hold.json"), { job_id: id, reason: "operator merge after CI", held_at: ago(HOUR) });
+	} });
+	const body = await sessions(d);
+	assert.deepEqual(groupsOf(body.workers), {
+		"cp-cap-live": { group: "in_progress", reason: "working" },
+		"cp-cap-moved": { group: "waiting_for_team", reason: "held by operator: operator merge after CI" },
+		"cp-cap-nopass": { group: "waiting_for_team", reason: "held by operator: operator merge after CI" },
+	});
+	const tab = await d.open("#sessions?view=parent");
+	await tab.find(".session-sidebar .fleet-group-waiting_for_team");
+	assert.equal(tab.$(".session-sidebar .fleet-group-stuck"), null, "no Stuck group");
+});
+
 // Scenario FG-3: Given the category fixture, When Done is opened and In progress collapsed, Then Done's rows link to
 //   their job pages and a collapsed group renders no rows; the choice survives a reopen, and opening a worker of a
 //   collapsed group shows that group open whatever its stored state.
