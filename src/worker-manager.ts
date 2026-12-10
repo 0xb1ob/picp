@@ -45,13 +45,7 @@ import {
 	type WorkerPackageResolution,
 } from "./worker-packages.ts";
 import { withWorkerMcp } from "./worker-mcp.ts";
-import {
-	buildWorkerArgs,
-	type WorkerDialogAnswer,
-	type WorkerDialogRequest,
-	WorkerProcess,
-	type WorkerSpawnOptions,
-} from "./worker-process.ts";
+import { buildWorkerArgs, type WorkerDialogAnswer, type WorkerDialogRequest, WorkerProcess, type WorkerSpawnOptions } from "./worker-process.ts";
 import { lentSlot, nativeDriverSpec, nativeWorkerSlotRefusal } from "./drivers/registry.ts";
 import { PONYTAIL_ENV, withPonytail } from "./drivers/ponytail.ts";
 import type { NativeDriver } from "./worker-driver.ts";
