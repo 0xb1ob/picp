@@ -1,0 +1,1 @@
+- Main CI: the green wake now fires for every recent merged sha whose CI goes green, not only the `origin/main` tip, and a merged sha that goes red then green is woken with its workflow named.
