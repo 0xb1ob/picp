@@ -90,7 +90,7 @@ export function registerScheduleTools(
 				// As cp_pipeline advance does: the reviewer advance started hands its verdict wake back.
 				handBack: (r) => r.pending && post.reviewRuns.handBack(ReviewRuns.key(r.pending.surface === "review" ? r.ship_id : r.research_id, r.pending.surface, r.pending.attempt)),
 			},
-			notify: (text, details) => sendParent(text, details),
+			notify: (text, details) => sendParent(text, details), archivedProjects: () => post.registry.archivedNames(),
 			fleetJobs: () => post.fleet.read().jobs, schedules: () => (scheduler ??= build()).list(), now: () => new Date(), log,
 		});
 	};
@@ -109,8 +109,8 @@ export function registerScheduleTools(
 	const handle = (event: ScheduleEvent, active: ScheduleRunner): Promise<void> | void => {
 		const text = formatScheduleEvent(event);
 		if (event.native && event.delivery === "pipeline" && event.outcome === "fired") return startPipeline(event, text);
-		// A native self-review run is the runner's in code: no expansion wake, no parent turn (a replay heals there too).
-		if (event.native && event.skill === SELF_REVIEW_SKILL && event.outcome === "fired") {
+		// A native self-review or fan-out run is the runner's in code: no fire wake (a fan-out notifies once it expands).
+		if (event.native && (event.skill === SELF_REVIEW_SKILL || event.fanout) && event.outcome === "fired") {
 			log(text);
 			return void active.onFired(event);
 		}
@@ -195,7 +195,7 @@ export function registerScheduleTools(
 	});
 
 	const parameters = Type.Object({
-		action: StringEnum(["add", "list", "enable", "disable", "remove", "run_now", "update", "policy", "adopt", "deactivate"]),
+		action: StringEnum(["add", "list", "enable", "disable", "remove", "run_now", "update", "policy", "adopt", "deactivate", "projects"]),
 		id: Type.Optional(Type.String({ description: "Schedule id" })),
 		revision: Type.Optional(Type.Integer({ minimum: 0, description: "Expected policy/base revision; required for adopt; optional on run_now (a stale one refuses)" })),
 		operator_quote: Type.Optional(Type.String({ maxLength: RUN_NOW_QUOTE_MAX, description: "add, adopt, deactivate: the operator's verbatim sentence naming the schedule (id or name)" })),
@@ -205,7 +205,10 @@ export function registerScheduleTools(
 			usd: Type.Optional(Type.Number({ exclusiveMinimum: 0 })), tokens: Type.Optional(Type.Integer({ minimum: 1 })),
 			child_jobs: Type.Optional(Type.Integer({ minimum: 1 })), parallelism: Type.Optional(Type.Integer({ minimum: 1, maximum: 32 })),
 			run_hours: Type.Optional(Type.Integer({ minimum: 1 })),
+			child_usd: Type.Optional(Type.Number({ exclusiveMinimum: 0, description: "USD cap per child job (at most usd); no default" })),
 		}, { additionalProperties: false, description: "native add: per-run caps; each omitted one comes from the project override, then data/mandate-defaults.json" })),
+		projects: Type.Optional(Type.Array(Type.String(), { description: "add (ship/pr only) or projects action: the fan-out list; it must include the home `project`. One pr child per target project, skipped while an earlier child of this schedule there is open" })),
+		gate: Type.Optional(Type.String({ description: "add with projects: a read-only research gate run first in the home project; it writes the targets (a subset of projects, each with params)" })),
 		overrides: Type.Optional(Type.Object({
 			model: Type.Optional(Type.String({ description: "model for every stage of this run; must be named in data/routing.json. Omit: routing decides." })),
 			thinking: Type.Optional(StringEnum([...RUN_THINKING_LEVELS])), driver: Type.Optional(StringEnum([...RUN_DRIVERS])),
@@ -239,6 +242,8 @@ export function registerScheduleTools(
 			"`update` changes a schedule's skill, description, title, kind or delivery under add's rules (refused while a run is open). " +
 			"`policy` previews saved settings; `adopt` (with revision) and `deactivate` require a single-use operator quote naming the schedule. " +
 			"`add` saves a native policy (operator_quote naming the new schedule, optional limits and run_defaults {model, thinking, driver}): its saved revision authorizes every run, with no grant, quote or risk ask per run. " +
+			"A ship/pr `add` with `projects` (including its home `project`, optional `gate`) fans out in code: one pr child per target, then one cp-schedule wake to call cp_next; " +
+			"`projects` (id, revision, projects) edits that list in place or converts a single-project ship/pr schedule; adding a project needs a fresh operator_quote naming the schedule, removing one does not. " +
 			"Every run starts under its schedule's active native revision with saved per-run bounds; no fire mints a grant, and a schedule with no active native revision (needs setup, a scope edit or a legacy run to drain) does not fire. " +
 			"answer/board/local fires are dispatched and torn down by the schedule runner " +
 			"in code (an LLM schedule as one short-lived worker with its description as the task, a script_path schedule directly, no model); " +
@@ -267,7 +272,9 @@ export function registerScheduleTools(
 				// No hidden inputs: a parameter outside the schema (a removed opt-in) is refused, never ignored.
 				const unknown = Object.keys(params).filter((key) => !Object.hasOwn(parameters.properties, key));
 				if (unknown.length) throw new Error(`cp_schedule add refused: unknown parameter ${unknown.join(", ")}; a schedule's bounds are its saved policy, with nothing to opt into`);
-				const native = { action: quotedAction(need("operator_quote"), { name: need("name") }, tc, toolCallId), limits: params.limits ?? {}, ...(params.run_defaults ? { run_defaults: params.run_defaults } : {}) };
+				if (params.gate !== undefined && !params.projects) throw new Error("cp_schedule add refused: gate needs projects");
+				const fanout = params.projects ? { fanout: { projects: params.projects, ...(params.gate !== undefined ? { gate: params.gate } : {}) } } : {};
+				const native = { action: quotedAction(need("operator_quote"), { name: need("name") }, tc, toolCallId), limits: params.limits ?? {}, ...(params.run_defaults ? { run_defaults: params.run_defaults } : {}), ...fanout };
 				const added = await s.add({
 					name: need("name"), project: need("project"), native, title: need("title"),
 					kind: need("kind") as JobKind, delivery: need("delivery") as Delivery,
@@ -313,6 +320,17 @@ export function registerScheduleTools(
 				if (params.action === "adopt" && params.revision === undefined) throw new Error("adopt needs revision: read cp_schedule policy first");
 				const record = params.action === "adopt" ? await s.activatePolicy(id,action,params.revision!) : await s.deactivatePolicy(id,action);
 				text = params.action === "adopt" ? `Settings saved · revision ${record.active_revision} (applies to the next run)` : "Deactivated · no new runs until a revision is adopted";
+			}
+			else if (params.action === "projects") {
+				if (!holdsLock()) throw new Error("only the parent holding the fleet lock may change schedule authority");
+				const id = need("id"), schedule = s.list().find((entry) => entry.id === id);
+				if (!schedule) throw new Error(`no schedule ${id}`);
+				if (params.revision === undefined || !params.projects) throw new Error("projects needs revision and projects: read cp_schedule policy first");
+				// Only an addition needs the operator's quote; a removal narrows the saved scope.
+				const action: PolicyAction = params.operator_quote !== undefined ? quotedAction(params.operator_quote, { id, name: schedule.name }, tc, toolCallId)
+					: { saved_by: "operator-delegated", provenance: { channel: "cp_schedule", tool_call_id: toolCallId } };
+				const record = await s.setProjects(id, params.projects, action, params.revision);
+				text = `Projects saved · ${params.projects.join(", ")} · revision ${record.revisions.at(-1)?.revision} (applies to the next run)`;
 			}
 			else text = formatSchedules([await s.setEnabled(need("id"), params.action === "enable")]);
 			return { content: [{ type: "text", text }], details: {} };

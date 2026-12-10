@@ -21,7 +21,7 @@ export interface RunAuthorityJob {
 	/** From the resolved profile (dispatch.ts); with `promotion`, feeds `riskGateExempt`. */
 	readOnly?: boolean; promotion?: boolean;
 }
-export type ScheduleAuthorityCode = "not_member" | "policy_missing" | "policy_corrupt" | "run_closed" | "run_usd_cap" | "run_token_cap" | "child_cap" | "parallelism_full" | "deadline_passed" | "action_not_allowed" | "kind_excluded" | "kind_not_declared" | "mode_refused" | "path_excluded" | "subsystem_excluded" | "risk_high" | "hard_stop";
+export type ScheduleAuthorityCode = "not_member" | "policy_missing" | "policy_corrupt" | "run_closed" | "run_usd_cap" | "run_token_cap" | "child_usd_cap" | "child_cap" | "parallelism_full" | "deadline_passed" | "action_not_allowed" | "kind_excluded" | "kind_not_declared" | "mode_refused" | "path_excluded" | "subsystem_excluded" | "risk_high" | "hard_stop";
 export class ScheduleAuthorityError extends Error {
 	readonly code: ScheduleAuthorityCode;
 	readonly runId?: string;
@@ -61,6 +61,9 @@ export function withRunReviewerSpend(home: string, jobs: readonly MandateUsageJo
 		return usage ? { ...job, reviewer_usage: usage } : job;
 	});
 }
+/** One member's own USD spend, reviewer usage included. */
+const childSpend = (run: ScheduleRun, jobId: string, usage: readonly MandateUsageJob[]): number =>
+	runSpend({ ...run, members: run.members.filter((member) => member.job_id === jobId) }, usage).usd;
 export function runRiskPreapproval(run: ScheduleRun, job: RunAuthorityJob, createdAt?: string): boolean {
 	return job.project === run.policy.project && !job.script && hardStops([...(job.pathHints ?? []), job.text ?? ""].join("\n")).length === 0 &&
 		// Org-review approvals keep the saved dashboard-only clearance.
@@ -124,7 +127,7 @@ export function scheduleRunVerdict(ctx: ScheduleAuthorityContext, use: GrantUse,
 		}
 	}
 	if (run.phase === "closed") refuse("run_closed", "run is closed");
-	if (run.policy.project !== job.project) refuse("path_excluded", "job project is outside this policy");
+	if (!(native?.fanout?.projects ?? [run.policy.project]).includes(job.project)) refuse("path_excluded", "job project is outside this policy");
 	if (run.members.length > policy.limits.child_jobs) refuse("child_cap", "child cap reached");
 	const record = inFlightRecord({ ...job, jobKind: kind }, jobs);
 	const continuation = record && use !== "implement" && (use !== "dispatch" || record.phase === "failed");
@@ -148,9 +151,12 @@ export function scheduleRunVerdict(ctx: ScheduleAuthorityContext, use: GrantUse,
 	for (const subsystem of policy.exclusions.subsystems ?? []) {
 		if (subsystem === job.subsystem || (subsystem.length > 0 && (job.text ?? "").includes(subsystem))) refuse("subsystem_excluded", `subsystem ${subsystem} is excluded`);
 	}
-	const spend = runSpend(run, withRunReviewerSpend(ctx.home, jobs, run));
+	const usage = withRunReviewerSpend(ctx.home, jobs, run);
+	const spend = runSpend(run, usage);
 	if (spend.usd >= policy.limits.usd) refuse("run_usd_cap", "USD cap reached; in-flight work continues");
 	if (spend.tokens >= policy.limits.tokens) refuse("run_token_cap", "token cap reached; in-flight work continues");
+	const childUsd = policy.limits.child_usd;
+	if (childUsd !== undefined && childSpend(run, job.jobId, usage) >= childUsd) refuse("child_usd_cap", "per-child USD cap reached; in-flight work continues");
 	const parallelism = run.execution?.effective.parallelism ?? policy.limits.parallelism;
 	if (use === "dispatch" && spend.inFlight >= parallelism) refuse("parallelism_full", "run parallelism is full");
 	if (!job.advice) audit(ctx, run, use, { ...job, risk }, now);
@@ -171,9 +177,18 @@ export function observeRunUsage(ctx: ScheduleAuthorityContext & { jobs: () => re
 	if (found.source === "mandate") return;
 	const { run } = found;
 	const jobs = ctx.jobs().map((job) => job.job_id === jobId ? { ...job, usage: cur } : job);
-	const spend = runSpend(run, withRunReviewerSpend(ctx.home, jobs, run));
+	const usage = withRunReviewerSpend(ctx.home, jobs, run);
+	const spend = runSpend(run, usage);
 	const previousJobs = jobs.map((job) => job.job_id === jobId ? { ...job, usage: prev } : job);
-	const before = runSpend(run, withRunReviewerSpend(ctx.home, previousJobs, run));
+	const previous = withRunReviewerSpend(ctx.home, previousJobs, run);
+	const before = runSpend(run, previous);
+	const childUsd = run.policy.limits.child_usd, childKey = `child_usd=${jobId}`;
+	// Keyed per member and never `:1`, so a child's cap never stops its siblings or the fan-out gate.
+	if (childUsd !== undefined && !run.cap_notices.includes(childKey) && childSpend(run, jobId, usage) >= childUsd && childSpend(run, jobId, previous) < childUsd) {
+		ctx.journal({ id: boundedWakeupId(`schedule-run:${run.id}:${childKey}`), kind: "recovery", job_id: jobId,
+			content: `SCHEDULE CHILD CAP — ${run.id} (${jobId}, usd): no new admission for this job; in-flight work continues` });
+		ctx.runs.editRun(run.id, (row) => { if (!row.cap_notices.includes(childKey)) row.cap_notices.push(childKey); });
+	}
 	for (const axis of ["usd", "tokens"] as const) for (const ratio of [0.8, 1]) {
 		const threshold = run.policy.limits[axis] * ratio;
 		const key = `${axis}:${ratio}`;

@@ -55,12 +55,16 @@ export function windowText(window: SelfReviewWindow, third?: 0 | 1 | 2): string 
 	return third === 2 ? `[${at(2)}, ${window.end}]` : `[${at(third)}, ${at(third + 1)})`;
 }
 
-function fill(name: string, values: Record<string, string | number>): string {
+export function fill(name: string, values: Record<string, string | number>): string {
 	return readFileSync(join(PACKAGE_ROOT, "prompts", "schedules", name), "utf8").replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
 		if (!(key in values)) throw new Error(`${name}: no value for {{${key}}}`);
 		return String(values[key]);
 	}).trim();
 }
+
+/** A report exists only behind a teardown's delivery close; any other close (dropped:, failed:, …) lost it. */
+export const deliveredClose = (job: Pick<Job, "status" | "close_reason"> | undefined): boolean =>
+	job?.status === "closed" && /^(researched|gated):/.test(job.close_reason ?? "");
 
 type Anchor = Pick<Job, "id" | "created_at" | "description">;
 const ids = (run: ScheduleRun) => ({ schedule: run.schedule_id, run: run.id, version: SELF_REVIEW_VERSION });
@@ -125,8 +129,7 @@ export async function advanceSelfReview(ports: SelfReviewPorts, runId: string): 
 	const unstarted = (id: string): boolean => jobs.get(id)?.status === "open" && !fleet.has(id);
 	const cap = run.cap_notices.find((key) => key.endsWith(":1"));
 	const stop = isoTimestamp(ports.now()) >= run.deadline_at ? "deadline passed" : cap ? `${cap.split(":")[0]} cap reached` : undefined;
-	// A report exists only behind a teardown's delivery close; any other close (dropped:, failed:, …) lost it.
-	const delivered = (id: string): boolean => jobs.get(id)?.status === "closed" && /^(researched|gated):/.test(jobs.get(id)?.close_reason ?? "");
+	const delivered = (id: string): boolean => deliveredClose(jobs.get(id));
 	const lost = readerIds.filter((id) => jobs.get(id)?.status === "closed" && !delivered(id));
 	for (const id of [...readerIds, s1].filter(unstarted)) {
 		if (stop) await ledger.drop(id, `run ${run.id}: ${stop}; not started`);
