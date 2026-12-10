@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { EMPTY_USAGE, type FleetRecord, isoTimestamp, LAYOUT } from "../src/contracts.ts";
 import type { BridgeRelay } from "../src/cp-bridge.ts";
 import { FleetStore } from "../src/fleet.ts";
+import { IntegrationHolds } from "../src/integration-hold.ts";
 import { routineRelay } from "../src/operator-delivery.ts";
 import { type RoutineInput, routineClass, routineWake, wakeTrigger } from "../src/wake-noise.ts";
 import { createScratchHome } from "./harness/index.ts";
@@ -58,6 +59,10 @@ test("R-wake: routineWake reads the fleet for envelope jobs, honours the kill sw
 	assert.equal(routineWake(home.path, [report("cp-pr1", false)]), false, "an envelope trigger with no accepted envelope");
 	assert.equal(routineWake(home.path, [report("cp-unknown")]), false, "an envelope with no fleet record");
 	assert.equal(routineWake(home.path, []), false, "no triggers");
+	const proceed = wakeTrigger(message("verdict", { next: "proceed" }), []);
+	assert.equal(routineWake(home.path, [proceed], ["cp-pr1"]), true, "a proceed verdict with no hold stays routine");
+	new IntegrationHolds(home.path).hold("cp-pr1", "R hold");
+	assert.equal(routineWake(home.path, [proceed], ["cp-pr1"]), false, "a proceed verdict on a held PR is actionable");
 	const dir = join(home.path, LAYOUT.data);
 	mkdirSync(dir, { recursive: true });
 	writeFileSync(join(dir, "wake-rules.json"), JSON.stringify({ enabled: false }));

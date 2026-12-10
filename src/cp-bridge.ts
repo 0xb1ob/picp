@@ -696,7 +696,7 @@ export class CpBridge {
 			return;
 		}
 		if (!modelError && turn.jobId && jobWakeGate(home, jobIds, triggers, journal)) { turn.envelopes.splice(0); return; }
-		const routine = !modelError && home !== undefined && routineWake(home, triggers);
+		const routine = !modelError && home !== undefined && routineWake(home, triggers, jobIds);
 		this.#emit({
 			kind: modelError ? "error" : "wake",
 			...(routine ? { routine } : {}),
