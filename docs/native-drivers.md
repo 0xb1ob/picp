@@ -1067,7 +1067,9 @@ Recovery: delete `data/gh-read.json`, switch
   `~/.config/ponytail/band` and can POST them to a webhook. picp's child policy disables every non-managed hook, and the
   lockdown refuses a loaded plugin or skill, so only the prompt is vendored.
 - **Pin.** `vendor/ponytail/` holds `SKILL.md` and `LICENSE` at the commit in `vendor/ponytail/pin.json`, with each
-  file's git blob and sha256. A `SKILL.md` that no longer matches its sha256 stops the worker from starting (Codex, pi) or its turn (Claude), named.
+  file's git blob and sha256. A `SKILL.md` that no longer matches its sha256 stops the worker from starting (Codex, pi)
+  or its turn (Claude), named. `WorkerManager` planning builds the pi prompt for every driver's worker, so a bad pin
+  now throws there first, before a Claude worker starts.
 - **Bump.** Pick an upstream commit; download its tarball (`codeload.github.com/DietrichGebert/ponytail/tar.gz/<sha>`)
   into an empty temp dir; inspect the whole tree for binaries (`.exe`, `.dll`, `.so`, `.node`, `.wasm`: upstream
   ships none) and read every changed hook and script. Copy `skills/ponytail/SKILL.md` and `LICENSE`; set `commit`,
