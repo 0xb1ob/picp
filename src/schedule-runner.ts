@@ -17,7 +17,8 @@
  * found by the restart sweep — sends the parent's ordinary envelope wake, and a
  * swept run whose recorded outcome is not teardown-shaped (escalate, a raised
  * escalation, unreadable) is woken without a teardown: no scheduled run ends silently.
- * A native cp-self-review run is driven here too (src/schedule-self-review.ts), with no parent wake on success.
+ * A native cp-self-review run is driven here too (src/schedule-self-review.ts), with no parent wake on success, and
+ * so is a native fan-out run's gate and expansion (src/schedule-fanout.ts), which notifies the parent once.
  */
 
 import type { FleetRecord } from "./contracts.ts";
@@ -30,6 +31,7 @@ import { runIsSettled } from "./schedule-runs.ts";
 import { wasDropped } from "./ledger.ts";
 import { advanceSelfReview, isSelfReviewRun, SELF_REVIEW_SKILL, selfReviewRole } from "./schedule-self-review.ts";
 import { nativeRunOf } from "./schedule-native.ts";
+import { advanceFanout, isFanoutGate, isFanoutRun } from "./schedule-fanout.ts";
 import { type AdvanceResult, formatAdvance } from "./pipeline.ts";
 
 export const RUNNER_DELIVERIES: readonly string[] = ["answer", "board", "local"];
@@ -63,6 +65,8 @@ export interface RunnerPorts {
 	pipeline?: { state: (researchId: string) => string | undefined; advance: (researchId: string) => Promise<AdvanceResult>; handBack: (result: AdvanceResult) => void };
 	/** Wakes the parent with text (an advance that needs a human); absent, the envelope wake is the fallback. */
 	notify?: (text: string, details: Record<string, unknown>) => void;
+	/** Registered but archived projects: a fan-out target there is skipped and named. */
+	archivedProjects?: () => readonly string[];
 }
 
 /** A teardown-shaped outcome on a runner-owned job; anything else (hold, escalate, an escalation raised) is the parent's. */
@@ -85,9 +89,9 @@ export class ScheduleRunner {
 		this.#ports = ports;
 	}
 
-	/** A fired event: dispatch its job now, or drive a native self-review run's recipe. Never throws. */
-	async onFired(event: { schedule_id: string; job_id?: string; run_id?: string; skill?: string; native?: boolean }): Promise<void> {
-		if (event.native && event.skill === SELF_REVIEW_SKILL && event.run_id) return this.#advance(event.run_id);
+	/** A fired event: dispatch its job now, or drive a native self-review or fan-out run in code. Never throws. */
+	async onFired(event: { schedule_id: string; job_id?: string; run_id?: string; skill?: string; native?: boolean; fanout?: boolean }): Promise<void> {
+		if (event.native && (event.skill === SELF_REVIEW_SKILL || event.fanout) && event.run_id) return this.#advance(event.run_id);
 		if (!event.job_id) return;
 		const schedule = this.#ports.schedules().find((entry) => entry.id === event.schedule_id);
 		if (!schedule) return this.#ports.log(`schedule runner: ${event.schedule_id} is gone; ${event.job_id} is dropped on the next tick`);
@@ -100,12 +104,16 @@ export class ScheduleRunner {
 		if (!runs?.active) return Promise.resolve();
 		const step = async (): Promise<void> => {
 			try {
-				await advanceSelfReview({
+				const ports = {
 					runs, ledger: this.#ports.ledger(), fleetJobs: this.#ports.fleetJobs, now: this.#ports.now,
-					dispatch: ({ jobId, ...request }) => this.#dispatch(jobId, request),
-				}, runId);
+					dispatch: ({ jobId, ...request }: { jobId: string; task: string; wallClockSeconds: number }) => this.#dispatch(jobId, request),
+					scheduleIds: () => this.#ports.schedules().map((schedule) => schedule.id), archivedProjects: () => this.#ports.archivedProjects?.() ?? [],
+					notify: (text: string, details: Record<string, unknown>) => this.#ports.notify ? this.#ports.notify(text, details) : this.#ports.log(text),
+				};
+				await advanceSelfReview(ports, runId);
+				await advanceFanout(ports, runId);
 			} catch (error) {
-				this.#ports.log(`schedule runner: self-review run ${runId} did not advance: ${(error as Error).message}`);
+				this.#ports.log(`schedule runner: run ${runId} did not advance: ${(error as Error).message}`);
 			}
 		};
 		const next = (this.#advancing.get(runId) ?? Promise.resolve()).then(step);
@@ -114,10 +122,11 @@ export class ScheduleRunner {
 		return next;
 	}
 
-	#selfReviewRunOf(jobId: string): string | undefined {
+	/** The run of a code-owned member: a self-review role or a fan-out gate. */
+	#codeRunOf(jobId: string): string | undefined {
 		try {
 			const run = this.#ports.runs?.active ? this.#ports.runs.runOfJob(jobId) : undefined;
-			return selfReviewRole(run, jobId) ? run!.id : undefined;
+			return selfReviewRole(run, jobId) || isFanoutGate(run, jobId) ? run!.id : undefined;
 		} catch {
 			return undefined; // unreadable runs: the parent's to see
 		}
@@ -130,7 +139,7 @@ export class ScheduleRunner {
 		const now = this.#ports.now();
 		const expanded = parentExpandedIds(this.#ports.schedules());
 		for (const job of ledger.read().jobs) {
-			if (job.status !== "open" || !runnerOwns(job, expanded) || inFleet.has(job.id) || this.#inflight.has(job.id)) continue;
+			if (job.status !== "open" || !runnerOwns(job, expanded) || inFleet.has(job.id) || this.#inflight.has(job.id) || this.#codeRunOf(job.id)) continue;
 			const id = scheduleIdOf(job);
 			const schedule = this.#ports.schedules().find((entry) => entry.id === id);
 			const next = schedule ? nextSlot(schedule, new Date(job.created_at)) : undefined;
@@ -148,7 +157,7 @@ export class ScheduleRunner {
 			}
 		}
 		for (const run of this.#ports.runs?.active ? this.#ports.runs.runs() : []) {
-			if (run.phase !== "closed" && isSelfReviewRun(run)) await this.#advance(run.id);
+			if (run.phase !== "closed" && (isSelfReviewRun(run) || isFanoutRun(run))) await this.#advance(run.id);
 		}
 		await this.#closeSettledRuns();
 	}
@@ -214,7 +223,7 @@ export class ScheduleRunner {
 
 	/** A recipe member is the runner's only on a done envelope: a blocked or failed one is the parent's exception. */
 	#claimable(result: IntakeResult): boolean {
-		return teardownShaped(result) && (result.status === "done" || !this.#selfReviewRunOf(result.job_id));
+		return teardownShaped(result) && (result.status === "done" || !this.#codeRunOf(result.job_id));
 	}
 
 	/**
@@ -227,7 +236,7 @@ export class ScheduleRunner {
 		try {
 			const outcome = await this.#ports.tearDown(result.job_id);
 			if (outcome.torn_down) {
-				const run = this.#selfReviewRunOf(result.job_id);
+				const run = this.#codeRunOf(result.job_id);
 				if (run) await this.#advance(run);
 				await this.#closeSettledRuns();
 				return true;
@@ -279,7 +288,7 @@ export class ScheduleRunner {
 	#owns(jobId: string): boolean {
 		try {
 			const job = this.#ports.ledger().read().jobs.find((entry) => entry.id === jobId);
-			return (job !== undefined && runnerOwns(job, parentExpandedIds(this.#ports.schedules()))) || this.#selfReviewRunOf(jobId) !== undefined;
+			return (job !== undefined && runnerOwns(job, parentExpandedIds(this.#ports.schedules()))) || this.#codeRunOf(jobId) !== undefined;
 		} catch {
 			return false; // an unreadable ledger is the parent's to see
 		}

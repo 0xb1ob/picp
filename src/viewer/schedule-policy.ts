@@ -31,7 +31,8 @@ interface PolicyBase {
 	recipe_config: OrgReviewConfig | null;
 	trigger: Schedule["trigger"];
 	effects: ScheduleEffect[];
-	limits: { usd: number; tokens: number; child_jobs: number; parallelism: number; run_hours: number };
+	/** `child_usd`: optional per-child USD cap (native fan-out); `child_jobs` counts jobs, anchor included. */
+	limits: { usd: number; tokens: number; child_jobs: number; parallelism: number; run_hours: number; child_usd?: number };
 	model_policy: { mode: "routing-default" } | { mode: "pinned"; by_role: { implementer?: string; planner?: string; reviewer?: string } };
 	exclusions: NonNullable<GrantTemplate["exclusions"]>;
 }
@@ -49,6 +50,8 @@ export interface NativeSchedulePolicy extends PolicyBase {
 	mode: ScheduleMode;
 	kinds: Array<(typeof SCHEDULE_JOB_KINDS)[number]>;
 	run_defaults?: RunDefaults;
+	/** Multi-project fan-out: one ship/pr child per target; the home `project` must be listed. */
+	fanout?: { projects: string[]; gate?: string };
 }
 export type SchedulePolicy = LegacySchedulePolicy | NativeSchedulePolicy;
 export const isNativePolicy = (policy: SchedulePolicy | undefined | null): policy is NativeSchedulePolicy => (policy as { authority?: unknown } | undefined | null)?.authority === "native";
@@ -93,7 +96,7 @@ const commonShape = {
 	},
 	trigger: (v, path, errors) => (isObject(v) && v.type === "watch" ? watchTrigger : isObject(v) && v.type === "manual" ? manualTrigger : cronTrigger)(v, path, errors),
 	effects: subset(SCHEDULE_EFFECTS, SCHEDULE_EFFECTS.length),
-	limits: object({ usd: number(0, Number.MAX_SAFE_INTEGER, false, true), tokens: positiveInteger, child_jobs: positiveInteger, parallelism: number(1, 32, true), run_hours: number(1, GRANT_TEMPLATE_MAX_HOURS, true) }),
+	limits: object({ usd: number(0, Number.MAX_SAFE_INTEGER, false, true), tokens: positiveInteger, child_jobs: positiveInteger, parallelism: number(1, 32, true), run_hours: number(1, GRANT_TEMPLATE_MAX_HOURS, true), "child_usd?": number(0, Number.MAX_SAFE_INTEGER, false, true) }),
 	model_policy: (v, path, errors) => {
 		(isObject(v) && v.mode === "pinned" ? object({ mode: oneOf(["pinned"]), by_role: object({ "implementer?": line(200), "planner?": line(200), "reviewer?": line(200) }) }) : object({ mode: oneOf(["routing-default"]) }))(v, path, errors);
 		if (isObject(v) && v.mode === "pinned" && isObject(v.by_role) && !Object.keys(v.by_role).length) errors.push(`${path}/by_role: must pin at least one role`);
@@ -112,7 +115,14 @@ const legacyShape = object({
 });
 const runModel: Check =(v, p, e) => { line(200)(v, p, e); if (typeof v === "string" && !/^[^/\s]+\/\S+$/.test(v)) e.push(`${p}: must be provider/model`); };
 const runDefaultsShape = { "model?": runModel, "thinking?": oneOf(RUN_THINKING_LEVELS), "driver?": oneOf(RUN_DRIVERS) };
-const nativeShape = object({ ...commonShape, authority: oneOf(["native"]), mode: oneOf(SCHEDULE_MODES), kinds: subset(SCHEDULE_JOB_KINDS, 2), "run_defaults?": object(runDefaultsShape) });
+const fanoutProjects: Check = (v, p, e) => {
+	lines(64, 32)(v, p, e);
+	if (Array.isArray(v) && (v.length < 1 || new Set(v).size !== v.length)) e.push(`${p}: must be 1-32 distinct projects`);
+};
+const nativeShape = object({
+	...commonShape, authority: oneOf(["native"]), mode: oneOf(SCHEDULE_MODES), kinds: subset(SCHEDULE_JOB_KINDS, 2), "run_defaults?": object(runDefaultsShape),
+	"fanout?": object({ projects: fanoutProjects, "gate?": text(4000) }),
+});
 
 /** A native pipeline also declares its terminal ship effect; org approval is explicit on cp-org-pr-review only. */
 function nativeEffectErrors(policy: NativeSchedulePolicy): string[] {
@@ -130,6 +140,14 @@ function nativeEffectErrors(policy: NativeSchedulePolicy): string[] {
 	if (recipe.delivery === "pipeline" && policy.limits.child_jobs < 2) errors.push("/limits/child_jobs: a pipeline admits its anchor and its ship (at least 2)");
 	if (policy.mode === "report-only" && policy.kinds.includes("ship")) errors.push("/kinds: report-only runs admit research jobs only");
 	if (recipe.script_path !== undefined && (policy.run_defaults?.model !== undefined || policy.run_defaults?.thinking !== undefined)) errors.push("/run_defaults: a script_path recipe runs no model: no model or thinking");
+	if (policy.limits.child_usd !== undefined && policy.limits.child_usd > policy.limits.usd) errors.push("/limits/child_usd: must not exceed limits.usd");
+	const { fanout } = policy;
+	if (!fanout) return errors;
+	if (recipe.kind !== "ship" || recipe.delivery !== "pr" || recipe.skill || recipe.script_path !== undefined) errors.push("/fanout: a fan-out recipe is ship/pr with no skill or script_path");
+	if (!fanout.projects.includes(policy.project)) errors.push(`/fanout/projects: the home project ${policy.project} must be listed`);
+	if (fanout.gate !== undefined && !policy.kinds.includes("research")) errors.push("/kinds: a fan-out gate needs research");
+	const floor = fanout.gate !== undefined ? 3 : 2;
+	if (policy.limits.child_jobs < floor) errors.push(`/limits/child_jobs: a fan-out run admits its anchor${fanout.gate !== undefined ? ", its gate" : ""} and a child (at least ${floor})`);
 	return errors;
 }
 
@@ -170,13 +188,13 @@ export function runOverrideErrors(value: unknown): string[] {
 }
 
 /** A native draft derived from the recipe: the narrowest mode, kinds and effects it needs. */
-export function nativePolicyDraft(input: Pick<PolicyBase, "schedule_id" | "project" | "recipe" | "recipe_config" | "trigger" | "limits"> & Partial<Pick<PolicyBase, "model_policy" | "exclusions">> & Pick<NativeSchedulePolicy, "run_defaults">, stamp: Pick<PolicyBase, "revision" | "saved_at" | "saved_by" | "provenance">): NativeSchedulePolicy {
+export function nativePolicyDraft(input: Pick<PolicyBase, "schedule_id" | "project" | "recipe" | "recipe_config" | "trigger" | "limits"> & Partial<Pick<PolicyBase, "model_policy" | "exclusions">> & Pick<NativeSchedulePolicy, "run_defaults" | "fanout">, stamp: Pick<PolicyBase, "revision" | "saved_at" | "saved_by" | "provenance">): NativeSchedulePolicy {
 	const effects: ScheduleEffect[] = [...recipeEffects(input.recipe), ...(input.recipe.delivery === "pipeline" ? ["pull_request" as const] : [])];
 	return structuredClone({
 		...stamp, schedule_id: input.schedule_id, project: input.project, recipe: input.recipe, recipe_config: input.recipe_config, trigger: input.trigger,
 		effects, limits: input.limits, model_policy: input.model_policy ?? { mode: "routing-default" }, exclusions: input.exclusions ?? {},
-		authority: "native", mode: effectsMode(effects), kinds: input.recipe.delivery === "pipeline" ? ["research", "ship"] : [input.recipe.kind],
-		...(input.run_defaults ? { run_defaults: input.run_defaults } : {}),
+		authority: "native", mode: effectsMode(effects), kinds: input.recipe.delivery === "pipeline" || input.fanout?.gate !== undefined ? ["research", "ship"] : [input.recipe.kind],
+		...(input.run_defaults ? { run_defaults: input.run_defaults } : {}), ...(input.fanout ? { fanout: input.fanout } : {}),
 	});
 }
 

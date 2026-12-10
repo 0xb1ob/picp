@@ -12,11 +12,12 @@ export const SCHEDULE_POLICIES_FILE = "schedule-policies.json";
 export const SCHEDULE_RUNS_ACTIVE = true;
 export class ScheduleRunsInactiveError extends Error {}
 export class ScheduleRunStore {
+	readonly home: string;
 	readonly runsFile: string;
 	readonly policiesFile: string;
 	readonly #active: boolean;
 	constructor(options: { home: string; active?: boolean }) {
-		const home = canonicalDir(options.home);
+		const home = this.home = canonicalDir(options.home);
 		this.runsFile = join(home, LAYOUT.state, SCHEDULE_RUNS_FILE);
 		this.policiesFile = join(home, LAYOUT.state, SCHEDULE_POLICIES_FILE);
 		this.#active = options.active ?? SCHEDULE_RUNS_ACTIVE;

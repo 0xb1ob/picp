@@ -113,7 +113,8 @@ export const scheduleRunsFileErrors = (v: unknown): string[] => {
 	if (new Set(keys).size !== keys.length) errors.push("/runs: duplicate start_key");
 	const jobs = runs.flatMap((r) => r.members.map((m) => m.job_id));
 	if (new Set(jobs).size !== jobs.length) errors.push("/runs: a job belongs to only one run");
-	const open = runs.filter((r) => r.phase !== "closed");
+	// Fan-out runs overlap: each stays open until its children close; dedupe is per target project.
+	const open = runs.filter((r) => r.phase !== "closed" && !(isNativePolicy(r.policy) && r.policy.fanout));
 	if (new Set(open.map((r) => r.schedule_id)).size !== open.length) errors.push("/runs: only one open run per schedule");
 	return errors;
 };

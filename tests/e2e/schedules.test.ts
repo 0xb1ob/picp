@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import { LAYOUT, MINIMAL_PLAN_SUMMARY, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
+import { DEFAULT_ORIGIN, EMPTY_USAGE, isoTimestamp, LAYOUT, MINIMAL_PLAN_SUMMARY, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
 import { parentSkillPaths } from "../../src/cp-bridge.ts";
 import { EscalationStore } from "../../src/escalation.ts";
 import { MandateStore } from "../../src/mandate.ts";
@@ -27,6 +27,9 @@ import type { Schedule } from "../../src/viewer/schedule-core.ts";
 import type { SchedulePolicyResponse, ScheduleControlStatusResponse } from "../../src/viewer/api-types.ts";
 import { pushConfigFile, pushDataDir } from "../../src/viewer/push-files.ts";
 import { createViewer, type ViewerOptions } from "../../src/viewer/server.ts";
+import type { ScheduleRun } from "../../src/viewer/schedule-run-core.ts";
+import { FleetStore } from "../../src/fleet.ts";
+import { parseJobLabels } from "../../src/ledger.ts";
 import {
 	COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, createScratchRepo, enableTreehouse, MOCK_PROVIDER_ID,
 	MockProvider, type MockToolCall, type PiChild, readFleet, readRunEvents, REPO_ROOT, routeNamed, type RpcRecord, type ScriptStep, startPiChild,
@@ -40,14 +43,21 @@ const FAST_TICK = { CP_SCHEDULER_TICK_SECONDS: "1" };
 type End = RpcRecord & { toolCallId: string; isError?: boolean; result?: { content?: Array<{ text?: string }> } };
 
 /** A scratch home with project demo cloned onto a treehouse pool, and a mock provider for every pi. */
-async function schedulesHome(t: TestContext, options: { held?: boolean; cloneUrl?: string; skills?: boolean; files?: Record<string, string>; env?: NodeJS.ProcessEnv } = {}) {
+async function schedulesHome(t: TestContext, options: { held?: boolean; cloneUrl?: string; skills?: boolean; files?: Record<string, string>; env?: NodeJS.ProcessEnv; projects?: string[] } = {}) {
 	const home = createScratchHome();
 	const repo = createScratchRepo({ name: "demo", files: { "README.md": "# demo\n", ...options.files } });
-	const scratch = createScratchLedger({ home: home.path, knownProjects: ["demo"] });
+	const scratch = createScratchLedger({ home: home.path, knownProjects: ["demo", ...options.projects ?? []] });
 	const registry = new ProjectRegistry({ home: home.path });
 	await registry.register({ name: "demo", clone_url: options.cloneUrl ?? (repo.remote as string), delivery: "pr" });
 	const clone = registry.pathOf("demo");
 	execFileSync("git", ["clone", "--quiet", repo.remote as string, clone]);
+	// Extra projects for multi-project schedules: registered and cloned, never dispatched to.
+	for (const name of options.projects ?? []) {
+		const extra = createScratchRepo({ name, files: { "README.md": `# ${name}\n` } });
+		t.after(() => extra.cleanup());
+		await registry.register({ name, clone_url: extra.remote as string, delivery: "pr" });
+		execFileSync("git", ["clone", "--quiet", extra.remote as string, registry.pathOf(name)]);
+	}
 	const pool = enableTreehouse(clone, { maxTrees: 8 });
 	const provider = await MockProvider.start();
 	// A held parent: past 500 context tokens the compaction hold engages and keeps it for a minute.
@@ -1439,6 +1449,203 @@ test("MP run defaults: a saved model, thinking and driver reach every run's disp
 	const refusal = await waitFor(() => h.ledger.read().jobs.find((job) => job.id === claude)?.comments?.find((comment) => comment.text.startsWith("dispatch refused")), Boolean, { timeoutMs: 60_000, what: "the claude job's refused dispatch" });
 	assert.match(refusal!.text, /configured to run on pi .*a parent's driver choice is not an override/, "the saved driver reached dispatch as an explicit CLI");
 	assert.equal(fleetOf(claude), undefined, "the claude job never ran on pi");
+});
+
+/**
+ * Multi-project helpers: `name`'s runs oldest first, a run member by role, and `settled(parent, text)`: the parent said
+ * `text` and settled after it (a wake may run as its own turn or as a follow-up in the current one).
+ */
+function fanoutOf(h: Awaited<ReturnType<typeof schedulesHome>>, name: string) {
+	const runs = () => h.runs().runs().filter((run) => run.schedule_id === h.idOf(name));
+	const member = (run: ScheduleRun | undefined, role: string) => run?.members.find((entry) => entry.role === role)?.job_id;
+	const job = (id: string | null | undefined) => h.ledger.read().jobs.find((entry) => entry.id === id);
+	const settled = (parent: PiChild, text: string) => waitFor(() => {
+		const records = parent.records(), at = records.findIndex((r) => r.type === "message_end" && JSON.stringify(r.message).includes(text));
+		return at >= 0 && records.slice(at).some((r) => r.type === "agent_settled");
+	}, Boolean, { timeoutMs: 120_000, what: `the parent's turn ending "${text}"` });
+	const add = (callId: string, extra: Record<string, unknown>) => schedule(callId, { action: "add", name, project: "demo", manual: true, title: `${name} fix`, kind: "ship", delivery: "pr", operator_quote: `Add the ${name} schedule.`, ...extra });
+	return { runs, member, job, settled, add };
+}
+
+// A1, A4 (multi-project schedules, slice 2): a gate in the listed home project picks targets; only listed picks get a
+// child, an unlisted pick is refused by name on the anchor, and an add or a hand-labelled job outside the list is refused.
+test("MP gate: a read-only gate picks 2 of 3 listed projects, exactly those get a pr child, and an unlisted project is refused", { timeout: 300_000 }, async (t) => {
+	const h = await schedulesHome(t, { projects: ["a", "b", "x"] });
+	const { runs, member, job, add } = fanoutOf(h, "multi");
+	const gate = h.model("gate", [{ kind: "tool_calls", calls: [{ name: "report_result", args: () => {
+		const id = member(runs()[0], "gate")!, dir = join(h.stateDir, "artifacts", id), report = join(dir, "report.md");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "targets.json"), JSON.stringify({ targets: [{ project: "a", params: "p1" }, { project: "b", params: "p2" }, { project: "x", params: "p3" }] }));
+		writeFileSync(report, "Targets a and b.\n");
+		return { job_id: id, kind: "research", status: "done", summary: `${id} picked targets.`, artifact_path: report,
+			plan_summary: { goal: "Pick targets.", approach: ["Query alerts."], acceptance: ["targets.json written."], risk: "none", touched: ["none"] } };
+	} }] }]);
+	routeNamed(h.home, [gate], { seed: "template" });
+	const fanout = { gate: "Pick the projects with a firing alert.", limits: { child_jobs: 6 } };
+	const parent = await h.parent("MP: Add the unhomed schedule. Add the multi schedule.", [
+		{ kind: "tool_calls", calls: [
+			fanoutOf(h, "unhomed").add("unhomed", { projects: ["a", "b"], ...fanout }),
+			add("multi", { projects: ["demo", "a", "b"], ...fanout }),
+		] },
+		{ kind: "tool_calls", calls: [schedule("run", () => ({ action: "run_now", id: h.idOf("multi"), overrides: { model: gate, thinking: "off" } }))] },
+		{ kind: "text", text: "Started." },
+		// The expansion's one wake runs this turn.
+		{ kind: "tool_calls", calls: [{ id: "label", name: "cp_job", args: () => ({ action: "create", project: "x", kind: "ship", delivery: "pr", title: "x by hand", labels: [`schedule:${h.idOf("multi")}`] }) }] },
+		{ kind: "text", text: "Done." },
+	]);
+	assertCall(ends(parent), "unhomed", "refused", /home project demo must be listed/);
+	assert.equal(h.schedules().some((entry) => entry.name === "unhomed"), false, "a refused add writes no schedule");
+	assertCall(ends(parent), "run", "ok", /drives run-\S+'s gate and fan-out in code/);
+	await waitFor(() => ends(parent).get("label"), Boolean, { timeoutMs: 120_000, what: "the expansion wake's turn" });
+	assertCall(ends(parent), "label", "refused", /minted by a fire/);
+	const run = runs()[0]!, gateId = member(run, "gate");
+	assert.deepEqual(run.members.map((entry) => entry.role ?? "anchor").sort(), ["anchor", "gate", "target:a", "target:b"]);
+	assert.equal(parseJobLabels(job(gateId)!.labels).project, "demo", "the gate runs in the listed home project");
+	assert.match(job(gateId)!.close_reason ?? "", /^researched: /);
+	assert.match(readFileSync(join(h.home, paths.briefFile(gateId!)), "utf8"), /Allowed projects \(any subset, never another\): demo, a, b[^]*call read\/query tools only/);
+	for (const [project, params] of [["a", "p1"], ["b", "p2"]] as const) {
+		const child = job(member(run, `target:${project}`))!;
+		assert.deepEqual([parseJobLabels(child.labels).project, parseJobLabels(child.labels).delivery, child.status], [project, "pr", "open"]);
+		assert.match(child.description ?? "", new RegExp(`Parameters: ${params}`));
+	}
+	assert.deepEqual(h.ledger.read().jobs.filter((entry) => parseJobLabels(entry.labels).project === "x"), [], "no job in the unlisted project");
+	assert.match(job(run.anchor_job_id)!.close_reason ?? "", /^expanded: created a cp-\S+, b cp-\S+; refused x: not listed/);
+	assert.equal(wakes(parent).length, 1, "one wake: the expansion");
+	assert.match(JSON.stringify(wakes(parent)[0]!.message), new RegExp(`fan-out run ${run.id} expanded: .*Call cp_next`));
+});
+
+// A2: dedupe is per (schedule, project). A target with an open child of this schedule is skipped by name, the other
+// target still gets a child, and two fan-out runs stay open side by side.
+test("MP dedupe: a project with an open child of the schedule is skipped by name while the other target still gets a child", { timeout: 300_000 }, async (t) => {
+	const h = await schedulesHome(t, { projects: ["a"] });
+	const { runs, member, job, add } = fanoutOf(h, "dedupe");
+	const parent = await h.parent("MP: Add the dedupe schedule.", [
+		{ kind: "tool_calls", calls: [add("add", { projects: ["demo", "a"], limits: { child_jobs: 3 } })] },
+		{ kind: "tool_calls", calls: [schedule("run-1", () => ({ action: "run_now", id: h.idOf("dedupe") }))] },
+		{ kind: "text", text: "Started." },
+		// Run 1's expansion wake: a's child closes, then run 2 starts while run 1 stays open on demo's child.
+		{ kind: "tool_calls", calls: [{ id: "drop-a", name: "cp_job", args: () => ({ action: "drop", job_id: member(runs()[0], "target:a"), reason: "superseded" }) }] },
+		{ kind: "tool_calls", calls: [schedule("run-2", () => ({ action: "run_now", id: h.idOf("dedupe") }))] },
+		{ kind: "text", text: "Again." },
+		// Run 2's expansion wake.
+		{ kind: "tool_calls", calls: [{ id: "next", name: "cp_next", args: { project: "a" } }] },
+		{ kind: "text", text: "Done." },
+	]);
+	await waitFor(() => ends(parent).get("next"), Boolean, { timeoutMs: 120_000, what: "run 2's expansion turn" });
+	const [run1, run2] = runs();
+	assert.ok(run1 && run2, "two runs");
+	assertCall(ends(parent), "run-2", "ok", new RegExp(`fired: created cp-\\S+ under run ${run2.id}`));
+	assert.deepEqual([run1.phase, run2.phase], ["running", "running"], "both fan-out runs are open together");
+	const demo = member(run1, "target:demo");
+	assert.equal(job(demo)?.status, "open");
+	assert.deepEqual(run2.members.map((entry) => entry.role).filter(Boolean), ["target:a"]);
+	assert.match(job(run2.anchor_job_id)!.close_reason ?? "", new RegExp(`^expanded: created a ${member(run2, "target:a")}; skipped demo: open ${demo}`));
+	assert.match(assertCall(ends(parent), "next", "ok", /./), new RegExp(`dispatch under run ${run2.id}`));
+	assert.equal(wakes(parent).length, 2, "one wake per expansion");
+});
+
+// A3: limits.child_usd refuses one child at its own spend while a sibling is still admitted; the run's usd refuses all.
+test("MP caps: a child over child_usd is refused while a sibling is admitted, and over the run's usd every child is refused", { timeout: 300_000 }, async (t) => {
+	const h = await schedulesHome(t, { projects: ["a", "b"] });
+	const { runs, member, settled, add } = fanoutOf(h, "caps");
+	// The admitted sibling's worker stays in its first model call: no report, so no wake shifts the parent's script.
+	const worker = h.model("worker", [{ kind: "hang" }]);
+	routeNamed(h.home, [worker], { seed: "template" });
+	const dispatch = (id: string, project: string): MockToolCall => ({ id, name: "cp_dispatch", args: () => ({ job_id: member(runs()[0], `target:${project}`), task: "Fix it." }) });
+	const parent = await h.parent("MP: Add the caps schedule.", [
+		{ kind: "tool_calls", calls: [add("add", { projects: ["demo", "a", "b"], limits: { usd: 5, child_usd: 2, child_jobs: 4 } })] },
+		{ kind: "tool_calls", calls: [schedule("run", () => ({ action: "run_now", id: h.idOf("caps"), overrides: { model: worker, thinking: "off" } }))] },
+		{ kind: "text", text: "Started." },
+		{ kind: "text", text: "Noted the expansion." },
+		{ kind: "tool_calls", calls: [dispatch("over-child", "a")] },
+		{ kind: "tool_calls", calls: [dispatch("sibling", "demo")] },
+		{ kind: "text", text: "Dispatched." },
+		{ kind: "tool_calls", calls: [dispatch("over-run", "b")] },
+		{ kind: "text", text: "Done." },
+	]);
+	await settled(parent, "Noted the expansion.");
+	assert.equal((h.runs().activePolicy(h.idOf("caps")) as NativeSchedulePolicy).limits.child_usd, 2);
+	const a = member(runs()[0], "target:a")!, fleet = new FleetStore({ home: h.home }), now = isoTimestamp();
+	await fleet.add({
+		job_id: a, project: "a", kind: "ship", delivery: "pr", origin: DEFAULT_ORIGIN, phase: "failed", failure: { class: "crash", message: "seeded spend", at: now },
+		dispatched_at: now, usage: { ...EMPTY_USAGE, cost_usd: 2.5 }, branch: a, worktree: join(h.home, "recycled", a),
+		worker: { pid: process.pid, session_id: "seeded", session_file: join(h.home, "seeded.jsonl"), profile: "implementer", role: "implementer", model: worker, started_at: now },
+	});
+	await parent.prompt("MP: dispatch a, then demo.");
+	await settled(parent, "Dispatched.");
+	assertCall(ends(parent), "over-child", "refused", /per-child USD cap reached/);
+	assertCall(ends(parent), "sibling", "ok", /cp-/);
+	await fleet.patch(a, { usage: { ...EMPTY_USAGE, cost_usd: 5 } });
+	await parent.prompt("MP: dispatch b.");
+	await settled(parent, "Done.");
+	assertCall(ends(parent), "over-run", "refused", /schedule-run run-\S+: USD cap reached/);
+	const codes = runs()[0]!.authority_log.filter((row) => row.decision === "refuse").map((row) => row.code);
+	assert.deepEqual(codes, ["child_usd_cap", "run_usd_cap"]);
+});
+
+// A7-A10: a single-project schedule is unchanged until the operator converts it; the list is edited in place, adding
+// needs a fresh naming quote and removing none, the home stays listed, and a removed schedule expands nothing more.
+test("MP projects: single-project unchanged, converted and edited in place by quote rules, and removal stops expansion", { timeout: 360_000 }, async (t) => {
+	const h = await schedulesHome(t, { projects: ["a", "b"], env: FAST_TICK });
+	const solo = fanoutOf(h, "solo"), gated = fanoutOf(h, "gated");
+	const silent = h.model("silent", [{ kind: "text", text: "MP gate still thinking." }]);
+	routeNamed(h.home, [silent], { seed: "template" });
+	const revision = () => h.runs().policyRecord(h.idOf("solo"))!.revisions.at(-1)!.revision;
+	const edit = (callId: string, projects: string[], quote?: string) => schedule(callId, () => ({ action: "projects", id: h.idOf("solo"), revision: revision(), projects, ...(quote ? { operator_quote: quote } : {}) }));
+	// A quote is single-use per operator message, so each fresh quote arrives in its own prompt.
+	const parent = await h.parent("MP: Add the solo schedule. Add the gated schedule.", [
+		{ kind: "tool_calls", calls: [solo.add("solo", { limits: { child_jobs: 3 } }), gated.add("gated", { projects: ["demo", "a"], gate: "Pick.", limits: { child_jobs: 4 } })] },
+		{ kind: "tool_calls", calls: [schedule("solo-1", () => ({ action: "run_now", id: h.idOf("solo") }))] },
+		{ kind: "tool_calls", calls: [schedule("solo-2", () => ({ action: "run_now", id: h.idOf("solo") }))] },
+		{ kind: "text", text: "Started." },
+		{ kind: "text", text: "Noted solo's fire." },
+		{ kind: "tool_calls", calls: [edit("convert-unquoted", ["demo", "a"])] },
+		{ kind: "tool_calls", calls: [edit("convert", ["demo", "a"], "List demo and a on solo.")] },
+		{ kind: "tool_calls", calls: [schedule("solo-3", () => ({ action: "run_now", id: h.idOf("solo") }))] },
+		{ kind: "text", text: "Converted." },
+		{ kind: "text", text: "Noted the expansion." },
+		{ kind: "tool_calls", calls: [edit("remove-home", ["a"])] },
+		{ kind: "tool_calls", calls: [edit("remove-a", ["demo"])] },
+		{ kind: "tool_calls", calls: [edit("add-unquoted", ["demo", "a"])] },
+		{ kind: "tool_calls", calls: [edit("add-quoted", ["demo", "a"], "Add a back to solo.")] },
+		{ kind: "tool_calls", calls: [edit("reused", ["demo", "a", "b"], "Add a back to solo.")] },
+		{ kind: "tool_calls", calls: [schedule("gated-run", () => ({ action: "run_now", id: h.idOf("gated"), overrides: { model: silent, thinking: "off" } }))] },
+		{ kind: "text", text: "Edited." },
+		{ kind: "tool_calls", calls: [schedule("remove-gated", () => ({ action: "remove", id: h.idOf("gated") })), schedule("remove-solo", () => ({ action: "remove", id: h.idOf("solo") }))] },
+		{ kind: "text", text: "Removed." },
+	]);
+	// A7: before conversion a ship/pr schedule fires one ordinary anchor, with no fanout key, and one open run at a time.
+	await solo.settled(parent, "Noted solo's fire.");
+	const [first] = solo.runs();
+	assert.equal(solo.job(first!.anchor_job_id)?.status, "open", "a single-project anchor is not deferred");
+	assert.equal("fanout" in h.runs().activePolicy(h.idOf("solo"))!, false);
+	assertCall(ends(parent), "solo-2", "ok", /run now not recorded: already_running/);
+	await h.ledger.close(first!.anchor_job_id!, "dropped: done by hand");
+	// A9, A8: conversion needs a quote; same id, revision +1; the next run fans out to demo and a.
+	await parent.prompt("MP: List demo and a on solo.");
+	await solo.settled(parent, "Noted the expansion.");
+	assertCall(ends(parent), "convert-unquoted", "refused", /converting a single-project schedule needs a fresh operator quote/);
+	assertCall(ends(parent), "convert", "ok", /Projects saved · demo, a · revision 2/);
+	const converted = solo.runs().at(-1)!;
+	assert.deepEqual(converted.members.map((entry) => entry.role).filter(Boolean).sort(), ["target:a", "target:demo"]);
+	await parent.prompt("MP: Add a back to solo.");
+	await solo.settled(parent, "Edited.");
+	assertCall(ends(parent), "remove-a", "ok", /Projects saved · demo · revision 3/);
+	assertCall(ends(parent), "remove-home", "refused", /home project demo must be listed/);
+	assertCall(ends(parent), "add-unquoted", "refused", /adding a needs a fresh operator quote/);
+	assertCall(ends(parent), "add-quoted", "ok", /Projects saved · demo, a · revision 4/);
+	assertCall(ends(parent), "reused", "refused", /already used/);
+	assert.deepEqual((h.runs().activePolicy(h.idOf("solo")) as NativeSchedulePolicy).fanout, { projects: ["demo", "a"] });
+	// A10: removal while the gate is unreported expands nothing; earlier children stay open.
+	const gateId = await waitFor(() => gated.member(gated.runs()[0], "gate"), Boolean, { timeoutMs: 60_000, what: "the gate" });
+	await waitFor(() => readFleet(h.home).jobs.find((record) => record.job_id === gateId), Boolean, { timeoutMs: 60_000, what: "the gate's worker" });
+	const gatedRun = gated.runs()[0]!;
+	await parent.prompt("MP: remove both schedules.");
+	await solo.settled(parent, "Removed.");
+	await waitFor(() => solo.job(gatedRun.anchor_job_id)?.close_reason, (reason) => reason !== undefined, { timeoutMs: 30_000, what: "the gated anchor's drop" });
+	assert.match(solo.job(gatedRun.anchor_job_id)!.close_reason!, /^dropped: schedule removed: no new targets/);
+	assert.deepEqual(h.runs().run(gatedRun.id)!.members.map((entry) => entry.role).filter((role) => role?.startsWith("target:")), []);
+	assert.deepEqual([solo.member(converted, "target:demo"), solo.member(converted, "target:a")].map((id) => solo.job(id)?.status), ["open", "open"]);
 });
 
 /** A native cp-self-review schedule on a fresh home, and one mock model that files each reader's or S1's report. */

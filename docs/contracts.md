@@ -9047,6 +9047,41 @@ pending expansion (no expansion wake), `cp_next` never offers its members, and a
 non-member job is refused while it is open. A legacy parent-expanded run (an `expanded:` marker and no role
 members) stays the parent's under `skills/cp-self-review`.
 
+#### Native multi-project runs
+
+A native ship/pr policy (no skill, no `script_path`) may carry `fanout {projects, gate?}`: 1–32 distinct registered
+projects and optional gate text. The schedule's `project` stays its **home** and must be listed (`/fanout/projects:
+the home project <p> must be listed`), so the anchor, the gate and every child are in a listed project; authority
+admits a member only when `job.project` is in `fanout.projects` (`path_excluded` otherwise), with no anchor or gate
+exception. A gate needs `kinds` ⊇ {research, ship}; `limits.child_jobs` counts the anchor, the gate and the children
+(at least 3 with a gate, 2 without). `cp_schedule add` takes `projects` and `gate`, and checks each listed project as
+it checks the home (registered, not archived, live bounds).
+
+A fan-out run is driven by the schedule runner in code (`src/schedule-fanout.ts`, gate text in
+`prompts/schedules/fanout-gate.md`), one idempotent step per fire, member envelope and tick. The anchor is deferred.
+With a gate, a research/local job `gate: <title> [<anchor>]` in the home project (member role `gate`) is dispatched
+and torn down in code; it writes `state/artifacts/<gate>/targets.json` as `{"targets": [{"project", "params"}]}`
+(`params` ≤ 1000 characters). An unlisted or repeated project is refused and named; an unreadable file, or a gate
+closed without delivery, drops the anchor. Without a gate every listed project is a target. Each target gets one
+ship/pr child `<title> [<project>] [<anchor>]` (member role `target:<project>`, label `schedule:<id>`, the params in
+its description) unless an earlier run of this schedule has a non-closed `target:<project>` member (skipped and named:
+dedupe is per schedule and project) or the project is archived. The anchor then closes `expanded: created …; skipped
+…; refused …`, and the parent gets one cp-schedule wake to call `cp_next`; the children are ordinary pr jobs.
+
+Fan-out runs may overlap: a start is refused `already_running` only while an open run's anchor is unclosed, and the
+one-open-run rule of `state/schedule-runs.json` skips fan-out runs; each run closes when its members close, so a PR
+parked with the team blocks only its own project. `limits.child_usd` (optional, ≤ `usd`) refuses admission of a
+member whose own spend reached it (`child_usd_cap`) and wakes the parent once per member (cap notice
+`child_usd=<job>`); it never kills a live worker, and the run's `usd` cap still applies.
+
+`cp_schedule projects` (`id`, `revision`, `projects`, optional `operator_quote`) edits the list in place as a new
+active revision, applied to the next run, or converts a single-project ship/pr schedule. Adding a project, and so any
+conversion, needs a fresh operator quote naming the schedule; removing one needs none. Removing a schedule stops new
+runs and expansions: an open run's unstarted gate and its anchor are dropped (`schedule removed`), and children
+already created finish. Workers, the gate included, get the operator's `mcp.json` servers; picp does not make them
+read-only, so mark a server's write tools `hidden` under its `toolExposure`. A schedule run still never merges. The
+keys are additive with no migration: a policy without `fanout` or `child_usd` behaves as before.
+
 #### Native schedule migration (PR4 of the schedules refactor)
 
 **No fire mints a grant.** `Scheduler.add` is native-only (`cp_schedule add` takes no `mandate_id`), `cp_schedule move`

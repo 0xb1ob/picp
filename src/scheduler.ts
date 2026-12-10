@@ -60,7 +60,7 @@ export interface ScheduleInput {
 	name: string;
 	project: string;
 	/** The operator's action and per-run caps: the add saves and activates native revision 1. */
-	native: { action: PolicyAction; limits: NativeAddLimits; run_defaults?: RunDefaults };
+	native: { action: PolicyAction; limits: NativeAddLimits; run_defaults?: RunDefaults; fanout?: NativeSchedulePolicy["fanout"] };
 	cron?: string;
 	tz?: string;
 	watch_script?: string;
@@ -148,6 +148,8 @@ export interface ScheduleEvent {
 	replayed?: boolean;
 	/** Started under a native policy: the saved revision authorized it, nothing was asked. */
 	native?: boolean;
+	/** A native multi-project run: the schedule runner drives its gate and fan-out in code. */
+	fanout?: boolean;
 }
 
 /**
@@ -230,9 +232,8 @@ export class Scheduler {
 			if (!input.every_seconds || !input.on) throw new SchedulerError("a watch schedule needs every_seconds (30-86400) and on (exit0 | changed)");
 		}
 		assertScriptIntake({ kind: input.kind, delivery: input.delivery, ...(input.script_path !== undefined ? { scriptPath: input.script_path } : {}) });
-		const known = this.#ports.ledger().knownProjects;
-		if (known && !known.includes(input.project)) throw new SchedulerError(`unknown project ${JSON.stringify(input.project)}; known: ${known.join(", ") || "(none)"}`);
-		if (this.#ports.archivedProjects?.().includes(input.project)) throw new SchedulerError(archivedRefusal(input.project, "cp_schedule add refused"));
+		// The home rule (listed in fanout.projects) is the policy validator's; each listed project is checked as the home is.
+		for (const project of new Set([input.project, ...(input.native?.fanout?.projects ?? [])])) this.#assertProject(project, "cp_schedule add refused", project !== input.project);
 		const now = this.#now();
 		const job: Schedule["job"] = {
 			title: input.title.trim(), kind: input.kind, delivery: input.delivery,
@@ -249,6 +250,15 @@ export class Scheduler {
 		return this.#nativeAdd(base, input.native, now);
 	}
 
+	/** Registered and not archived; `bounds`: live policy bounds must resolve too (a listed non-home project). */
+	#assertProject(project: string, prefix: string, bounds: boolean): void {
+		const known = this.#ports.ledger().knownProjects;
+		if (known && !known.includes(project)) throw new SchedulerError(`unknown project ${JSON.stringify(project)}; known: ${known.join(", ") || "(none)"}`);
+		if (this.#ports.archivedProjects?.().includes(project)) throw new SchedulerError(archivedRefusal(project, prefix));
+		const context = bounds ? this.#ports.mintContext?.(project) ?? { refusal: "live policy bounds are not wired" } : undefined;
+		if (context && refused(context)) throw new SchedulerError(`${prefix}: project ${project}: ${context.refusal}`);
+	}
+
 	/** Native add, in the fire lane: schedule written, then revision 1 saved and activated; a failed save removes it. */
 	#nativeAdd(schedule: Schedule, native: ScheduleInput["native"], now: Date): Promise<Schedule> {
 		return this.#serial(async () => {
@@ -257,7 +267,7 @@ export class Scheduler {
 			const taken = (schedules: readonly Schedule[]) => { if (schedules.some((entry) => entry.name === schedule.name && entry.project === schedule.project)) throw new SchedulerError(`project ${schedule.project} already has a schedule named ${JSON.stringify(schedule.name)}`); };
 			taken(this.list()); let context: MintContext | Refusal;
 			try { context = this.#ports.mintContext?.(schedule.project) ?? { refusal: "live policy bounds are not wired" }; } catch (error) { context = { refusal: `live policy bounds unreadable (${(error as Error).message})` }; }
-			const policy = refused(context) ? context : nativeAddPolicy({ schedule, limits: native.limits, ...(native.run_defaults ? { run_defaults: native.run_defaults } : {}), context, action: native.action, now });
+			const policy = refused(context) ? context : nativeAddPolicy({ schedule, limits: native.limits, ...(native.run_defaults ? { run_defaults: native.run_defaults } : {}), ...(native.fanout ? { fanout: native.fanout } : {}), context, action: native.action, now });
 			if (refused(policy)) throw new SchedulerError(`cp_schedule add refused: ${policy.refusal}`);
 			await this.#mutate((schedules) => { taken(schedules); schedules.push(schedule); });
 			try { await runs.savePolicyRevision(policy, { at: isoTimestamp(now), provenance: policy.provenance }); } catch (error) { await this.#mutate((schedules) => { const at = schedules.findIndex((entry) => entry.id === schedule.id); if (at >= 0) schedules.splice(at, 1); }); throw error; }
@@ -307,14 +317,27 @@ export class Scheduler {
 	deactivatePolicy(id: string, action: PolicyAction): Promise<import("./viewer/schedule-run-core.ts").PolicyRecord> {
 		return this.#policy("deactivate", id, action);
 	}
-	#policy(op: "save" | "adopt" | "deactivate", id: string, action: PolicyAction, base?: number, draft?: SchedulePolicy): Promise<import("./viewer/schedule-run-core.ts").PolicyRecord> {
+	/**
+	 * `cp_schedule projects`: edits a native schedule's fan-out list in place; a single-project one converts. Adding a
+	 * project (so any conversion) needs a fresh operator quote, removing one does not; the validator keeps the home listed.
+	 */
+	setProjects(id: string, projects: string[], action: PolicyAction, base: number): Promise<import("./viewer/schedule-run-core.ts").PolicyRecord> {
+		const active = this.#ports.runs?.activePolicy(id);
+		if (!isNativePolicy(active)) throw new SchedulerError(`cp_schedule projects refused: schedule ${id} has no active native policy`);
+		const added = projects.filter((project) => !(active.fanout?.projects ?? [active.project]).includes(project));
+		const narrowing = added.length === 0 && active.fanout !== undefined;
+		if (!narrowing && !action.provenance.quote_sha) throw new SchedulerError(`cp_schedule projects refused: ${active.fanout ? `adding ${added.join(", ")}` : "converting a single-project schedule"} needs a fresh operator quote naming the schedule`);
+		for (const project of added) this.#assertProject(project, "cp_schedule projects refused", project !== active.project);
+		return this.#policy("save", id, action, base, { ...structuredClone(active), fanout: { ...active.fanout, projects } }, narrowing);
+	}
+	#policy(op: "save" | "adopt" | "deactivate", id: string, action: PolicyAction, base?: number, draft?: SchedulePolicy, narrowing = false): Promise<import("./viewer/schedule-run-core.ts").PolicyRecord> {
 		return this.#serial(async () => {
 			const schedule = this.list().find(s => s.id === id), runs = this.#ports.runs;
 			if (!schedule || !runs?.active) throw new SchedulerError(`no schedule or active policy store for ${id}`);
 			if (action.provenance.channel === "dashboard") {
 				const click = verifiedRunNowClick(dirname(this.file), action.provenance.request_id ?? "", id, this.#ports.controlPid ?? process.pid, op === "save" ? "save_policy" : op === "adopt" ? "adopt" : "deactivate");
 				if (!click.ok) throw new SchedulerError(`policy action unauthenticated: ${click.why}`);
-			} else if (action.provenance.channel !== "cp_schedule" || !action.provenance.quote_sha || !action.provenance.tool_call_id) throw new SchedulerError("policy action requires an authenticated operator action");
+			} else if (action.provenance.channel !== "cp_schedule" || (!action.provenance.quote_sha && !narrowing) || !action.provenance.tool_call_id) throw new SchedulerError("policy action requires an authenticated operator action");
 			const context = op === "deactivate" ? undefined : this.#ports.mintContext?.(schedule.project) ?? { refusal: "live policy bounds are not wired" };
 			if (context && refused(context)) throw new SchedulerError(context.refusal);
 			const record = await changePolicy({ op, schedule, runs, ledger: this.#ports.ledger(), mandates: this.#ports.mandates, context, action, now: this.#now(), base, draft,
@@ -543,7 +566,7 @@ export class Scheduler {
 		const started = await nativeStart({ runs: this.#ports.runs, ledger: this.#ports.ledger(), schedule, policy, context, routing, title, now, slot, missed, missedAt, ...trigger });
 		if (refused(started)) return refuse(started.refusal);
 		if (!manual && !started.replayed && started.job_id) await this.#patch(schedule.id, { last_fire: { at: now.toISOString(), slot: slot.toISOString(), job_id: started.job_id, missed } });
-		return { ...base, outcome: "fired", ...started, delivery: schedule.job.delivery, ...(schedule.job.skill ? { skill: schedule.job.skill } : {}), ...(missed ? { missed_at: minuteIso(missedAt) } : {}), ...manualFields };
+		return { ...base, outcome: "fired", ...started, delivery: schedule.job.delivery, ...(schedule.job.skill ? { skill: schedule.job.skill } : {}), ...(policy.fanout ? { fanout: true } : {}), ...(missed ? { missed_at: minuteIso(missedAt) } : {}), ...manualFields };
 	}
 
 

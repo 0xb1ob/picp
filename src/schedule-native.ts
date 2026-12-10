@@ -10,6 +10,7 @@ import type { Schedule } from "./viewer/schedule-core.ts";
 import { isNativePolicy, runOverrideErrors, type NativeSchedulePolicy, type RunOverrides } from "./viewer/schedule-policy.ts";
 import type { RunExecution, ScheduleRun } from "./viewer/schedule-run-core.ts";
 import { RUNNER_DELIVERIES } from "./schedule-runner.ts";
+import { isFanoutRun } from "./schedule-fanout.ts";
 import type { ScheduleEvent } from "./scheduler.ts";
 import type { StartRequest, StartResult } from "./pipeline.ts";
 
@@ -101,7 +102,7 @@ async function ensureAnchor(input: StartInput, run: ScheduleRun): Promise<string
 		});
 		const via = manual?.via === "dashboard" ? `run now from the dashboard (${manual.request_id})` : manual ? `run now via cp_schedule (${manual.tool_call_id})` : "scheduled";
 		const notes = `${via} for ${schedule.id} (${schedule.name}) under run ${run.id} (native policy rev ${run.policy_revision}; start ${run.start_key})`;
-		await ledger.update(created.id, { notes, ...(schedule.job.skill ? { status: "deferred" as const } : {}) });
+		await ledger.update(created.id, { notes, ...(schedule.job.skill || isFanoutRun(run) ? { status: "deferred" as const } : {}) });
 		id = created.id;
 		admitted = created.created_at;
 	}
@@ -122,7 +123,9 @@ export async function nativeStart(input: StartInput): Promise<NativeStarted | Re
 		const anchor = await ensureAnchor(input, prior);
 		return { ...(anchor ? { job_id: anchor } : {}), run_id: prior.id, replayed: true, reason: `start ${startKey} was already accepted as run ${prior.id} (${prior.phase}); nothing new dispatched` };
 	}
-	const open = runs.openRun(schedule.id);
+	// A fan-out run stops blocking once its anchor closes (expanded); per-target dedupe covers its open children.
+	const jobs = policy.fanout ? input.ledger.read().jobs : [];
+	const open = runs.runs().find((run) => run.schedule_id === schedule.id && run.phase !== "closed" && (!policy.fanout || jobs.find((job) => job.id === run.anchor_job_id)?.status !== "closed"));
 	if (open) return { refusal: `already_running: schedule ${schedule.id} has open run ${open.id}` };
 	const recipe = policy.recipe;
 	if ((["title", "kind", "delivery", "description", "script_path"] as const).some((key) => schedule.job[key] !== recipe[key]) || (schedule.job.skill ?? null) !== recipe.skill) return { refusal: `schedule ${schedule.id}: saved policy recipe differs from the schedule` };
@@ -147,11 +150,12 @@ export async function nativeStart(input: StartInput): Promise<NativeStarted | Re
 }
 
 /** Native wording: the saved revision authorized the run, so no quote, grant or approval is mentioned. */
-export function formatNativeEvent(event: Pick<ScheduleEvent, "reason" | "job_id" | "run_id" | "delivery" | "skill" | "schedule_id" | "manual" | "manual_via" | "missed_at" | "replayed">, head: string): string {
+export function formatNativeEvent(event: Pick<ScheduleEvent, "reason" | "job_id" | "run_id" | "delivery" | "skill" | "schedule_id" | "manual" | "manual_via" | "missed_at" | "replayed" | "fanout">, head: string): string {
 	const via = event.manual ? `; run now via ${event.manual_via === "cp_schedule" ? "cp_schedule" : "the dashboard"} (${event.manual})` : "";
 	const fired = `${head} ${event.replayed ? "replayed" : "fired"}: ${event.reason}${event.missed_at ? `; missed ${event.missed_at} while no parent was up` : ""}${via}. `;
 	if (event.replayed) return `${fired}Nothing new to do.`;
 	if (event.skill === "cp-self-review") return `${fired}The schedule runner drives ${event.run_id}'s self-review recipe in code from anchor ${event.job_id}; nothing to expand or dispatch.`;
+	if (event.fanout) return `${fired}The schedule runner drives ${event.run_id}'s gate and fan-out in code from anchor ${event.job_id}; it wakes you once with the created jobs. Never dispatch the anchor.`;
 	if (event.skill) return `${fired}${event.job_id} is a parent-expanded run (deferred anchor) of ${event.run_id}: use skill ${event.skill} to expand it — its jobs carry label schedule:${event.schedule_id}; never dispatch the anchor.`;
 	if (event.delivery === "pipeline") return `${fired}The schedule host starts its pipeline in code under ${event.run_id}; no cp_pipeline start needed.`;
 	return fired + (RUNNER_DELIVERIES.includes(event.delivery ?? "")
