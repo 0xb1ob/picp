@@ -2,12 +2,13 @@
  * Operator-relay noise gates (cp-b60y B/C): a durable per-job repeat gate for the parent's wake text, and the
  * housekeeping digest that takes unreported/restart-recovery turns off the relay. Both fail open; docs/contracts.md.
  */
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CiWatchStore } from "./ci-watch.ts";
 import { isScriptFleetRecord, LAYOUT, paths } from "./contracts.ts";
 import { EscalationStore } from "./escalation.ts";
 import { FleetStore, isPidAlive } from "./fleet.ts";
+import { IntegrationHolds } from "./integration-hold.ts";
 import { atomicWriteJson } from "./json-store.ts";
 import { isResolveStop, wakeRulesEnabled } from "./wake-rules.ts";
 import { type WakeupCarrier, wakeupStampOf } from "./wakeups.ts";
@@ -33,10 +34,16 @@ export function routineClass({ trigger, verdict, ci = [], durable = [], job }: R
 	return false;
 }
 
-/** Every trigger is `routineClass` with its envelope's fleet job; false with the kill switch off, none, or any error. */
-export function routineWake(home: string, triggers: readonly WakeTrigger[]): boolean {
+/**
+ * Every trigger is `routineClass` with its envelope's fleet job; false with the kill switch off, none, or any error.
+ * A ci or `proceed` trigger on a job with an integration-hold file is actionable: the PR is merge-ready for a human.
+ */
+export function routineWake(home: string, triggers: readonly WakeTrigger[], jobIds: readonly string[] = []): boolean {
 	if (triggers.length === 0 || !wakeRulesEnabled(home)) return false;
 	try {
+		const ready = triggers.some(({ facts }) => facts.trigger === "ci" || (facts.trigger === "verdict" && facts.verdict === "proceed"));
+		// The file, not get(): a drain holds every job and would make every green CI wake the operator.
+		if (ready && jobIds.some((id) => existsSync(new IntegrationHolds(home).file(id)))) return false;
 		const fleet = new FleetStore({ home });
 		return triggers.every(({ facts }) => {
 			const record = facts.trigger === "envelope" && facts.jobId ? fleet.get(facts.jobId) : undefined;

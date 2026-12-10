@@ -15,6 +15,7 @@ import { EscalationStore } from "../../src/escalation.ts";
 import { EscalationRelayLedger, escalationRelayLedgerFile } from "../../src/escalation-backstop.ts";
 import { FleetStore } from "../../src/fleet.ts";
 import { HEADER_NUDGE } from "../../src/header-guard.ts";
+import { IntegrationHolds } from "../../src/integration-hold.ts";
 import { MandateStore } from "../../src/mandate.ts";
 import { OperatorRelayAcks, OperatorRelayOutbox, operatorRelayAcksFile, operatorRelayOutboxFile } from "../../src/operator-outbox.ts";
 import { attachParentHost, type ParentHostClient } from "../../src/parent-host.ts";
@@ -25,7 +26,7 @@ import { CP_BRIDGE_EXTENSION, createAgentDir, createScratchHome, createScratchLe
 const FAKE_PARENT = resolve(import.meta.dirname, "..", "fixtures", "fake-parent.mjs");
 const OPERATOR = "#sessions?view=you&transcript=1";
 const OPTIONS = [{ id: "approve", label: "approve", consequence: "proceed", cost: "none" }, { id: "hold", label: "hold", consequence: "wait", cost: "time" }];
-const KNOBS = ["FAKE_PARENT_WAKE", "FAKE_PARENT_WAKE_JOB", "FAKE_PARENT_WAKE_KIND", "FAKE_PARENT_WAKE_TEXT"];
+const KNOBS = ["FAKE_PARENT_WAKE", "FAKE_PARENT_WAKE_JOB", "FAKE_PARENT_WAKE_KIND", "FAKE_PARENT_WAKE_TEXT", "FAKE_PARENT_WAKE_CI"];
 const JOBS = { alpha: "cp-a1", beta: "cp-b1", gamma: "cp-g1" } as const;
 const ALPHA = "cp-a1 answered approve; cp-a2 dispatched", GAMMA = "cp-g1 answered approve; cp-g2 dispatched";
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -60,10 +61,10 @@ async function rig(t: TestContext) {
 	const outbox = new OperatorRelayOutbox(operatorRelayOutboxFile(state));
 	const entries = () => outbox.read().entries;
 	const entry = (text: string) => entries().find((e) => e.relay.text.includes(text));
-	const wake = async (job: string, text: string) => {
+	const wake = async (job: string, text: string, env: Record<string, string> = { FAKE_PARENT_WAKE_KIND: "answered" }) => {
 		const last = hosts.at(-1);
 		if (last) { await last.request("stop").catch(() => undefined); await last.closed; }
-		withEnv({ FAKE_PARENT_WAKE: "1", FAKE_PARENT_WAKE_JOB: job, FAKE_PARENT_WAKE_KIND: "answered", FAKE_PARENT_WAKE_TEXT: text });
+		withEnv({ FAKE_PARENT_WAKE: "1", FAKE_PARENT_WAKE_JOB: job, FAKE_PARENT_WAKE_TEXT: text, ...env });
 		const host = await attachParentHost({ home: home.path, mode: "multi", timeoutMs: 60_000 });
 		hosts.push(host);
 		await host.request("start", { home: home.path, mode: "multi", model: "mock/parent", piBin: FAKE_PARENT, requestTimeoutMs: 5_000 });
@@ -282,4 +283,20 @@ test("QR-6: a refreshed escalation is quiet only after an ack recorded its own q
 	assert.deepEqual(delivered(op.child.records()), [[refreshed[0]], [refreshed[1], refreshed[2]]],
 		"only the refresh whose question reached context is quiet; a discard-only, an error-acked or an unacked hand-off triggers");
 	assert.equal(op.requests().length, 1);
+});
+
+test("QR-7: a green CI on a held PR wakes an idle operator with no human message; without a hold it stays quiet", { timeout: 240_000 }, async (t) => {
+	// PR 254 incident: a ci_green wake under an integration hold rode quiet until the human's next message.
+	const r = await rig(t);
+	new IntegrationHolds(r.home).hold(JOBS.alpha, "QR7 human merges");
+	const ci = { FAKE_PARENT_WAKE_KIND: "ci", FAKE_PARENT_WAKE_CI: JSON.stringify([{ event: "ci_green" }]) };
+	const held = await r.wake(JOBS.alpha, "[alpha] QR7 CI green on cp-a1; ready for you to merge", ci);
+	const free = await r.wake(JOBS.gamma, "[gamma] QR7 CI green on cp-g1", ci);
+	assert.deepEqual([held.relay.routine, free.relay.routine], [undefined, true], "only the held job's green CI is actionable");
+	const op = r.operator(["[alpha] cp-a1 is ready to merge"]);
+	await waitFor(op.requests, (q) => q.length === 1, { timeoutMs: 30_000, what: "the held PR's wake starts a turn unprompted" });
+	assert.ok(JSON.stringify(op.requests()[0]!.body).includes("QR7 CI green on cp-a1"));
+	await sleep(16_000);
+	assert.equal(op.requests().length, 1, "the hold-less green CI started no turn");
+	assert.deepEqual(delivered(op.child.records()), [[free.id], [held.id]], "the quiet relay first, then the actionable one");
 });
