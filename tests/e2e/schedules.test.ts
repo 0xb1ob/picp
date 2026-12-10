@@ -996,7 +996,9 @@ test("P13c cron and watch fires at parent start: a missed slot is caught up once
 	const h = await schedulesHome(t, { files: { "scripts/ready.sh": "exit 0\n", "scripts/diff.sh": "cat marker.txt\n" },
 		env: { CP_TEST_CLOCK_FILE: clock, NODE_OPTIONS: `--import ${pathToFileURL(join(REPO_ROOT, "tests/harness/process-clock.ts")).href}` } });
 	const DAY = 86_400_000;
-	const cron = { cron: "0 9 * * *", tz: "UTC" };
+	// The daily slot sits 12 h from now: a run near a fixed 09:00 UTC saw the third parent (60 s ahead) reach today's slot.
+	const hour = String((new Date().getUTCHours() + 12) % 24).padStart(2, "0");
+	const cron = { cron: `0 ${Number(hour)} * * *`, tz: "UTC" };
 	const watch = (script: string, on: string) => ({ watch_script: script, every_seconds: 30, on });
 	const triggers: Record<string, Record<string, unknown>> = {
 		nightly: cron, paused: cron, minutely: { cron: "* * * * *", tz: "UTC" },
@@ -1031,7 +1033,7 @@ test("P13c cron and watch fires at parent start: a missed slot is caught up once
 	await waitFor(() => wakes(second).length, (count) => count === 3, { timeoutMs: 30_000, what: "the nightly, minutely and ready fires' wakes" });
 	await second.waitForSettled(30_000);
 	const slot = byName("nightly").last_fire?.slot ?? "";
-	assert.match(slot, /T09:00:00\.000Z$/);
+	assert.match(slot, new RegExp(`T${hour}:00:00\\.000Z$`));
 	assert.ok(Date.now() - Date.parse(slot) < DAY, "the latest missed slot, never a backlog");
 	const [nightly, ...extra] = await jobsOf("nightly");
 	assert.deepEqual([nightly?.title, extra.length], [`nightly fix (nightly ${slot.slice(0, 16)}Z)`, 0]);
