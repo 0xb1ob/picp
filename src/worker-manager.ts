@@ -53,6 +53,7 @@ import {
 	type WorkerSpawnOptions,
 } from "./worker-process.ts";
 import { lentSlot, nativeDriverSpec, nativeWorkerSlotRefusal } from "./drivers/registry.ts";
+import { PONYTAIL_ENV, withPonytail } from "./drivers/ponytail.ts";
 import type { NativeDriver } from "./worker-driver.ts";
 
 /** Why a spawn was refused; the message text is unchanged, the code is for callers that branch (cp_dispatch queues `spawn_cap`). */
@@ -551,7 +552,7 @@ export class WorkerManager {
 		const env = workerEnvironment(identity, {
 			home: this.#options.home,
 			parentEnv: request.parentEnv ?? this.#options.parentEnv,
-			extra: { ...optional.env, ...request.extraEnv },
+			extra: { ...optional.env, ...request.extraEnv, ...PONYTAIL_ENV },
 		});
 		const spawnOptions: WorkerSpawnOptions = {
 			cwd: request.identity.worktree,
@@ -566,7 +567,7 @@ export class WorkerManager {
 			...(request.sessionFile ? { sessionFile: request.sessionFile } : {}),
 			...(request.sessionDir ? { sessionDir: request.sessionDir } : {}),
 			...(request.sessionName ? { sessionName: request.sessionName } : {}),
-			appendSystemPrompt: request.profile.systemPrompt,
+			appendSystemPrompt: withPonytail(request.profile.systemPrompt),
 			...(extraArgs.length > 0 ? { extraArgs } : {}),
 		};
 		const args = buildWorkerArgs(spawnOptions);
@@ -662,7 +663,7 @@ export class WorkerManager {
 			...(request.sessionDir ? { sessionDir: request.sessionDir } : {}),
 			...(request.sessionName ? { sessionName: request.sessionName } : {}),
 			...(request.spawnGuard ? { spawnGuard: request.spawnGuard } : {}),
-			appendSystemPrompt: request.profile.systemPrompt,
+			appendSystemPrompt: withPonytail(request.profile.systemPrompt),
 			...(optional.flags || request.extraArgs
 				? { extraArgs: [...(request.extraArgs ?? []), ...(optional.flags ?? [])] }
 				: {}),

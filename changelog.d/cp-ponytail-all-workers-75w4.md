@@ -1,0 +1,1 @@
+- Ponytail (pinned, level full) now reaches every Codex and pi worker, reviewers included, not only Claude CLI workers: the same `ponytailRuleset()` follows the role contract and `PONYTAIL_DEFAULT_MODE=full` joins the child env; verdict shape and the contract-wins rule are unchanged (`docs/native-drivers.md` "Ponytail").

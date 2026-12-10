@@ -12,6 +12,7 @@ import { WORKER_MEMORY_MAX_ENV } from "../worker-scope.ts";
 import { liveNativeJobs, NativeDriverError, type NativeRefusal, type NativeSelection, nativeSlotRefusal } from "./claude.ts";
 import { codexLoginRefusal, defaultCodexHome, resolveCodexAsync } from "./codex-cli.ts";
 import { resolveCodexContainment } from "./codex-containment.ts";
+import { withPonytail } from "./ponytail.ts";
 
 const WORKER_ENTRY = fileURLToPath(new URL("./codex-worker.ts", import.meta.url));
 const SYSTEM_PROMPT_FILE = "codex-system-prompt.md";
@@ -198,7 +199,7 @@ export function codexSpawnOptions(
 	if (!runDir) throw new NativeDriverError("the Codex CLI worker has no run dir to hold its system prompt (CP_RUN_DIR unset)");
 	const file = join(runDir, SYSTEM_PROMPT_FILE);
 	mkdirSync(runDir, { recursive: true });
-	writeFileSync(file, `${systemPrompt.trimEnd()}\n\n${codexAddendum(env)}\n`, { mode: 0o600 });
+	writeFileSync(file, `${withPonytail(systemPrompt).trimEnd()}\n\n${codexAddendum(env)}\n`, { mode: 0o600 });
 	chmodSync(file, 0o600);
 	const memory = process.env[WORKER_MEMORY_MAX_ENV];
 	const readRoots = env.CP_ROLE === "implementer" ? process.env[READ_ROOTS_ENV] : undefined;

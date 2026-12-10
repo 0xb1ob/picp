@@ -1,5 +1,5 @@
 /**
- * Ponytail (vendor/ponytail, pinned in its pin.json) at level full for every Claude CLI worker; docs/native-drivers.md.
+ * Ponytail (vendor/ponytail, pinned in its pin.json) at level full for every worker; docs/native-drivers.md.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -32,8 +32,11 @@ export function ponytailRuleset(): string {
 		});
 	return [
 		`PONYTAIL MODE ACTIVE — level: ${PONYTAIL_LEVEL}`,
-		`picp loads Ponytail (DietrichGebert/ponytail@${pin.commit}) for every Claude CLI worker; where it conflicts with your role contract or brief, the contract wins.`,
+		`picp loads Ponytail (DietrichGebert/ponytail@${pin.commit}) for every worker; where it conflicts with your role contract or brief, the contract wins.`,
 		"",
 		rules.join("\n").trimEnd(),
 	].join("\n");
 }
+
+/** A role contract with the ruleset appended; throws on a pin mismatch, so the worker never starts. */
+export const withPonytail = (contract: string): string => `${contract.trimEnd()}\n\n${ponytailRuleset()}\n`;

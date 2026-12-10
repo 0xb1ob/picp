@@ -13,7 +13,7 @@ import { isPidAlive } from "../../src/fleet.ts";
 import { MandateStore } from "../../src/mandate.ts";
 import { codexAvailabilityFile, nativeAvailabilityFile } from "../../src/native-availability.ts";
 import { recordRecoveryAttempt } from "../../src/recovery.ts";
-import { AUTH_SENTINEL, codexFixture, type FakeCodexScript, fakeExecuted, fakePids, fakeRpcMethods, fakeScopes, fakeSpawns } from "../harness/codex-mock.ts";
+import { AUTH_SENTINEL, codexFixture, type FakeCodexScript, fakeExecuted, fakePids, fakeRpcMethods, fakeScopes, fakeSpawns, fakeThreads } from "../harness/codex-mock.ts";
 import { FAKE_NATIVE_MODEL, routeNativeModel } from "../harness/claude-mock-provider.ts";
 import { codexWorkerHome, FAKE_CODEX_REF } from "../harness/codex-worker.ts";
 import { startViewer } from "../harness/dashboard.ts";
@@ -57,6 +57,8 @@ test("CX-1a: a codex research job reports once through cp_dispatch, counts token
 	assert.equal(run?.lockdown, "ok", JSON.stringify(run));
 	assert.equal(run?.cost_unknown, true);
 	assert.equal(run?.report_refusals, 1, "the wrong-job report was refused");
+	// The Codex thread's instructions carry the pinned Ponytail ruleset.
+	assert.match(fakeThreads(h.state)[0]?.developerInstructions ?? "", /PONYTAIL MODE ACTIVE — level: full[\s\S]*the contract wins/);
 	assert.equal((JSON.parse(readFileSync(join(h.b.home, paths.envelopeFile(job.id)), "utf8")) as { envelope: { job_id: string } }).envelope.job_id, job.id);
 	// D3: tokens counted, the USD side 0 and marked unknown; the per-job token budget binds, the USD one never does.
 	const status = readRunStatus(h.b.home, job.id);
