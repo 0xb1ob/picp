@@ -1048,30 +1048,36 @@ Recovery: delete `data/gh-read.json`, switch
   CS-1…CS-4 and `tests/e2e/doctor-commit-signing.test.ts` DS-1.
 - **Recovery.** Revert, or have the host stop signing.
 
-## Ponytail (every Claude CLI worker)
+## Ponytail (every worker)
 
 - **What.** [Ponytail](https://github.com/DietrichGebert/ponytail) (MIT, Dietrich Gebert) is a one-prompt skill: the
   smallest complete change, reuse before new code, no unrequested abstraction, never cutting validation, error
   handling or security. Levels: `lite` builds what was asked and names a smaller option; `full` applies the rules;
   `ultra` also pushes back on parts of the request the need does not justify. picp runs `full`.
-- **Where.** `src/drivers/claude-worker.ts`, the one entry every Claude CLI planner, implementer and gate reviewer
-  (cp_gate and cp_review) runs through, appends `ponytailRuleset()` (`src/drivers/ponytail.ts`) to the role contract
-  on every turn, fresh or resumed, and passes `PONYTAIL_DEFAULT_MODE=full` in the CLI child env only. The ruleset is
-  what upstream's SessionStart hook injects at `full`: `SKILL.md` without frontmatter and without the other levels'
-  rows. The role contract precedes it and wins on a conflict. pi and Codex workers are unchanged.
+- **Where.** Every role (planner, implementer, gate reviewer) on every driver gets `ponytailRuleset()`
+  (`src/drivers/ponytail.ts`) after the role contract: `src/drivers/claude-worker.ts` on every Claude CLI turn, fresh or
+  resumed; `codexSpawnOptions` (`src/drivers/codex.ts`) in the Codex thread's instructions, before the role addendum;
+  `WorkerManager` (`src/worker-manager.ts`) in a pi worker's `--append-system-prompt`. Each child env also carries
+  `PONYTAIL_DEFAULT_MODE=full`. The ruleset is what upstream's SessionStart hook injects at `full`: `SKILL.md` without
+  frontmatter and without the other levels' rows. The role contract precedes it and wins on a conflict, so a reviewer's
+  verdict JSON shape and rubric mapping are unchanged.
 - **Why not the plugin.** The upstream Claude plugin activates through hooks: SessionStart runs `git ls-files` for a
   codebase map, writes flag and statusline files into the Claude config dir and asks the model to edit
   `settings.json`; UserPromptSubmit can spawn a detached transcript importer; the `band` module writes CSV rows under
   `~/.config/ponytail/band` and can POST them to a webhook. picp's child policy disables every non-managed hook, and the
   lockdown refuses a loaded plugin or skill, so only the prompt is vendored.
 - **Pin.** `vendor/ponytail/` holds `SKILL.md` and `LICENSE` at the commit in `vendor/ponytail/pin.json`, with each
-  file's git blob and sha256. A `SKILL.md` that no longer matches its sha256 stops the worker's turn, named.
+  file's git blob and sha256. A `SKILL.md` that no longer matches its sha256 stops the worker from starting (Codex, pi)
+  or its turn (Claude), named. `WorkerManager` planning builds the pi prompt for every driver's worker, so a bad pin
+  now throws there first, before a Claude worker starts.
 - **Bump.** Pick an upstream commit; download its tarball (`codeload.github.com/DietrichGebert/ponytail/tar.gz/<sha>`)
   into an empty temp dir; inspect the whole tree for binaries (`.exe`, `.dll`, `.so`, `.node`, `.wasm`: upstream
   ships none) and read every changed hook and script. Copy `skills/ponytail/SKILL.md` and `LICENSE`; set `commit`,
   `version` (`.claude-plugin/plugin.json`), `git_blob` (`git hash-object`, equal to upstream's contents API `sha`)
   and `sha256` in `pin.json`; review the `SKILL.md` diff for new level rows or worked examples.
-- **Pinned by** `tests/e2e/native-worker-tools.test.ts` NP-8a.
+- **Pinned by** `tests/e2e/native-worker-tools.test.ts` NP-8a (Claude), `tests/e2e/codex-worker.test.ts` CX-1a and
+  `tests/e2e/codex-reviewer.test.ts` CX-6a (Codex), `tests/e2e/worker-packages-p8f.test.ts` (pi) and
+  CX-1r in `tests/e2e/codex-worker.test.ts` (a pin mismatch throws).
 - **Recovery.** Revert.
 
 ## Codex CLI workers (C0–C8)

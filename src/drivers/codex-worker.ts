@@ -32,6 +32,7 @@ import type { ItemNotification, TokenUsageUpdatedNotification } from "./codex-pr
 import { type CodexRunControl, type CodexRunUsage, type CodexSpikeResult, type CodexTokenTotals, type CodexToolEvent, runCodexSpike, ZERO_TOTALS } from "./codex-spike.ts";
 import { deleteCodexThread } from "./codex-teardown.ts";
 import { type CodexTranscript, codexTranscript } from "./codex-transcript.ts";
+import { PONYTAIL_ENV } from "./ponytail.ts";
 
 const RUN_TIMEOUT_MS = 24 * 60 * 60_000;
 const env = process.env;
@@ -252,7 +253,7 @@ async function turn(prompt: string): Promise<Turn> {
 				...(ghReadOwners ? { ghReadOwners } : {}),
 			},
 			prompt, ...(env.CP_CODEX_MODEL ? { model: env.CP_CODEX_MODEL } : {}), systemPrompt, hostEnv: env, timeoutMs: RUN_TIMEOUT_MS, signal: abort.signal,
-			scratchDir: session.scratch_dir, control, childEnv: workerChildEnv(), ...(user?.mcp.names.length ? { mcp: user.mcp } : {}), ...(skills.length > 0 ? { skillDirs: skills } : {}),
+			scratchDir: session.scratch_dir, control, childEnv: { ...workerChildEnv(), ...PONYTAIL_ENV }, ...(user?.mcp.names.length ? { mcp: user.mcp } : {}), ...(skills.length > 0 ? { skillDirs: skills } : {}),
 			secretFiles: workerSigning(env, worktree).secrets,
 			...(readRoots.length + siblings.length > 0 ? { readRoots: [...readRoots, ...siblings] } : {}),
 			...(resumed ? { resume: { threadId: session.thread_id as string, ...(session.totals ? { baseline: session.totals } : {}) } } : {}),
