@@ -36,13 +36,13 @@ export function routineClass({ trigger, verdict, ci = [], durable = [], job }: R
 
 /**
  * Every trigger is `routineClass` with its envelope's fleet job; false with the kill switch off, none, or any error.
- * A ci or `proceed` trigger on a job with an integration-hold file is actionable: the PR is merge-ready for a human.
+ * A ci or `proceed` trigger is actionable if any segment job (not per job) has a hold file: fails toward waking.
  */
 export function routineWake(home: string, triggers: readonly WakeTrigger[], jobIds: readonly string[] = []): boolean {
 	if (triggers.length === 0 || !wakeRulesEnabled(home)) return false;
 	try {
 		const ready = triggers.some(({ facts }) => facts.trigger === "ci" || (facts.trigger === "verdict" && facts.verdict === "proceed"));
-		// The file, not get(): a drain holds every job and would make every green CI wake the operator.
+		// A held PR's green CI or pass is merge-ready for a human. The file, not get(): a drain holds every job.
 		if (ready && jobIds.some((id) => existsSync(new IntegrationHolds(home).file(id)))) return false;
 		const fleet = new FleetStore({ home });
 		return triggers.every(({ facts }) => {
