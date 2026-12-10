@@ -4,7 +4,7 @@ import {
 	GRANT_TEMPLATE_MAX_HOURS, isObject, ISO_SECOND, line, lines, manualTrigger, number, object, oneOf,
 	operatorStop, orgReviewConfig, orgReviewMaxReviewers, pattern, SCHEDULE_DELIVERIES, SCHEDULE_ID,
 	SCHEDULE_JOB_KINDS, SCHEDULE_MANDATE_ID, SCHEDULE_SKILLS, subset, text, watchTrigger,
-	type GrantTemplate, type OrgReviewConfig, type Schedule,
+	type Check, type GrantTemplate, type OrgReviewConfig, type Schedule,
 } from "./schedule-core.ts";
 
 export const SCHEDULE_POLICY_SCHEMA_VERSION = 1;
@@ -15,7 +15,11 @@ export type ScheduleMode = (typeof SCHEDULE_MODES)[number];
 const REPORT_EFFECTS: readonly ScheduleEffect[] = ["answer", "board_publish", "report"];
 /** Mirrors THINKING_LEVELS (src/contracts/routing.ts) without a contracts runtime; parity is pinned by tests. */
 export const RUN_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-export interface RunOverrides { model?: string; thinking?: (typeof RUN_THINKING_LEVELS)[number]; parallelism?: number }
+/** Mirrors ROUTING_DRIVERS (src/contracts/routing.ts) without a contracts runtime. */
+export const RUN_DRIVERS = ["pi", "claude", "codex"] as const;
+export interface RunOverrides { model?: string; thinking?: (typeof RUN_THINKING_LEVELS)[number]; driver?: (typeof RUN_DRIVERS)[number]; parallelism?: number }
+/** Saved run defaults: a run override wins, then these, then the pinned role, then routing. */
+export type RunDefaults = Omit<RunOverrides, "parallelism">;
 interface PolicyBase {
 	schedule_id: string;
 	revision: number;
@@ -44,6 +48,7 @@ export interface NativeSchedulePolicy extends PolicyBase {
 	authority: "native";
 	mode: ScheduleMode;
 	kinds: Array<(typeof SCHEDULE_JOB_KINDS)[number]>;
+	run_defaults?: RunDefaults;
 }
 export type SchedulePolicy = LegacySchedulePolicy | NativeSchedulePolicy;
 export const isNativePolicy = (policy: SchedulePolicy | undefined | null): policy is NativeSchedulePolicy => (policy as { authority?: unknown } | undefined | null)?.authority === "native";
@@ -105,7 +110,9 @@ const legacyShape = object({
 	effect_channels: object({ "org_review_approve?": (v, path, errors) => { if (!Array.isArray(v) || v.length !== 1 || v[0] !== "dashboard") errors.push(`${path}: must be exactly [dashboard]`); } }),
 	allowed_actions: subset(GRANT_TEMPLATE_ACTIONS, 8), ask_on: subset(GRANT_TEMPLATE_ASK_ON, 16, GRANT_TEMPLATE_FORCED_ASK_ON),
 });
-const nativeShape = object({ ...commonShape, authority: oneOf(["native"]), mode: oneOf(SCHEDULE_MODES), kinds: subset(SCHEDULE_JOB_KINDS, 2) });
+const runModel: Check =(v, p, e) => { line(200)(v, p, e); if (typeof v === "string" && !/^[^/\s]+\/\S+$/.test(v)) e.push(`${p}: must be provider/model`); };
+const runDefaultsShape = { "model?": runModel, "thinking?": oneOf(RUN_THINKING_LEVELS), "driver?": oneOf(RUN_DRIVERS) };
+const nativeShape = object({ ...commonShape, authority: oneOf(["native"]), mode: oneOf(SCHEDULE_MODES), kinds: subset(SCHEDULE_JOB_KINDS, 2), "run_defaults?": object(runDefaultsShape) });
 
 /** A native pipeline also declares its terminal ship effect; org approval is explicit on cp-org-pr-review only. */
 function nativeEffectErrors(policy: NativeSchedulePolicy): string[] {
@@ -122,6 +129,7 @@ function nativeEffectErrors(policy: NativeSchedulePolicy): string[] {
 	if (needed.some((kind) => !policy.kinds.includes(kind as "ship" | "research"))) errors.push(`/kinds: must include ${needed.join(", ")}`);
 	if (recipe.delivery === "pipeline" && policy.limits.child_jobs < 2) errors.push("/limits/child_jobs: a pipeline admits its anchor and its ship (at least 2)");
 	if (policy.mode === "report-only" && policy.kinds.includes("ship")) errors.push("/kinds: report-only runs admit research jobs only");
+	if (recipe.script_path !== undefined && (policy.run_defaults?.model !== undefined || policy.run_defaults?.thinking !== undefined)) errors.push("/run_defaults: a script_path recipe runs no model: no model or thinking");
 	return errors;
 }
 
@@ -157,17 +165,18 @@ export function schedulePolicyErrors(value: unknown): string[] {
 /** Strict run-only overrides: they never edit the policy or widen its scope or budget. */
 export function runOverrideErrors(value: unknown): string[] {
 	const errors: string[] = [];
-	object({ "model?": (v, p, e) => { line(200)(v, p, e); if (typeof v === "string" && !/^[^/\s]+\/\S+$/.test(v)) e.push(`${p}: must be provider/model`); }, "thinking?": oneOf(RUN_THINKING_LEVELS), "parallelism?": number(1, 32, true) })(value, "", errors);
+	object({ ...runDefaultsShape, "parallelism?": number(1, 32, true) })(value, "", errors);
 	return errors;
 }
 
 /** A native draft derived from the recipe: the narrowest mode, kinds and effects it needs. */
-export function nativePolicyDraft(input: Pick<PolicyBase, "schedule_id" | "project" | "recipe" | "recipe_config" | "trigger" | "limits"> & Partial<Pick<PolicyBase, "model_policy" | "exclusions">>, stamp: Pick<PolicyBase, "revision" | "saved_at" | "saved_by" | "provenance">): NativeSchedulePolicy {
+export function nativePolicyDraft(input: Pick<PolicyBase, "schedule_id" | "project" | "recipe" | "recipe_config" | "trigger" | "limits"> & Partial<Pick<PolicyBase, "model_policy" | "exclusions">> & Pick<NativeSchedulePolicy, "run_defaults">, stamp: Pick<PolicyBase, "revision" | "saved_at" | "saved_by" | "provenance">): NativeSchedulePolicy {
 	const effects: ScheduleEffect[] = [...recipeEffects(input.recipe), ...(input.recipe.delivery === "pipeline" ? ["pull_request" as const] : [])];
 	return structuredClone({
 		...stamp, schedule_id: input.schedule_id, project: input.project, recipe: input.recipe, recipe_config: input.recipe_config, trigger: input.trigger,
 		effects, limits: input.limits, model_policy: input.model_policy ?? { mode: "routing-default" }, exclusions: input.exclusions ?? {},
 		authority: "native", mode: effectsMode(effects), kinds: input.recipe.delivery === "pipeline" ? ["research", "ship"] : [input.recipe.kind],
+		...(input.run_defaults ? { run_defaults: input.run_defaults } : {}),
 	});
 }
 

@@ -9008,11 +9008,15 @@ repository's merge rules apply unchanged; risk is routing and audit information 
 A native run records `start_key` (`dashboard:<request>`, `cp_schedule:<call>`, `slot:<schedule id>@<iso>` or
 `watch:<schedule id>@<iso>`, so two schedules firing in the same second never collide; unique in
 `state/schedule-runs.json`) and `execution` `{requested, effective}`:
-`run_now` overrides `{model?, thinking?, parallelism?}` (provider/model ≤200 chars, a routing thinking level,
-parallelism 1–32; model and thinking refused for a script recipe) are validated before the run exists and
-frozen for it, never written to the policy. A repeated start key returns the original run (`replayed`);
+`run_now` overrides `{model?, thinking?, driver?, parallelism?}` (provider/model ≤200 chars, a routing thinking level,
+a worker CLI `pi`/`claude`/`codex`, parallelism 1–32; model and thinking refused for a script recipe) are validated before the run exists and
+frozen for it, never written to the policy. A native policy may save optional `run_defaults {model?, thinking?, driver?}`
+(`cp_schedule add`; same checks, no model or thinking for a script recipe); each run override wins over its default, so the
+precedence is run override, then `run_defaults`, then the pinned role, then routing. A frozen driver is passed to dispatch as
+the job's explicit driver: a route the home's CLI settings bind elsewhere refuses rather than falling back. A policy
+without `run_defaults` behaves as before; the key is additive, with no migration. A repeated start key returns the original run (`replayed`);
 another start while a run is open is refused (`already_running`). Every member dispatch and review uses the
-run's model (override, else the policy's pinned role, even over an explicit model; else routing) and thinking; dispatch parallelism is
+run's model (override or default, else the policy's pinned role, even over an explicit model; else routing) and thinking; dispatch parallelism is
 `execution.effective.parallelism`, and a full run keeps a queued dispatch at its head. A native run_now needs
 no revision (a stale explicit one refuses) and ignores a supplied operator quote; since PR4 a schedule with no active
 native revision refuses run_now (`run now not recorded: <why>`). The dashboard journals `overrides` on `run_now` requests only.

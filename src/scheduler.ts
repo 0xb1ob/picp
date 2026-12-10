@@ -32,7 +32,7 @@ import { resolveScriptFile, scriptEnv } from "./script-runner.ts";
 import { RUNNER_DELIVERIES } from "./schedule-runner.ts";
 import type { ScheduleRunStore } from "./schedule-runs.ts";
 import { changePolicy, policySchedule, type PolicyAction } from "./schedule-run-fire.ts";
-import { isNativePolicy, type NativeSchedulePolicy, type RunOverrides, type SchedulePolicy } from "./viewer/schedule-policy.ts";
+import { isNativePolicy, type NativeSchedulePolicy, type RunDefaults, type RunOverrides, type SchedulePolicy } from "./viewer/schedule-policy.ts";
 import { nativeAddPolicy, type NativeAddLimits } from "./schedule-native-add.ts";
 import { formatNativeEvent, nativeStart } from "./schedule-native.ts";
 import { nativeMigrationReason } from "./schedule-native-migration.ts";
@@ -60,7 +60,7 @@ export interface ScheduleInput {
 	name: string;
 	project: string;
 	/** The operator's action and per-run caps: the add saves and activates native revision 1. */
-	native: { action: PolicyAction; limits: NativeAddLimits };
+	native: { action: PolicyAction; limits: NativeAddLimits; run_defaults?: RunDefaults };
 	cron?: string;
 	tz?: string;
 	watch_script?: string;
@@ -257,7 +257,7 @@ export class Scheduler {
 			const taken = (schedules: readonly Schedule[]) => { if (schedules.some((entry) => entry.name === schedule.name && entry.project === schedule.project)) throw new SchedulerError(`project ${schedule.project} already has a schedule named ${JSON.stringify(schedule.name)}`); };
 			taken(this.list()); let context: MintContext | Refusal;
 			try { context = this.#ports.mintContext?.(schedule.project) ?? { refusal: "live policy bounds are not wired" }; } catch (error) { context = { refusal: `live policy bounds unreadable (${(error as Error).message})` }; }
-			const policy = refused(context) ? context : nativeAddPolicy({ schedule, limits: native.limits, context, action: native.action, now });
+			const policy = refused(context) ? context : nativeAddPolicy({ schedule, limits: native.limits, ...(native.run_defaults ? { run_defaults: native.run_defaults } : {}), context, action: native.action, now });
 			if (refused(policy)) throw new SchedulerError(`cp_schedule add refused: ${policy.refusal}`);
 			await this.#mutate((schedules) => { taken(schedules); schedules.push(schedule); });
 			try { await runs.savePolicyRevision(policy, { at: isoTimestamp(now), provenance: policy.provenance }); } catch (error) { await this.#mutate((schedules) => { const at = schedules.findIndex((entry) => entry.id === schedule.id); if (at >= 0) schedules.splice(at, 1); }); throw error; }

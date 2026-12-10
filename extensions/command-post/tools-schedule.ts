@@ -26,7 +26,7 @@ import { formatScheduleEvent, formatSchedules, SCHEDULE_SKILLS, type ScheduleEve
 import { type ExtensionDeps, type ParentToolContext, toolContextOf } from "./shared.ts";
 
 import { schedulePolicyView } from "../../src/viewer/schedule-policy-view.ts";
-import { RUN_THINKING_LEVELS } from "../../src/viewer/schedule-policy.ts";
+import { RUN_DRIVERS, RUN_THINKING_LEVELS } from "../../src/viewer/schedule-policy.ts";
 import { startScheduledPipeline } from "../../src/schedule-native.ts";
 import { ReviewRuns } from "../../src/review-runs.ts";
 import { SELF_REVIEW_SKILL } from "../../src/schedule-self-review.ts";
@@ -208,8 +208,13 @@ export function registerScheduleTools(
 		}, { additionalProperties: false, description: "native add: per-run caps; each omitted one comes from the project override, then data/mandate-defaults.json" })),
 		overrides: Type.Optional(Type.Object({
 			model: Type.Optional(Type.String({ description: "model for every stage of this run; must be named in data/routing.json. Omit: routing decides." })),
-			thinking: Type.Optional(StringEnum([...RUN_THINKING_LEVELS])), parallelism: Type.Optional(Type.Integer({ minimum: 1, maximum: 32 })),
-		}, { additionalProperties: false, description: "native run_now only: this run's execution, frozen at start" })),
+			thinking: Type.Optional(StringEnum([...RUN_THINKING_LEVELS])), driver: Type.Optional(StringEnum([...RUN_DRIVERS])),
+			parallelism: Type.Optional(Type.Integer({ minimum: 1, maximum: 32 })),
+		}, { additionalProperties: false, description: "native run_now only: this run's execution, frozen at start; each wins over the saved run_defaults" })),
+		run_defaults: Type.Optional(Type.Object({
+			model: Type.Optional(Type.String({ description: "provider/model named in data/routing.json" })),
+			thinking: Type.Optional(StringEnum([...RUN_THINKING_LEVELS])), driver: Type.Optional(StringEnum([...RUN_DRIVERS], { description: "worker CLI every job runs on, else dispatch refuses" })),
+		}, { additionalProperties: false, description: "native add: saved model, thinking and driver for every run; a run_now override wins" })),
 		cron: Type.Optional(Type.String({ description: "minute hour day-of-month month day-of-week" })),
 		tz: Type.Optional(Type.String({ description: "IANA time zone for cron, e.g. Europe/Warsaw or UTC" })),
 		watch_script: Type.Optional(Type.String({ description: "Tracked repository-relative script for a watch" })),
@@ -230,10 +235,10 @@ export function registerScheduleTools(
 		description:
 			"Saved schedules: `add` a cron line (5 fields + IANA tz), a watch (a tracked script run every N seconds in the project's " +
 			"canonical clone, firing on exit 0 or on changed stdout) or manual (Run now only); `list`, `enable`, `disable`, `remove`; " +
-			"`run_now` fires one schedule now (optional revision and overrides {model, thinking, parallelism}, frozen for that run; no quote); " +
+			"`run_now` fires one schedule now (optional revision and overrides {model, thinking, driver, parallelism}, frozen for that run; no quote); " +
 			"`update` changes a schedule's skill, description, title, kind or delivery under add's rules (refused while a run is open). " +
 			"`policy` previews saved settings; `adopt` (with revision) and `deactivate` require a single-use operator quote naming the schedule. " +
-			"`add` saves a native policy (operator_quote naming the new schedule, optional limits): its saved revision authorizes every run, with no grant, quote or risk ask per run. " +
+			"`add` saves a native policy (operator_quote naming the new schedule, optional limits and run_defaults {model, thinking, driver}): its saved revision authorizes every run, with no grant, quote or risk ask per run. " +
 			"Every run starts under its schedule's active native revision with saved per-run bounds; no fire mints a grant, and a schedule with no active native revision (needs setup, a scope edit or a legacy run to drain) does not fire. " +
 			"answer/board/local fires are dispatched and torn down by the schedule runner " +
 			"in code (an LLM schedule as one short-lived worker with its description as the task, a script_path schedule directly, no model); " +
@@ -262,7 +267,7 @@ export function registerScheduleTools(
 				// No hidden inputs: a parameter outside the schema (a removed opt-in) is refused, never ignored.
 				const unknown = Object.keys(params).filter((key) => !Object.hasOwn(parameters.properties, key));
 				if (unknown.length) throw new Error(`cp_schedule add refused: unknown parameter ${unknown.join(", ")}; a schedule's bounds are its saved policy, with nothing to opt into`);
-				const native = { action: quotedAction(need("operator_quote"), { name: need("name") }, tc, toolCallId), limits: params.limits ?? {} };
+				const native = { action: quotedAction(need("operator_quote"), { name: need("name") }, tc, toolCallId), limits: params.limits ?? {}, ...(params.run_defaults ? { run_defaults: params.run_defaults } : {}) };
 				const added = await s.add({
 					name: need("name"), project: need("project"), native, title: need("title"),
 					kind: need("kind") as JobKind, delivery: need("delivery") as Delivery,
