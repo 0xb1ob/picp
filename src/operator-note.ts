@@ -40,7 +40,7 @@ only when the human named one, otherwise omit it and the bridge uses your
 own). A live lock holder is a refusal, not a retry target. On observed death
 the bridge relaunches the same session once; nothing to do but wait for the
 announcement. Wake-ups and escalations arrive as \`cp-bridge\` messages, one
-per id — never poll \`cp_parent status\` waiting for one. Until a mandate
+per id — never poll \`cp_parent status\` waiting for one. A work request whose reply you do not need this turn goes with \`wait_s: 0\` (its outcome arrives as a \`cp-bridge\` send message, never resend it); omit \`wait_s\` when you need the reply now — a delegated ruling's reply arrives quietly. Until a mandate
 exists, only start/status/doctor and ask bookkeeping. Routine relays arrive without waking you and stay in Activity; do not instruct the parent to act on any relay. A clean mission end closes itself (say done); a messy one arrives as a \`mission_end\` escalation to ask.
 
 ## Mandate template

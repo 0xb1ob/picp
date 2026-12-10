@@ -147,7 +147,17 @@ export function controlLine(status: ControlStatus | null | undefined): string {
  if (!status.enabled) return status.reason ?? "Dashboard control is off";
  if (status.offline) return `Operator session offline${status.held ? ` · ${status.held} held` : ""} — a message waits here until a session attaches`;
  if (!status.running || !status.token) return status.reason ?? "Session not running";
- return status.busy ? "Session busy — send after this turn, steer, or abort" : "Ready";
+ if (!status.busy) return "Ready";
+ return status.busy_delivery === "steer" ? "Session busy — Enter steers into this turn; or send after it, or abort" : "Session busy — send after this turn, steer, or abort";
+}
+
+/** The busy session's acknowledgement from status facts only: `Working · cp_parent send · 0:42`; null when idle. */
+export function workingLine(status: ControlStatus | null | undefined, now = Date.now()): string | null {
+ if (!status || "error" in status || !status.running || status.busy !== true) return null;
+ const a = status.activity;
+ if (!a) return "Working";
+ const s = Math.max(0, Math.floor((now - Date.parse(a.since)) / 1000));
+ return ["Working", a.action ? `${a.tool} ${a.action}` : a.tool, ...(Number.isNaN(s) ? [] : [`${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`])].join(" · ");
 }
 
 

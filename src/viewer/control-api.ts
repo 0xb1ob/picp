@@ -238,6 +238,13 @@ function startUnavailable(options: ControlRouteOptions, can: ControlStatusRespon
 	return can.tmux || can.herdr ? null : `${"reason" in tmux ? tmux.reason : "tmux unavailable"}; herdr ${herdrPath(options) ? "server not running" : "is not on PATH"}`;
 }
 
+/** The bridge's `activity`, only as its own well-formed shape. */
+function activityOf(value: unknown): { activity: NonNullable<ControlStatusResponse["activity"]> } | undefined {
+	const a = value as { tool?: unknown; action?: unknown; since?: unknown } | null;
+	if (!a || typeof a.tool !== "string" || typeof a.since !== "string" || Number.isNaN(Date.parse(a.since))) return undefined;
+	return { activity: { tool: a.tool.slice(0, 80), ...(typeof a.action === "string" ? { action: a.action.slice(0, 40) } : {}), since: a.since } };
+}
+
 function statusBase(now: Date): ControlStatusResponse {
 	return { generated_at: now.toISOString(), enabled: false, running: false, reason: null, token: null, busy: null, pending: null, session_file: null, recent: [], offline: false, held: 0, inbox_token: null, start_unavailable: null, launchers: { tmux: false, herdr: false }, resume: { tmux: false, herdr: false } };
 }
@@ -272,6 +279,8 @@ export async function handleControlStatus(req: IncomingMessage, options: Control
 			...(status.files === true ? { files: true } : {}),
 			...(status.commands === true ? { commands: true } : {}),
 			...(parent ? { parent_restart: parent } : {}),
+			...(activityOf(status.activity) ?? {}),
+			...(status.busy_delivery === "steer" || status.busy_delivery === "queue" ? { busy_delivery: status.busy_delivery } : {}),
 		} satisfies ControlStatusResponse,
 	};
 }

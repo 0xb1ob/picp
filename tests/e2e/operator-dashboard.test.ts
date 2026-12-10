@@ -92,6 +92,8 @@ async function operator(t: TestContext, home: string, name: string, steps: Scrip
 }
 
 const tail = (text: string) => text.split("\n").slice(-2);
+/** `busy_delivery: queue` in data/operator.json: a plain busy-time message is held, as before steer was the default. */
+const holdBusy = (home: string) => { mkdirSync(join(home, LAYOUT.data), { recursive: true }); writeFileSync(join(home, LAYOUT.data, "operator.json"), '{"busy_delivery":"queue"}'); };
 const DC_MARKER = /^\[cp-dashboard dc-\d{14}-[0-9a-f]{8} — from the dashboard; remote\]$/;
 
 // P9d-remote: a paired device's id and JSON-quoted name ride one bridge-written line above a `; remote` marker on live
@@ -166,6 +168,7 @@ async function transcript(s: Awaited<ReturnType<typeof scratch>>, op: { child: P
 // adds it as editor (a later local edit never clears it, a bad device is refused); a restart reloads both, labelled.
 test("P9d-remote-queue: a queued remote message keeps its sender and a remote edit its editor across a session restart", { timeout: 150_000 }, async (t) => {
 	const s = await scratch(t);
+	holdBusy(s.home);
 	let release!: () => void;
 	const busy = new Promise<void>((done) => { release = done; });
 	t.after(() => release());
@@ -450,6 +453,7 @@ const MARK = "\\[cp-dashboard dc-\\d{14}-[0-9a-f]{8} — from the dashboard";
 // carry their ask id, every frame is one journal request line, a rival session or control off opens nothing.
 test("P9e-control: the real bridge's dashboard control delivers, holds, steers, aborts and answers, journaling every frame", { timeout: 180_000 }, async (t) => {
 	const s = await scratch(t);
+	holdBusy(s.home);
 	writeAsks(s.state);
 	const asksBefore = readFileSync(join(s.state, "operator", "asks.jsonl"), "utf8");
 	let release!: () => void;
@@ -477,7 +481,7 @@ test("P9e-control: the real bridge's dashboard control delivers, holds, steers, 
 	const status = await op.send("status", {});
 	assert.ok(status.ok);
 	assert.deepEqual({ ...(status.result as Json), recent: undefined, restart: undefined, parent_restart: undefined },
-		{ busy: false, pending: false, session_file: sessionFile.split("/").pop(), recent: undefined, restart: undefined, parent_restart: undefined, images: true, files: true, remote_provenance: REMOTE_PROVENANCE_VERSION, channel_provenance: 1, commands: true });
+		{ busy: false, pending: false, session_file: sessionFile.split("/").pop(), recent: undefined, restart: undefined, parent_restart: undefined, images: true, files: true, remote_provenance: REMOTE_PROVENANCE_VERSION, channel_provenance: 1, commands: true, busy_delivery: "queue" });
 	assert.deepEqual({ ...(status.result as Json).parent_restart as Json, reason: undefined }, { safe: false, reason: undefined, last: null }, "undrained");
 
 	const hello = await op.send("send", { kind: "message", text: "  hello there  ", peer: "100.64.0.9" });
@@ -572,6 +576,7 @@ test("P9e-control: the real bridge's dashboard control delivers, holds, steers, 
 // and a cancelled or handed-over one is never sent again.
 test("P9e-control-queue: held messages are edited, cancelled and handed over one per settled turn, and survive a restart once", { timeout: 180_000 }, async (t) => {
 	const s = await scratch(t);
+	holdBusy(s.home);
 	writeAsks(s.state);
 	let release!: () => void;
 	const busy = new Promise<void>((done) => { release = done; });
@@ -627,6 +632,52 @@ test("P9e-control-queue: held messages are edited, cancelled and handed over one
 	assert.equal(outcomes(s.journal(), z).includes("injected"), false);
 });
 
+// P9e-control-busy (operator UX options 2 and 3): while a tool runs, the status (bridge op and viewer route) names it
+// with its start and drops it at settle; a plain busy message naming no deliver steers into the running turn by default
+// (no extra turn), and under data/operator.json busy_delivery queue is held until that turn settles, then its own turn.
+test("P9e-control-busy: status names the running tool; a plain busy message steers by default and is held under busy_delivery queue", { timeout: 180_000 }, async (t) => {
+	const s = await scratch(t);
+	const gates = [0, 1].map(() => { let open!: () => void; const until = new Promise<void>((done) => { open = done; }); return { until, open }; });
+	t.after(() => { for (const gate of gates) gate.open(); });
+	const op = await operator(t, s.home, "p9e-busy", [
+		{ kind: "tool_calls", calls: [{ name: "bash", args: { command: "sleep 6" } }] }, { kind: "text", text: "ok" },
+		{ kind: "hang", until: gates[0]!.until }, { kind: "text", text: "ok" },
+		{ kind: "hang", until: gates[1]!.until }, { kind: "text", text: "ok" },
+	]);
+	const status = async () => ((await op.send("status", {})) as { result: Json }).result;
+	const settled = () => op.child.eventsOfType("agent_settled").length;
+	await op.child.prompt("Run the slow tool.");
+	await op.child.waitFor((row) => row.type === "tool_execution_start" && row.toolName === "bash", 30_000);
+	const running = await status();
+	assert.deepEqual([running.busy, running.activity?.tool, running.busy_delivery], [true, "bash", "steer"], JSON.stringify(running));
+	assert.ok(Date.now() - Date.parse(running.activity.since) < 30_000, "since is the call's start");
+	const viewed = await s.get("/api/operator/control?sends=0");
+	assert.deepEqual(viewed.activity, running.activity, "the viewer route passes it through");
+	await waitFor(settled, (n) => n >= 1, { timeoutMs: 30_000, what: "the slow tool's turn" });
+	assert.equal("activity" in await status(), false, "idle reports no activity");
+
+	await op.child.prompt("Begin the busy turn.");
+	await waitFor(() => op.requests().length, (n) => n >= 3, { timeoutMs: 30_000, what: "the busy turn's request" });
+	const steer = await op.send("send", { kind: "message", text: "steer me" });
+	assert.equal(steer.ok && (steer.result as Json).deliver, "steer", JSON.stringify(steer));
+	assert.equal(s.journal().find((row) => row.type === "request" && row.text === "steer me")?.deliver, "steer", "journaled as a steer");
+	gates[0]!.open();
+	await op.seen("steer me\n");
+	await waitFor(settled, (n) => n >= 2, { timeoutMs: 30_000, what: "the busy turn's settle" });
+	await new Promise((done) => setTimeout(done, 1_000));
+	assert.equal(settled(), 2, "the steer joined the running turn: no turn of its own");
+
+	holdBusy(s.home);
+	await op.child.prompt("Begin the second busy turn.");
+	await waitFor(() => op.requests().length, (n) => n >= 5, { timeoutMs: 30_000, what: "the second busy turn's request" });
+	const held = await op.send("send", { kind: "message", text: "hold me" });
+	assert.deepEqual({ ...(held.ok ? held.result as Json : {}), id: undefined }, { id: undefined, state: "queued", deliver: "followUp", editable: true }, "queue: held");
+	assert.equal((await status()).busy_delivery, "queue");
+	gates[1]!.open();
+	await op.seen("hold me\n");
+	await waitFor(settled, (n) => n >= 4, { timeoutMs: 30_000, what: "the held message's own turn" });
+});
+
 // P9e-control-target: a PI_HOME selected.json naming a home whose per-home target file is gone must not keep the
 // operator session off the dashboard: control falls back to the CP_HOME runtime and the viewer sees it running.
 test("P9e-control-target: a selected.json naming a missing per-home target still starts dashboard control on the CP_HOME home", { timeout: 90_000 }, async (t) => {
@@ -645,6 +696,7 @@ test("P9e-control-target: a selected.json naming a missing per-home target still
 test("P9e-control-inbox: the offline inbox and a reloaded queue hand over in time order, once, across starts", { timeout: 180_000 }, async (t) => {
 	for (const order of ["held-first", "inbox-first"] as const) await t.test(order, async (t) => {
 		const s = await scratch(t);
+		holdBusy(s.home);
 		writeAsks(s.state);
 		const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
 		// The inbox ranks at its oldest line, a stale one included, so only inbox-first carries the >24 h line.

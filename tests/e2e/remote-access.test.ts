@@ -498,6 +498,9 @@ const controlToken = async (s: Stack, cookie: string, key: "token" | "inbox_toke
 test("P12-control: a Full-control device's send reaches the real operator session stamped with its device; refusals reach nothing", { timeout: 120_000 }, async (t) => {
 	const s = await stack(t);
 	const full = await s.pair("Laptop"), view = await s.pair("Phone", "view");
+	// The held (queued) message below is the subject: keep busy-time messages queued, not steered.
+	mkdirSync(join(s.home, LAYOUT.data), { recursive: true });
+	writeFileSync(join(s.home, LAYOUT.data, "operator.json"), '{"busy_delivery":"queue"}');
 	const provider = await MockProvider.start();
 	let release!: () => void;
 	const busy = new Promise<void>((done) => (release = done));

@@ -1252,7 +1252,9 @@ resume to `cp-parent-<ms>-<uuid8>.jsonl` (returned as `archivedFile`; a failed r
 `cp-parent.jsonl` in `cp-parent-control.json`, resets the context tokens and cost, and starts clean there.
 `cp_parent send` writes prose over RPC and returns a `BRIDGE_RECEIPT_LEVELS`
 level, its `send_id`, and the reply when the turn settles honestly within the
-wait. `cp_parent status` reports alive, pid, session file, last reply time,
+wait: `wait_s` seconds (0-120), default 120 (`DEFAULT_BRIDGE_SETTLE_MS`); `wait_s: 0` returns `pending` at once and the
+outcome arrives as the `send` relay below. A send made with a wait below the default is stored `short_wait: true`. An
+operator session started before this parameter existed needs Restart session to see it. `cp_parent status` reports alive, pid, session file, last reply time,
 open escalations from the store, and `sends` (each unobserved send, plus the
 last 10 observed, with its state and receipt level). `sessionFileOnDisk` is false while the session file is
 not yet written (after a rotation, until the parent replies): the path is where history will go, not history.
@@ -1529,8 +1531,8 @@ Ceilings: `PARENT_SEND_MAX_ATTEMPTS`
 `landed` send with no reply since landing. **Every send is bounded** (cp-6fyl B1):
 `ParentDelivery.sweep` runs on the host's 60 s relay tick whether or not a parent
 is running — it expires stale queued sends, ends long-landed ones, and gives a
-send still not terminal `SEND_NOTICE_SECONDS` (600) after `queued_at` exactly one
-`error` relay (`send <id> still <state> after <m> min: parent not running |
+send still not terminal `SEND_NOTICE_SECONDS` (600) after `queued_at` — `SHORT_WAIT_NOTICE_SECONDS` (180) for a
+`short_wait` send — exactly one `error` relay (an error relay starts an operator turn) (`send <id> still <state> after <m> min: parent not running |
 parent busy | landed, awaiting reply`), persisted as `pending_notice_at` so a
 restart never repeats it. Each outcome then reaches `owner_observed` (sync tool
 result, or its relay acked in the operator relay outbox below) or an
@@ -1540,7 +1542,7 @@ has no confirmed landing — each keeps its cause (picp-4by). A fresh bridge (an
 operator restart) drains the same file and re-emits settled outcomes a dead
 operator session never observed. Session shutdown keeps pending sends; a
 corrupt outbox refuses `cp_parent start`, naming the file. Downgrade: an older
-binary's strict read rejects a sends file carrying `pending_notice_at`, exactly like
+binary's strict read rejects a sends file carrying `pending_notice_at` or `short_wait`, exactly like
 `outer_retry_attempts` below. The restart gate (`readParentSendOutboxForRestart`) drops unknown keys first, so a newer optional field cannot by itself block restart. Every other read, including `cp_parent start`, still rejects the file.
 
 **Transient retry budget.** The H1 outer ladder (`OUTER_RETRY_DELAYS_MS`,
@@ -6757,7 +6759,11 @@ port keeps serving `/boards/` unchanged.
 into the session with `pi.sendUserMessage` — exactly what the human could type at the CLI, and nothing more. Text
 is literal (`expandPromptTemplates` is never set, so no slash command, template or skill), idle is a new prompt,
 busy is the dashboard queue below (Send after this turn) or `deliverAs: "steer"` (Steer now), and Abort turn calls
-`ctx.abort()`. A click on option *Keep* of open ask `ask-abcd` sends `ask-abcd: Keep` (the reply the Awaiting
+`ctx.abort()`. A busy-time message whose frame names no `deliver` (not a click, a command or a channel message) is a
+steer unless `data/operator.json` `busy_delivery` is `"queue"` (any other value, or no file, is `steer`, read per
+request); the `status` op reports it as `busy_delivery`, and the composer's Enter follows it (the ⋯ menu offers the
+other way). The `status` op also reports `activity` `{tool, action?, since}` while a tool call the bridge saw start is
+running (cleared at its end and at settle; the Claude CLI operator fires it for the `cp` tools only). A click on option *Keep* of open ask `ask-abcd` sends `ask-abcd: Keep` (the reply the Awaiting
 screen copies). Every injected message ends with one marker line, `[cp-dashboard dc-… — from the dashboard]`
 (a click adds `; ask=<id>`), so the transcript shows it tagged `dashboard`. **A click is the human's answer, never
 an authorization**: it never calls `cp_decide`, a `cp_parent` action or the parent host, and never writes

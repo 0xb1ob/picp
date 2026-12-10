@@ -66,6 +66,9 @@ export function OperatorComposer({control, draft, reference, chat}: {control:Con
  // Held while offline; disabled while a started session comes up or a restart runs, so nothing races its first live token.
  const sending = (!control.pending && control.delivery?.state === "sending") || control.starting?.state === "starting" || restartInFlight(control.restarting);
  const busy = ready && status.running && status.busy === true;
+ // Enter while busy follows the session's busy_delivery; the ⋯ menu offers the other way.
+ const steers = ready && status.busy_delivery === "steer";
+ const busyDeliver = steers ? "steer" : "followUp";
  const upload = controlImages(status) || controlFiles(status) ? control.upload : undefined;
  const images = attachments.flatMap(a => a.state === "ready" && a.id && !a.text ? [a.id] : []);
  const files = attachments.flatMap(a => a.state === "ready" && a.id && a.text ? [a.id] : []);
@@ -207,7 +210,7 @@ export function OperatorComposer({control, draft, reference, chat}: {control:Con
  };
  const line = deliveryLine(control.delivery);
  const flagged = control.delivery?.state === "failed" || !!control.delivery?.reason;
- const sendLabel = command ? `Submit /${command.name}` : busy ? "Send after this turn" : "Send";
+ const sendLabel = command ? `Submit /${command.name}` : busy ? steers ? "Steer now" : "Send after this turn" : "Send";
  return <section class="operator-composer" aria-label="Message the operator session"
   onDragOver={e => { if (upload && !sending && e.dataTransfer?.types.includes("Files")) e.preventDefault(); }}
   onDrop={e => { if (!upload || sending || !e.dataTransfer?.files.length) return; e.preventDefault(); attach([...e.dataTransfer.files]); }}>
@@ -254,7 +257,7 @@ export function OperatorComposer({control, draft, reference, chat}: {control:Con
       if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") { e.preventDefault(); choose(highlighted); return; }
       if (e.key === "Escape") { e.preventDefault(); setClosed(true); return; }
      }
-     if (e.key !== "Enter" || e.shiftKey) return; e.preventDefault(); send(busy ? "followUp" : undefined); }}/>
+     if (e.key !== "Enter" || e.shiftKey) return; e.preventDefault(); send(busy ? busyDeliver : undefined); }}/>
    </div>
    <div class="operator-composer-footer">
    {/* The paperclip always leads the footer; disabled, its title says why it cannot attach now. */}
@@ -269,11 +272,11 @@ export function OperatorComposer({control, draft, reference, chat}: {control:Con
    {busy && <details class="operator-composer-more" ref={menu} onToggle={() => setConfirmAbort(false)}>
     <summary aria-label="Steer or abort" title="Steer or abort"><Icon name="more"/></summary>
     <div class="operator-composer-menu">
-     <button type="button" disabled={!canSend || !!command} onClick={() => { send("steer"); closeMenu(); }}>Steer now</button>
+     <button type="button" disabled={!canSend || !!command} onClick={() => { send(steers ? "followUp" : "steer"); closeMenu(); }}>{steers ? "Send after this turn" : "Steer now"}</button>
      <button type="button" class="operator-composer-abort" disabled={sending} onClick={abort}>{confirmAbort ? "Tap again to abort" : "Abort turn"}</button>
     </div>
    </details>}
-   <button type="button" class="operator-composer-send" aria-label={sendLabel} title={sendLabel} disabled={command ? !commandReady : !canSend} onClick={() => send(busy ? "followUp" : undefined)}><Icon name="send"/></button>
+   <button type="button" class="operator-composer-send" aria-label={sendLabel} title={sendLabel} disabled={command ? !commandReady : !canSend} onClick={() => send(busy ? busyDeliver : undefined)}><Icon name="send"/></button>
    </div>
   </div>}
   {ready && mentions.known.length > 0 && <ul class="operator-composer-mentions" aria-label="Skills mentioned">{mentions.known.map(name => <li key={name}><code>@{name}</code></li>)}</ul>}

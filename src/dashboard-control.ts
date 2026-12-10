@@ -6,12 +6,13 @@
  * (src/viewer/control-api.ts). No new network listener: with no operator session there is no socket.
  *
  * Frames are NDJSON `{v, token, id, op, args}`; a wrong socket token closes the connection. Ops:
- *  - `status` → busy, pending, session file, last outcomes (no side effect, no journal line);
+ *  - `status` → busy, pending, session file, last outcomes, running tool, busy_delivery (no side effect, no journal);
  *  - `send` → a composer message or a decision-card click, injected as a **user message**, exactly what the
  *    human could type: never a `cp_decide`, never a parent call, never a write to the ask journal;
  *  - `send_images` → a composer message with image attachments (src/viewer/uploads.ts ids): each upload is read,
  *    resized by `prepareImage` and injected as image parts (`userMessageContent`); only a bridge with `prepareImage`
  *    knows the op, so an older one answers `unknown op` and the viewer asks for a restart instead of dropping images;
+ *  - a busy-time message that names no `deliver` is a steer unless `busy_delivery` is `queue` (port `busyDelivery`);
  *  - cp-y43c: a composer message (not a steer) while the session is busy, or behind one, is **queued by the dashboard**,
  *    not given to pi: `outcome queued`, then each settled turn (`settled()`) hands over the oldest one
  *    (`injected` journaled first). `queue_edit` / `queue_cancel` change it until then (control-queue.ts);
@@ -89,6 +90,8 @@ export interface ControlPorts {
 	parentRestartState?(): { safe: boolean; reason: string; last: string | null };
 	/** Full match S6: a dashboard command's text (src/dashboard-commands.ts); absent: `command` is an unknown op. */
 	command?(args: Record<string, unknown>): CommandResult;
+	/** `data/operator.json` `busy_delivery`: how a busy-time message that names no `deliver` goes; absent: queue. */
+	busyDelivery?(): "steer" | "queue";
 }
 
 export interface ControlOutcome { id: string; kind: ControlKind; state: string; at: string; reason: string | null; ask_id: string | null }
@@ -100,6 +103,9 @@ export interface DashboardControl {
 	observe(message: unknown): void;
 	/** cp-y43c: a turn settled; re-hand a dropped handoff, else hand the oldest queued message over (one per turn). */
 	settled(): void;
+	/** The running tool call `status` reports as `activity` ({tool, action, since}) until it ends or the turn settles. */
+	toolStarted(event: { toolCallId: string; toolName: string; args: unknown }): void;
+	toolEnded(toolCallId: string): void;
 	stop(): void;
 }
 
@@ -157,6 +163,7 @@ export async function startDashboardControl(options: StartOptions): Promise<{ st
 	const token = randomBytes(32).toString("hex");
 	const csrf = randomBytes(32).toString("hex");
 	const recent: ControlOutcome[] = [];
+	let activity: { id: string; tool: string; action?: string; since: string } | null = null;
 	/** Injected requests not yet seen in the session, by id. */
 	type Open = { kind: ControlKind; askId: string | null; peer: string | null; seen?: () => void };
 	const open = new Map<string, Open>();
@@ -222,7 +229,9 @@ export async function startDashboardControl(options: StartOptions): Promise<{ st
 		const images = withImages && (args.images !== undefined || !withFiles) ? (Array.isArray(args.images) ? args.images.slice(0, UPLOAD_MAX_PER_MESSAGE + 1).map((image) => String(image).slice(0, 64)) : []) : undefined;
 		const files = withFiles ? (Array.isArray(args.files) ? args.files.slice(0, UPLOAD_MAX_PER_MESSAGE + 1).map((file) => String(file).slice(0, 64)) : []) : undefined;
 		const idle = ports.isIdle();
-		const deliverAs = kind === "abort" || idle ? undefined : !command && args.deliver === "steer" ? "steer" : "followUp";
+		// A plain message naming no `deliver` follows busy_delivery; a channel message keeps the queue its thread reports.
+		const steer = !command && (args.deliver === "steer" || (kind === "message" && args.deliver === undefined && args.channel === undefined && ports.busyDelivery?.() === "steer"));
+		const deliverAs = kind === "abort" || idle ? undefined : steer ? "steer" : "followUp";
 		const deliver: ControlDeliver = kind === "abort" ? "abort" : deliverAs ?? "prompt";
 		// PR 1c: the viewer's remote gate names the paired device; a malformed one is journaled bare, then refused below.
 		const remote = remoteDevice(args.remote);
@@ -485,7 +494,9 @@ export async function startDashboardControl(options: StartOptions): Promise<{ st
 		if (frame.op === "hello") return { ok: true, result: { pid: process.pid, protocol: CONTROL_PROTOCOL } };
 		if (frame.op === "status") {
 			const file = ports.sessionFile();
-			return { ok: true, result: { busy: !ports.isIdle(), pending: ports.hasPendingMessages(), session_file: file ? basename(file) : null, recent: [...recent], restart: restartState({ ports, stateDir, open, clicks }), files: true, remote_provenance: REMOTE_PROVENANCE_VERSION, channel_provenance: CHANNEL_PROVENANCE_VERSION, ...(ports.prepareImage ? { images: true } : {}), ...(ports.parentRestartState ? { parent_restart: ports.parentRestartState() } : {}), ...(ports.command ? { commands: true } : {}) } };
+			return { ok: true, result: { busy: !ports.isIdle(), pending: ports.hasPendingMessages(), session_file: file ? basename(file) : null, recent: [...recent], restart: restartState({ ports, stateDir, open, clicks }), files: true, remote_provenance: REMOTE_PROVENANCE_VERSION, channel_provenance: CHANNEL_PROVENANCE_VERSION, ...(ports.prepareImage ? { images: true } : {}), ...(ports.parentRestartState ? { parent_restart: ports.parentRestartState() } : {}), ...(ports.command ? { commands: true } : {}),
+				...(activity ? { activity: { tool: activity.tool, ...(activity.action ? { action: activity.action } : {}), since: activity.since } } : {}),
+				...(ports.busyDelivery ? { busy_delivery: ports.busyDelivery() } : {}) } };
 		}
 		if (frame.op === "send" || frame.op === "abort") return request(args, frame.op);
 		// A bridge without prepareImage answers `unknown op send_images`: the viewer says restart, never drops the images.
@@ -605,7 +616,15 @@ export async function startDashboardControl(options: StartOptions): Promise<{ st
 			}
 		},
 		settled() {
+			activity = null;
 			settle(true);
+		},
+		toolStarted({ toolCallId, toolName, args }) {
+			const action = (args as { action?: unknown } | null)?.action;
+			activity = { id: toolCallId, tool: toolName, ...(typeof action === "string" ? { action: action.slice(0, 40) } : {}), since: now().toISOString() };
+		},
+		toolEnded(toolCallId) {
+			if (activity?.id === toolCallId) activity = null;
 		},
 		stop() {
 			if (stopped) return;

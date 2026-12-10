@@ -380,9 +380,10 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
 - **Composer** (`components/OperatorComposer.tsx`): one row — an auto-growing textarea
   (16,000 characters; one line, up to about five before it scrolls; the placeholder
   carries the hint; the paperclip leads the footer) and a round send button that does what Enter does. While the
-  session is busy a ⋯ menu beside it holds `Steer now` and `Abort turn` (abort
-  needs a second, confirming tap). Enter sends — after this turn while the session
-  is busy, a plain send while it is idle — and Shift+Enter starts a new line
+  session is busy a ⋯ menu beside it holds the other busy delivery and `Abort turn` (abort
+  needs a second, confirming tap). Enter sends — while the session is busy it follows the status `busy_delivery`
+  (`steer`, the default: a steer into the running turn, the menu offering `Send after this turn`; `queue` or an older
+  bridge: after this turn, the menu offering `Steer now`), a plain send while it is idle — and Shift+Enter starts a new line
   (Ctrl/Cmd+Enter does the same as Enter; Enter never sends while an IME is
   composing). The text arrives in the
   session as a user message, literally (no slash commands or templates; a prepared Composer menu command is the one
@@ -945,7 +946,8 @@ meta line renders. `--stage rollup` captures it collapsed and opened at 1440 and
 line or a doubled chip.
 
 The conversation header (chat v2) shows the avatar, the name and one state line from recorded facts only: the operator
-transcript reads `GET /api/operator/control` (`busy` true/false is Working/Idle, a missing `busy` is "Status unknown",
+transcript reads `GET /api/operator/control` (`busy` true/false is Working/Idle — Working names the status `activity`,
+`Working · cp_parent send · 0:42`, and a queued bubble adds `Working · … · lands after this turn` — a missing `busy` is "Status unknown",
 an unreadable status says so, an older file is "Historical transcript"), then the session's recorded model and ctx;
 the parent and workers keep their recorded phase. The file picker and *Tools N* sit in the ⋮ menu. The composer is
 one rounded box at 900 px and up: the field over the paperclip (disabled, its title saying why, while the session
