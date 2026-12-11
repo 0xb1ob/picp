@@ -1134,6 +1134,38 @@ test("P17-live-reply: a busy session's streaming reply shows as a provisional bu
 	assert.doesNotMatch(tab.text(), /NOT-SHOWN/);
 });
 
+// Given a busy session and a chat tab whose /api/stream is live, When the bridge's reply grows, a tool starts, the
+// reply resumes and the turn settles, Then the bubble follows each change with no status re-read while it grows.
+// Fails on base: growth waits for the 1 s poll, which this asserts never ran.
+test("P17-live-reply-push: the live reply arrives over the page's stream, with no busy poll, and clears on a tool and settle", { timeout: 120_000 }, async (t) => {
+	const d = await dashboard(t);
+	const transcript = join(d.home, "operator-transcript.jsonl");
+	write(transcript, "");
+	write(operatorSessionsFile(join(d.stateDir, "sessions")), `${JSON.stringify({ at: AT, session_file: transcript })}\n`);
+	let busy = true;
+	const session = await operatorSession(t, d.stateDir, () => !busy);
+	session.control.replyUpdated("Checking **three** jobs");
+	const tab = await openTab(t, d.port, OPERATOR, new Map(), undefined, {}, false, { liveStream: true });
+	await tab.find(".session-live-reply", (el) => el.textContent === "Checking three jobs");
+	// A `reply` frame (an event that is not a logged `refresh`) has arrived: from here the push carries the reply.
+	await until(() => tab.streams.reduce((n, s) => n + s.events - s.data.length, 0), (n) => n >= 1, "the first reply frame");
+	// The composer's own read, the only one the poll makes; a stream reopening for a new view refreshes it at most once.
+	const reads = () => tab.requests.filter((r) => r.path === "/api/operator/control").length;
+	const before = reads();
+	session.control.replyUpdated("Checking **three** jobs and one PR");
+	await tab.find(".session-live-reply", (el) => el.textContent === "Checking three jobs and one PR", 5_000);
+	await new Promise((done) => setTimeout(done, 4_000));
+	assert.ok(reads() - before <= 1, `no busy poll while the reply grows (${reads() - before} composer status reads)`);
+	session.control.toolStarted({ toolCallId: "call-1", toolName: "bash", args: {} });
+	await until(() => tab.$(".session-live-reply"), (el) => el === null, "the bubble gone at a tool start", 5_000);
+	session.control.replyUpdated("After the tool");
+	await tab.find(".session-live-reply", (el) => el.textContent === "After the tool", 5_000);
+	busy = false;
+	session.control.settled();
+	await until(() => tab.$(".session-live-reply"), (el) => el === null, "the bubble gone at settle", 5_000);
+	await tab.waitText(/Ready/, 5_000);
+});
+
 test("P17-composer-start: offline the composer holds a message and offers each launcher; Start in tmux opens the composer once a session serves", { timeout: 180_000 }, async (t) => {
 	const box = toolbox(t, ["tmux", "herdr"]);
 	box.reply({ "herdr status server": { stdout: JSON.stringify({ status: "running", running: true }) } });

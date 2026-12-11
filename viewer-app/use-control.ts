@@ -1,11 +1,22 @@
-import { useEffect, useRef, useState } from "preact/hooks";
-import type { SessionEntry } from "../src/viewer/api-types.ts";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { ControlStatusResponse, SessionEntry } from "../src/viewer/api-types.ts";
 import { ALREADY_SENT, canStart, type ControlBody, controlFiles, controlImages, type ControlStatus, type ControlView, controlReady, controlToken, type Delivery, type Launcher, LIVE_REPLY_POLL_MS, newClientId, queueControl, type QueueOutcome, readControl, sendControl, START_HINTS, START_WAIT_MS, type Starting, startOperator, uploadImage } from "./control.ts";
 import type { ControlCommandBody } from "../src/viewer/api-types.ts";
 import { restartInFlight } from "./restart-control.ts";
 import { useRestart } from "./use-restart.ts";
 import { emptyPending, readPending, reconcilePending, rememberPending, type PendingState } from "./pending-sends.ts";
 import { fetchSkills, type SkillCatalog } from "./skills.ts";
+import { liveStreamFor } from "./live-stream.ts";
+import type { Stream } from "./resource.ts";
+
+type Reply = NonNullable<ControlStatusResponse["reply"]>;
+const replyFrame = (data: unknown): { reply: Reply | null } | undefined => {
+ let value: unknown;
+ try { value = JSON.parse(String(data)); } catch { return undefined; }
+ if (value === null) return { reply: null };
+ const r = value as { text?: unknown; since?: unknown };
+ return typeof value === "object" && typeof r.text === "string" && typeof r.since === "string" ? { reply: { text: r.text, since: r.since } } : undefined;
+};
 
 /**
  * The Full transcript's dashboard control: reads `/api/operator/control` on mount and on every refresh of the
@@ -18,6 +29,8 @@ export function useControl(active: boolean, refreshKey: string | null, entries: 
  const [generation, setGeneration] = useState(0);
  const [starting, setStarting] = useState<Starting | null>(null);
  const [pending, setPending] = useState<PendingState>(()=>composer ? readPending() : emptyPending());
+ // The last `reply` frame from the page's open stream; null until one arrives there (no push: the poll below).
+ const [pushed, setPushed] = useState<{ reply: Reply | null } | null>(null);
  const requests = useRef<Promise<unknown>>(Promise.resolve());
  const skillList = useRef<Promise<SkillCatalog> | null>(null);
  const updatePending = (change: (value: PendingState)=>PendingState) => setPending(value=>rememberPending(change(value)));
@@ -32,12 +45,41 @@ export function useControl(active: boolean, refreshKey: string | null, entries: 
   void readControl(fetcher, controller.signal, composer).then(value => { if (!controller.signal.aborted) setStatus(value); });
   return () => controller.abort();
  }, [active, refreshKey, generation]);
- // A streaming reply moves no watched file, so only a re-read of the status shows it.
+ // The live reply rides the page's shared /api/stream; a quick-tunnel page has no SSE and keeps the poll.
  useEffect(() => {
-  if (!active || !composer || !status || "error" in status || !status.running || status.busy !== true) return;
+  if (!active || !composer || document.querySelector('meta[name="cp-refresh"]')?.getAttribute("content") === "poll") return;
+  let stream: Stream | null = null;
+  const onReply = (event: Event) => {
+   const frame = replyFrame((event as MessageEvent).data);
+   if (!frame) return;
+   setPushed(frame);
+   // A cleared reply (a tool, a new message, settle): re-read once so Working/Idle and the activity stay fresh.
+   if (frame.reply === null) setGeneration(value => value + 1);
+  };
+  const onError = () => setPushed(null);
+  const sync = () => {
+   if (document.hidden) { stream?.close(); stream = null; setPushed(null); return; }
+   if (stream) return;
+   stream = liveStreamFor("/api/stream?views=sessions");
+   stream.addEventListener("reply", onReply);
+   stream.addEventListener("error", onError);
+  };
+  sync();
+  document.addEventListener("visibilitychange", sync);
+  return () => { document.removeEventListener("visibilitychange", sync); stream?.close(); setPushed(null); };
+ }, [active, composer]);
+ const live = pushed !== null && !!status && !("error" in status) && status.running;
+ // The fallback when the stream carries no reply: a quick tunnel, a closed stream or an older bridge.
+ useEffect(() => {
+  if (!active || !composer || live || !status || "error" in status || !status.running || status.busy !== true) return;
   const timer = setTimeout(() => setGeneration(value => value + 1), LIVE_REPLY_POLL_MS);
   return () => clearTimeout(timer);
- }, [active, composer, status]);
+ }, [active, composer, status, live]);
+ const withReply = useMemo((): ControlStatus | null => {
+  if (!live || !pushed || !status || "error" in status) return status;
+  const { reply: _fetched, ...rest } = status;
+  return pushed.reply ? { ...rest, reply: pushed.reply } : rest;
+ }, [live, pushed, status]);
  useEffect(() => {
   if (!active || starting?.state !== "starting") return;
   const via = starting.via ?? "tmux";
@@ -136,5 +178,5 @@ export function useControl(active: boolean, refreshKey: string | null, entries: 
  const cardDelivery = visible?.findLast(item=>item.ask_id !== null);
  // The `@` catalogue: fetched lazily on the first mention, once per mount.
  const skills = controlReady(status) ? () => (skillList.current ??= fetchSkills(fetcher)) : undefined;
- return {status, delivery: cardDelivery ?? shown, send, ...(composer ? {pending:visible,pending_error:pending.error,retry,discard,edit,cancel,command} : {}), starting, start, restarting, restart, ...(upload ? {upload} : {}), ...(skills ? {skills} : {})};
+ return {status: withReply, delivery: cardDelivery ?? shown, send, ...(composer ? {pending:visible,pending_error:pending.error,retry,discard,edit,cancel,command} : {}), starting, start, restarting, restart, ...(upload ? {upload} : {}), ...(skills ? {skills} : {})};
 }

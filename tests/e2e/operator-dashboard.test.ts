@@ -2,6 +2,7 @@
  * operator session (provider requests, the viewer's transcript) and as the viewer projects them back (pending sends). */
 import assert from "node:assert/strict";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { type AddressInfo, createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -53,7 +54,7 @@ async function scratch(t: TestContext) {
 		return await response.json() as Json;
 	};
 	const journal = (): Json[] => existsSync(controlJournalFile(state)) ? readFileSync(controlJournalFile(state), "utf8").trim().split("\n").filter(Boolean).map((row) => JSON.parse(row)) : [];
-	return { home: home.path, state, get, journal };
+	return { home: home.path, state, port, get, journal };
 }
 
 /** The operator's own pi session with the real cp-bridge, not waiting for its dashboard control. */
@@ -708,6 +709,56 @@ test("P9e-live-reply: status reports the streaming reply before the message ends
 	open();
 	await op.child.waitFor(() => op.child.eventsOfType("agent_settled").length >= 1, 30_000);
 	await statusWhere((row) => !("reply" in row) && row.busy === false, "the reply dropped at settle");
+});
+
+// P9e-live-reply-push: real pi + cp-bridge push each change of the reply over the viewer's /api/stream as `event: reply`
+// frames, cleared (`null`) at a tool start, a new message and settle; never journaled, and never on a stream the status
+// route would refuse (a local viewer without --require-tailnet). The status op names the tool, no reply, while it runs.
+test("P9e-live-reply-push: the reply is pushed as stream frames and cleared at a tool, a message and settle", { timeout: 120_000 }, async (t) => {
+	const s = await scratch(t);
+	let open!: () => void;
+	const until = new Promise<void>((done) => { open = done; });
+	t.after(() => open());
+	const op = await operator(t, s.home, "p9e-live-reply-push", [
+		{ kind: "tool_calls", text: "PUSH-TOOL-SOON", calls: [{ name: "bash", args: { command: "sleep 3" } }] },
+		{ kind: "partial", text: "PUSH-ONE so far", until, rest: "" },
+		{ kind: "text", text: "PUSH-TWO" },
+	]);
+	const status = async () => ((await op.send("status", {})) as { result: Json }).result;
+	const sse = (port: number) => {
+		let raw = "";
+		const req = request(`http://127.0.0.1:${port}/api/stream?views=sessions`, (res) => { res.setEncoding("utf8"); res.on("data", (chunk: string) => { raw += chunk; }); });
+		req.on("error", () => {});
+		req.end();
+		t.after(() => req.destroy());
+		return { raw: () => raw, texts: () => [...raw.matchAll(/event: reply\ndata: (.*)\n\n/g)].map((m) => (JSON.parse(m[1]!) as { text?: string } | null)?.text ?? null) };
+	};
+	const pushed = sse(s.port);
+	const ungated = createViewer({ home: s.home, stateDir: s.state, host: "127.0.0.1", port: 0, log: () => {}, operatorStart: { tmux: null, herdr: null } });
+	await new Promise<void>((done) => ungated.listen(0, "127.0.0.1", done));
+	t.after(() => ungated.close());
+	const refused = sse((ungated.address() as AddressInfo).port);
+	await waitFor(() => pushed.texts(), (texts) => texts.length >= 1, { timeoutMs: 30_000, what: "the watch's first frame" });
+	await waitFor(() => refused.raw(), (raw) => raw.includes("event: refresh"), { timeoutMs: 30_000, what: "the ungated stream open" });
+	const after = (text: string) => { const texts = pushed.texts(); const at = texts.indexOf(text); return at < 0 ? undefined : texts.slice(at + 1); };
+
+	await op.child.prompt("Go.");
+	await op.child.waitFor((row) => row.type === "tool_execution_start" && row.toolName === "bash", 30_000);
+	const running = await status();
+	assert.deepEqual([running.activity?.tool, "reply" in running], ["bash", false], `a tool start clears the reply: ${JSON.stringify(running)}`);
+	await waitFor(() => after("PUSH-TOOL-SOON"), (rest) => rest?.[0] === null, { timeoutMs: 30_000, what: "the tool's clear frame" });
+
+	await waitFor(() => pushed.texts(), (texts) => texts.includes("PUSH-ONE so far"), { timeoutMs: 30_000, what: "the held reply's frame" });
+	assert.equal((await status()).reply?.text, "PUSH-ONE so far", "push and pull agree");
+	assert.ok((await op.send("send", { kind: "message", text: "PUSH-STEER", deliver: "steer" })).ok);
+	open();
+	await op.seen("PUSH-STEER");
+	await op.child.waitFor(() => op.child.eventsOfType("agent_settled").length >= 1, 30_000);
+	await waitFor(() => pushed.texts().slice(-2), (last) => last[0] === "PUSH-TWO" && last[1] === null, { timeoutMs: 30_000, what: "the settle's clear frame" });
+	assert.equal(after("PUSH-ONE so far")?.[0], null, `a new message clears the reply: ${JSON.stringify(pushed.texts())}`);
+
+	assert.doesNotMatch(JSON.stringify(s.journal()), /PUSH-(TOOL|ONE|TWO)/, "reply text is never journaled");
+	assert.doesNotMatch(refused.raw(), /event: reply/, "a stream the status route refuses carries no reply");
 });
 
 // P9e-control-target: a PI_HOME selected.json naming a home whose per-home target file is gone must not keep the

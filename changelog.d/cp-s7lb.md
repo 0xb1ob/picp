@@ -1,0 +1,1 @@
+- The dashboard chat's live reply is pushed over the page's stream instead of a 1 s status poll (kept as the fallback); a running operator session needs Restart session to pick it up.
