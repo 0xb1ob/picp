@@ -1,7 +1,6 @@
 import type { ComponentChild } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { AwaitingDetail, JobResponse, JobsResponse, SessionsResponse, ViewerJob } from "../../src/viewer/api-types.ts";
-import type { ControlView } from "../control.ts";
+import type { JobResponse, JobsResponse, SessionsResponse, ViewerJob } from "../../src/viewer/api-types.ts";
 import { matchesProject, type ProjectSelection, selectionHash, selectionValue } from "../project-filter.ts";
 import { jobHref, sessionHref } from "../routes.ts";
 import { phaseText } from "../format.ts";
@@ -11,7 +10,6 @@ import type { ComposerMenuContext } from "./ComposerMenu.tsx";
 import { ConversationContext } from "./ConversationContext.tsx";
 import { Icon } from "./icons.tsx";
 import { JobsDrawer } from "./JobsDrawer.tsx";
-import type { Answering } from "./Answering.tsx";
 import { SessionDrawer } from "./SessionDrawer.tsx";
 import { type LogView, WorkspaceLog } from "./WorkspaceLog.tsx";
 import "./workspace.css";
@@ -23,9 +21,7 @@ const OWNERS = "dialog[open]:not(.workspace-jobs):not(.workspace-context):not(.w
 const nowWide = () => typeof matchMedia === "function" ? matchMedia("(min-width: 900px)").matches : true;
 /** What the chat lends its context and Conversations surfaces; `chats` renders the Chats list with an Operator href. */
 export interface ChatContext {
- session: string | null; asks: AwaitingDetail[]; live: SessionsResponse["workers"]; chats: (operatorHref: string) => ComponentChild;
- /** The chat's control and its one shared answer state: the context card answers through them, never a second path. */
- control: ControlView | undefined; answering: Answering;
+ session: string | null; live: SessionsResponse["workers"]; chats: (operatorHref: string) => ComponentChild;
  /** False for a historical transcript file: only the current chat opens its inspector by default. */
  current: boolean;
 }
@@ -115,13 +111,11 @@ export function useWorkspaceSurfaces(active: boolean, selection: ProjectSelectio
   return () => query.removeEventListener("change", change);
  }, [active, panel, job]);
  if (!active) return {trigger: null, surfaces: null, conversations: null, composer: null, openJob: null, flight: null};
- const context = {asks: chat.asks, live: chat.live.filter(w => matchesProject(w.project, selection)), selection, onClose: dismiss, onJob: pickJob,
-  control: chat.control, answering: chat.answering, jobs: flight, jobsError: jobs.error, current: chat.current,
-  onJobs: () => openDrawer(toggle.current)};
- const asked = chat.asks.length;
+ const context = {live: chat.live.filter(w => matchesProject(w.project, selection)), selection, onClose: dismiss, onJob: pickJob,
+  jobs: flight, jobsError: jobs.error, onJobs: () => openDrawer(toggle.current)};
  return {
-  trigger: <button ref={toggle} type="button" class="workspace-context-open" aria-expanded={panel !== null} aria-label={asked ? `Context, ${asked} asked you` : "Context"} title="Context"
-   onClick={e => { if (panel) dismiss(); else if (nowWide()) setPanel("inspector"); else { from(e.currentTarget); setPanel("sheet"); } }}><Icon name="panel"/>{asked > 0 && <span class="workspace-badge workspace-badge-ask" aria-hidden="true">{asked}</span>}</button>,
+  trigger: <button ref={toggle} type="button" class="workspace-context-open" aria-expanded={panel !== null} aria-label="Context" title="Context"
+   onClick={e => { if (panel) dismiss(); else if (nowWide()) setPanel("inspector"); else { from(e.currentTarget); setPanel("sheet"); } }}><Icon name="panel"/></button>,
   surfaces: <>
    {job && <JobPane key={`${job.id}:${job.tab}`} id={job.id} tab={job.tab} onClose={closeJob} worker={chat.live.find(w => w.job_id === job.id)}/>}
    {panel === "inspector" && !job && <ConversationContext {...context} sheet={false}/>}

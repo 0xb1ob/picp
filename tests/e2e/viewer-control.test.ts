@@ -980,7 +980,7 @@ test("P17-composer: open asks render no decisions panel in the chat; it sends, s
 	let tab = await d.open(OPERATOR);
 	await tab.find(".session-ask-pointer");
 	assert.deepEqual([tab.$$(".session-pinned, .decision-card").length, /decisions? waiting/.test(tab.text())], [0, false], "no inline decisions panel");
-	assert.deepEqual(tab.$$(".session-ask-pointer, .session-ask-settled").map((p) => p.textContent), ["open, answer in Context", "Withdrawn: No longer needed", "open, answer in Context"], "inline cards are history");
+	assert.deepEqual(tab.$$(".session-ask-pointer, .session-ask-settled").map((p) => p.textContent), ["Waiting for you", "Withdrawn: No longer needed", "Waiting for you"], "inline cards are history");
 	asks.answer(first.id, "Keep");
 	tab.refresh();
 	assert.match((await tab.find(".session-ask-settled", (p) => /^Answered/.test(p.textContent ?? ""))).textContent ?? "", /^Answered: Keep · /);
