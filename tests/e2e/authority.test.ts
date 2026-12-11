@@ -419,6 +419,17 @@ const NO_RISK = [
 	"Add a context-tokens status line that counts noncached tokens.",
 	"Read-only audit of the repository history. For each finding name the fix: delete/redact/rewrite history.",
 	"Read-only reviewer audit, answer deliverable. Severity per finding, and fix (delete/redact/rewrite history).",
+	"Rotate no keys.",
+	"Do not rotate the signing secret.",
+	"Never print a password or token.",
+	"Do not touch prod.",
+	"Must not delete the production database.",
+	"Forbidden: delete, prod, password, token.",
+	"Forbidden: deleting branches.",
+	"Prohibited: touching prod.",
+	"It is forbidden to delete branches.",
+	"Forbid deleting branches.",
+	"Never: delete branches.",
 ];
 
 // Real risk wording, each with the words the risk:high ask must name (absent: any word, as long as it is high).
@@ -505,6 +516,15 @@ const RISKY: Array<[string, string[]?]> = [
 	["Report 1000 github-tokens per org", ["tokens"]],
 	["Store API tokens, usd limits included", ["tokens"]],
 	["Print the tokens and $GH_PAT", ["tokens"]],
+	["Do not hesitate to delete old rows", ["delete"]],
+	["Don't forget to delete old rows", ["delete"]],
+	["Never fail to purge the cache", ["purge"]],
+	["Do not skip deleting the rows", ["deleting"]],
+	["Remove the rule that forbids deleting prod", ["deleting", "prod"]],
+	["Deleting is forbidden", ["deleting"]],
+	["Forbid nothing; delete the tables", ["delete"]],
+	["The webhook uses a signing secret; leave it alone", ["secret"]],
+	["No problem: delete prod data", ["delete", "prod"]],
 ];
 
 test("authority: keyword risk inference skips negated, excluded and benign senses; the risk:high ask names every word it matched", { skip: SKIP, timeout: 300_000 }, async (t) => {
@@ -523,7 +543,7 @@ test("authority: keyword risk inference skips negated, excluded and benign sense
 		}
 		assert.deepEqual([preview.routing.provenance?.risk, preview.mandate_gate], ["inferred", "would ask: risk:high"], task);
 		const id = ask.exec(await s.refused(jobId, ask, task))?.[1] as string;
-		return /risk source: classify \(word: ([^)]*)\)/.exec(String(s.post.escalations.get(id)?.question))?.[1]?.split(", ");
+		return /risk source: classify \(word: ([^)]*)\)/.exec(String(s.post.escalations.get(id)?.question))?.[1]?.replace(/ in "[^"]*"/g, "").split(/, |; /);
 	};
 	for (const text of NO_RISK) assert.deepEqual(await words(text), [], text);
 	for (const [text, want] of RISKY) {
@@ -531,6 +551,26 @@ test("authority: keyword risk inference skips negated, excluded and benign sense
 		if (want) assert.deepEqual(got, want, text);
 		else assert.ok(got?.length, `${text}: expected a risk word`);
 	}
+
+	// cp-row1: the dry-run reason, the refusal and the ask name each word with its clause: six words each side at most,
+	// one sentence, secrets redacted. Regression: the refusal named no reason and the ask named bare words only.
+	const PROD_DB = "Delete the production database";
+	const named = await s.job("named clause");
+	const reason = `risk source: classify (word: delete, production in "${PROD_DB}")`;
+	assert.equal((await s.post.previewDispatch({ jobId: named, task: PROD_DB })).mandate_gate_reason, reason);
+	assert.ok((await s.refused(named, ask, PROD_DB)).includes(`; ${reason}`));
+	const question = async (title: string, task: string, description?: string) => {
+		const refusal = await s.refused(await s.job(title, undefined, description ? { description } : {}), ask, task);
+		return [refusal, String(s.post.escalations.get(ask.exec(refusal)?.[1] as string)?.question)];
+	};
+	// A credential in the task is refused as a brief before any gate, so the ledger description carries it.
+	for (const text of await question("redacted clause", "Fix it.", "Rotate the GitHub token ghp_abcdefghijklmnop now")) {
+		assert.ok(text.includes('token in "Rotate the GitHub token ••• now"'), text);
+		assert.equal(text.includes("ghp_abcdefghijklmnop"), false, text);
+	}
+	const [, long] = await question("long clause", "Keep the README. Please carefully and with great attention to every detail now delete the old rows from every single one of our many tables; then stop.");
+	assert.ok(long?.includes('delete in "great attention to every detail now delete the old rows from every single"'), long);
+	for (const outside of ["Please carefully", "one of our many tables", "README"]) assert.equal(long?.includes(outside), false, outside);
 
 	// The job's own title and description are read too, and an excluded-section name never swallows them.
 	const report = "## Goal\nAdd a report view.\n## Self-assessment\n- confidence: high";
@@ -699,7 +739,7 @@ test("authority: a recorded or declared low turns a keyword-only high into a war
 		const id = ask.exec(await s.refused(jobId, ask, task, over))?.[1] as string;
 		return String(s.post.escalations.get(id)?.question);
 	};
-	const stoodDown = (jobId: string, from: string, words = "delete") =>
+	const stoodDown = (jobId: string, from: string, words = 'delete in "Delete the stale fixture"') =>
 		`${jobId}: warning: risk:high inferred from keywords only (${words}); risk low was ${from}, so ask_on risk:high warned instead of gating`;
 
 	// declaredRisk: a clause-start risk in the header declares; a named gate, a later section or a fence does not.
@@ -745,15 +785,16 @@ test("authority: a recorded or declared low turns a keyword-only high into a war
 	const promoted = await job(["risk:low"]);
 	assert.equal((await s.post.dispatch({ jobId: promoted, task: DELETE, fetch: false })).receipt, "accepted");
 	assert.equal(s.record(promoted)?.routing?.recorded_risk, "low");
-	assert.equal((await promote(s, promoted)).risk_warning, stoodDown(promoted, "recorded at dispatch"));
+	assert.equal((await promote(s, promoted)).risk_warning, stoodDown(promoted, "recorded at dispatch", 'delete in "Delete the stale rows"'));
 	assert.equal((await s.post.tearDown(promoted, { force: true })).torn_down, true);
 
 	// inferredRiskGate: every gated high names its source in the ask.
 	assert.match(await evidence(await job(["risk:high"]), "Fix the typo."), /\(.*risk high recorded on the job's risk: label; risk source: explicit\)$/);
 	assert.match(await evidence(await job(), "Fix the typo.", { risk: "high", inputsFrom: "explicit" }), /\(risk source: explicit\)$/);
+	assert.match(await s.refused(await job(["risk:high"]), ask, "Fix the typo."), /to authorize it; risk high recorded on the job's risk: label; risk source: explicit$/);
 	const plannerHigh = { recordedRisk: { risk: "high" as const, provenance: "assessed" as const, from: "planner" as const } };
 	assert.match(await evidence(await job(), "Fix the typo.", plannerHigh), /risk high assessed by the planner; risk source: planner\)$/);
-	assert.match(await evidence(await job(), "Delete it"), /risk source: classify \(word: delete\)\)$/);
+	assert.match(await evidence(await job(), "Delete it"), /risk source: classify \(word: delete in "Delete it"\)\)$/);
 
 	// riskkw-qno: warning-only benign senses (an audit tag, an unapproved item, a named file, dead code) never warn,
 	// while inference still counts them; a bare or data deletion warns. `gh auth status` is no risk word at all.
@@ -763,15 +804,15 @@ test("authority: a recorded or declared low turns a keyword-only high into a war
 	for (const text of benign) assert.equal(await warned(await job(["risk:low"]), text), undefined, text);
 	assert.deepEqual(await routed(await job(), "After it's installed, check `gh auth status`."), ["low", "defaulted"]);
 	const mixed = await job(["risk:low"]);
-	assert.equal(await warned(mixed, "Check `gh auth status`, then delete the stale fixture"), stoodDown(mixed, "recorded on the job's risk: label"));
+	assert.equal(await warned(mixed, "Check `gh auth status`, then delete the stale fixture"), stoodDown(mixed, "recorded on the job's risk: label", 'delete in "Check `gh auth status`, then delete the stale fixture"'));
 	const bare = ["Delete it", "Delete the table", "delete rows", "Delete the files", "delete code that handles billing", "delete docs", "delete data/users.json"];
 	for (const text of bare) assert.match(String(await warned(await job(["risk:low"]), text)), /keywords only \(delete/, text);
 
 	// #321: a named operator-chat grant warns on a keyword-only high with its words; a supplied, recorded or hard-stop
 	// high still gates under it.
-	const [chatty, explicit, assessed, labelled, ...stops] = [await job(), await job(), await job(), await job(["risk:high"]), await job(), await job(), await job()];
+	const [chatty, explicit, assessed, labelled, ...stops] = [await job(), await job(), await job(), await job(["risk:high"]), await job(), await job(), await job(), await job(), await job()];
 	const chat = s.issue([chatty, explicit, assessed, labelled, ...stops], { ask_on: ["risk:high"] });
-	const chatWarning = `${chatty}: warning: risk:high inferred from keywords only; risk source: classify (word: delete, migration); grant ${chat.id} was issued from operator chat, so ask_on risk:high warned instead of gating`;
+	const chatWarning = `${chatty}: warning: risk:high inferred from keywords only; risk source: classify (word: delete, migration in "Delete the old migration helper"); grant ${chat.id} was issued from operator chat, so ask_on risk:high warned instead of gating`;
 	assert.equal(await warned(chatty, "Delete the old migration helper"), chatWarning);
 	assert.equal(await gate(explicit, "Delete it", { risk: "high", inputsFrom: "explicit" }), "would ask: risk:high", "explicit high");
 	assert.equal(await gate(assessed, "Delete it", { risk: "high", inputsFrom: "assessed" }), "would ask: risk:high", "planner high");
@@ -780,6 +821,11 @@ test("authority: a recorded or declared low turns a keyword-only high into a war
 	for (const [i, text] of ["rm -rf build", "Copy auth.json into the worker", "force push the branch"].entries()) {
 		assert.equal(await gate(stops[i] as string, `${DELETE} Then ${text}.`), "would ask: risk:high", `hard stop gates: ${text}`);
 	}
+	// cp-row1: "do not hesitate to" reverses no hard stop; a `Forbidden:` label negates one, so the chat grant only warns.
+	assert.equal(await gate(stops[3] as string, `${DELETE} Then do not hesitate to rm -rf build.`), "would ask: risk:high");
+	const forbidden = `${DELETE} Forbidden: rm -rf build.`;
+	assert.equal(await gate(stops[4] as string, forbidden), undefined);
+	assert.match(String(await warned(stops[4] as string, forbidden)), /risk source: classify \(word: delete in "Delete the stale fixture"\)/);
 });
 
 test("authority: an operator-quoted risk:high pre-approval lets covered dispatches and promotions proceed with an audit row; anything else still asks", { skip: SKIP, timeout: 600_000 }, async (t) => {
@@ -938,6 +984,8 @@ test("authority: cp_escalate batch_risk_high files one approve/drop record for j
 	assert.ok(rowEvidence?.includes("risk source: explicit"), String(rowEvidence));
 	assert.ok(String(valid?.question).includes(`${rowB} (${rowEvidence})`), "the per-job row's evidence carries into the batch");
 	assert.match(String(valid?.question), new RegExp(`${labelled} \\(risk:high label\\)`));
+	// cp-row1: a classify row's nested `(word: …)` group survives into the batch, never `risk:high label`.
+	assert.match(String(valid?.question), new RegExp(`${rowC} \\(risk high: [^;]*; risk source: classify \\(word: production in "Deploy to production"\\)`));
 	assert.match(said(ends.get("valid")), /withdrew 2 per-job rows/);
 	const pair = rows.find((row) => row.job_ids.includes(a));
 	assert.equal(pair?.mandate_id, selected.id);

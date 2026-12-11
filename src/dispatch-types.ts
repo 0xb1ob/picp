@@ -95,6 +95,8 @@ export interface DispatchPreview {
 	task: { source: "task" | "task_file"; bytes: number; path?: string };
 	blockers?: string[];
 	mandate_gate?: string;
+	/** Why the gate would ask: the risk-source evidence. */
+	mandate_gate_reason?: string;
 	quota_continuation: QuotaEligibility;
 	skills?: ResolvedSkill[];
 }
