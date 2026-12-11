@@ -10,9 +10,10 @@ export const turnBusy = (status: ControlView["status"] | undefined): boolean => 
 /** G-N4 default: the turn starts at your last message; its steps are the tool entries after it. */
 export function turnSteps(entries: readonly SessionEntry[]): {start: SessionEntry | undefined; steps: SessionEntry[]} {
  const from = entries.findLastIndex(e => (e.kind === "say" || e.kind === "via") && isOwn(e));
- return {start: entries[from], steps: entries.slice(from + 1).filter(e => e.kind === "tool")};
+ // No message of yours loaded: the turn's start is unknown, so no recorded entry is claimed as its step.
+ return from < 0 ? {start: undefined, steps: []} : {start: entries[from], steps: entries.slice(from + 1).filter(e => e.kind === "tool")};
 }
-const chevron =(open: boolean) => <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={open ? "M6 9.5l6 6 6-6" : "M9.5 6l6 6-6 6"}/></svg>;
+const chevron = (open: boolean) => <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={open ? "M6 9.5l6 6 6-6" : "M9.5 6l6 6-6 6"}/></svg>;
 /**
  * The busy operator turn as one Operator row (Apple v2 screens 11/12/22): spinner, "Working…", the turn clock, the
  * streaming reply's last line (or the running tool) and "N steps so far", which opens this turn's steps.

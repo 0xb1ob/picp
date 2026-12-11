@@ -1,7 +1,7 @@
 import type { TranscriptAsk as Ask } from "../../src/viewer/api-types.ts";
 import { time } from "../format.ts";
 
-/** An inline operator ask's state (design `.qm`): open "Waiting for you", answered its label, withdrawn its reason. */
+/** An inline ask's state (design `.qm`): open "Waiting for you" (the dock answers), its answer, or withdrawn. */
 export function TranscriptAsk({ask}: {ask:Ask}) {
  return <div class={`session-ask session-ask-${ask.state}`}>
   {ask.state === "open" ? <p class="session-ask-pointer">Waiting for you</p>

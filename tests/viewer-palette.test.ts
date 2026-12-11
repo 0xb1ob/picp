@@ -68,8 +68,7 @@ const KEEP = [
  /^\.decision-overdue(?![\w-])/,
  /^\.decisions-handled-overdue(?![\w-])/,
  /^\.workspace-badge-ask(?![\w-])/,
- /^\.workspace-context-asked(?![\w-])/,
- /^\.workspace-context-ask(?![\w-])/,
+ /^\.question-dock-(?:card|strip|count)(?![\w-])/,
  /^\.job-ci-red(?![\w-])/,
  /^\.job-badge\.job-ci-red(?![\w-])/,
  /^\.job-event-red(?![\w-])/,
@@ -106,14 +105,14 @@ test("amber and coral only on open human decisions and CI that is red", () => {
  assert.equal(allowed(".workspace-badge"), false);
  assert.equal(allowed(".workspace-context"), false);
 });
-/** The design ask fill paints the open-ask context card alone, never a generic context or job surface. */
-test("the ask-card token paints only .workspace-context-ask", () => {
+/** The design ask fill paints the question dock (card and strip) alone, never a generic context or job surface. */
+test("the ask-card token paints only the question dock", () => {
  const root = join(REPO_ROOT, "viewer-app");
  const owners = files(root).filter(path => path.endsWith(".css")).flatMap(path => painted(readFileSync(path, "utf8"))
   .filter(rule => /var\(--ask-card\)/.test(rule.body)).map(rule => `${relative(root, path)}: ${rule.selector}`));
- assert.deepEqual(owners, ["components/workspace.css: .workspace-context-ask"]);
- const askOnly = (selector: string) => selector.split(",").every(part => part.trim() === ".workspace-context-ask");
- for (const generic of [".workspace-context", ".workspace-context-job", ".workspace-context-ask, .workspace-context-job", ".job-detail"])
+ assert.deepEqual(owners, ["components/dock.css: .question-dock-card, .question-dock-strip"]);
+ const askOnly = (selector: string) => selector.split(",").every(part => [".question-dock-card", ".question-dock-strip"].includes(part.trim()));
+ for (const generic of [".workspace-context", ".workspace-context-job", ".question-dock-card, .workspace-context-job", ".job-detail"])
   assert.deepEqual([askOnly(generic), allowed(generic)], [false, false], generic);
 });
 
