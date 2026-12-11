@@ -3,7 +3,7 @@ import { useContext, useState } from "preact/hooks";
 import { time } from "../format.ts";
 import { jobTranscriptHref } from "../routes.ts";
 import { dayKey, type Row, rowHead } from "../session-rows.ts";
-import { chipHrefs } from "./Markdown.tsx";
+import { chipHrefs, DETAILS } from "./Markdown.tsx";
 import { PrChipLink, PrChips } from "./PrChip.tsx";
 
 const isNotice = (r: Row) => r.kind === "entry" && r.entry.kind === "system" && !!r.entry.bridge;
@@ -30,7 +30,9 @@ export function RelayRollup({ row, render, onTranscript }: { row: Extract<Row, {
  const earlier = row.turns.slice(0, -1), n = earlier.length, last = row.turns.at(-1)!;
  const notices = last.filter(isNotice), body = last.filter(r => !isNotice(r)), k = notices.length;
  const lead = body.findIndex(r => r.kind !== "steps"), split = lead < 0 ? body.length : lead;
- const inline = body.some(r => r.kind === "entry" && r.entry.kind === "say" && chipHrefs(r.entry.text, r.entry.links).includes(url!));
+ // A folded mention is not on screen, so only each section's unfolded head counts as inline.
+ const inline = body.some(r => { if (r.kind !== "entry" || r.entry.kind !== "say") return false; const {segments, text, links} = r.entry;
+  return (segments ?? [{text}]).some(s => chipHrefs(s.text.split(DETAILS)[0]!, links).includes(url!)); });
  const at = rowHead(notices[0] ?? last[0]!).at;
  return <section class="session-rollup" aria-label={`${row.turns.length} updates${pr ? ` on #${pr.number}` : job ? ` on ${job}` : ""}`}>
   <InRollup.Provider value={true}>

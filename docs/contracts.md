@@ -1429,7 +1429,7 @@ else `general`. A reply that is exactly `NO-NEWS` once trimmed (case-sensitive; 
 viewer, which shows it only in Activity) is the routine reply and is never nudged; any other reply is checked as usual.
 Records are keyed by `session_file`, the assistant `message.timestamp` and the text block's index;
 the operator Full transcript applies `split` and folds `superseded`/`hidden` behind a toggle. The transcript is never
-edited. A guard failure sets the `header-guard` status line and never fails the turn.
+edited. A guard failure sets the `header-guard` status line and never fails the turn. A line reading exactly `Details:` in an operator reply is a display convention only: the Sessions transcript renders what follows it in each `[project]` section inside a closed `<details>` (own messages, the live reply and job transcripts never fold), and no guard reads it.
 
 **Operator turn binding** (`src/operator-turn-binding.ts`, channel gateway phase 1). The bridge feeds one accumulator
 from its own turn events — `message_start` (the end-anchored dashboard marker it appended, or every `(dc-…)` line of

@@ -779,6 +779,45 @@ test("P19-tools-sheet: the ⋯ sheet's tool toggle is the same remembered choice
 	assert.match(cssRules(css, ".session-heading"), /overflow:visible/, "the heading row does not clip the toggle");
 });
 
+// Scenario: an Operator reply folds what follows a line reading exactly `Details:`, once per [project] section
+//   Given a two-section reply, a reply whose `Details:` line carries text, an own message and a two-turn PR rollup
+//   Then each section's head shows over a closed details; the rest render flat; the rollup header keeps the PR chip
+//   when the relay's only mention is folded. Base: no details.md-details renders at all.
+test("P19-reply-details: a `Details:` line folds the rest of each Operator section into a closed details; own messages, text after the marker and the rollup chip stay as today", { timeout: 120_000 }, async (t) => {
+	const pr = "https://github.com/acme/repo/pull/9";
+	const say = (hm: string, role: "user" | "assistant", text: string) => line(hm, { role, content: [{ type: "text", text }] });
+	const wake = (hm: string, text: string) => ({ type: "custom_message", timestamp: at(hm), customType: "cp-bridge", display: true, content: `[cp-bridge wake job=cp-xrhq]\n${text}` });
+	const d = await viewer(t, { seed: (stateDir, home) => {
+		for (const name of ["alpha", "beta"]) write(join(home, LAYOUT.projects, name, "README.md"), "x\n");
+		write(join(stateDir, "fleet.json"), { jobs: [{ job_id: "cp-xrhq", project: "alpha", phase: "held", receipts: [{ kind: "pr", url: pr }] }] });
+		const file = join(home, "pi-sessions", "chat.jsonl");
+		write(file, jsonl([
+			say("14:00", "user", "OWN-HEAD\nDetails:\nOWN-REST"),
+			say("14:01", "assistant", "[alpha] ALPHA-HEAD\nDetails:\n- ALPHA-REST\n\n[beta] BETA-HEAD\nDetails:  \nBETA-REST"),
+			say("14:02", "assistant", "PLAIN-HEAD\nDetails: inline stays text"),
+			wake("14:03", "first woke"), say("14:03", "assistant", "first update"),
+			wake("14:04", "second woke"), say("14:04", "assistant", `LANDED-HEAD\nDetails:\n- ${pr}`),
+		]));
+		write(operatorSessionsFile(join(stateDir, "sessions")), jsonl([{ at: at("13:00"), session_file: file }]));
+	} });
+	const tab = await d.open(OPERATOR, undefined, activityOn());
+	const split = await tab.find(".session-bubble", (b) => b.querySelector(".session-segment") !== null);
+	const fold = (s: Element) => s.querySelector("details.md-details");
+	assert.deepEqual([...split.querySelectorAll(".session-segment")].map((s) => [s.querySelector(".session-project")?.textContent, s.querySelector(".md > p")?.textContent,
+		fold(s)?.hasAttribute("open"), fold(s)?.querySelector("summary")?.textContent, /(ALPHA|BETA)-REST/.test(fold(s)?.textContent ?? "")]),
+		[["alpha", "ALPHA-HEAD", false, "Details", true], ["beta", "BETA-HEAD", false, "Details", true]], "each section folds its own rest, closed");
+	assert.ok(split.querySelector(".session-segment details.md-details ul > li")?.textContent === "ALPHA-REST", "the folded rest is markdown too");
+	assert.doesNotMatch(split.textContent ?? "", /Details:/, "the marker line itself is not shown");
+	const bubble = (text: string) => tab.$$(".session-bubble").find((b) => b.textContent?.includes(text))!;
+	assert.deepEqual([bubble("OWN-HEAD").classList.contains("session-own"), bubble("OWN-HEAD").querySelector("details") === null, /Details:\nOWN-REST/.test(bubble("OWN-HEAD").textContent ?? "")],
+		[true, true, true], "your own message never folds");
+	assert.deepEqual([bubble("PLAIN-HEAD").querySelector("details") === null, bubble("PLAIN-HEAD").textContent?.includes("Details: inline stays text")], [true, true], "a Details: line with text after it is not the marker");
+	const card = await tab.find(".session-rollup");
+	assert.match(card.querySelector(".session-rollup-head a.pr-chip")?.textContent ?? "", /#9/, "the relay's only PR mention is folded, so the header chips it");
+	assert.ok(card.querySelector(".session-bubble details.md-details a.pr-chip"), "the folded mention is still its chip");
+	assert.match(cssRules(await servedCss(d), ".md-details>summary"), /cursor:pointer;.*line-height:44px/, "a 44px summary target");
+});
+
 // ---- the workbench: dashboard spend, the server's routes, a held job's diff, git reads, grants and the parent probe
 
 const LATER = isoTimestamp(new Date(Date.now() + 86_400_000));
