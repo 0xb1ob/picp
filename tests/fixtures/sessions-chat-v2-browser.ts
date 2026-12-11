@@ -22,7 +22,7 @@ import { overview } from "../../src/viewer/overview-view.ts";
 const STAGES = ["pr1", "pr2", "pr3", "pr4", "pr5", "chips", "rollup", "notice", "m3-transcript", "m3-jobs", "m3-context", "m3-composer", "nav-simplify", "p3-quota", "m3-shell",
 	"m3-fidelity-transcript", "m3-fidelity-surfaces", "m3-fidelity-composer", "full-match-shell", "full-match-transcript", "full-match-jobs", "full-match-log", "full-match-status",
 	"full-match-diff", "full-match-commands", "project-sidebar", "reports-cards", "settings-cli", "settings-models", "working-line",
-	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-worker"];
+	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-working", "apple-v2-worker"];
 const { values: args } = parseArgs({ options: { stage: { type: "string" }, chrome: { type: "string", default: "/usr/bin/google-chrome" }, out: { type: "string" } } });
 if (!args.stage || !STAGES.includes(args.stage)) throw new Error(`--stage must be one of ${STAGES.join(", ")} (later stages land with their PRs)`);
 if (!args.out) throw new Error("--out <dir> is required");
@@ -45,6 +45,8 @@ const AV = args.stage === "apple-v2-tokens";
 const AC = args.stage === "apple-v2-chat";
 /** Apple v2 question dock (screens 00, 08, 09, 14, 19): two open asks, one long, at 1440×900 and 390×844. */
 const DOCK = args.stage === "apple-v2-dock";
+/** Apple v2 working block (design screens 11, 12, 22): a busy turn after your message, three steps and a running tool. */
+const AW = args.stage === "apple-v2-working";
 /** Apple v2 worker session (screens 04, 16): a running worker's brief, steps and About at 1440×900 and 390×844. */
 const WK = args.stage === "apple-v2-worker", WID = "cp-fleet-worker-role-ku4s";
 /** `--background` as the shell computes it per scheme preference (Apple v2 light theme). */
@@ -140,7 +142,7 @@ const appleChat = (open: boolean) => {
 	];
 	sessions.open_asks = open ? asks : [];
 };
-if (AC) {
+if (AC || AW) {
 	appleChat(false);
 	sessions.operator_context = { tokens: 72_000, window: 1_000_000, percent: 7.2, compact_at: 200_000, level: "ok", reason: null, model: "anthropic/claude-opus-5-5", last_compact_at: null, thinking: null } as SessionsResponse["operator_context"];
 	sessions.operator_driver = "claude";
@@ -246,6 +248,15 @@ const control: ControlStatusResponse = {
 };
 // Apple v2 chat: an idle session with nothing queued (design screens 01, 02, 13).
 if (AC) Object.assign(control, { busy: false, pending: false, sends: [] });
+if (AW) {
+	const at = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+	sessions.entries.push(say("w1", at(42), "Operator (dashboard)", "Actually, raise the limit to 6 and start the queued self-review.", { kind: "via", tag: "dashboard", dashboard_id: "dc-20261015081400-0123abcd" }),
+		tool("w2", at(40), "thinking", "Raising max_concurrent to 6.", "Raising max_concurrent to 6. One-line config change, then dispatch the queued review."),
+		tool("w3", at(30), "edit", "Arguments\n{}\n\nResult\nok", "data/native.json · max_concurrent 4 → 6"),
+		tool("w4", at(20), "cp_parent", "Arguments\n{}\n\nResult\nok", "reload config · ok"));
+	Object.assign(control, { busy: true, pending: false, sends: [], activity: { tool: "cp_parent", action: "dispatch cp-review-ku4s · waiting for the worker to start", since: at(8) },
+		reply: { text: "On it.\n\nStarting the queued self-review `cp-review-ku4s`", since: at(12) } });
+}
 if (args.stage === "working-line") control.activity = { tool: "cp_parent", action: "send", since: new Date(Date.now() - 9_000).toISOString() };
 /** A done job for the card's "Open job transcript →"; shaped as in tests/viewer-job-detail-render-retained.test.ts. */
 const job = { generated_at: GENERATED, awaiting_count: 0, description: null, mandate: null, timeline: [], timeline_truncated: false, files_href: null, artifact_href: null, artifact_name: null, run_href: null, reports: [], asks: [], questions: [], warnings: [],
@@ -565,9 +576,10 @@ try {
 			if (width < 900 && card.toggle < 44) throw new Error(`${name}: the rollup toggle is ${card.toggle}px tall, under 44`);
 		}
 		if (stage === "working-line") {
-			const w = await evaluate(`(() => { const l = document.querySelector(".operator-working"), b = document.querySelector(".operator-composer-box"); return { text: l?.innerText ?? null, gap: l && b ? b.getBoundingClientRect().top - l.getBoundingClientRect().bottom : null, header: [".session-heading", "header.session-bar"].map(s => document.querySelector(s)?.textContent ?? "").join(" ") }; })()`);
-			if (!w.text || !/Using cp_parent: send/.test(w.text)) throw new Error(`${name}: no working line above the composer (${w.text})`);
-			if (w.gap < 0 || w.gap > 16) throw new Error(`${name}: the working line is ${w.gap}px above the field, not within 16`);
+			// Apple v2: the transcript's working block took the composer line's place.
+			const w = await evaluate(`(() => ({ text: document.querySelector(".session-working-what")?.innerText ?? null, composer: !!document.querySelector(".operator-working"), header: [".session-heading", "header.session-bar"].map(s => document.querySelector(s)?.textContent ?? "").join(" ") }))()`);
+			if (!w.text || !/Using cp_parent: send/.test(w.text)) throw new Error(`${name}: no working block naming the tool (${w.text})`);
+			if (w.composer) throw new Error(`${name}: the composer still carries its own working line`);
 			if (/cp_parent/.test(w.header)) throw new Error(`${name}: the header still names the tool`);
 		}
 		if (facts.clipped.length) throw new Error(`${name}: step names clipped: ${facts.clipped.join(", ")}`);
@@ -591,7 +603,7 @@ try {
 	const loaded = ".session-entries .session-pending";
 	const stage = args.stage!;
 	const SC = stage === "settings-cli";
-	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || WK ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
+	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || AW || WK ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 		for (const theme of ["dark", "light"] as const) {
 			// Scroll only the transcript to the rollup: the card's head sits above the bottom-pinned view.
 			const toRollup: Step = [`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-rollup").getBoundingClientRect().top - t.getBoundingClientRect().top - 48; })()`, "true"];
@@ -607,7 +619,7 @@ try {
 		await capture("pr1-overview-light-control-1440x1000", "#overview", 1440, 1000, "light", ".shell");
 		const leak = shots.at(-1) as { background: string };
 		if (leak.background !== WIN.light) throw new Error(`Overview ignored the light scheme (${leak.background})`);
-	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !WK) {
+	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !AW && !WK) {
 		const wakeRun = ".session-steps:has(.session-bridge)";
 		const notice = `document.querySelector("${wakeRun} .session-notice-line").click()`, pill = `document.querySelector("${wakeRun} > .session-tools").click()`;
 		// Scroll only the transcript: scrollIntoView would also pan the phone's visual viewport.
@@ -1354,6 +1366,24 @@ try {
 			Object.assign(shots.at(-1)!, { chat: await evaluate(look) });
 		}
 		if (posts.length) throw new Error(`apple-v2-chat sent ${posts.join(", ")}: the chat only reads`);
+	}
+	if (AW) {
+		// Design screens 11 (steps closed), 12 (live steps open) and 22 (phone): computed sizes, labels, spinners.
+		const look = `(() => { const q = s => document.querySelector(s), cs = s => q(s) && getComputedStyle(q(s)), r = s => q(s)?.getBoundingClientRect(), n = Math.round, all = s => [...document.querySelectorAll(s)];
+			const b = q(".session-working"), av = q(".session-working > .session-avatar");
+			return { role: b?.getAttribute("role") ?? null, who: q(".session-working-who")?.textContent ?? null, label: q(".session-working-label")?.textContent ?? null,
+				clock: q(".session-working-clock")?.textContent ?? null, what: q(".session-working-what")?.textContent ?? null, steps: q(".session-working-steps")?.textContent ?? null,
+				avatar: av?.getClientRects().length ? n(av.getBoundingClientRect().width) : 0, line: n(r(".session-working-line").height) + " " + cs(".session-working-line").fontSize,
+				spin: q(".session-working-line > .session-spin").offsetWidth, sub: cs(".session-working-sub").fontSize, toggle: n(r(".session-working-steps").height),
+				composer_line: !!q(".operator-working"), last: b === all(".session-entries > *").filter(e => !e.matches(".session-pending, .session-day")).at(-1),
+				rail: all(".session-working-rail > div").map(d => [...d.children].map(c => c.textContent).join(" | ")), rail_cols: cs(".session-working-rail > div")?.gridTemplateColumns ?? null,
+				current: !!q(".session-working-current .session-spin-sm"), rail_rule: cs(".session-working-rail")?.borderLeftWidth ?? null }; })()`;
+		const openSteps: Step = [`document.querySelector(".session-working-steps").click()`, `!!document.querySelector(".session-working-rail")`];
+		for (const [name, width, height, open] of [["desktop", 1440, 900, false], ["steps-desktop", 1440, 900, true], ["phone", 390, 844, false], ["steps-phone", 390, 844, true]] as const) {
+			await capture(`apple-v2-working-${name}-dark-${width}x${height}`, transcript, width, height, "dark", ".session-working", "bottom", open ? [openSteps] : []);
+			Object.assign(shots.at(-1)!, { working: await evaluate(look) });
+		}
+		if (posts.length) throw new Error(`apple-v2-working sent ${posts.join(", ")}: the block only reads`);
 	}
 	if (AV) {
 		const look = `(() => { const own = document.querySelector(".session-own > .session-body"), body = getComputedStyle(document.body);

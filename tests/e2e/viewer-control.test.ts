@@ -1053,9 +1053,9 @@ test("P17-composer: open asks render no decisions panel in the chat; it sends, s
 
 // Scenario: the busy operator's instant acknowledgement and steer-by-default composer (operator UX options 2 and 3)
 //   Given a busy session running `cp_parent send` whose busy_delivery is steer   When the operator chat opens
-//   Then the line above the composer says Using cp_parent: send · Ns, Enter steers, and the ⋯ menu's Send after this turn
+//   Then the transcript's working block says Using cp_parent: send, Enter steers, and the ⋯ menu's Send after this turn
 //   holds a message whose bubble says what it waits behind
-test("P17-composer-busy: the line above the composer names the running tool, Enter steers by default, and a held bubble says what it waits behind", { timeout: 180_000 }, async (t) => {
+test("P17-composer-busy: the working block names the running tool, Enter steers by default, and a held bubble says what it waits behind", { timeout: 180_000 }, async (t) => {
 	const d = await dashboard(t);
 	const transcript = join(d.home, "operator-transcript.jsonl");
 	write(transcript, "");
@@ -1063,7 +1063,7 @@ test("P17-composer-busy: the line above the composer names the running tool, Ent
 	const session = await operatorSession(t, d.stateDir, () => false, { busyDelivery: () => "steer" });
 	session.control.toolStarted({ toolCallId: "call-1", toolName: "cp_parent", args: { action: "send" } });
 	const tab = await d.open(OPERATOR);
-	await tab.find(".operator-composer > .operator-working", (p) => p.querySelector(".operator-working-what")?.textContent === "Using cp_parent: send");
+	await tab.find(".session-working-what", (p) => p.textContent === "Using cp_parent: send");
 	await tab.waitText(/Session busy — Enter steers into this turn; or send after it, or abort/);
 	assert.ok(await tab.find(".operator-composer-send", (b) => b.getAttribute("aria-label") === "Steer now"), "busy: Enter steers");
 	assert.deepEqual(tab.$$(".operator-composer-menu button").map((b) => b.textContent), ["Send after this turn", "Abort turn"]);
@@ -1078,10 +1078,10 @@ test("P17-composer-busy: the line above the composer names the running tool, Ent
 	assert.deepEqual(posts(tab, MESSAGE).map((r) => JSON.parse(r.body!).deliver), ["steer", "followUp"]);
 });
 
-// Scenario: Given a busy session running `cp_parent send`, When the operator chat opens, Then one line directly above
-//   the composer field shows three dots, Using cp_parent: send and a ticking clock, and the header keeps only Working;
-//   between tools it says Working, and once the turn settles it is gone. Fails on base: the tool lived in the header.
-test("P17-working-line: the running tool sits directly above the composer field, not in the header, and goes when idle", { timeout: 120_000 }, async (t) => {
+// Scenario: Given a busy session running `cp_parent send`, When the operator chat opens, Then the transcript's working
+//   block (Apple v2 screen 11) shows a spinner, Working…, a ticking clock, Using cp_parent: send and "1 step so far"
+//   opening the running step; the composer and header carry no tool; between tools it keeps Working…, idle it is gone.
+test("P17-working-line: the running tool sits in the transcript's working block, not the composer or header, and goes when idle", { timeout: 120_000 }, async (t) => {
 	const d = await dashboard(t);
 	const transcript = join(d.home, "operator-transcript.jsonl");
 	write(transcript, "");
@@ -1090,21 +1090,27 @@ test("P17-working-line: the running tool sits directly above the composer field,
 	const session = await operatorSession(t, d.stateDir, () => !busy);
 	session.control.toolStarted({ toolCallId: "call-1", toolName: "cp_parent", args: { action: "send" } });
 	const tab = await d.open(OPERATOR);
-	const what = (p: Element) => p.querySelector(".operator-working-what")?.textContent;
-	const line = await tab.find(".operator-composer > .operator-working", (p) => what(p) === "Using cp_parent: send");
-	const kids = [...line.parentElement!.children];
-	assert.ok(kids.indexOf(line) < kids.indexOf(tab.$(".operator-composer-box")!), "above the field");
-	assert.equal(line.querySelectorAll(".operator-working-dots > span").length, 3, "three dots");
-	assert.match(line.querySelector(".operator-working-clock")?.textContent ?? "", /^\d+s$/);
+	const block = await tab.find(".session-entries .session-working", (b) => b.querySelector(".session-working-what")?.textContent === "Using cp_parent: send");
+	assert.equal(block.getAttribute("role"), "status");
+	assert.ok(block.querySelector(".session-working-line > .session-spin"), "a spinner before Working…");
+	assert.equal(block.querySelector(".session-working-label")?.textContent, "Working…");
+	assert.match(block.querySelector(".session-working-clock")?.textContent ?? "", /^\d+s$/);
+	assert.equal(tab.$(".operator-working"), null, "the composer's own line gives way to the block");
 	for (const sel of [".session-heading-state", ".session-bar-sub"]) assert.doesNotMatch(tab.$(sel)?.textContent ?? "", /cp_parent|\d+:\d\d/, `${sel}: no tool`);
 	assert.match(tab.$(".session-heading-state > span:not(.session-dot)")?.textContent ?? "", /^Working · /);
+	const steps = block.querySelector(".session-working-steps")!;
+	assert.equal(steps.textContent, "1 step so far ");
+	tab.click(steps);
+	const current = await tab.find(".session-working-rail > .session-working-current");
+	assert.deepEqual([...current.querySelectorAll("code, span:not(.session-spin)")].map((c) => c.textContent), ["", "cp_parent", "send"]);
+	assert.ok(current.querySelector(".session-spin-sm"), "the running step spins");
 	tab.shift(65_000);
-	await tab.find(".operator-working-clock", (c) => /^1m \d+s$/.test(c.textContent ?? ""), 5_000);
+	await tab.find(".session-working-clock", (c) => /^1m \d+s$/.test(c.textContent ?? ""), 5_000);
 	session.control.toolEnded("call-1");
-	await tab.find(".operator-working", (p) => what(p) === "Working" && !p.querySelector(".operator-working-clock"), 5_000);
+	await tab.find(".session-working", (b) => !b.querySelector(".session-working-what") && !b.querySelector(".session-working-steps"), 5_000);
 	busy = false;
 	session.control.settled();
-	await until(() => tab.$(".operator-working"), (el) => el === null, "gone when idle");
+	await until(() => tab.$(".session-working"), (el) => el === null, "gone when idle");
 	assert.match(tab.$(".session-heading-state > span:not(.session-dot)")?.textContent ?? "", /^Idle · /);
 });
 
