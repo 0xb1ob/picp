@@ -722,6 +722,11 @@ without Chrome) and fails unless they are the design's `#1c1c1e`/`#ffffff` windo
 `apple-v2-more` captures More at 1440×900 and 390×844, dark and light, with push on (the browser's push service is
 the one fake), plus a long push error; `tests/e2e/viewer-apple-v2-more.test.ts` runs it locally and fails unless the
 grouped lists, tiles, switch, `Send` and `Updated` match design screens 06 and 18, with no POST and no sideways scroll.
+`apple-v2-working` captures a busy turn after your message (three recorded steps, a running tool, a streaming reply) at
+1440×900 and 390×844, steps closed and open; `tests/e2e/viewer-apple-v2-working.test.ts` runs it locally and fails
+unless the block's 22 px avatar (none on a phone), 24/26 px line at 14/16 px, 14/16 px spinner, reply line, turn clock,
+`4 steps so far` and the 40/70 px rail with a spinning current step match design screens 11, 12 and 22, the composer
+has no working line of its own, the turn's steps show in no transcript pill, and nothing POSTs or scrolls sideways.
 `reports-cards` captures Reports at 1440×1000, 1000×800 and 390×844 and Jobs at 1440×1000 (dark) and records each card's
 title, card and date rects; `tests/e2e/viewer-reports-card-titles.test.ts` runs it and fails unless every title stays
 inside its card, at most two lines, apart from its date, with no sideways scroll and Jobs rows at 40/36 px. Report cards
@@ -991,13 +996,18 @@ The conversation header (chat v2) shows the avatar, the name and one state line 
 transcript reads `GET /api/operator/control` (`busy` true/false is Working/Idle; a queued bubble adds `Working · cp_parent send · 0:42
 · lands after this turn` — a missing `busy` is "Status unknown",
 an unreadable status says so, an older file is "Historical transcript"), then the session's recorded model and ctx;
-While busy, one muted line directly above the composer field shows three animated dots, `Using <tool>: <action>` from
-the status `activity` (`Working` between tools) and its elapsed `9s` or `1m 5s`, ticking on its own; the header keeps
-only the Working dot and word.
-the parent and workers keep their recorded phase. The Operator transcript shows the session's `reply` as a provisional
-Operator bubble, pushed as `event: reply` on its `/api/stream`. It re-reads `/api/operator/control` every second only
+While busy, the Operator transcript ends in one working block (Apple v2 screens 11, 12, 22;
+`components/WorkingBlock.tsx`): the OP avatar (none on a phone), a spinner, `Working…` and the turn clock (`42s`,
+`1m 5s`, ticking on its own), then the last line of the session's streaming `reply` or, with none, `Using <tool>:
+<action>` from the status `activity`, and `N steps so far ›`. That toggle opens this turn's steps as a 2 px rail of
+time, tool and summary, the running `activity` last with a spinner. The turn and its clock start at your last message
+(falling back to `reply.since`, then `activity.since`), and its steps are the tool entries after it (design gap G-N4's
+default), shown in the block only. The composer's own working line shows only where the block does not (a historical
+file), and the header keeps only the Working dot and word;
+the parent and workers keep their recorded phase. The streaming `reply` is pushed as `event: reply` on the page's
+`/api/stream`. It re-reads `/api/operator/control` every second only
 while no reply frame has arrived on an open stream (a quick tunnel, a lost stream, an older bridge), and once after
-each cleared reply. The bubble goes once the recorded reply carries the same text or the session is idle. The file
+each cleared reply. The reply line goes once the recorded reply carries the same text, and the block once the session is idle. The file
 picker and *Tools N* sit in the ⋮ menu. The composer is
 one rounded box at 900 px and up: the field over the paperclip (disabled, its title saying why, while the session
 takes no attachments), `Options ▾` (the session file) and the round send; below 900 px one row. The chat offers no
