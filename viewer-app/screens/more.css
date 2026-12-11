@@ -1,21 +1,50 @@
-.more { display: flex; flex-direction: column; gap: 24px; max-width: 390px; margin: 0 auto; }
-.more-menu { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
-.more-menu > a, .more-menu > span { display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 8px 16px; border-bottom: 1px solid var(--nav-selected); text-decoration: none; }
-.more-menu > :last-child { border-bottom: 0; }
-.more-menu svg { color: var(--muted); }
-.more-menu > a > span:last-child, .more-menu > span > span:last-child { color: var(--dim); }
-.more-label { flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
-.more-meta { font-size: 12px; color: var(--dim); }
-.more-push { display: flex; flex-direction: column; gap: 8px; padding: 8px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; }
-.more-push h2 { margin: 8px 0 0; font-size: 13px; font-weight: 500; color: var(--muted); }
-.more-push-row { display: flex; align-items: center; gap: 14px; min-height: 64px; }
-.more-push-row svg { flex-shrink: 0; color: var(--muted); }
-.more-push button { flex-shrink: 0; min-width: 80px; min-height: 44px; padding: 0 10px; background: var(--button); border: 1px solid var(--border); border-radius: 8px; font-size: 12px; }
-.more-push button:disabled { color: var(--disabled-text); }
-.more-push a { color: var(--blue); font-size: 13px; }
-.more-push-steps { margin: 0 0 8px; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--secondary); }
-.more-push > p { margin: 0 0 8px; }
+/* Apple v2 More (design screens 06, 18): inset grouped lists `.ig`/`.lst`/`.li.mli` with icon tiles, `.sw`, `.foot`. */
+.more { display: flex; flex-direction: column; gap: 20px; max-width: 390px; margin: 0 auto; }
+.more h1 { margin-bottom: -4px; font-size: 32px; line-height: 38px; font-weight: 700; }
+.more-menu, .more-list { display: flex; flex-direction: column; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--sep); overflow: hidden; }
+.more-menu > a, .more-row { position: relative; display: grid; grid-template-columns: 28px minmax(0,1fr) auto 12px; gap: 12px; align-items: center; min-height: 60px; padding: 9px 14px 9px 16px; text-decoration: none; }
+.more-menu > a + a::before, .more-row + .more-row::before { content: ""; position: absolute; top: 0; left: 58px; right: 0; height: 1px; background: var(--sep); }
+.more-menu b, .more-label > b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 16px; font-weight: 500; line-height: 20px; }
+.more-menu > a > svg { color: var(--dim); }
+.more-label { min-width: 0; display: flex; flex-direction: column; }
+.more-meta { display: block; margin-top: 2px; font-size: 13px; line-height: 17px; color: var(--muted); }
+.more-trail { text-align: right; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.more-tile { width: 28px; height: 28px; border-radius: 7px; display: flex; align-items: center; justify-content: center; color: var(--tile-ink); }
+.more-tile svg { stroke-width: 2; }
+.more-tile-overview { background: var(--tile-indigo); }
+.more-tile-stats { background: var(--tile-blue); }
+.more-tile-reports, .more-tile-grey { background: var(--tile-grey); }
+.more-tile-files { background: var(--tile-cyan); }
+.more-tile-settings { background: var(--tile-graphite); }
+/* Operator ruling on G-N1: the design's orange and red tiles, 1:1. */
+.more-tile-decisions, .more-tile-schedules { background: var(--tile-orange); }
+.more-tile-push { background: var(--tile-red); }
+.more-count { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--amber); color: var(--badge-text); font-size: 11px; font-weight: 600; }
+.more-push { display: flex; flex-direction: column; gap: 6px; }
+.more-head { padding: 0 14px; font-size: 13px; font-weight: 400; line-height: 18px; text-transform: uppercase; letter-spacing: .01em; color: var(--muted); }
+/* `.sw`: 42×25, a 21px knob; the hit area grows to 44px without changing the drawn switch. */
+.more-switch { position: relative; width: 42px; height: 25px; padding: 0; border: 0; border-radius: 13px; background: var(--fill2); }
+.more-switch::before { content: ""; position: absolute; inset: -10px -2px; }
+.more-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 21px; height: 21px; border-radius: 50%; background: var(--knob); box-shadow: 0 2px 4px var(--knob-shadow); }
+.more-switch[aria-checked=true] { background: var(--green); }
+.more-switch[aria-checked=true]::after { left: auto; right: 2px; }
+.more-switch:disabled { opacity: 0.5; }
+.more-send { min-width: 44px; min-height: 44px; padding: 0; border: 0; background: none; text-align: right; font-size: 12px; color: var(--blue); }
+.more-push > p.more-meta, .more-foot { margin: 0; padding: 0 14px; font-size: 12px; line-height: 17px; color: var(--dim); }
+.more-push > a { padding: 0 14px; font-size: 12px; color: var(--blue); }
+.more-push-steps { margin: 0; padding: 0 14px 0 34px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--secondary); }
+@media (max-width: 899px) {
+ .shell:has(> .shell-main > .more) { background: var(--grouped); }
+}
 @media (min-width: 900px) {
- .more { max-width: none; margin: 0; gap: var(--page-header-gap); }
- .more > :not(.page-header) { width: 100%; max-width: 390px; margin: 0 auto; }
+ .more { max-width: none; margin: 0; gap: 22px; }
+ .more h1 { margin-bottom: 0; }
+ .more > :not(.page-header) { width: 100%; max-width: 556px; margin: 0 auto; }
+ .more-menu > a, .more-row { min-height: 54px; }
+ .more-menu b, .more-label > b { display: block; font-size: 13.5px; line-height: 18px; }
+ .more-meta { font-size: 12px; }
+ .more-head { font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: normal; }
+ /* The sidebar carries Overview and Decisions on desktop (design screen 06). */
+ .more-menu > a:is([href="#overview"], [href="#decisions"]) { display: none; }
+ .more-menu > a[href="#stats"]::before { display: none; }
 }
