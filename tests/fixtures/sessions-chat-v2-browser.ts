@@ -22,7 +22,7 @@ import { overview } from "../../src/viewer/overview-view.ts";
 const STAGES = ["pr1", "pr2", "pr3", "pr4", "pr5", "chips", "rollup", "notice", "m3-transcript", "m3-jobs", "m3-context", "m3-composer", "nav-simplify", "p3-quota", "m3-shell",
 	"m3-fidelity-transcript", "m3-fidelity-surfaces", "m3-fidelity-composer", "full-match-shell", "full-match-transcript", "full-match-jobs", "full-match-log", "full-match-status",
 	"full-match-diff", "full-match-commands", "project-sidebar", "reports-cards", "settings-cli", "settings-models", "working-line",
-	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-shell", "apple-v2-working", "apple-v2-more"];
+	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-shell", "apple-v2-working", "apple-v2-phone-list", "apple-v2-more"];
 const { values: args } = parseArgs({ options: { stage: { type: "string" }, chrome: { type: "string", default: "/usr/bin/google-chrome" }, out: { type: "string" } } });
 if (!args.stage || !STAGES.includes(args.stage)) throw new Error(`--stage must be one of ${STAGES.join(", ")} (later stages land with their PRs)`);
 if (!args.out) throw new Error("--out <dir> is required");
@@ -47,6 +47,14 @@ const AC = args.stage === "apple-v2-chat";
 const DOCK = args.stage === "apple-v2-dock";
 /** Apple v2 working block (design screens 11, 12, 22): a busy turn after your message, three steps and a running tool. */
 const AW = args.stage === "apple-v2-working";
+/**
+ * Apple v2 phone Sessions list (design screen 15): two open asks, two projects, an idle parent, four running
+ * workers and one exited (`failed`) worker the Fleet leaves out.
+ */
+const PL = args.stage === "apple-v2-phone-list";
+const PL_JOBS: [string, string, number][] = [["cp-qualify-pi-161-70du", "Qualify pi 1.6.1", 600], ["cp-fleet-worker-role-ku4s", "Show worker role on fleet rows", 840],
+	["cp-az05", "Show queued time on the Jobs page, with a title long enough to wrap onto a second line and then ellipsize the rest of it", 360],
+	["cp-d8kv", "Self-review: queued-time display", 300]];
 /** Apple v2 More (screens 06, 18): two open asks, 7 projects · 4 worktrees, push on for this browser. */
 const MORE = args.stage === "apple-v2-more";
 /** `--background` as the shell computes it per scheme preference (Apple v2 light theme). */
@@ -148,6 +156,13 @@ if (AC || AW) {
 	appleChat(false);
 	sessions.operator_context = { tokens: 72_000, window: 1_000_000, percent: 7.2, compact_at: 200_000, level: "ok", reason: null, model: "anthropic/claude-opus-5-5", last_compact_at: null, thinking: null } as SessionsResponse["operator_context"];
 	sessions.operator_driver = "claude";
+}
+if (PL) {
+	appleChat(true);
+	sessions.projects = ["picp", "snipeclub-auto-bot"];
+	sessions.parent = { ...sessions.parent, live: false, context: { tokens: null, window: null, percent: null, level: null, reason: null, model: "anthropic/claude-sonnet-5-5", last_compact_at: null, thinking: null } as SessionsResponse["operator_context"] };
+	sessions.workers = [...PL_JOBS.map(([id]) => ({ id, kind: "worker" as const, job_id: id, phase: "waiting", run_phase: "working", model: "fixture-model", live: true, last_activity: "2026-10-15T08:04:30Z" })),
+		{ id: "cp-exited-q9zz", kind: "worker" as const, job_id: "cp-exited-q9zz", phase: "failed", run_phase: "exited", model: "fixture-model", live: false, last_activity: "2026-10-15T07:00:00Z" }];
 }
 /** M3 shell: committed captures name picp only, so the table's second project reads picp too. */
 const picpOnly = args.stage === "m3-shell" || args.stage === "m3-fidelity-transcript" || args.stage === "m3-fidelity-surfaces" || args.stage === "m3-fidelity-composer" || fullMatch;
@@ -330,6 +345,7 @@ try {
 		row("cp-m3-park", "picp", "awaiting_merge", "Parked with the team", { pr_url: "https://github.com/o/picp/pull/712", pr_status: "open" }),
 		row(JOB, "picp", "done", "Sessions chat v2 PR 2", { finished_today: true, finished_at: GENERATED, cost_usd: 2.05, pr_url: "https://github.com/o/picp/pull/700", pr_status: "merged" }),
 	] };
+	if (PL) routes["/api/jobs"] = { generated_at: GENERATED, awaiting_count: 2, projects: [], warnings: [], jobs: PL_JOBS.map(([id, title, s]) => row(id, "picp", "working", title, { elapsed_seconds: s, limit_seconds: 7200 })) };
 	// Full match S2: the chat's context joins /api/jobs by exact worker id; one recorded clock and a long title.
 	if (args.stage === "full-match-transcript") routes["/api/jobs"] = { generated_at: GENERATED, awaiting_count: 0, projects: [], warnings: [], jobs: [
 		row("cp-transcript-steps-t7ah", "picp", "working", "Restyle the transcript steps so a long job title keeps wrapping inside its context card", { elapsed_seconds: 540, limit_seconds: 7200, cost_usd: 1.42, model: "fixture-model" })] };
@@ -595,7 +611,7 @@ try {
 	const loaded = ".session-entries .session-pending";
 	const stage = args.stage!;
 	const SC = stage === "settings-cli";
-	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || AS || AW || MORE ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
+	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || AS || AW || PL || MORE ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 		for (const theme of ["dark", "light"] as const) {
 			// Scroll only the transcript to the rollup: the card's head sits above the bottom-pinned view.
 			const toRollup: Step = [`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-rollup").getBoundingClientRect().top - t.getBoundingClientRect().top - 48; })()`, "true"];
@@ -611,7 +627,7 @@ try {
 		await capture("pr1-overview-light-control-1440x1000", "#overview", 1440, 1000, "light", ".shell");
 		const leak = shots.at(-1) as { background: string };
 		if (leak.background !== WIN.light) throw new Error(`Overview ignored the light scheme (${leak.background})`);
-	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !AS && !AW && !MORE) {
+	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !AS && !AW && !PL && !MORE) {
 		const wakeRun = ".session-steps:has(.session-bridge)";
 		const notice = `document.querySelector("${wakeRun} .session-notice-line").click()`, pill = `document.querySelector("${wakeRun} > .session-tools").click()`;
 		// Scroll only the transcript: scrollIntoView would also pan the phone's visual viewport.
@@ -1453,6 +1469,40 @@ try {
 			if (off.length) throw new Error(`apple-v2-dock-${name}: ${off.join("; ")}`);
 		}
 		if (posts.length) throw new Error(`apple-v2-dock sent ${posts.join(", ")}: paging, context, the sheet and a typed draft only read`);
+	}
+	if (PL) {
+		// Design screen 15 at 390×844, dark and light; the chat's back, a project pick and the
+		// Operator card are real taps.
+		const look = `(() => { const q = s => document.querySelector(s), cs = s => q(s) && getComputedStyle(q(s)), r = s => q(s)?.getBoundingClientRect(), n = Math.round, all = s => [...document.querySelectorAll(s)];
+			const seen = s => !!q(s)?.getClientRects().length, list = seen(".sessions-list"), h1 = cs(".sessions-list-head > h1"), h2 = cs(".sessions-list-section > h2"), g = cs(".sessions-list-group");
+			const fleet = all(".sessions-list-section:last-child .sessions-list-row");
+			return { list, panel: seen(".session-panel"), tabs: seen(".shell-tabs"), hash: location.hash, draft: q(".operator-composer textarea")?.value ?? null,
+				page: list ? cs(".sessions-list").backgroundColor : null, title: list ? [h1.fontSize, h1.lineHeight, h1.fontWeight].join(" ") : null,
+				section: list ? [h2.fontSize, h2.fontWeight, h2.textTransform].join(" ") : null, group: list ? g.borderRadius + " " + g.backgroundColor : null,
+				op: list ? [n(r(".sessions-list-op").height), n(r(".sessions-list-op > .session-avatar").width), q(".sessions-list-op .sessions-list-id").innerText.replace(/\\n/g, " | "),
+					q(".sessions-list-op .workspace-badge")?.textContent ?? "-", n(r(".sessions-list-op .workspace-badge")?.height ?? 0)].join(" / ") : null,
+				sections: all(".sessions-list-section > h2").map(h => h.innerText.replace(/\\n/g, " ")),
+				projects: all(".sessions-list-project").map(a => a.textContent + (a.getAttribute("aria-current") === "true" && a.querySelector(".sessions-list-check svg") ? " ✓" : "") + " " + n(a.getBoundingClientRect().height)),
+				fleet: fleet.map(a => [...a.querySelectorAll("b, .sessions-list-sub, .sessions-list-tail")].map(e => e.textContent).join(" | ")),
+				rows: fleet.map(a => n(a.getBoundingClientRect().height)), marks: fleet.map(a => n(a.querySelector(".session-dot").getBoundingClientRect().width)),
+				clamped: fleet.map(a => { const b = a.querySelector("b"); return b.scrollHeight > b.clientHeight + 1; }),
+				inside: fleet.every(a => a.querySelector(".sessions-list-tail").getBoundingClientRect().right <= a.getBoundingClientRect().right + 0.5) }; })()`;
+		const list = "#sessions?list=1", ready = ".sessions-list-row";
+		const draft: Step = [`(f => { f.value = "KEEP-DRAFT"; f.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector(".operator-composer textarea"))`, `document.querySelector(".operator-composer textarea").value === "KEEP-DRAFT"`];
+		const back: Step = [`document.querySelector(".session-bar-icon[aria-label='Back to Sessions']").click()`, `!!document.querySelector(".sessions-list")?.getClientRects().length`];
+		const pick: Step = [`[...document.querySelectorAll(".sessions-list-project")].find(a => a.textContent.includes("picp")).click()`, `location.hash.includes("project=picp")`];
+		const open: Step = [`document.querySelector(".sessions-list-op").click()`, `!!document.querySelector(".session-panel")?.getClientRects().length`];
+		const shotsL: [string, string, number, number, "dark" | "light", string, Step[]][] = [
+			["15-phone-dark", list, 390, 844, "dark", ready, []], ["15-phone-light", list, 390, 844, "light", ready, []],
+			["back-phone-dark", transcript, 390, 844, "dark", ".operator-composer textarea", [draft, back]],
+			["pick-phone-dark", list, 390, 844, "dark", ready, [pick]], ["open-phone-dark", list, 390, 844, "dark", ready, [pick, open]],
+			["desktop-dark", list, 1440, 900, "dark", ".session-sidebar .session-choice", []],
+		];
+		for (const [name, hash, width, height, theme, ready, steps] of shotsL) {
+			await capture(`apple-v2-phone-list-${name}-${width}x${height}`, hash, width, height, theme, ready, undefined, steps);
+			Object.assign(shots.at(-1)!, { list: await evaluate(look) });
+		}
+		if (posts.length) throw new Error(`apple-v2-phone-list sent ${posts.join(", ")}: the list only reads`);
 	}
 	if (MORE) {
 		// The browser's push service is the one fake: this browser already holds a subscription, so the switch reads On.

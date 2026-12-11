@@ -4,7 +4,7 @@
  * and served CSS; no layout — the browser fixture's `m3-context` screenshots are the layout evidence).
  */
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { LAYOUT } from "../../src/contracts.ts";
@@ -424,6 +424,30 @@ test("M3-context-phone: the context sheet and the Conversations drawer are modal
 	await until(() => (tab.$(".operator-composer textarea") as unknown as { value: string } | null)?.value, (v) => v === "KEEP-DRAFT", "the draft restored");
 	assert.equal(tab.$("dialog"), null, "back in the chat no surface is left from before");
 	assert.equal((tab.$(".operator-composer textarea") as unknown as { value: string }).value, "KEEP-DRAFT", "the draft survives");
+	// Apple v2 screen 15: the bar's back opens the Sessions list over this chat (view and selection kept); the drawer
+	// stays. Negative control: a back without `view`, or `list` in the screen's key, remounts (a new panel node).
+	const back = tab.$(".session-bar .session-bar-icon[aria-label='Back to Sessions']")!, panel = tab.$(".session-panel");
+	assert.equal(back.getAttribute("href"), `${CHAT}&project=atlas&list=1`);
+	tab.go(back.getAttribute("href")!);
+	await tab.find(".sessions-listing .sessions-list-op");
+	assert.deepEqual([texts(tab, ".sessions-list-project"), texts(tab, ".sessions-list-project[aria-current]"), tab.$(".sessions-list-op")!.getAttribute("href"),
+		tab.$(".session-panel") === panel, (tab.$(".operator-composer textarea") as unknown as { value: string }).value],
+	[["#All projects", "#atlas"], ["#atlas"], `${CHAT}&project=atlas`, true, "KEEP-DRAFT"], "the list's rows, the pick and Operator's href; the chat kept its mount");
+	// The round trip: Operator on the list returns to the same mounted chat.
+	tab.go(tab.$(".sessions-list-op")!.getAttribute("href")!);
+	await until(() => tab.$(".sessions-listing"), (el) => el === null, "the list to close");
+	assert.equal(tab.$(".session-panel"), panel, "list → Operator keeps the chat's mount");
+	// The list's Fleet is in-flight only: a failed, exited worker the API still serves gets no row.
+	// Negative control: the unfiltered `data.workers` adds its row and reads "3 running".
+	const fleet = join(d.home, LAYOUT.fleetFile), jobs = JSON.parse(readFileSync(fleet, "utf8")).jobs;
+	writeFileSync(fleet, JSON.stringify({ jobs: [...jobs, { job_id: "cp-exited-q9zz", project: "atlas", kind: "ship", phase: "failed" }] }));
+	mkdirSync(join(d.home, LAYOUT.runs, "cp-exited-q9zz"), { recursive: true });
+	writeFileSync(join(d.home, LAYOUT.runs, "cp-exited-q9zz/status.json"), JSON.stringify({ phase: "exited" }));
+	assert.ok(((await d.get("/api/sessions?view=you")).body as { workers: { id: string }[] }).workers.some((w) => w.id === "cp-exited-q9zz"), "served");
+	tab.refresh();
+	tab.go(`${CHAT}&project=atlas&list=1`);
+	await until(() => tab.$$(".sessions-listing .sessions-list-section:last-child h2").map((h) => h.textContent), (h) => h[0] === "Fleet2 running", "the list's Fleet");
+	assert.deepEqual(texts(tab, ".sessions-list-section:last-child .sessions-list-row code"), ["cp-other", "cp-live-t7ah"], "no row for cp-exited-q9zz");
 });
 
 test("M3-context-css: phone sheet and 317 px drawer; inspector over the chat from 900 px, a 340 px column from 1280 px", { timeout: 120_000 }, async (t) => {
