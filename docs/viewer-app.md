@@ -1016,9 +1016,10 @@ While busy, the Operator transcript ends in one working block (Apple v2 screens 
 `components/WorkingBlock.tsx`): the OP avatar (none on a phone), a spinner, `Working…` and the turn clock (`42s`,
 `1m 5s`, ticking on its own), then the last line of the session's streaming `reply` or, with none, `Using <tool>:
 <action>` from the status `activity`, and `N steps so far ›`. That toggle opens this turn's steps as a 2 px rail of
-time, tool and summary, the running `activity` last with a spinner. The turn and its clock start at your last message
-(falling back to `reply.since`, then `activity.since`), and its steps are the tool entries after it (design gap G-N4's
-default), shown in the block only. The composer's own working line shows only where the block does not (a historical
+time, tool and summary, the running `activity` last with a spinner. The turn and its clock start at the later of your last
+message and the status `turn_since` (the bridge's stamp of this busy turn's start; with neither, `reply.since`, then
+`activity.since`), so a turn after earlier turns never spans them, and its steps are the tool entries after that start
+(design gap G-N4), shown in the block only. The composer's own working line shows only where the block does not (a historical
 file), and the header keeps only the Working dot and word;
 the parent and workers keep their recorded phase. The streaming `reply` is pushed as `event: reply` on the page's
 `/api/stream`. It re-reads `/api/operator/control` every second only

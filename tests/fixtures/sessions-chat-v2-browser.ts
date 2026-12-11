@@ -247,7 +247,7 @@ if (AW) {
 		tool("w3", at(30), "edit", "Arguments\n{}\n\nResult\nok", "data/native.json · max_concurrent 4 → 6"),
 		tool("w4", at(20), "cp_parent", "Arguments\n{}\n\nResult\nok", "reload config · ok"));
 	Object.assign(control, { busy: true, pending: false, sends: [], activity: { tool: "cp_parent", action: "dispatch cp-review-ku4s · waiting for the worker to start", since: at(8) },
-		reply: { text: "On it.\n\nStarting the queued self-review `cp-review-ku4s`", since: at(12) } });
+		reply: { text: "On it.\n\nStarting the queued self-review `cp-review-ku4s`", since: at(12) }, turn_since: at(41) });
 }
 if (args.stage === "working-line") control.activity = { tool: "cp_parent", action: "send", since: new Date(Date.now() - 9_000).toISOString() };
 /** A done job for the card's "Open job transcript →"; shaped as in tests/viewer-job-detail-render-retained.test.ts. */

@@ -7,7 +7,7 @@
  *
  * Frames are NDJSON `{v, token, id, op, args}`; a wrong socket token closes the connection. Ops:
  *  - `status` → busy, pending, session file, last outcomes, running tool, busy_delivery (no side effect, no journal);
- *    also `reply`, the assistant text streaming so far (never journaled);
+ *    also `reply`, the assistant text streaming so far (never journaled), and `turn_since`, the busy turn's start;
  *  - `reply_watch` → keeps the connection: its `{reply}` now and again on each change (never journaled);
  *  - `send` → a composer message or a decision-card click, injected as a **user message**, exactly what the
  *    human could type: never a `cp_decide`, never a parent call, never a write to the ask journal;
@@ -106,6 +106,8 @@ export interface DashboardControl {
 	observe(message: unknown): void;
 	/** cp-y43c: a turn settled; re-hand a dropped handoff, else hand the oldest queued message over (one per turn). */
 	settled(): void;
+	/** A run started (pi `agent_start`): the first since the last settle stamps `status` `turn_since` until it settles. */
+	turnStarted(): void;
 	/** The running tool call `status` reports as `activity` ({tool, action, since}) until it ends or the turn settles. */
 	toolStarted(event: { toolCallId: string; toolName: string; args: unknown }): void;
 	toolEnded(toolCallId: string): void;
@@ -170,6 +172,7 @@ export async function startDashboardControl(options: StartOptions): Promise<{ st
 	const recent: ControlOutcome[] = [];
 	let activity: { id: string; tool: string; action?: string; since: string } | null = null;
 	let reply: { text: string; since: string } | null = null;
+	let turnSince: string | null = null;
 	/** Injected requests not yet seen in the session, by id. */
 	type Open = { kind: ControlKind; askId: string | null; peer: string | null; seen?: () => void };
 	const open = new Map<string, Open>();
@@ -503,6 +506,7 @@ export async function startDashboardControl(options: StartOptions): Promise<{ st
 			return { ok: true, result: { busy: !ports.isIdle(), pending: ports.hasPendingMessages(), session_file: file ? basename(file) : null, recent: [...recent], restart: restartState({ ports, stateDir, open, clicks }), files: true, remote_provenance: REMOTE_PROVENANCE_VERSION, channel_provenance: CHANNEL_PROVENANCE_VERSION, ...(ports.prepareImage ? { images: true } : {}), ...(ports.parentRestartState ? { parent_restart: ports.parentRestartState() } : {}), ...(ports.command ? { commands: true } : {}),
 				...(activity ? { activity: { tool: activity.tool, ...(activity.action ? { action: activity.action } : {}), since: activity.since } } : {}),
 				...(reply ? { reply: { ...reply } } : {}),
+				...(turnSince ? { turn_since: turnSince } : {}),
 				...(ports.busyDelivery ? { busy_delivery: ports.busyDelivery() } : {}) } };
 		}
 		if (frame.op === "send" || frame.op === "abort") return request(args, frame.op);
@@ -636,8 +640,12 @@ export async function startDashboardControl(options: StartOptions): Promise<{ st
 		},
 		settled() {
 			activity = null;
+			turnSince = null;
 			setReply(null);
 			settle(true);
+		},
+		turnStarted() {
+			turnSince ??= now().toISOString();
 		},
 		toolStarted({ toolCallId, toolName, args }) {
 			setReply(null);

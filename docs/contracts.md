@@ -6784,7 +6784,8 @@ MCP tools included, and ends it when the tool's result reaches the session). It 
 Claude CLI operator: SDK partial messages, `includePartialMessages`, never the native parent's), cleared at a tool
 start, a new message and settle, never journaled; the `reply_watch` op keeps its connection, answering `{reply}` at
 once and again on each change (the viewer's `/api/stream` relays it); the viewer passes `reply` on non-`?sends=0`
-status reads only. A click on option *Keep* of open ask `ask-abcd` sends `ask-abcd: Keep` (the reply the Awaiting
+status reads only. `turn_since` is the busy turn's start: stamped at the first `agent_start` after a settle (a forced
+continuation keeps it), cleared at settle, never journaled; unlike `reply` and `activity` it does not reset per tool. A click on option *Keep* of open ask `ask-abcd` sends `ask-abcd: Keep` (the reply the Awaiting
 screen copies). Every injected message ends with one marker line, `[cp-dashboard dc-… — from the dashboard]`
 (a click adds `; ask=<id>`), so the transcript shows it tagged `dashboard`. **A click is the human's answer, never
 an authorization**: it never calls `cp_decide`, a `cp_parent` action or the parent host, and never writes
