@@ -42,6 +42,16 @@
 .operator-composer-state, .operator-composer-delivery { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 /* The header and the top bar carry the session's state; this line speaks only while the session is not ready. */
 .operator-composer-state-ready { display: none; }
+/* The busy turn's running tool, directly above the field (Claude-app style): dots, what, clock; one line at 390 px. */
+.operator-working { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; font-size: 13px; line-height: 18px; color: var(--muted); }
+.operator-working-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.operator-working-clock { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.operator-working-dots { display: inline-flex; gap: 3px; flex-shrink: 0; }
+.operator-working-dots > span { width: 4px; height: 4px; border-radius: 50%; background: var(--green); animation: operator-working 1.2s ease-in-out infinite; }
+.operator-working-dots > span:nth-child(2) { animation-delay: 0.2s; }
+.operator-working-dots > span:nth-child(3) { animation-delay: 0.4s; }
+@keyframes operator-working { 0%, 80%, 100% { opacity: 0.3; } 40% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .operator-working-dots > span { animation: none; } }
 .operator-composer-field { flex: 1; min-width: 0; display: flex; }
 .operator-composer-failed { color: var(--secondary); }
 .operator-composer-box { display: flex; align-items: flex-end; gap: 6px; min-width: 0; }

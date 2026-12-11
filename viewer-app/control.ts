@@ -160,6 +160,15 @@ export function workingLine(status: ControlStatus | null | undefined, now = Date
  return ["Working", a.action ? `${a.tool} ${a.action}` : a.tool, ...(Number.isNaN(s) ? [] : [`${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`])].join(" · ");
 }
 
+/** The line above the composer while busy: `Using cp_parent: send` with `9s`/`1m 5s`, or `Working` between tools. */
+export function usingLine(status: ControlStatus | null | undefined, now = Date.now()): {what: string; clock: string | null} | null {
+ if (!status || "error" in status || !status.running || status.busy !== true) return null;
+ const a = status.activity;
+ if (!a) return {what: "Working", clock: null};
+ const s = Math.max(0, Math.floor((now - Date.parse(a.since)) / 1000));
+ return {what: `Using ${a.action ? `${a.tool}: ${a.action}` : a.tool}`, clock: Number.isNaN(s) ? null : s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`};
+}
+
 /** How often a busy Operator transcript re-reads the status for the streaming reply. */
 export const LIVE_REPLY_POLL_MS = 1_000;
 
