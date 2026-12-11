@@ -30,7 +30,8 @@ test("P19-search: the shell's search lists pages, in-flight and landed jobs from
 		write(ledgerFile(stateDir), { jobs: [job("cp-search", "Repair <script>queue</script>", "in_progress"), job("cp-wait", "Parked work", "in_progress"), job("cp-landed", "Landed work", "closed")] });
 		write(join(stateDir, "runs/cp-landed/merge.json"), { job_id: "cp-landed", pr_url: "https://github.com/acme/repo/pull/80", merge_commit_sha: "a".repeat(40), merged_at: merged });
 	} });
-	const tab = await d.open("#jobs", /^\/api\/overview$/);
+	// Reports hosts the shell: Jobs reads /api/overview itself (Apple v2 slots and asks), which would blur the count.
+	const tab = await d.open("#reports", /^\/api\/overview$/);
 	const focused = browserShims(t, tab);
 	const overview = () => tab.requests.filter((r) => r.path === "/api/overview").length;
 	const results = () => tab.$$("dialog a");
@@ -45,8 +46,8 @@ test("P19-search: the shell's search lists pages, in-flight and landed jobs from
 	tab.go("#decisions");
 	await until(() => tab.$("dialog"), (open) => open === null, "leaving the page to unmount the held search");
 	const stale = await tab.find(".shell-search");
-	tab.go("#jobs");
-	trigger = (await until(() => tab.$(".shell-search"), (el) => !!el && el !== stale, "the Jobs shell to mount again"))!;
+	tab.go("#reports");
+	trigger = (await until(() => tab.$(".shell-search"), (el) => !!el && el !== stale, "the Reports shell to mount again"))!;
 	tab.click(trigger);
 	await tab.find("dialog[open]");
 	tab.click(tab.$('dialog button[aria-label="Close search"]')!);
