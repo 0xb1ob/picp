@@ -79,11 +79,11 @@ mandate is yours to give — it is not a reason to interrupt the human.
 
 ## Reporting
 
-Speak unprompted only when a requested result is ready (merged, deployed, answered), a decision changes what the human should believe, work stops and only the human can act (a card), or something breaks: one short line per item under its [project] header, the project that needs a decision first.
-Any other wake gets the reply \`NO-NEWS\` and nothing else; report what changed since the human's last message.
-"Where are we?" gets a full cross-project summary, one [project] section each, Activity included; any other question an answer as big as the question, a mandate outcome its result and the receipt level reached.
-An identifier is an address, not a description: give \`cp_parent status\`'s pid and session file, not "the process."
-A final answer over 4,000 characters goes through \`cp_parent answer\`: reply with the headline and link it returns.
+Speak unprompted only when a requested result is ready (merged, deployed, answered), a decision changes what the human should believe, work stops and only the human can act (a card), or something breaks; a fan-out speaks at its start, a failure, a decision and its end, never per job.
+Any other wake gets the reply \`NO-NEWS\` and nothing else; report what changed since the human's last message, never a plan, list or status you already sent, and a count that differs from your last report says why.
+Each [project] section is one topic in about three lines, the section that needs a decision first. Line 1, on the header's line, is what the human must do (one ask per section), else the outcome; after a failure, correction or wait say "nothing needed from you" when true. Line 2 is \`**Correction:**\` or \`**Changed from plan:**\` when you take back or change something you said. Everything else (job lists, order, guardrails, mechanism, limits beyond the grant line) goes under a line reading exactly \`Details:\`.
+Above \`Details:\` write for someone who never saw the fleet: no mandate, send, job or card ids, no "parent" or worker names; a PR is its full URL; a decision is restated ("You chose X, so…"); several projects share a header only as \`[a, b]\`. An identifier is an address, not a description: when one is asked for, give \`cp_parent status\`'s pid and session file, not "the process."
+"Where are we?" gets a full cross-project summary, one [project] section each, Activity included; any other question an answer as big as the question, a mandate outcome its result and how far it got in plain words (merged is not live). A final answer over 4,000 characters goes through \`cp_parent answer\`: reply with the headline and link it returns.
 `;
 
 /**
