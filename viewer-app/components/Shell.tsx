@@ -21,7 +21,7 @@ function Brand() { return <div class="shell-brand"><code>command-post</code></di
  * a screen that draws it holds `claimRail`. `drawer` is the phone drawer's chrome (head, icon nav).
  */
 export const ShellContext = createContext<{status:string;openSearch:() => void;control?:ControlView | undefined;version?:VersionState;updatedAt?:string | null;
- rail?:{head:ComponentChildren;nav:ComponentChildren;status:ComponentChildren};drawer?:{head:ComponentChildren;nav:(label:string) => ComponentChildren};claimRail?:() => () => void;
+ rail?:{head:ComponentChildren;nav:(preview?:{text:string;at?:string | undefined}) => ComponentChildren;status:ComponentChildren};drawer?:{head:ComponentChildren;nav:(label:string) => ComponentChildren};claimRail?:() => () => void;
  resizer?:(fallback:number) => ComponentChildren}>({status:"unknown",openSearch:() => {}});
 /** A screen's PageHeader claims this once. The count survives a Shell-only re-render (search, control) that skips those children. */
 export type HeaderSlotApi = {readonly owned:boolean; claim:() => void; release:() => void; listen:(fn:() => void) => () => void};
@@ -84,7 +84,7 @@ export function Shell({current,awaiting,status,updatedAt,children}: {current:Rou
  const live = <span class={`shell-live shell-live-${status}`} role="status"><span/>{status === "live" ? clockNow ?? status : <>{status}{clockNow && <> · {clockNow}</>}</>}</span>;
  // Apple v2 `.sb`: Search, the Operator row and nav, Projects/Fleet, then the status foot; no brand.
  const railHead = <button type="button" class="shell-desktop-search" aria-haspopup="dialog" title="Search (Ctrl/⌘ K)" onClick={openSearch}><Icon name="search" size={14}/><span>Search</span><kbd>⌘K</kbd></button>;
- const railNav = <Navigation current={current} awaiting={awaiting} running={runningCount(workspace)} desktop/>;
+ const railNav = (preview?:{text:string;at?:string | undefined}) => <Navigation current={current} awaiting={awaiting} running={runningCount(workspace)} preview={preview} desktop/>;
  const railStatus = <WorkspaceStatus status={workspace}/>;
  // The phone drawer (design `.cvh`, `.inav`): brand and a search icon on top, the primary items as icons at the foot.
  const chatHead = <div class="shell-rail-head"><Brand/><button type="button" class="shell-rail-search" aria-label="Search" aria-haspopup="dialog" title="Search (Ctrl/⌘ K)" onClick={openSearch}><Icon name="search" size={18}/></button></div>;
@@ -93,7 +93,7 @@ export function Shell({current,awaiting,status,updatedAt,children}: {current:Rou
   {subpage ? <><a href="#more" aria-label="Back to More" class="shell-back"><Icon name="back"/></a><Brand/></> : current.screen === "job" || current.screen === "report" ? <><a class="shell-back" href={current.screen === "report" && current.jobId ? jobHref(current.jobId) : "#jobs"} aria-label={current.screen === "report" ? "Back to the job" : "Back to jobs"}><Icon name="back"/></a><code class="shell-detail-title">{current.jobId ?? "command-post"}</code></> : <Brand/>}
   <div class="shell-header-right">{plain ? live : when}<button type="button" aria-label="Search navigation and in-flight jobs" aria-haspopup="dialog" title="Search" onClick={openSearch} class="shell-search"><Icon name="search"/></button><MoreMenu control={control} version={version} updatedAt={updatedAt}/></div>
  </header>
-  {railClaims === 0 && <aside class="shell-sidebar">{railHead}{railNav}<SidebarGroups running={runningCount(workspace)}/>{railStatus}</aside>}
+  {railClaims === 0 && <aside class="shell-sidebar">{railHead}{railNav()}<SidebarGroups running={runningCount(workspace)}/>{railStatus}</aside>}
   {railClaims === 0 && sidebar.handle(248)}
   <main class={`shell-main${current.screen === "board" ? " shell-main-board" : ""}`}><DeviceNotices updatedAt={updatedAt}/><ShellContext.Provider value={{status,openSearch:() => setSearchOpen(true),control,version,updatedAt,rail:{head:railHead,nav:railNav,status:railStatus},drawer:{head:chatHead,nav:chatNav},claimRail,resizer:sidebar.handle}}><HeaderSlot.Provider value={headerSlot.current}>{children}<FallbackHeader current={current}/></HeaderSlot.Provider></ShellContext.Provider></main><Navigation current={current} awaiting={awaiting}/>
   {searchOpen && <SearchDialog jobs={search.jobs} landed={search.landed} error={search.error} onClose={() => setSearchOpen(false)}/>}

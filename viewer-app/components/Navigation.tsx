@@ -1,21 +1,24 @@
 import { useEffect, useId, useState } from "preact/hooks";
 import type { FlightJob, OverviewResponse } from "../../src/viewer/api-types.ts";
-import { elapsed } from "../format.ts";
+import { elapsed, stamp, time } from "../format.ts";
 import { desktopNav, navOwner, navigation, primaryNav, sessionHref, type Route } from "../routes.ts";
 import { Icon } from "./icons.tsx";
 const needs = (n: number | null) => n === null ? "Chat" : n === 0 ? "Nothing needs you" : n === 1 ? "1 thing needs your answer" : `${n} things need your answer`;
 /**
  * Desktop: the sidebar list (Operator row, Overview, Decisions, Jobs "N running", More). Phone and `icons` (the drawer's
- * foot): Chat, Jobs, More. The awaiting badge rides on the Operator row or Chat.
+ * foot): Chat, Jobs, More. The awaiting badge rides on the Operator row or Chat; with nothing awaiting, the Operator row
+ * shows Chat's `preview` (design `.oprow`: the newest message and its time).
  */
-export function Navigation({current, awaiting, running = null, desktop = false, icons = false, label}: {current:Route;awaiting:number | null;running?:number | null;desktop?:boolean;icons?:boolean;label?:string}) {
+export function Navigation({current, awaiting, running = null, desktop = false, icons = false, label, preview}: {current:Route;awaiting:number | null;running?:number | null;desktop?:boolean;icons?:boolean;label?:string;preview?:{text:string;at?:string | undefined}}) {
  const entries = (desktop ? desktopNav : primaryNav).map(id => navigation.find(n => n.id === id)!);
  const active = navOwner(current.screen, desktop);
  const badge = (awaiting ?? 0) > 0 && <span class="shell-count">{awaiting}</span>;
  return <nav class={icons ? "shell-sidebar-nav shell-icon-nav" : desktop ? "shell-sidebar-nav" : "shell-tabs"} aria-label={label ?? (desktop ? "Desktop primary" : "Primary")}>{entries.map(n => {
   const lit = active === n.id ? "page" : undefined;
+  const said = !badge && preview;
   if (desktop && n.id === "sessions") return <a key={n.id} href={n.href} class="shell-nav-operator" aria-current={lit}><span class="session-avatar session-avatar-bot" aria-hidden="true">OP</span>
-   <span class="shell-nav-who"><span class="shell-nav-label">Operator</span><small>{needs(awaiting)}</small></span>{badge}</a>;
+   <span class="shell-nav-who"><span class="shell-nav-label">Operator</span><small>{said ? said.text : needs(awaiting)}</small></span>
+   {badge || said && said.at && <time class="shell-nav-count" dateTime={said.at} title={stamp(said.at,true)}>{time(said.at)}</time>}</a>;
   const content = <><span class="shell-nav-icon"><Icon name={n.id} size={desktop ? 16 : icons ? 18 : 20}/>{!desktop && n.id === "sessions" && badge}</span><span class="shell-nav-label">{n.label}</span>
    {desktop && n.id === "jobs" && running !== null && <span class="shell-nav-count">{running} running</span>}</>;
   return <a key={n.id} href={n.href} title={icons ? n.label : undefined} aria-current={lit}>{content}</a>;

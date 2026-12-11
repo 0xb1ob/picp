@@ -128,7 +128,8 @@ test("M3-context-inspector: Context opens the desktop inspector with the open as
 	writeFileSync(next, `${JSON.stringify({ type: "message", timestamp: iso(1), message: { role: "assistant", content: [{ type: "text", text: "NEXT-FILE" }] } })}\n`);
 	appendFileSync(operatorSessionsFile(join(d.stateDir, "sessions")), `${JSON.stringify({ at: iso(1), session_file: next })}\n`);
 	tab.refresh();
-	await tab.waitText(/NEXT-FILE/);
+	// With an ask open the Operator row reads the count, not the newest message: wait on the picker naming the new file.
+	await tab.waitText(/11:59 AM · current/);
 	await new Promise((done) => setTimeout(done, 50));
 	// Booleans, not Elements: a failing deepEqual on a linkedom node inspects the whole DOM and runs out of memory.
 	assert.deepEqual([!!tab.$(".workspace-context"), toggle.getAttribute("aria-expanded")], [false, "false"], "a new session file keeps the user's close");

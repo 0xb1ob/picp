@@ -437,7 +437,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   </div> : undefined}/>
   <aside class="session-sidebar" aria-label="Session streams">
    {shell.rail?.head}
-   {shell.rail?.nav}
+   {shell.rail?.nav({text:history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),at:last?.at})}
    <div class="session-sidebar-chats">{chats(sessionHref("you"),false)}</div>
    {shell.rail?.status}
   </aside>

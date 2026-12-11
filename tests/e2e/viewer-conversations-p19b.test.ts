@@ -318,7 +318,8 @@ test("P19-sessions-render: the operator helper, project and bridge chips, the â‹
 	assert.deepEqual([line.getAttribute("aria-expanded"), line.getAttribute("aria-label")], ["false", "Show notice"]);
 	assert.doesNotMatch(full.text(), /Second line/, "a collapsed notice shows its first line only");
 	assert.equal(full.$(".sessions > .page-header > h1")?.textContent, "Chats", "the desktop title row stays inside the direct-child screen");
-	assert.equal(full.$('.session-choice[aria-current="page"] strong')?.textContent, "Operator");
+	// Apple v2: on desktop the sidebar's Operator nav row (not a second chats row) is the lit Operator chat.
+	assert.equal(full.$('.shell-nav-operator[aria-current="page"] .shell-nav-label')?.textContent, "Operator");
 	assert.equal(full.$(".shell-more .session-menu label")?.firstChild?.textContent, "Transcript", "amendment 2: the file picker sits in the â‹® menu");
 	assert.equal(full.$('.session-heading select[aria-label="Operator session file"]') === null, true, "the heading keeps only the filter pill");
 	assert.doesNotMatch(full.$(".session-heading")?.textContent ?? "", /entry for entry|Full transcript/);
