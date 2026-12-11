@@ -32,8 +32,10 @@ function flag(name: string): string | undefined {
 
 const store = join(process.env.CLAUDE_CONFIG_DIR ?? join(process.env.HOME ?? ".", ".claude"), "fake-claude");
 mkdirSync(join(store, "sessions"), { recursive: true });
-// Names only: a value here would copy the synthetic token into test artifacts.
-appendFileSync(join(store, "spawns.jsonl"), `${JSON.stringify({ argv: args, envKeys: Object.keys(process.env).sort(), at: new Date().toISOString() })}\n`);
+// Names only, plus the non-secret compact window: a token value would copy the synthetic token into test artifacts.
+appendFileSync(join(store, "spawns.jsonl"), `${JSON.stringify({
+	argv: args, envKeys: Object.keys(process.env).sort(), autoCompactWindow: process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ?? null, at: new Date().toISOString(),
+})}\n`);
 
 const settingsArg = flag("--settings");
 const settings = settingsArg === undefined ? {} : JSON.parse(settingsArg.startsWith("{") ? settingsArg : readFileSync(settingsArg, "utf8")) as { env?: Record<string, string> };

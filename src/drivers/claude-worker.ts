@@ -53,6 +53,15 @@ if (env.CP_HOME) configureLayout("multi", env.CP_HOME);
 const NATIVE_MAX_TURNS = 500;
 const turnOverride = Number(env.CP_NATIVE_MAX_TURNS);
 const maxTurns = Number.isInteger(turnOverride) && turnOverride > 0 ? turnOverride : NATIVE_MAX_TURNS;
+/** Each claude process auto-compacts here (pi: reserveTokens 750000 on 1M); `CP_NATIVE_COMPACT_AT_TOKENS` overrides. */
+const NATIVE_COMPACT_AT_TOKENS = 250_000;
+// claude 2.1.322 compacts 33000 under CLAUDE_CODE_AUTO_COMPACT_WINDOW (getContextUsage); its window range is 100K–1M.
+const COMPACT_BUFFER = 33_000;
+const compactOverride = Number(env.CP_NATIVE_COMPACT_AT_TOKENS);
+const compactAt = Number.isInteger(compactOverride) && compactOverride >= 100_000 - COMPACT_BUFFER && compactOverride <= 1_000_000 - COMPACT_BUFFER
+	? compactOverride
+	: NATIVE_COMPACT_AT_TOKENS;
+const COMPACT_ENV = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(compactAt + COMPACT_BUFFER) };
 const sessionFile = join(env.CP_RUN_DIR ?? "", NATIVE_SESSION_FILE);
 let run: Promise<number> | undefined;
 let busy = false;
@@ -226,7 +235,7 @@ async function turn(prompt: string): Promise<Turn> {
 			...(implementer ? { excludePaths: implementerExclusions(env.CP_HOME ?? "", jobId) } : {}),
 			...(role === "planner" ? { ghReadOwners: plannerReadOwners(env.CP_HOME ?? "") } : {}),
 		},
-		childEnv: { ...workerChildEnv(), ...PONYTAIL_ENV, ...(implementer ? { ...commitIdentityEnv(worktree), ...signing.env } : {}) },
+		childEnv: { ...workerChildEnv(), ...PONYTAIL_ENV, ...COMPACT_ENV, ...(implementer ? { ...commitIdentityEnv(worktree), ...signing.env } : {}) },
 		secretFiles: signing.secrets,
 		systemPrompt,
 		prompt,
