@@ -596,7 +596,7 @@ test("P18-map-render: Map renders lanes, history, legend, selection, done folds,
 	for (const phase of ["working", "not dispatched", "held", "done"]) assert.ok(map.$$(".map-graph small").some((s) => s.textContent === phase), phase);
 	assert.ok(map.$(".map-selection-empty svg"));
 
-	// Map is a Jobs view: List | Board | Map, Map current; the sidebar (Apple v2: plus Overview, Decisions) and the tab bar light Jobs.
+	// Map is a Jobs view: List | Board | Map, Map current; the sidebar (Apple v2, five items) and tabs light Jobs.
 	assert.deepEqual(map.$$('nav[aria-label="Jobs view"] a').map((a) => [a.getAttribute("href"), a.textContent, a.getAttribute("aria-current")]), [["#jobs", "List", null], ["#board", "Board", null], ["#map", "Map", "page"]]);
 	const nav = (label: string) => map.document.querySelectorAll(`nav[aria-label="${label}"] a`) as unknown as Element[];
 	assert.deepEqual([...nav("Desktop primary")].map((a) => a.getAttribute("href")), ["#sessions", "#overview", "#decisions", "#jobs", "#more"]);

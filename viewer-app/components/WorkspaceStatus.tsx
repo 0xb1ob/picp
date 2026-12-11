@@ -44,7 +44,7 @@ export function useWorkspaceStatus(): Snapshot<WorkspaceStatusResponse> | null {
 export const runningCount = (status: Snapshot<WorkspaceStatusResponse> | null): number | null =>
  status?.data?.working.availability === "unavailable" ? null : status?.data?.working.count ?? null;
 
-/** Apple v2 `.sfoot`: the sidebar's foot — Claude/Codex and viewer link, then today's spend and finishes, then quota. */
+/** Apple v2 `.sfoot`: the sidebar's foot — Claude/Codex and the viewer link, today's spend and finishes, quota. */
 export function WorkspaceStatus({status}: {status: Snapshot<WorkspaceStatusResponse> | null}) {
  if (!status) return null;
  const now = Date.now();

@@ -45,7 +45,7 @@ const AV = args.stage === "apple-v2-tokens";
 const AC = args.stage === "apple-v2-chat";
 /** `--background` as the shell computes it per scheme preference (Apple v2 light theme). */
 const WIN = { dark: "#1c1c1e", light: "#ffffff" } as const;
-/** Apple v2 shell: the 248 px sidebar on Chat, Jobs (Fleet open) and More at 1440×900, and the phone tab bar at 390×844. */
+/** Apple v2 shell: the 248 px sidebar on Chat, Jobs (Fleet open) and More at 1440×900; the phone tab bar at 390×844. */
 const AS = args.stage === "apple-v2-shell";
 /** Settings models: the pickers' own list read, loading then filled, beside a long saved model pi does not list. */
 const SM = args.stage === "settings-models", LONG_MODEL = "openrouter/vendor-preview-model-with-a-very-long-identifier-2026-11-10";
@@ -293,7 +293,7 @@ try {
 	const empty = overview({ home: scratch, stateDir: join(scratch, LAYOUT.state) }, Date.parse(GENERATED));
 	const routes: Record<string, unknown> = { "/api/sessions": sessions, "/api/overview": empty, "/api/operator/control": control, [`/api/job/${JOB}`]: job, [`/api/job/${JOB}/transcript`]: jobTranscript };
 	if (AS) {
-		// The design's sidebar figures (Claude ok, $11.04 today · 2 done, 4 running, badge 2); Fleet lists two in-flight jobs.
+		// The design's sidebar figures (Claude ok, $11.04 today · 2 done, 4 running, badge 2); Fleet lists two jobs.
 		const flight = (id: string, title: string, phase: string, elapsed_seconds: number) => ({ id, project: "picp", title, phase, model: null, script_path: null, elapsed_seconds,
 			limit_seconds: null, head: null, ci: null, review: null, review_attempts: 0, routing: null, note: null });
 		routes["/api/overview"] = { ...empty, awaiting: { ...empty.awaiting, count: 2 }, in_flight: [flight("cp-qualify-pi-161-70du", "Qualify pi 1.6.1", "working", 600),
@@ -608,8 +608,8 @@ try {
 	}
 	if (stage === "pr3") {
 		const base = shots.find(s => (s as { file: string }).file.endsWith("pr3-desktop-dark-1440x1000.png")) as { columns: number[] };
-		// Combine (m3-shell) replaced the 208 px rail + 281 px Chats with one 248 px column (Apple v2); full match S1 opens the 340 px
-		// inspector by default at 1440 px (`full-match-shell` desktop), so the conversation is 839 px.
+		// Combine (m3-shell) replaced the 208 px rail + 281 px Chats with one column, 248 px in Apple v2; full match S1 opens
+		// the 340 px inspector by default at 1440 px (`full-match-shell` desktop), so the conversation is 852 px.
 		if (base.columns.join() !== "0,248,852") throw new Error(`pr3: rail, Chats and conversation are ${base.columns.join(" + ")} px, not 0 + 248 + 852`);
 		// Step names at phone width too: cp_integrate and fetch_content fit their column (the run fails on a clipped one).
 		await capture("pr3-steps-phone-dark-390x844", transcript, 390, 844, "dark", loaded, "bottom", [[`document.querySelector(".session-steps:has(.session-bridge) > .session-tools").click()`, `!!document.querySelector(".session-steps-open")`],
@@ -737,7 +737,7 @@ try {
 		if (posts.length) throw new Error(`m3-composer sent ${posts.join(", ")}: commands and references never send`);
 	}
 	if (stage === "nav-simplify") {
-		// The phone's Chat, Jobs, More; from 900 px the Apple v2 rail adds Overview and Decisions. More shows all seven rows at every width.
+		// The phone's Chat, Jobs, More; from 900 px the Apple v2 rail adds Overview and Decisions. More has seven rows.
 		const fits = (lit: string, rows: number, desk: string): Step => ["true", `(() => { const shown = [...document.querySelectorAll(".shell-sidebar-nav > a, .shell-tabs a")].filter(a => a.getClientRects().length);
 			const label = a => a.querySelector(".shell-nav-label").textContent;
 			return shown.map(label).join() === (innerWidth < 900 ? "Chat,Jobs,More" : "Operator,Overview,Decisions,Jobs,More")
@@ -1104,7 +1104,7 @@ try {
 		if (posts.length) throw new Error(`full-match-log sent ${posts.join(", ")}: the log and its Ask only read`);
 	}
 	if (stage === "full-match-status") {
-		// Full match S5, Apple v2 `.sfoot`: the foot ends the sidebar. Negative controls: the old 37 px row fails `footer`/`context`,
+		// Full match S5, Apple v2 `.sfoot`: the foot ends the sidebar. Negative controls: the old 37 px row fails `footer`,
 		// a zero bar for an unrecorded 5h `bars`, a daemon claim `text`, a phone footer `phone`.
 		const look = `(() => { const q = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length);
 			const box = s => { const r = q(s)?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].map(Math.round).join(" ") : null; };

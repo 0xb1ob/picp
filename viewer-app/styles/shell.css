@@ -114,7 +114,7 @@ h3 { font-size: 12px; font-weight: 600; color: var(--dim); }
 @media (min-width: 900px) {
  .shell { flex-direction: row; }
  .shell-header, .shell-tabs { display: none; }
- /* Apple v2 `.sb` (picp-new-design-2026-12-11.html): a 248 px column, 28 px search and nav rows, 26 px group headers. */
+ /* Apple v2 `.sb` (picp-new-design-2026-12-11.html): a 248 px column, 28 px search and nav rows, 26 px groups. */
  .shell-sidebar { display: flex; flex-direction: column; padding: 14px 10px 12px; width: var(--sidebar-width,248px); flex-shrink: 0; border-right: 1px solid var(--divider); background: var(--nav); overflow-y: auto; }
  .shell-desktop-search { display: flex; flex-shrink: 0; align-items: center; gap: 6px; height: 28px; margin-bottom: 12px; padding: 0 8px; background: var(--fill); border: 0; border-radius: 7px; color: var(--dim); font-size: 13px; }
  .shell-desktop-search kbd { margin-left: auto; font-family: var(--font-sans); font-size: 11px; }

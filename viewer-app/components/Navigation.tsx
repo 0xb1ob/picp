@@ -5,9 +5,9 @@ import { desktopNav, navOwner, navigation, primaryNav, sessionHref, type Route }
 import { Icon } from "./icons.tsx";
 const needs = (n: number | null) => n === null ? "Chat" : n === 0 ? "Nothing needs you" : n === 1 ? "1 thing needs your answer" : `${n} things need your answer`;
 /**
- * Desktop: the sidebar list (Operator row, Overview, Decisions, Jobs "N running", More). Phone and `icons` (the drawer's
- * foot): Chat, Jobs, More. The awaiting badge rides on the Operator row or Chat; with nothing awaiting, the Operator row
- * shows Chat's `preview` (design `.oprow`: the newest message and its time).
+ * Desktop: the sidebar list (Operator row, Overview, Decisions, Jobs "N running", More). Phone and `icons` (the
+ * drawer's foot): Chat, Jobs, More. The awaiting badge rides on the Operator row or Chat; with nothing awaiting,
+ * the Operator row shows Chat's `preview` (design `.oprow`: the newest message and its time).
  */
 export function Navigation({current, awaiting, running = null, desktop = false, icons = false, label, preview}: {current:Route;awaiting:number | null;running?:number | null;desktop?:boolean;icons?:boolean;label?:string;preview?:{text:string;at?:string | undefined}}) {
  const entries = (desktop ? desktopNav : primaryNav).map(id => navigation.find(n => n.id === id)!);

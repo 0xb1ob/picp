@@ -29,7 +29,7 @@ export type NavId = typeof navigation[number]["id"];
 export const primaryNav: readonly NavId[] = ["sessions","jobs","more"];
 /** The desktop sidebar (Apple v2 `.sb`): the Operator row, then Overview, Decisions, Jobs and More. */
 export const desktopNav: readonly NavId[] = ["sessions","overview","decisions","jobs","more"];
-/** The item a screen lights: a job, Board and Map are Jobs views; Overview and Decisions own a desktop item, else More. */
+/** The item a screen lights: a job, Board and Map are Jobs; Overview and Decisions own a desktop item, else More. */
 export function navOwner(screen: Route["screen"], desktop = false): NavId {
  if (screen === "job" || screen === "board" || screen === "map") return "jobs";
  if (desktop && (screen === "overview" || screen === "decisions")) return screen;

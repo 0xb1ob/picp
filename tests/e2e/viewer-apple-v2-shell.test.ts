@@ -1,6 +1,7 @@
 /**
- * Apple v2 shell in real headless Chrome: `tests/fixtures/sessions-chat-v2-browser.ts --stage apple-v2-shell` serves the
- * built app and measures the desktop sidebar on Chat, Jobs and More at 1440×900 and the phone tab bar at 390×844.
+ * Apple v2 shell in real headless Chrome: `tests/fixtures/sessions-chat-v2-browser.ts --stage apple-v2-shell`
+ * serves the built app and measures the desktop sidebar on Chat, Jobs and More at 1440×900 and the phone tab bar
+ * at 390×844.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -28,7 +29,7 @@ test("apple-v2-shell: a 248 px sidebar without the brand, 28 px rows, the badge 
 	assert.deepEqual(shots.map(name), ["apple-v2-shell-chat-desktop-1440x900.png", "apple-v2-shell-jobs-desktop-1440x900.png",
 		"apple-v2-shell-more-desktop-1440x900.png", "apple-v2-shell-jobs-phone-390x844.png", "apple-v2-shell-more-phone-390x844.png"]);
 	for (const shot of shots) assert.equal(shot.overflow, 0, `${name(shot)}: no sideways scroll, long fleet titles included`);
-	// Desktop: the design's `.sb` on every page, Chat's own column included. Negative control: the old 261/208 px rail with the brand.
+	// Desktop: the design's `.sb` on every page, Chat's column included. Negative control: the old 261/208 px rail, brand.
 	for (const shot of shots.slice(0, 3)) {
 		const s = shot.shell;
 		assert.deepEqual([s.sidebar, s.brand, s.search, s.nav, s.labels], [248, false, 28, [28, 28, 28, 28], ["Operator", "Overview", "Decisions", "Jobs", "More"]], `${name(shot)}: the rail`);

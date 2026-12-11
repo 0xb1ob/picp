@@ -21,7 +21,7 @@ const DESIGN = { win: "#1c1c1e", side: "#232325", grp: "#28282b", grp2: "#313135
 	amber: "#ff9f0a", blue: "var(--acc)", focus: "var(--acc)" };
 /** The light overrides (the design's `.light`): the window turns white and the accent darkens. */
 const LIGHT = { win: "#ffffff", side: "#f5f5f7", l1: "#1d1d1f", acc: "#0068d9", amber: "#a85600", coral: "#d70015" };
-/** Each screen: its root class, the nav item it lights (desktop sidebar, phone tab bar) and its desktop section order. */
+/** Each screen: its root class, the item it lights (desktop sidebar, phone tab bar) and its desktop section order. */
 const SCREENS: Array<[string, string, string, string, string[]]> = [
 	// Full match S1: the current operator chat opens its inspector by default from 900 px.
 	["#sessions", "sessions", "Operator", "Chat", ["Fleet · 0 live", "This conversation"]],
@@ -198,7 +198,7 @@ const TRAVERSE: Array<[string, string, string, string]> = [
 	["#reports", 'section[aria-label="Published reports"]', "More", "More"], ["#schedules", ".shell-main > .schedule-screen", "More", "More"],
 	["#files", ".shell-main > .files", "More", "More"], ["#settings", ".shell-main > .settings-screen", "More", "More"],
 ];
-/** Apple v2: the desktop sidebar's Operator row, Overview, Decisions, Jobs, More; the phone tab bar keeps Chat, Jobs, More. */
+/** Apple v2: the desktop sidebar's Operator, Overview, Decisions, Jobs, More; the phone tabs keep Chat, Jobs, More. */
 const NAVS: Record<string, string[][]> = {
 	"Desktop primary": [["#sessions", "Operator"], ["#overview", "Overview"], ["#decisions", "Decisions"], ["#jobs", "Jobs"], ["#more", "More"]],
 	Primary: [["#sessions", "Chat"], ["#jobs", "Jobs"], ["#more", "More"]],
