@@ -1,79 +1,109 @@
-/* M3 (new-design-picp-2026-11-01.html): one dark palette on every device and every screen; no light scheme. */
+/* Apple minimal v2 (picp-new-design-2026-12-11.html): the design's own tokens, final cascade values, dark then light.
+   Translucent tokens are 8-digit hex (rgba is banned); the roles below alias them so the light block stays small. */
 :root {
- --page: #0d0d0d;
- --background: #0d0d0d;
- --nav: #121212;
- --surface: #161616;
- --divider: #1e1e1e;
- --nav-selected: #232323;
- --border: #2a2a2a;
- --toggle: #232323;
- --text: #ededed;
- --secondary: #ededed;
- --subtle: #b4b4b4;
- --muted: #b4b4b4;
- --dim: #8a8a8a;
- --faint: #55544e;
- --green: #5fd39a;
- --amber: #f0b35a;
- --ask-background: #1c1810;
- --ask-border: #4d3b1f;
- /* M3 fidelity D: the open-ask card's `.ask` fill, design frames 1 and 7; paints `.workspace-context-ask` only. */
- --ask-card: #1f1a12;
- --blue: #93b4f5;
- --coral: #f2917f;
- --error-border: #5a2f28;
- --hover: #ffffff;
+ --win: #1c1c1e;
+ --side: #232325;
+ --grp: #28282b;
+ --grp2: #313135;
+ --fill2: #ffffff1c;
+ --l1: #f5f5f7;
+ --l2: #ebebf5a8;
+ --l3: #ebebf594;
+ --sep: #ffffff14;
+ --acc: #0a84ff;
+ --grn: #30d158;
+ --page: var(--win);
+ --background: var(--win);
+ --nav: var(--side);
+ --surface: var(--grp);
+ --divider: var(--sep);
+ --nav-selected: var(--fill2);
+ --border: var(--sep);
+ --toggle: var(--fill2);
+ --text: var(--l1);
+ --secondary: var(--l1);
+ --subtle: var(--l2);
+ --muted: var(--l2);
+ --dim: var(--l3);
+ --faint: #636366;
+ --green: var(--grn);
+ /* Amber/coral stay literal so the palette test's PAINT guard still sees every painter. */
+ --amber: #ff9f0a;
+ --ask-background: #ff9f0a1f;
+ --ask-border: var(--sep);
+ /* The design's question card `.qa` is a neutral grouped surface; paints `.workspace-context-ask` only. */
+ --ask-card: var(--grp);
+ --blue: var(--acc);
+ --coral: #ff453a;
+ --error-border: var(--sep);
+ --hover: var(--l1);
  /* Pairing QR (Settings → Devices): dark modules on light, as scanners expect, whatever the theme. */
  --qr-light: #ffffff;
  --qr-dark: #0b0b0a;
- --button: #1b1b1b;
- --empty-background: #131613;
- --empty-border: #243027;
- --check-border: #1f4a35;
- --check-background: #10291d;
- --empty-text: #b4b4b4;
- --objective: #ededed;
- --tab-selected: #232323;
- --badge-text: #1a1408;
- --questions-background: #161616;
- --tag-border: #2a2a2a;
- /* Awaiting trail (09/15), Decided worth badge (01). */
- --trail-line: #3a3322;
- --worth-border: #3a3935;
- /* Screens 02/13 transcript separators and 08 Files states. */
- --transcript-divider: #1e1e1e;
- --paused-border: #3a3935;
- --disabled-text: #6b6a64;
- /* Map desktop (14): bands, nodes, dependency strokes and stranded borders. */
- --map-band: #121212;
- --map-node: #1b1b1b;
- --map-satisfied: #6f6e67;
- --map-undispatched: #6b6a64;
- --map-stranded-border: #8a6a33;
- /* Design screens 03/04/10/16: ledger badge, held badge and board surfaces. */
- --ledger-border: #3a3935;
- --held-border: #34425e;
- --board-lane: #121212;
- --board-card: #1b1b1b;
- --board-dim: #6b6a64;
- /* Doc 00 / v5 frames: raised surface, focus ring, done grey, system font stacks. */
- --raised: #1b1b1b;
- --focus: #7f9fd8;
- --done: #5d5c56;
- /* Sessions chat v2 (new-sessions-chat.html, measured in Chrome): own bubble, avatars and inline-code ink. */
- /* M3 fidelity B: the own bubble is the design's neutral `.b` (the --border grey), its text the --text role. */
- --session-you: var(--border);
- --session-you-text: var(--text);
- /* Full match S1: the OP avatar stays neutral (operator's palette choice), never the design's warm gradient. */
- --avatar-bot-from: #2a2a2a;
- --avatar-bot-to: #232323;
- --avatar-bot-text: #ededed;
- --avatar-cp: #232323;
+ --button: var(--fill2);
+ --empty-background: #30d15824;
+ --empty-border: var(--sep);
+ --check-border: var(--sep);
+ --check-background: #30d15824;
+ --empty-text: var(--l2);
+ --objective: var(--l1);
+ --tab-selected: var(--fill2);
+ --badge-text: #ffffff;
+ --questions-background: var(--grp);
+ --tag-border: var(--sep);
+ --trail-line: var(--sep);
+ --worth-border: var(--sep);
+ --transcript-divider: var(--sep);
+ --paused-border: var(--sep);
+ --disabled-text: var(--l3);
+ --map-band: var(--side);
+ --map-node: var(--grp2);
+ --map-satisfied: var(--l3);
+ --map-undispatched: var(--l3);
+ --map-stranded-border: #ff9f0a;
+ --ledger-border: var(--sep);
+ --held-border: var(--sep);
+ --board-lane: var(--side);
+ --board-card: var(--grp2);
+ --board-dim: var(--l3);
+ --raised: var(--grp2);
+ --focus: var(--acc);
+ --done: var(--faint);
+ /* Own bubble `.me .bb` (blue, white text) and the OP avatar's orange gradient `.av`. */
+ --session-you: var(--acc);
+ --session-you-text: #ffffff;
+ --avatar-bot-from: #ffb36b;
+ --avatar-bot-to: #ff6a3d;
+ --avatar-bot-text: #ffffff;
+ --avatar-cp: #636366;
  --session-code-ink: #ffffff;
  --session-code-mix: 7%;
  --session-own-code-ink: #ffffff;
  --session-own-code-mix: 7%;
- --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
- --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+ --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+ --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: light) {
+ :root {
+  --win: #ffffff;
+  --side: #f5f5f7;
+  --grp: #f5f5f7;
+  --grp2: #ffffff;
+  --fill2: #00000014;
+  --l1: #1d1d1f;
+  --l2: #3c3c43db;
+  --l3: #3c3c43c2;
+  --sep: #00000014;
+  --acc: #0068d9;
+  --grn: #1a7f37;
+  --faint: #8e8e93;
+  --amber: #a85600;
+  --ask-background: #a856001a;
+  --coral: #d70015;
+  --empty-background: #28a7451f;
+  --check-background: #28a7451f;
+  --map-stranded-border: #a85600;
+  --avatar-cp: #8e8e93;
+  --session-code-ink: #000000;
+ }
 }

@@ -240,7 +240,7 @@ test("P22-push-http-app: the service worker, manifest and icons are same-origin,
 	const body = manifest.json as { display: string; start_url: string; theme_color: string; background_color: string; icons: Array<{ src: string; sizes: string }> };
 	assert.equal(body.display, "standalone"); assert.equal(body.start_url, "/#awaiting"); assert.equal(body.theme_color, APP_COLORS.background); assert.equal(body.background_color, APP_COLORS.background);
 	const tokens = (await s.l(String(/href="([^"]+\.css)"/.exec((await s.l("/")).body.toString())?.[1]))).body.toString();
-	assert.match(tokens, new RegExp(`--background: ${APP_COLORS.background};`));
+	assert.match(tokens, new RegExp(`--win: ${APP_COLORS.background};`));
 	assert.match(tokens, new RegExp(`--amber: ${APP_COLORS.accent};`));
 	assert.match((await s.l("/")).body.toString(), /<link rel="manifest" href="\/manifest.webmanifest"><link rel="apple-touch-icon" href="\/apple-touch-icon.png">/);
 	for (const [path, size] of [["/icon-192.png", 192], ["/icon-512.png", 512], ["/apple-touch-icon.png", 180]] as const) {

@@ -5,7 +5,7 @@
  *
  * The icons are drawn here, not shipped as binaries: the Awaiting-you glyph from `viewer-app/components/
  * icons.tsx` (`M4 4h16v12H8l-4 4z`, bar `M9 10h6`) filled in amber on the shell background, encoded as
- * RGB PNG with `node:zlib`. Both colours are existing palette tokens (`--background`, `--amber` in
+ * RGB PNG with `node:zlib`. Both colours are existing palette tokens (`--win`, `--amber` in
  * `viewer-app/styles/tokens.css`); a test pins them there.
  */
 
@@ -13,8 +13,8 @@ import { crc32, deflateSync } from "node:zlib";
 
 export const MANIFEST_PATH = "/manifest.webmanifest";
 export const APPLE_TOUCH_ICON_PATH = "/apple-touch-icon.png";
-/** `--background` and `--amber`. */
-export const APP_COLORS = { background: "#0d0d0d", accent: "#f0b35a" } as const;
+/** The dark `--win` (what `--background` resolves to) and `--amber`: a manifest cannot follow the colour scheme. */
+export const APP_COLORS = { background: "#1c1c1e", accent: "#ff9f0a" } as const;
 /** Icon URL → edge in pixels. 180 px is the apple-touch-icon size. */
 export const APP_ICONS: Readonly<Record<string, number>> = { "/icon-192.png": 192, "/icon-512.png": 512, [APPLE_TOUCH_ICON_PATH]: 180 };
 

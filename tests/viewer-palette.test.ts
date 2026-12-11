@@ -12,7 +12,12 @@ const palette = new Set(("#0b0b0a #111110 #141413 #191917 #1f1f1d #22221f #2a292
  // (bg, panel, card, raised, selected, borders, text, success).
  "#0d0d0d #121212 #161616 #1b1b1b #232323 #2a2a2a #1e1e1e #ededed #b4b4b4 #8a8a8a #5fd39a #10291d #1f4a35 " +
  // M3 fidelity D: the open-ask card's `.ask` fill, design frames 1 and 7.
- "#1f1a12").split(" "));
+ "#1f1a12 " +
+ // Apple minimal v2 (picp-new-design-2026-12-11.html `:root`/`.light`, final cascade): dark, light, then avatars;
+ // rgba tokens as 8-digit hex (fill2, l2, l3, sep, the orange/green tints).
+ "#1c1c1e #232325 #28282b #313135 #ffffff1c #f5f5f7 #ebebf5a8 #ebebf594 #ffffff14 #0a84ff #30d158 #ff9f0a #ff9f0a1f #ff453a #30d15824 " +
+ "#00000014 #1d1d1f #3c3c43db #3c3c43c2 #0068d9 #1a7f37 #a85600 #a856001a #d70015 #28a7451f " +
+ "#ffb36b #ff6a3d #636366 #8e8e93").split(" "));
 function violations(path: string, text: string): string[] {
  const out: string[] = [];
  for (const [i,line] of text.split("\n").entries()) {
@@ -27,7 +32,8 @@ function violations(path: string, text: string): string[] {
 function files(path: string): string[] { return readdirSync(path,{withFileTypes:true}).flatMap(e => e.isDirectory() ? files(join(path,e.name)) : /\.(?:css|tsx?)$/.test(e.name) ? [join(path,e.name)] : []); }
 test("app uses only cited design colors in tokens, never inline styles or color-function bypasses", () => {
  const root = join(REPO_ROOT,"viewer-app");
- assert.ok(readFileSync(join(root,"styles/tokens.css"),"utf8").includes("--background: #0d0d0d;"));
+ const tokens = readFileSync(join(root,"styles/tokens.css"),"utf8");
+ assert.ok(tokens.includes("--win: #1c1c1e;") && tokens.includes("--background: var(--win);"));
  assert.deepEqual(files(root).flatMap(path => violations(relative(root,path),readFileSync(path,"utf8"))),[]);
 });
 test("palette guard rejects short, alpha, uppercase and functional bypasses", () => {
