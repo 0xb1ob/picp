@@ -100,29 +100,34 @@ export function isGitlabJob(record: WatchableRecord | undefined): boolean {
 
 /**
  * Why a job's merge ask stays deferred as unknown with no gh query: a GitLab MR in v1,
- * or a non-GitHub project with no forge declared.
+ * a GitLab-forge project, or a non-GitHub project with no forge declared.
  */
 export function gitlabCiUnsupported(home: string, record: WatchableRecord | undefined): string | undefined {
 	if (isGitlabJob(record)) return "GitLab CI is not read in v1, so CI is unknown; merge the MR on GitLab, and its observed merge withdraws this ask";
-	return record && ghCiUnwatched(home, record.project) ? "CI watch disabled: non-GitHub remote, no forge declared, so CI is unknown; declare it with cp_project forge" : undefined;
+	const reason = record && ghCiUnwatched(home, record.project) ? ghCiUnwatchedReason(home, record.project) : undefined;
+	return reason && `CI watch disabled: ${reason}, so CI is unknown${reason.startsWith("non-GitHub") ? "; declare it with cp_project forge" : ""}`;
 }
 
 const unwatchedLogged = new Set<string>();
 
-/**
- * True when no gh CI reader may ask about a project: its origin names a non-github.com host and no forge is
- * declared. The skip is logged once per home and project per process, never as a per-tick failure.
- */
-export function ghCiUnwatched(home: string, project: string): boolean {
+/** Why no gh CI reader may ask about a project: a declared GitLab forge, or a non-github.com origin with no forge. */
+function ghCiUnwatchedReason(home: string, project: string): string | undefined {
 	const found = registryEntry(home, project);
-	if (!found || found.entry.forge) return false;
+	if (found?.entry.forge?.kind === "gitlab") return "GitLab forge declared; GitLab pipelines are not read";
+	if (!found || found.entry.forge) return undefined;
 	// An unparsable remote (a local path) keeps the gh reader and its named failure.
 	const host = parseRemote(found.origin ?? found.entry.clone_url)?.host;
-	if (host === undefined || host === "github.com") return false;
+	return host === undefined || host === "github.com" ? undefined : "non-GitHub remote, no forge declared";
+}
+
+/** True when `ghCiUnwatchedReason` names one; logged once per home and project per process, never per tick. */
+export function ghCiUnwatched(home: string, project: string): boolean {
+	const reason = ghCiUnwatchedReason(home, project);
+	if (!reason) return false;
 	const key = `${home}\n${project}`;
 	if (!unwatchedLogged.has(key)) {
 		unwatchedLogged.add(key);
-		console.error(`cp: ${project}: CI watch disabled: non-GitHub remote, no forge declared`);
+		console.error(`cp: ${project}: CI watch disabled: ${reason}`);
 	}
 	return true;
 }

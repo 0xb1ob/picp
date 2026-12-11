@@ -86,20 +86,23 @@ export interface GitlabReply {
 	headers?: Record<string, string>;
 }
 /**
- * A local https GitLab: `/api/v4/.../merge_requests/<iid>` answers `mrs[iid]` and logs its PRIVATE-TOKEN; every other
- * path is `git http-backend` over `remote`, served as `/o/lab.git`. Callers skip TLS verification of its throwaway cert.
+ * A local https GitLab: `/api/v4/.../merge_requests/<iid>` answers `mrs[iid]` and logs its PRIVATE-TOKEN; a
+ * `protected_branches/<name>` read is 200 for a name in `protectedBranches`, else 404; every other path is
+ * `git http-backend` over `remote`, served as `/o/lab.git`. Callers skip TLS verification of its throwaway cert.
  */
 export async function startFakeGitlab(t: TestContext, remote: string) {
 	const dir = mkdtempSync(join(tmpdir(), "cp-gitlab-"));
 	execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", join(dir, "key"), "-out", join(dir, "cert"), "-days", "1", "-subj", "/CN=127.0.0.1"], { stdio: "ignore" });
 	const mrs: Record<number, GitlabReply> = {};
 	const asked: Array<{ path: string; token?: string }> = [];
+	const protectedBranches = new Set<string>();
 	const server = createServer({ key: readFileSync(join(dir, "key")), cert: readFileSync(join(dir, "cert")) }, (req, res) => {
 		const url = new URL(req.url ?? "/", "https://gitlab.test");
 		const iid = /^\/api\/v4\/projects\/[^/]+\/merge_requests\/(\d+)$/.exec(url.pathname)?.[1];
+		const guarded = /^\/api\/v4\/projects\/[^/]+\/protected_branches\/([^/]+)$/.exec(url.pathname)?.[1];
 		if (url.pathname.startsWith("/api/")) {
 			asked.push({ path: url.pathname, ...(req.headers["private-token"] ? { token: String(req.headers["private-token"]) } : {}) });
-			const reply = iid ? mrs[Number(iid)] : undefined;
+			const reply = iid ? mrs[Number(iid)] : guarded && protectedBranches.has(decodeURIComponent(guarded)) ? { body: { name: decodeURIComponent(guarded) } } : undefined;
 			res.writeHead(reply?.status ?? (reply ? 200 : 404), { "content-type": "application/json", ...reply?.headers });
 			res.end(reply?.raw ?? JSON.stringify(reply?.body ?? { message: "404 Not found" }));
 			return;
@@ -130,7 +133,7 @@ export async function startFakeGitlab(t: TestContext, remote: string) {
 		server.close();
 		rmSync(dir, { recursive: true, force: true });
 	});
-	return { web: `https://127.0.0.1:${(server.address() as { port: number }).port}`, mrs, asked };
+	return { web: `https://127.0.0.1:${(server.address() as { port: number }).port}`, mrs, asked, protectedBranches };
 }
 
 /** Commit what `script` does to a fresh clone of origin's main, and push it there, as another job or a human would. */

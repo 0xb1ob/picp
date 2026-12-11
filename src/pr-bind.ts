@@ -15,6 +15,10 @@ import { type FleetRecord, isoTimestamp, paths, SALVAGE_REF_PREFIX } from "./con
 import { parsePrUrl } from "./ci-watch.ts";
 import { DispatchError, type GitRunner } from "./dispatch.ts";
 import { recordedPr } from "./drivers/native-gh-read.ts";
+import { projectForge } from "./forge-runtime.ts";
+import type { ForgeRepository } from "./forge-url.ts";
+import type { ForgeObserver } from "./forges/adapter.ts";
+import { gitlabBranchProtected, gitlabObserver } from "./forges/gitlab.ts";
 import { lastLine } from "./job-branch-cleanup.ts";
 import { type Job, parseJobLabels } from "./ledger.ts";
 import { githubRepoFromCloneUrl } from "./mandate.ts";
@@ -32,6 +36,8 @@ export interface BoundPrFacts {
 	/** `headRefOid`: the worktree must land exactly here. */
 	headSha: string;
 	base: string;
+	/** Set for a GitLab MR bind; `repo` is then the GitLab project path. */
+	forge?: "gitlab";
 }
 
 /** The one input a binder gets: the operator's ref, and where/against what to read it. */
@@ -107,15 +113,49 @@ export async function readBoundPr(input: BindPrInput & { ownerRepo: string | und
 	return { repo: input.ownerRepo, number: parsed.number, url, draft: row.isDraft === true, head, headSha, base };
 }
 
-/** The default binder: `owner/repo` from the project's origin remote, then `readBoundPr`. */
-export function bindFromOrigin(originUrl: (project: string) => string | undefined) {
+/**
+ * A GitLab MR bind (S10/S11): read through the project's GitLab observer, refused unless open, same-project, on the
+ * default base, with a head that is neither main, the base nor a protected branch (404 = unprotected; else refused).
+ */
+export async function readBoundMr(input: BindPrInput & { repository: ForgeRepository }): Promise<BoundPrFacts> {
+	const refuse = (why: string, fix: string): never => {
+		throw new DispatchError(`cannot bind pr ${input.ref}: ${why} — ${fix}`);
+	};
+	const read = await gitlabObserver(input.repository).readChangeRequest(input.ref.trim());
+	if (!read.ok) return refuse(`${read.reason}: ${read.detail}`, "pass the MR IID or its url in this project and check GitLab access");
+	const { url, state, number, head_sha: headSha, source_branch: head, target_branch: base } = read.observation;
+	if (state !== "open") return refuse(`${url} is ${state}`, "a merged or closed MR is not finishable; open a new job without pr");
+	if (!headSha || !head) return refuse(`GitLab's answer for ${url} names no head`, "hand off to the operator");
+	if (base !== input.base) return refuse(`${url} targets ${base}, not the project's default base ${input.base}`, "retarget it to the default base or have a human finish it");
+	if (["main", input.base].includes(head)) return refuse(`protected head ${head}`, "hand off to the operator");
+	const guarded = await gitlabBranchProtected(input.repository, head);
+	if (!guarded.ok || guarded.protected) return refuse(`protected head ${head} (or protection unknown${guarded.ok ? "" : `: ${guarded.detail}`})`, "hand off to the operator");
+	return { forge: "gitlab", repo: input.repository.path, number, url, draft: false, head, headSha, base };
+}
+
+/** Intake: the bound MR is still open on `branch` at exactly the reported head. */
+export async function checkBoundMr(observer: ForgeObserver, url: string, branch: string, headSha: string | undefined): Promise<void> {
+	const read = await observer.readChangeRequest(url);
+	if (!read.ok) throw new Error(`bound MR ${url} could not be read (${read.reason}: ${read.detail})`);
+	const mr = read.observation;
+	if (mr.state !== "open" || mr.source_branch !== branch) throw new Error(`bound MR ${url} is ${mr.state} on "${mr.source_branch}", not open on this job's branch "${branch}"`);
+	if (!headSha || mr.head_sha !== headSha) throw new Error("reported SHA is not the verified pushed head of the bound MR");
+}
+
+/** The default binder: `readBoundMr` on a GitLab-forge project, else `readBoundPr` on origin's `owner/repo`. */
+export function bindFromOrigin(originUrl: (project: string) => string | undefined, home?: string) {
 	return (input: BindPrInput): Promise<BoundPrFacts> => {
+		const forge = home ? projectForge(home, input.project) : undefined;
+		if (forge?.ok && forge.repository.kind === "gitlab") return readBoundMr({ ...input, repository: forge.repository });
 		const origin = originUrl(input.project);
 		return readBoundPr({ ...input, ownerRepo: origin ? githubRepoFromCloneUrl(origin) : undefined });
 	};
 }
 
-/** A live job on `branch`: a launching, waiting, held or failed one; a done or handed-off (awaiting_merge) job released it. */
+/**
+ * A live job on `branch`: a launching, waiting, held or failed one.
+ * A done or handed-off (awaiting_merge) job released it.
+ */
 export function branchHolder(jobs: readonly FleetRecord[], jobId: string, branch: string): FleetRecord | undefined {
 	return jobs.find((job) => job.job_id !== jobId && job.phase !== "done" && job.phase !== "awaiting_merge" && job.branch === branch);
 }
@@ -130,7 +170,10 @@ export function assertBranchFree(jobs: readonly FleetRecord[], jobId: string, he
 	}
 }
 
-/** Only a branch a same-project ledger ship job created (its id) binds; returns that job when it is another one (`continues`). */
+/**
+ * Only a branch a same-project ledger ship job created (its id) binds.
+ * Returns that job when it is another one (`continues`).
+ */
 export function boundSource(jobs: readonly Job[], project: string, head: string, jobId: string): string | undefined {
 	const creator = jobs.find((job) => job.id === head && parseJobLabels(job.labels).project === project && (parseJobLabels(job.labels).kind ?? "ship") === "ship");
 	if (!creator) {
@@ -148,8 +191,8 @@ export async function assertFastForward(cwd: string, from: string, to: string, e
 }
 
 /**
- * The pi push guard: `<runDir>/bound-hooks` (the project's own hooks symlinked, plus src/bound-hooks/pre-push) set as
- * core.hooksPath through GIT_CONFIG_* env for this worker only. A dispatch reseeds `bound-pushes`; a revive keeps what it pushed.
+ * The pi push guard: `<runDir>/bound-hooks` (project hooks symlinked, plus src/bound-hooks/pre-push) as core.hooksPath
+ * through GIT_CONFIG_* env for this worker only. A dispatch reseeds `bound-pushes`; a revive keeps what it pushed.
  * Fails closed when git ignores the env.
  */
 export async function prepareBoundHooks(git: GitRunner, worktree: string, runDir: string, head: string, headSha: string, reseed: boolean): Promise<Record<string, string>> {
@@ -242,7 +285,7 @@ export function boundPrNote(facts: BoundPrFacts): string {
 	return (
 		`Bound to ${facts.url} (${facts.draft ? "draft" : "open"}), head ${facts.head} at ${facts.headSha.slice(0, 12)}, base ${facts.base}: ` +
 		`push to ${facts.head}, do not open a PR, report ${facts.url} as pr_url; the reviewed diff is this whole PR vs ${facts.base}, commits made before this job included. ` +
-		`This branch is not yours (it may be an outside contributor's), so this overrides the checklist's rebase and --force-with-lease steps: ` +
+		`This branch is not yours (another ledger job created it), so this overrides the checklist's rebase and --force-with-lease steps: ` +
 		`update the branch by merging origin/${facts.base} into it, never by rebase; push fast-forward only (plain git push, never --force or --force-with-lease); ` +
 		`never rewrite or drop existing commits. Any push that is not a fast-forward of the head this job last saw on origin is refused; ` +
 		`if it says origin moved, report blocked rather than merging the outside push.`

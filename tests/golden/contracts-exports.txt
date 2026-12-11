@@ -246,7 +246,7 @@ FailureSchema	value	e4525f3a26734172	141ccb1c4ab8a1ce
 FleetFile	type	296e2f8058552d67	-
 FleetFileSchema	value	392f27c9bf875f52	3abee29a22c6da5a
 FleetRecord	type	9a5f1e5080407648	-
-FleetRecordSchema	value	a0f09d49a9e2ac2a	76b9cc4849db02bb
+FleetRecordSchema	value	d10df7ecb861d836	76b9cc4849db02bb
 ForeignCiEvent	type	8d1b00c8be47fc57	-
 ForeignCiWatchFile	type	565f7401ba125830	-
 ForeignCiWatchFileSchema	value	826ca6f687cfcec6	618ebc9ab0a49b46
