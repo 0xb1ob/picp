@@ -25,7 +25,7 @@ const CLI_LABEL: Record<string, string> = {pi: "pi", claude: "Claude CLI", codex
 const ROW_LABEL: Record<string, string> = {"planner-default": "Planner", "implementer-small": "Small implementer", "implementer-default": "Implementer", "small-ship": "Small ship", "big-ship": "Big ship", "risky-any": "Risky (any job)", "risky-ship": "Risky ship", reviews: "Reviews", "research-big": "Big research", "native-research": "Native research"};
 const rowName = (id: string) => ROW_LABEL[id] ? `${ROW_LABEL[id]} (${id})` : id;
 const GRANTS: SettingKey[] = ["grants.expiry_hours", "grants.spend_usd", "grants.spend_tokens", "grants.token_ceiling", "grants.job_cap", "grants.dispatch_parallelism", "grants.allowed_actions", "grants.ask_on", "grants.exclude_paths"];
-const COMPACTION: SettingKey[] = ["sessions.parent_compact_at_tokens", "sessions.operator_compact_at_tokens"];
+const COMPACTION: SettingKey[] = ["sessions.parent_compact_at_tokens", "sessions.operator_compact_at_tokens", "sessions.native_compact_at_tokens"];
 const OPERATOR_MESSAGES: SettingKey[] = ["sessions.operator_busy_delivery"];
 const VIEWER: SettingKey[] = ["viewer.public_url", "viewer.strict_host"];
 const BOARDS: SettingKey[] = ["boards.port", "boards.host", "boards.index", "boards.public_url"];
@@ -388,7 +388,7 @@ export function Settings({view, children}: {view: SettingsView; children?: Compo
   <Section title="Job bounds" help="Hard limits per job, fixed when the job is dispatched (data/worker-bounds.json); a job that crosses one is stopped. A value here beats CP_JOB_WALL_CLOCK_SECONDS and CP_JOB_TOOL_CALL_CAP." keys={BOUNDS} drafts={drafts} setDrafts={setDrafts} view={view} restore={{keys: BOUNDS}} restoreText="Restore the job wall clock (5400 s) and tool-call cap (900)?" disabled={disabled} invalid={invalid(BOUNDS)}>
    {BOUNDS.map(field)}
   </Section>
-  <Section title="Auto-compaction" help="A session compacts once its context reaches this many tokens; a change takes effect at the next compaction check. A whole number of at least 1: an invalid parent value turns parent auto-compaction off." keys={COMPACTION} drafts={drafts} setDrafts={setDrafts} view={view} restore={{keys: COMPACTION}} restoreText="Restore the parent and operator compaction thresholds to their defaults?" disabled={disabled} invalid={invalid(COMPACTION)}>
+  <Section title="Auto-compaction" help="A session compacts once its context reaches this many tokens. Parent and operator: from the next compaction check; a whole number of at least 1, and an invalid parent value turns parent auto-compaction off. Claude CLI workers: from the next worker start, no restart needed; running workers keep theirs." keys={COMPACTION} drafts={drafts} setDrafts={setDrafts} view={view} restore={{keys: COMPACTION}} restoreText="Restore the parent, operator and Claude CLI worker compaction thresholds to their defaults?" disabled={disabled} invalid={invalid(COMPACTION)}>
    {COMPACTION.flatMap(key => [field(key), <Effective key={`${key}-effective`} field={view_(key)}/>])}
   </Section>
   <Section title="Reviews" help="How long one review attempt may run (data/gate.json), and the optional cheap-voter checks run on a research report before its gate (data/quality.json). Applies from the next review or pipeline." keys={REVIEWS} drafts={drafts} setDrafts={setDrafts} view={view} restore={{section: "review"}} restoreText="Restore the review timeout and quality checks to their defaults?" disabled={disabled} invalid={invalid(REVIEWS)}>

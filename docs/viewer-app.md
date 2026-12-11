@@ -555,8 +555,9 @@ until it exists." and no controls), **Parent and operator models** (`data/parent
 its source, after the Parent CLI / Operator CLI select below, then a Parent thinking / Operator thinking select of pi's levels for the same file's `thinking`, badged
 `from file` or `from code`; empty unsets it), **Operator messages** (`sessions.operator_busy_delivery`: steer or queue for a
 busy-time message, `data/operator.json` `busy_delivery`), **Grant defaults** (the `grants.*` fields from the catalog) and **Auto-compaction**
-(`sessions.parent_compact_at_tokens` / `sessions.operator_compact_at_tokens`, each with an "In force: N tokens, from
-<source>" line, or "Off" with the diagnostic; a number below its minimum or not whole shows the reason and blocks Save,
+(`sessions.parent_compact_at_tokens` / `sessions.operator_compact_at_tokens` / `sessions.native_compact_at_tokens`, the
+Claude CLI worker threshold, 67000–967000, read by each worker at start; each with an "In force: N tokens, from
+<source>" line, or "Off" with the diagnostic; a number outside its range or not whole shows the reason and blocks Save,
 since an invalid parent value disables parent auto-compaction). It reads `GET /api/settings`
 on mount and after each write; a write is one `POST /api/settings/apply` (only the drafted keys) or `/restore` with
 `If-Match` and the operator session's `x-cp-control-token` from `/api/operator/control`. Writes queue one at a time, each
