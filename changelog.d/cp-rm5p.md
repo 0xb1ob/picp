@@ -1,0 +1,1 @@
+- The Operator chat's running tool (`Using <tool>: <action>`, animated dots and elapsed time) moved from the page header to a line directly above the message field, shown only while the session is busy; the header keeps the Working dot.

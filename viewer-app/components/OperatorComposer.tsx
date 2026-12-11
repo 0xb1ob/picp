@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { EvidenceReference } from "../../src/evidence-reference.ts";
-import { attachmentSize, attachRefusal, CONTROL_TEXT_MAX, type ControlView, controlFiles, controlImages, controlLine, controlReady, deliveryLine, isTextFile, newClientId, uploadUrl } from "../control.ts";
+import { attachmentSize, attachRefusal, CONTROL_TEXT_MAX, type ControlView, controlFiles, controlImages, controlLine, controlReady, deliveryLine, isTextFile, newClientId, uploadUrl, usingLine } from "../control.ts";
 import { parseReference, referenceContext } from "../evidence-ref.ts";
 import { type Command, ComposerMenu, type ComposerMenuContext, slashCommands } from "./ComposerMenu.tsx";
 import { EvidenceChip } from "./EvidenceReference.tsx";
@@ -35,6 +35,13 @@ function readDraft(key: string): string {
 function rememberDraft(key: string, text: string) {
  try { if (text) window.localStorage?.setItem(key, text.slice(0, CONTROL_TEXT_MAX)); else window.localStorage?.removeItem(key); }
  catch (error) { if (!draftWarned) console.warn(`composer draft not persisted: ${(error as Error).message}`); draftWarned = true; }
+}
+/** The busy turn's running tool directly above the field; its own 1 s tick keeps the clock moving without a re-read. */
+function WorkingLine({status}: {status: ControlView["status"]}) {
+ const [, tick] = useState(0);
+ useEffect(() => { const timer = setInterval(() => tick(n => n + 1), 1_000); return () => clearInterval(timer); }, []);
+ const line = usingLine(status);
+ return line && <p class="operator-working" role="status"><span class="operator-working-dots" aria-hidden="true"><span/><span/><span/></span><span class="operator-working-what">{line.what}</span>{line.clock && <span class="operator-working-clock" aria-hidden="true">{line.clock}</span>}</p>;
 }
 /**
  * The Full transcript's composer, into the running operator session. One rounded box (chat v2): the growing textarea
@@ -216,6 +223,7 @@ export function OperatorComposer({control, draft, reference, chat}: {control:Con
   onDrop={e => { if (!upload || sending || !e.dataTransfer?.files.length) return; e.preventDefault(); attach([...e.dataTransfer.files]); }}>
   <p class={ready && status.running ? "operator-composer-state operator-composer-state-ready" : "operator-composer-state"}>{controlLine(status)}</p>
   <StartSession control={control}/>
+  {busy && <WorkingLine status={status}/>}
   {ready && attachments.length > 0 && <ul class="operator-composer-attachments" aria-label="Attachments">
    {attachments.map(a => <li key={a.key} class={a.state === "failed" ? "operator-composer-attachment-failed" : a.text ? "operator-composer-file" : undefined}>
     {a.state === "ready" && a.id ? a.text ? <span class="operator-composer-file-name">{a.name}<small>{attachmentSize(a.bytes)}</small></span> : <img class="operator-composer-thumb" src={uploadUrl(a.id)} alt={a.name || "Attached image"}/> : <span class="operator-composer-attachment-state" role={a.state === "failed" ? "alert" : undefined}>{a.state === "failed" ? a.reason : "Uploading…"}</span>}
