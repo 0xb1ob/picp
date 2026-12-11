@@ -392,7 +392,7 @@ test("P19-transcript-chat: own bubbles right, the session's left, grouped under 
 		"session-message session-say session-bubble session-own",
 	], "a tool run never splits a group; a 27-minute gap and a change of author do");
 	const hm = (s: string) => time(at(s));
-	assert.deepEqual(bubbles.map((b) => b.querySelector(".session-who")?.textContent ?? null), [`You${hm("14:00")}`, `You${hm("14:01")}`, `OPOperator${hm("14:02")}`, null, `OPOperator${hm("14:30")}`, `Youdashboard${hm("14:31")}`], "own pills keep their time; the session's header shows once per group");
+	assert.deepEqual(bubbles.map((b) => b.querySelector(".session-who")?.textContent ?? null), [`You${hm("14:00")}`, `You${hm("14:01")}`, `OPOperator${hm("14:02")}`, null, `OPOperator${hm("14:30")}`, `YouFrom dashboard${hm("14:31")}`], "own pills keep their time; the session's header shows once per group");
 	assert.deepEqual(bubbles.map((b) => b.querySelector(".session-who") === null ? null : b.firstElementChild!.classList.contains("session-who") ? "above" : "below"), ["below", "below", "above", null, "above", "below"], "own time below the pill, the session's header above");
 	assert.equal(bubbles[0]!.querySelector(".session-who-name")?.textContent, "You");
 	assert.ok(bubbles[2]!.querySelector(".session-avatar.session-avatar-bot"), "the Operator wears the identity avatar");
@@ -413,8 +413,10 @@ test("P19-transcript-chat: own bubbles right, the session's left, grouped under 
 	assert.equal(bubbles[3]!.querySelector("pre.md-code > code")?.textContent, "unclosed", "an unclosed fence runs to the end");
 	assert.equal(tab.$(".session-system")?.getAttribute("class"), "session-message session-notice session-system", "compaction is a compact system row");
 	assert.match(tab.$(".session-system")?.textContent ?? "", /Context compacted \(182000 tokens before\)/);
-	assert.ok(tab.$("article.session-message.session-notice:not(.session-system) .session-ask"), "the ask card keeps its card");
-	assert.match(bubbles[5]!.textContent!, /dashboard dc-20261004143100-0123abcd/, "a dashboard message keeps its id");
+	assert.ok(tab.$("article.session-ask-row .session-ask"), "Apple v2 `.qm`: the ask is a row, not a bubble");
+	const source = bubbles[5]!.querySelector(".session-source");
+	assert.deepEqual([source?.textContent, /dashboard dc-20261004143100-0123abcd/.test(source?.getAttribute("title") ?? "")], ["From dashboard", true],
+		"a dashboard message reads From dashboard and keeps its id in the title");
 });
 
 test("P19-transcript-media: a dashboard bubble's upload ids are thumbnails that open and close, a gone one reads image expired; text files are chips to plain-text views; fences stay code", { timeout: 120_000 }, async (t) => {
@@ -517,7 +519,7 @@ test("P19-transcript-scroll: the transcript stays pinned to the bottom unless sc
 	assert.equal(short!.querySelector(".session-notice-more") === null, true, "nothing to hide, no Show more");
 });
 
-test("P19-transcript-css: phone pills reach 84% and cards the column; desktop one 720 px column, 670 px cards, 72% pills; code and tables scroll inside; dark and light tokens", { timeout: 120_000 }, async (t) => {
+test("P19-transcript-css: phone pills reach 80% and cards the column; desktop one 720 px column, 670 px cards, 76% pills; code and tables scroll inside; dark and light tokens", { timeout: 120_000 }, async (t) => {
 	const css = await servedCss(await viewer(t));
 	const wide = css.indexOf(".session-entries{max-width:720px"), split = css.lastIndexOf("@media(min-width:900px)", wide);
 	assert.ok(split > 0 && wide > split, "the 720 px column is desktop only");
@@ -525,18 +527,17 @@ test("P19-transcript-css: phone pills reach 84% and cards the column; desktop on
 	/** Every declaration the served CSS gives `selector` in `sheet`, in order. */
 	const rules = (sheet: string, selector: string) => [...sheet.matchAll(/(?<=^|[{}])([^{}@]+)\{([^{}]*)\}/g)].filter((m) => m[1] === selector).map((m) => m[2]).join(";");
 	assert.match(rules(phone, ".session-bubble>.session-body"), /max-width:100%;.*overflow-wrap:anywhere/);
-	assert.match(rules(phone, ".session-own>.session-body"), /^max-width:84%;padding:9px 14px;background:var\(--session-you\);color:var\(--session-you-text\)/);
+	assert.match(rules(phone, ".session-own>.session-body"), /^max-width:80%;padding:9px 14px;background:var\(--session-you\);color:var\(--session-you-text\)/);
 	assert.match(rules(phone, ".session-other>.session-body"), /^padding:0;background:transparent;border:0;border-radius:0$/, "M3 fidelity B: a reply is unboxed text");
 	assert.match(rules(phone, ".md .md-code"), /max-width:100%;.*overflow-x:auto;.*white-space:pre/, "a long code line scrolls inside the bubble");
 	assert.match(rules(phone, ".md-table"), /^max-width:100%;overflow-x:auto/, "a wide table scrolls inside the bubble");
 	assert.match(rules(phone, ".sessions .md-table tbody tr:last-child td"), /border-bottom:0/, "Sessions tables have no rule under the last row");
 	assert.match(rules(phone, ".session-message.session-system"), /display:flex;.*background:none;border:0/, "system rows are never cards");
-	assert.match(rules(phone, ".session-message.session-other"), /padding-left:34px/, "chat v2: the phone avatar gutter stays 34 px");
-	assert.match(rules(phone, ".session-other>.session-who>.session-avatar"), /position:absolute/, "the avatar sits in that gutter");
-	assert.match(rules(phone, ".session-avatar"), /^display:flex/, "the phone avatar is visible, not hidden below 900 px");
-	assert.match(rules(desktop, ".session-entries"), /^max-width:720px;margin:0 auto;padding:0 28px/);
+	assert.match(rules(phone, ".session-message.session-other"), /padding-left:0$/, "Apple v2 screen 13: phone replies run full width");
+	assert.match(rules(phone, ".session-other>.session-who>.session-avatar"), /display:none/, "no reply avatar below 900 px");
+	assert.match(rules(desktop, ".session-entries"), /^max-width:720px;margin:0 auto;padding:0 32px/);
 	assert.match(rules(desktop, ".session-other>.session-body"), /max-width:670px/);
-	assert.match(rules(desktop, ".session-own>.session-body"), /max-width:72%/);
+	assert.match(rules(desktop, ".session-own>.session-body"), /max-width:76%/);
 	assert.match(rules(phone, ".session-transcript"), /flex:1;min-height:0;overflow-y:auto/, "the transcript is the one scroller");
 	assert.match(rules(css, ".operator-composer"), /flex-shrink:0/, "the composer keeps its height at the bottom of the panel");
 	const root = rules(css, ":root");
