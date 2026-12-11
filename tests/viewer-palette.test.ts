@@ -17,7 +17,9 @@ const palette = new Set(("#0b0b0a #111110 #141413 #191917 #1f1f1d #22221f #2a292
  // rgba tokens as 8-digit hex (fill2, l2, l3, sep, the orange/green tints).
  "#1c1c1e #232325 #28282b #313135 #ffffff1c #f5f5f7 #ebebf5a8 #ebebf594 #ffffff14 #0a84ff #30d158 #ff9f0a #ff9f0a1f #ff453a #30d15824 " +
  "#00000014 #1d1d1f #3c3c43db #3c3c43c2 #0068d9 #1a7f37 #a85600 #a856001a #d70015 #28a7451f " +
- "#ffb36b #ff6a3d #636366 #8e8e93").split(" "));
+ "#ffb36b #ff6a3d #636366 #8e8e93 " +
+ // Apple v2 `--fill` (the sidebar search field `.sf`): rgba(255,255,255,.07) dark, rgba(0,0,0,.045) light.
+ "#ffffff12 #0000000b").split(" "));
 function violations(path: string, text: string): string[] {
  const out: string[] = [];
  for (const [i,line] of text.split("\n").entries()) {

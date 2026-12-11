@@ -26,8 +26,8 @@ function Meter({provider}: {provider: QuotaObservation["providers"][number]}) {
   <span>{pct(provider.five_hour, "5h")} {sep} {pct(provider.seven_day, "wk")}</span></span>;
 }
 
-/** Full match S5 (frames 1–2): the desktop chat's 37 px footer. Phones have none, so they read nothing. */
-export function WorkspaceStatus() {
+/** The status read behind the sidebar footer and Jobs "N running", desktop only: a phone asks for nothing (null). */
+export function useWorkspaceStatus(): Snapshot<WorkspaceStatusResponse> | null {
  const [wide, setWide] = useState(wideNow);
  const [, setTick] = useState(0);
  useEffect(() => {
@@ -37,21 +37,27 @@ export function WorkspaceStatus() {
   query?.addEventListener("change", change);
   return () => { window.clearInterval(tick); query?.removeEventListener("change", change); };
  }, []);
+ const status = useScreenData<WorkspaceStatusResponse>(wide ? statusUrl(Date.now()) : null, "/api/stream?view=overview");
+ return wide ? status : null;
+}
+/** The working count Jobs and Fleet show; null when unread or unreadable. */
+export const runningCount = (status: Snapshot<WorkspaceStatusResponse> | null): number | null =>
+ status?.data?.working.availability === "unavailable" ? null : status?.data?.working.count ?? null;
+
+/** Apple v2 `.sfoot`: the sidebar's foot — Claude/Codex and viewer link, then today's spend and finishes, then quota. */
+export function WorkspaceStatus({status}: {status: Snapshot<WorkspaceStatusResponse> | null}) {
+ if (!status) return null;
  const now = Date.now();
- const status = useScreenData<WorkspaceStatusResponse>(wide ? statusUrl(now) : null, "/api/stream?view=overview");
- if (!wide) return null;
  const data = status.data, quota = data?.quota, observed = quota?.observation;
- const spend = !data ? "—" : data.spend.availability === "unavailable" ? "unreadable" : data.spend.usd === null ? "not recorded" : money(data.spend.usd);
+ const spend = !data ? "—" : data.spend.availability === "unavailable" ? "spend unreadable" : data.spend.usd === null ? "spend not recorded" : money(data.spend.usd);
+ const note = !quota ? status.error ? "status unavailable" : null : quota.availability === "unavailable" ? "quota unreadable" : null;
+ const cli = (item: WorkspaceStatusResponse["claude"]) => item && <><span class={item.state === "ok" ? "workspace-status-claude" : "workspace-status-claude workspace-status-dim"} title={item.detail}>{item.label}</span> · </>;
  return <footer class="workspace-status" aria-label="Status">
-  {observed ? <>{observed.providers.map(p => <Meter key={p.provider} provider={p}/>)}
+  <span class={`workspace-status-link workspace-status-${status.status}`}><span class="workspace-status-dot" aria-hidden="true"/>{cli(data?.claude)}{cli(data?.codex)}{CONNECTION[status.status]}</span>
+  <span><span title="Worker and reviewer spend of jobs finished today (local day)">{spend}</span> today · {known(data?.done, "done")}</span>
+  {observed ? <span class="workspace-status-quota">{observed.providers.map(p => <Meter key={p.provider} provider={p}/>)}
    <time class="workspace-status-dim" dateTime={observed.observed_at} title={`Recorded at routing by ${observed.source_job_id}; not a live feed`}>
-    observed {age(Math.max(0, Math.round((now - Date.parse(observed.observed_at)) / 1000)))} ago</time></>
-   : <span class="workspace-status-dim">{!quota ? status.error ? "status unavailable" : "" : quota.availability === "unavailable" ? "quota unreadable" : "quota not recorded"}</span>}
-  {data?.claude && <span class={data.claude.state === "ok" ? "workspace-status-claude" : "workspace-status-claude workspace-status-dim"} title={data.claude.detail}>{data.claude.label}</span>}
-  {data?.codex && <span class={data.codex.state === "ok" ? "workspace-status-claude" : "workspace-status-claude workspace-status-dim"} title={data.codex.detail}>{data.codex.label}</span>}
-  <span class="workspace-status-dim workspace-status-today">today</span><span title="Worker and reviewer spend of jobs finished today (local day)">{spend}</span>
-  <span class="workspace-status-sep" aria-hidden="true">·</span><span>{known(data?.working, "working")}</span>
-  <span class="workspace-status-sep" aria-hidden="true">·</span><span>{known(data?.done, "done")}</span>
-  <span class={`workspace-status-link workspace-status-${status.status}`}>{CONNECTION[status.status]}<span class="workspace-status-dot" aria-hidden="true"/></span>
+    observed {age(Math.max(0, Math.round((now - Date.parse(observed.observed_at)) / 1000)))} ago</time></span>
+   : note && <span class="workspace-status-dim">{note}</span>}
  </footer>;
 }

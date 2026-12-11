@@ -161,8 +161,8 @@
 .workspace-sessions > .shell-sidebar-nav.shell-icon-nav > a { min-height: 44px; }
 
 @media (min-width: 900px) {
- /* Frame 3: an 861 px drawer (its left border at x579); its height leaves `--workspace-status` (S5's footer) clear. */
- .workspace-jobs { inset: 0 0 auto auto; width: min(861px, 100%); height: calc(100% - var(--workspace-status, 0px)); background: var(--surface); border: 0; border-left: 1px solid var(--border); border-radius: 0; box-shadow: -24px 0 60px var(--page); }
+ /* Frame 3: an 861 px drawer (its left border at x579), full height. */
+ .workspace-jobs { inset: 0 0 auto auto; width: min(861px, 100%); height: 100%; background: var(--surface); border: 0; border-left: 1px solid var(--border); border-radius: 0; box-shadow: -24px 0 60px var(--page); }
  /* Frame 3: Jobs, the pill, Today and In flight, then "Open full page ↗" and close; the query on its own full row. */
  .workspace-jobs-head { gap: 8px; padding: 12px 8px 12px 16px; }
  .workspace-jobs-scope, .workspace-jobs-search, .workspace-jobs .jobs-segments .workspace-jobs-seg-all, .workspace-jobs-head > .workspace-full .workspace-full-short { display: none; }
@@ -201,31 +201,27 @@
  .workspace-job .job-detail-side { display: none; }
  .workspace-job .job-detail[data-tab="details"] .job-detail-side { display: flex; }
  /* The inspector covers the chat's right edge below 1280 px; the shell's ⋮ stays on top of its header's right end. */
- aside.workspace-context { position: absolute; top: 0; right: 0; bottom: var(--workspace-status, 0px); z-index: 1; display: flex; width: min(340px, 100%); border-left: 1px solid var(--border); box-shadow: -24px 0 60px var(--page); }
+ aside.workspace-context { position: absolute; top: 0; right: 0; bottom: 0; z-index: 1; display: flex; width: min(340px, 100%); border-left: 1px solid var(--border); box-shadow: -24px 0 60px var(--page); }
  aside.workspace-context .workspace-context-head { padding-right: 84px; }
- /* Frames 1–2 (design `.sbar`): a 37 px footer across every column, in the grid's one implicit row below the rest. */
- .sessions { --workspace-status: 37px; }
- .workspace-status { grid-column: 1 / -1; grid-row: 2; display: flex; align-items: center; gap: 16px; height: var(--workspace-status); min-width: 0; padding: 0 18px; border-top: 1px solid var(--divider); background: var(--nav); font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; }
- .workspace-status > * { flex-shrink: 0; }
- .workspace-status > .workspace-status-meter { display: flex; align-items: center; gap: 8px; flex-shrink: 1; min-width: 0; overflow: hidden; }
- .workspace-status-meter > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
- .workspace-status-meter > progress { appearance: none; flex: none; width: 64px; height: 5px; border: 0; border-radius: 3px; background: var(--border); overflow: hidden; }
+ /* Apple v2 `.sfoot`: the sidebar's foot, 11/16 px lines; the quota line wraps its meters inside the 248 px column. */
+ .workspace-status { display: flex; flex-direction: column; gap: 2px; margin-top: auto; padding: 10px 8px 0; min-width: 0; font-size: 11px; line-height: 16px; color: var(--dim); }
+ .workspace-status > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ .workspace-status > .workspace-status-quota { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; white-space: normal; }
+ .workspace-status-meter { display: flex; align-items: center; gap: 6px; min-width: 0; }
+ .workspace-status-meter > progress { appearance: none; flex: none; width: 40px; height: 4px; border: 0; border-radius: 2px; background: var(--border); overflow: hidden; }
  .workspace-status-meter > progress::-webkit-progress-bar { background: var(--border); }
- .workspace-status-meter > progress::-webkit-progress-value { background: var(--muted); border-radius: 3px; }
+ .workspace-status-meter > progress::-webkit-progress-value { background: var(--muted); border-radius: 2px; }
  .workspace-status-meter > progress::-moz-progress-bar { background: var(--muted); }
- .workspace-status-dim { color: var(--dim); }
  .workspace-status-sep { color: var(--faint); }
- .workspace-status > .workspace-status-today { margin-left: auto; }
- .workspace-status-link { display: flex; align-items: center; gap: 7px; margin-left: 8px; }
- .workspace-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
+ .workspace-status-dot { display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; vertical-align: middle; border-radius: 50%; background: var(--dim); }
  .workspace-status-live > .workspace-status-dot { background: var(--green); }
 }
 @media (min-width: 1280px) {
- .sessions:has(> .workspace-job) { grid-template-columns: var(--sidebar-width,261px) minmax(0,1fr) 521px; }
+ .sessions:has(> .workspace-job) { grid-template-columns: var(--sidebar-width,248px) minmax(0,1fr) 521px; }
  .sessions:has(> .workspace-job) > .page-header > .page-header-end { right: 529px; }
  .workspace-job { grid-column: 3; border-left: 1px solid var(--divider); }
  .workspace-job-bar { padding-right: 4px; }
- .sessions:has(> aside.workspace-context) { grid-template-columns: var(--sidebar-width,261px) minmax(0,1fr) 340px; }
+ .sessions:has(> aside.workspace-context) { grid-template-columns: var(--sidebar-width,248px) minmax(0,1fr) 340px; }
  .sessions:has(> aside.workspace-context) > .page-header > .page-header-end { right: 348px; }
  aside.workspace-context { position: relative; grid-column: 3; grid-row: 1 / -1; width: auto; border-left-color: var(--divider); box-shadow: none; }
  aside.workspace-context .workspace-context-head { padding-right: 4px; }

@@ -22,7 +22,7 @@ import { overview } from "../../src/viewer/overview-view.ts";
 const STAGES = ["pr1", "pr2", "pr3", "pr4", "pr5", "chips", "rollup", "notice", "m3-transcript", "m3-jobs", "m3-context", "m3-composer", "nav-simplify", "p3-quota", "m3-shell",
 	"m3-fidelity-transcript", "m3-fidelity-surfaces", "m3-fidelity-composer", "full-match-shell", "full-match-transcript", "full-match-jobs", "full-match-log", "full-match-status",
 	"full-match-diff", "full-match-commands", "project-sidebar", "reports-cards", "settings-cli", "settings-models", "working-line",
-	"apple-v2-tokens"];
+	"apple-v2-tokens", "apple-v2-shell"];
 const { values: args } = parseArgs({ options: { stage: { type: "string" }, chrome: { type: "string", default: "/usr/bin/google-chrome" }, out: { type: "string" } } });
 if (!args.stage || !STAGES.includes(args.stage)) throw new Error(`--stage must be one of ${STAGES.join(", ")} (later stages land with their PRs)`);
 if (!args.out) throw new Error("--out <dir> is required");
@@ -43,6 +43,8 @@ const RC = args.stage === "reports-cards";
 const AV = args.stage === "apple-v2-tokens";
 /** `--background` as the shell computes it per scheme preference (Apple v2 light theme). */
 const WIN = { dark: "#1c1c1e", light: "#ffffff" } as const;
+/** Apple v2 shell: the 248 px sidebar on Chat, Jobs (Fleet open) and More at 1440×900, and the phone tab bar at 390×844. */
+const AS = args.stage === "apple-v2-shell";
 /** Settings models: the pickers' own list read, loading then filled, beside a long saved model pi does not list. */
 const SM = args.stage === "settings-models", LONG_MODEL = "openrouter/vendor-preview-model-with-a-very-long-identifier-2026-11-10";
 const MODEL_IDS = ["anthropic/claude-fable-5-2", "anthropic/claude-haiku-5", "anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5", "openai/gpt-5", "openai/gpt-6.1-sol"];
@@ -256,6 +258,16 @@ try {
 	const app = await buildViewer({ stateDir: join(scratch, LAYOUT.state) });
 	const empty = overview({ home: scratch, stateDir: join(scratch, LAYOUT.state) }, Date.parse(GENERATED));
 	const routes: Record<string, unknown> = { "/api/sessions": sessions, "/api/overview": empty, "/api/operator/control": control, [`/api/job/${JOB}`]: job, [`/api/job/${JOB}/transcript`]: jobTranscript };
+	if (AS) {
+		// The design's sidebar figures (Claude ok, $11.04 today · 2 done, 4 running, badge 2); Fleet lists two in-flight jobs.
+		const flight = (id: string, title: string, phase: string, elapsed_seconds: number) => ({ id, project: "picp", title, phase, model: null, script_path: null, elapsed_seconds,
+			limit_seconds: null, head: null, ci: null, review: null, review_attempts: 0, routing: null, note: null });
+		routes["/api/overview"] = { ...empty, awaiting: { ...empty.awaiting, count: 2 }, in_flight: [flight("cp-qualify-pi-161-70du", "Qualify pi 1.6.1", "working", 600),
+			flight("cp-fleet-worker-role-with-a-long-identifier-ku4s", "Show worker role on fleet rows, a title long enough to ellipsize", "waiting", 840)] };
+		const read = { availability: "ok", observed_at: GENERATED };
+		routes["/api/workspace/status"] = { generated_at: GENERATED, day: { from: GENERATED, to: GENERATED, tz: "UTC" }, quota: { availability: "missing", observed_at: null, observation: null },
+			spend: { ...read, usd: 11.04 }, working: { ...read, count: 4 }, done: { ...read, count: 2 }, claude: { state: "ok", label: "Claude ok", detail: "fixture" } };
+	}
 	if (args.stage === "pr5" || args.stage === "m3-composer") routes["/api/skills"] = { generated_at: GENERATED, skipped: [], omitted: 0, skills: [
 		{ name: "cp-pr-review", description: "Review a pull request against its task file", source: "agent" }, { name: "cp-memory", description: "Capture and curate lessons", source: "home" }] };
 	// M3 slice 2: the chat's Jobs drawer lists these; a long title and id wrap, the done job opens beside the chat.
@@ -396,7 +408,7 @@ try {
 		if (SM && path === "/api/settings/models") return send(200, "application/json", JSON.stringify(modelsBody(modelsLanded ? MODEL_IDS : null)));
 		if (path in routes) return send(200, "application/json", JSON.stringify(routes[path]));
 		// M3: every other screen reads the real viewer's APIs on this scratch home (empty state, same palette check).
-		if ((args.stage === "m3-transcript" || args.stage === "nav-simplify" || args.stage === "p3-quota" || args.stage === "m3-shell" || args.stage === "settings-cli" || SM) && path.startsWith("/api/") && !ABSENT.has(path)) {
+		if ((args.stage === "m3-transcript" || args.stage === "nav-simplify" || args.stage === "p3-quota" || args.stage === "m3-shell" || args.stage === "settings-cli" || SM || AS) && path.startsWith("/api/") && !ABSENT.has(path)) {
 			return dispatch(req, res, { home: scratch, stateDir: join(scratch, LAYOUT.state), host: "127.0.0.1", port: (server.address() as AddressInfo).port, app });
 		}
 		if (!ABSENT.has(path) && path !== "/favicon.ico" && !path.startsWith("/manifest") && !path.endsWith(".png")) unexpected.push(path);
@@ -527,7 +539,7 @@ try {
 	const loaded = ".session-entries .session-pending";
 	const stage = args.stage!;
 	const SC = stage === "settings-cli";
-	for (const [device, width, height] of RC || SC || SM || AV ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
+	for (const [device, width, height] of RC || SC || SM || AV || AS ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 		for (const theme of ["dark", "light"] as const) {
 			// Scroll only the transcript to the rollup: the card's head sits above the bottom-pinned view.
 			const toRollup: Step = [`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-rollup").getBoundingClientRect().top - t.getBoundingClientRect().top - 48; })()`, "true"];
@@ -543,7 +555,7 @@ try {
 		await capture("pr1-overview-light-control-1440x1000", "#overview", 1440, 1000, "light", ".shell");
 		const leak = shots.at(-1) as { background: string };
 		if (leak.background !== WIN.light) throw new Error(`Overview ignored the light scheme (${leak.background})`);
-	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV) {
+	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AS) {
 		const wakeRun = ".session-steps:has(.session-bridge)";
 		const notice = `document.querySelector("${wakeRun} .session-notice-line").click()`, pill = `document.querySelector("${wakeRun} > .session-tools").click()`;
 		// Scroll only the transcript: scrollIntoView would also pan the phone's visual viewport.
@@ -1278,6 +1290,26 @@ try {
 		for (const [device, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]] as const) for (const theme of ["dark", "light"] as const) {
 			await capture(`apple-v2-tokens-${device}-${theme}-${width}x${height}`, transcript, width, height, theme, ".session-own > .session-body", "bottom");
 			Object.assign(shots.at(-1)!, { tokens: await evaluate(look) });
+		}
+	}
+	if (AS) {
+		const look = `(() => { const bar = document.querySelector(".shell-sidebar, .session-sidebar"), box = s => { const e = bar?.querySelector(s); return e ? Math.round(e.getBoundingClientRect().height) : null; };
+			const tabs = document.querySelector(".shell-tabs"), shown = tabs && getComputedStyle(tabs).display !== "none";
+			return { sidebar: bar ? Math.round(bar.getBoundingClientRect().width) : 0, brand: !!bar?.querySelector(".shell-brand"), search: box(".shell-desktop-search"),
+				nav: bar ? [...bar.querySelectorAll(".shell-sidebar-nav > a:not(.shell-nav-operator)")].map(a => Math.round(a.getBoundingClientRect().height)) : [],
+				labels: bar ? [...bar.querySelectorAll(".shell-sidebar-nav .shell-nav-label")].map(e => e.textContent) : [], badge: box(".shell-nav-operator .shell-count"),
+				badge_bg: bar?.querySelector(".shell-nav-operator .shell-count") ? getComputedStyle(bar.querySelector(".shell-nav-operator .shell-count")).backgroundColor : null,
+				running: bar?.querySelector('.shell-sidebar-nav a[href="#jobs"] .shell-nav-count')?.textContent ?? null, group: box(".shell-group, h2"),
+				foot: bar ? [...bar.querySelectorAll(".workspace-status > *")].map(e => e.textContent) : [],
+				foot_font: bar?.querySelector(".workspace-status") ? getComputedStyle(bar.querySelector(".workspace-status")).fontSize : null,
+				fleet: [...document.querySelectorAll(".shell-fleet-row")].map(a => a.querySelector(".shell-fleet-title").textContent),
+				tabs: shown ? [...tabs.querySelectorAll("a")].map(a => [a.querySelector(".shell-nav-label").textContent, !!a.querySelector(".shell-count")]) : null }; })()`;
+		const fleet: Step = [`document.querySelector(".shell-group[aria-expanded=false]").click()`, `document.querySelectorAll(".shell-fleet-row").length === 2`];
+		for (const [name, hash, width, height, ready, steps] of [["chat-desktop", transcript, 1440, 900, ".session-sidebar .workspace-status", []],
+			["jobs-desktop", "#jobs", 1440, 900, ".shell-sidebar .workspace-status", [fleet]], ["more-desktop", "#more", 1440, 900, ".shell-sidebar .workspace-status", []],
+			["jobs-phone", "#jobs", 390, 844, ".shell-tabs a", []], ["more-phone", "#more", 390, 844, ".shell-tabs .shell-count", []]] as const) {
+			await capture(`apple-v2-shell-${name}-${width}x${height}`, hash, width, height, "dark", ready, undefined, [...steps]);
+			Object.assign(shots.at(-1)!, { shell: await evaluate(look) });
 		}
 	}
 	if (unexpected.length) throw new Error(`unexpected routes: ${[...new Set(unexpected)].join(", ")}`);
