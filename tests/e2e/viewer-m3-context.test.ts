@@ -11,7 +11,7 @@ import { LAYOUT } from "../../src/contracts.ts";
 import { OperatorAsks } from "../../src/operator-asks.ts";
 import { operatorSessionsFile } from "../../src/viewer/operator-sessions.ts";
 import type { Context } from "../harness/conversations.ts";
-import { browserShims, dashboard, expandAsks, openTab, operatorSession, type Tab, until } from "../harness/dashboard.ts";
+import { browserShims, dashboard, openTab, operatorSession, type Tab, until } from "../harness/dashboard.ts";
 
 process.env.TZ = "UTC";
 const NOON = Date.parse(`${new Date().toISOString().slice(0, 10)}T12:00:00Z`);
@@ -63,32 +63,26 @@ async function pick(tab: Tab, project: string) {
 	await until(() => tab.$('.session-sidebar .project-row[aria-current="page"]')?.textContent, (name) => name === `#${project}`, `the ${project} selection`);
 }
 
-// Scenario: the desktop inspector carries the open ask and the selection's live workers
+// Scenario: the desktop inspector carries the selection's live workers; the open ask sits in the question dock
 //   Given a chat with one open ask and two live workers   When the operator chat opens from 900 px
-//   Then the inspector shows the ask (no answer-in-chat hop) and in-flight jobs; a job and Escape keep the chat
-test("M3-context-inspector: Context opens the desktop inspector with the open ask and the selection's live workers; a job and Escape keep the chat", { timeout: 180_000 }, async (t) => {
+//   Then the inspector shows in-flight jobs and no ask (Apple v2 dock); a job and Escape keep the chat
+test("M3-context-inspector: Context opens the desktop inspector with the selection's live workers, the ask in the dock; a job and Escape keep the chat", { timeout: 180_000 }, async (t) => {
 	const d = await start(t);
 	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
 	const focused = browserShims(t, tab);
 	await tab.waitText(/REPLY-CARD/);
 	const field = await tab.find(".operator-composer textarea") as unknown as HTMLElement & { value: string };
 	tab.type(field as unknown as Element, "KEEP-DRAFT");
-	const toggle = await tab.find(".session-filter > .workspace-context-open", (b) => b.getAttribute("aria-label") === "Context, 1 asked you");
+	const toggle = await tab.find(".session-filter > .workspace-context-open", (b) => b.getAttribute("aria-label") === "Context");
 	// Full match S1: the current chat opens its inspector by default from 900 px (negative control: the old
 	// closed-until-asked default fails here); the phone test pins that 899 px never pops a sheet.
 	const panel = tab.$(".sessions > aside.workspace-context")!;
 	assert.deepEqual([toggle.getAttribute("aria-expanded"), !!panel, !!tab.$(".session-pinned-open"), toggle.querySelector("svg") !== null], ["true", true, false, true], "open by default, an icon toggle");
-	assert.equal(toggle.querySelector(".workspace-badge.workspace-badge-ask")?.textContent, "1", "an open ask paints the count");
+	// Apple v2 (screen 00): the ask count moved from the Context toggle to the dock; the inspector has no ask card.
+	assert.deepEqual([!!toggle.querySelector(".workspace-badge"), !!tab.$(".workspace-context [role=radio]"), texts(tab, ".question-dock-card .question-dock-count")],
+		[false, false, ["Question 1 of 1"]], "no ask badge or options in Context; the dock counts the ask");
 	assert.equal(tab.$("dialog.workspace-context"), null, "desktop: a panel beside the chat, not a modal");
-	assert.deepEqual(texts(tab, "aside.workspace-context h3"), ["Asked you · 1", "In flight · 2"]);
-	await expandAsks(tab);
-	// Full match S2 (frame 1): the recorded context, the exact options with consequences, the suggested one marked.
-	const ask = tab.$(".workspace-context-ask")!;
-	const context = [...ask.querySelectorAll("details.workspace-context-why[open] li")].map((li) => li.textContent).join("\n");
-	assert.deepEqual([/^Operator asked · \d\d:\d\d · picp$/.test(ask.querySelector("small")!.textContent!), ask.querySelector("b")!.textContent, ask.querySelector("details > summary")?.textContent, context,
-		tab.$$(".workspace-context-option").map((o) => [o.querySelector("b")!.textContent, o.querySelector("small")!.textContent, o.classList.contains("workspace-context-option-suggested")]),
-		!!ask.querySelector(".workspace-context-chat")], [true, QUESTION, "Context", CONTEXT,
-		[["Merge now · suggested", "Lands on green CI", true], ["Hold", "Waits for a review", false]], false], "the real ask; its context one bullet a line; no answer-in-chat hop");
+	assert.deepEqual(texts(tab, "aside.workspace-context h3"), ["In flight · 2"]);
 	await tab.find(".workspace-context-job-title", (b) => b.textContent === "Ship the transcript slice");
 	// The worker list's own order: cp-other (no dispatch time) first.
 	const [other, live] = tab.$$(".workspace-context-job");
@@ -109,7 +103,7 @@ test("M3-context-inspector: Context opens the desktop inspector with the open as
 	assert.doesNotMatch(tab.text(), /Started from chat|Today on/, "no thread joins to show");
 
 	await pick(tab, "atlas");
-	assert.deepEqual([texts(tab, "aside.workspace-context h3"), tab.$(".workspace-context-head > span")!.textContent], [["Asked you · 1", "In flight · 1"], "atlas"], "M1 narrows in-flight; asks stay whole");
+	assert.deepEqual([texts(tab, "aside.workspace-context h3"), tab.$(".workspace-context-head > span")!.textContent], [["In flight · 1"], "atlas"], "M1 narrows in-flight");
 
 	tab.click(tab.$$(".workspace-context-links > button").find((b) => b.textContent === "Open job")!);
 	await tab.find(".sessions > section.workspace-job[aria-label='Job cp-other']");
@@ -140,92 +134,117 @@ test("M3-context-inspector: Context opens the desktop inspector with the open as
 	tab.click((await tab.find(".workspace-context-jobs")));
 	await tab.find("dialog.workspace-jobs[open]");
 	assert.ok(tab.$("aside.workspace-context"), "All jobs opens the Jobs drawer over the inspector");
-	// M3 fidelity D: the design's ask fill (frames 1/7) is the open-ask card's own role, painted on nothing else.
+	// The design's ask fill is the question dock's own role (card and minimized strip), painted on nothing else.
 	const css = (await d.get(String(/<link rel="stylesheet" href="([^"]+)"/.exec((await d.get("/")).text)?.[1]))).text;
 	const askFill = [...css.matchAll(/(?<=^|[{}])([^{}@]+)\{([^{}]*)\}/g)].filter((m) => /var\(--ask-card\)/.test(m[2]!)).map((m) => m[1]!);
-	await expandAsks(tab);
-	assert.deepEqual([askFill, tab.$$(".workspace-context-ask").length], [[".workspace-context-ask"], 1], "one open ask: one ask-filled card");
-	// Negative control: with no open ask left, nothing amber remains (no badge, no asked class, no ask card).
+	assert.deepEqual([askFill, tab.$$(".question-dock-card").length], [[".question-dock-card,.question-dock-strip"], 1], "one open ask: one ask-filled dock");
+	// Negative control: with no open ask left, nothing amber remains (no badge, no dock).
 	const asks = new OperatorAsks(join(d.stateDir, "operator", "asks.jsonl"));
 	for (const ask of asks.open()) asks.withdraw(ask.id, "fixture");
 	tab.refresh();
-	await tab.find(".workspace-context-open", (b) => b.getAttribute("aria-label") === "Context");
-	assert.deepEqual([tab.$(".workspace-badge"), tab.$(".workspace-context-asked"), tab.$(".workspace-context-ask"), texts(tab, "aside.workspace-context h3")[0]],
-		[null, null, null, "Asked you · 0"], "no open ask: no badge and no amber class");
-	assert.equal(askFill.flatMap((selector) => tab.$$(selector)).length, 0, "the inspector stays open and nothing wears the ask fill");
+	await until(() => tab.$(".question-dock"), (el) => el === null, "the dock to leave with the last ask");
+	assert.deepEqual([!!tab.$(".workspace-badge"), texts(tab, "aside.workspace-context h3")], [false, ["In flight · 1"]], "no open ask: no badge, no dock");
+	assert.equal(askFill.flatMap((selector) => selector.split(",")).flatMap((selector) => tab.$$(selector)).length, 0, "the inspector stays open and nothing wears the ask fill");
 });
 
-// Scenario: "Asked you" starts collapsed to its count; a new ask moves the count, never the disclosure
-//   Given an open ask in the desktop inspector   Then one amber "Asked you · 1" disclosure, collapsed, no card
-//   When a second ask opens   Then "Asked you · 2" and still collapsed (negative control: auto-expanding on a new ask)
-//   When the disclosure is clicked   Then both cards show and an option answers
-test("M3-context-asks-collapsed: Asked you is collapsed by default with its count; a new ask only updates the count; expanding answers", { timeout: 180_000 }, async (t) => {
+const answers = (tab: Tab) => tab.requests.filter((r) => r.method === "POST" && r.path === "/api/operator/message" && /"kind":"answer"/.test(r.body ?? ""));
+const radio = (tab: Tab, label: string, scope = ".question-dock-card") => tab.find(`${scope} .question-dock-option`, (o) => o.querySelector("b")!.firstChild!.textContent === label);
+/** The dock waits on the session's control state; options are held until it is ready. */
+const ready = (tab: Tab) => tab.find(".question-dock-card .question-dock-option", (o) => !o.hasAttribute("disabled"));
+const checked = (tab: Tab, scope = ".question-dock-card") => tab.$$(`${scope} .question-dock-option[aria-checked=true] b`).map((b) => b.firstChild!.textContent);
+
+// Scenario: the dock pages through the open asks and stays on its question when a new one arrives
+//   Given one open ask   Then the dock reads "Question 1 of 1" with no pager and the strip "1 question"
+//   When a second ask opens   Then "Question 1 of 2" on the same question (negative control: jumping to the new ask)
+//   When Next is clicked   Then the second ask with its own suggested pick; Answer sends its label
+test("M3-dock-pager: the dock counts and pages the open asks, keeps its question when one arrives, and answers the shown one", { timeout: 180_000 }, async (t) => {
 	const d = await start(t);
 	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
 	browserShims(t, tab);
-	const toggle = await tab.find("aside.workspace-context .workspace-context-asked-toggle");
-	const state = () => [toggle.textContent, toggle.getAttribute("aria-expanded"), !!toggle.closest("h3.workspace-context-asked"), tab.$$(".workspace-context-ask").length];
-	assert.deepEqual(state(), ["Asked you · 1", "false", true, 0], "collapsed by default: the amber count, no card");
+	const state = () => [texts(tab, ".question-dock-card .question-dock-count")[0], tab.$(".question-dock-question")?.textContent, texts(tab, ".question-dock-strip .question-dock-count")[0],
+		!!tab.$("[aria-label='Next question']")];
+	assert.deepEqual(await until(state, (s) => s[0] !== undefined, "the dock"), ["Question 1 of 1", QUESTION, "1 question", false], "one ask: no pager");
 	new OperatorAsks(join(d.stateDir, "operator", "asks.jsonl")).open({ project: "picp", question: "Second?", recommendation: "Yes",
-		options: [{ label: "Yes", consequence: "Goes ahead" }] });
+		options: [{ label: "No", consequence: "Stops" }, { label: "Yes", consequence: "Goes ahead" }] });
 	tab.refresh();
-	await until(() => toggle.textContent, (text) => text === "Asked you · 2", "the second ask's count");
-	assert.deepEqual(state(), ["Asked you · 2", "false", true, 0], "a new ask updates the count and stays collapsed");
-	tab.click(toggle);
-	await until(() => tab.$$(".workspace-context-ask").length, (n) => n === 2, "the expanded cards");
-	assert.equal(toggle.getAttribute("aria-expanded"), "true");
-	tab.click(await tab.find(".workspace-context-option", (o) => o.textContent!.startsWith("Hold") && !o.hasAttribute("disabled")));
-	const answers = () => tab.requests.filter((r) => r.method === "POST" && r.path === "/api/operator/message" && /"kind":"answer"/.test(r.body ?? ""));
-	await until(() => answers().length, (n) => n > 0, "the answer request");
-	assert.deepEqual(answers().map((r) => JSON.parse(r.body!).label), ["Hold"], "an expanded card's option answers");
+	assert.deepEqual(await until(state, (s) => s[0] === "Question 1 of 2", "the second ask's count"), ["Question 1 of 2", QUESTION, "2 questions", true], "a new ask only moves the count");
+	tab.click(tab.$$(".question-dock-actions .question-dock-link").find((b) => b.textContent === "Next question")!);
+	await until(() => tab.$(".question-dock-question")?.textContent, (q) => q === "Second?", "the second question");
+	assert.deepEqual([checked(tab), tab.$(".question-dock-send")!.textContent, !!tab.$("[aria-label='Previous question']:not([disabled])")], [["Yes"], "Answer “Yes”", true], "its own suggested pick");
+	const min = () => tab.$(".question-dock")!.classList.contains("question-dock-min");
+	tab.click(tab.$("[aria-label='Minimize questions']")!);
+	await until(min, (m) => m, "minimized to the strip");
+	tab.click(tab.$(".question-dock-strip .question-dock-open")!);
+	await until(min, (m) => !m, "the strip's Answer expands it from 900 px");
+	await ready(tab);
+	tab.click(tab.$(".question-dock-send")!);
+	await until(() => answers(tab).length, (n) => n > 0, "the answer request");
+	assert.deepEqual(answers(tab).map((r) => JSON.parse(r.body!).label), ["Yes"], "the shown ask's picked option answers");
 });
 
-// Scenario: the context card sends one answer, never two
-//   Given an open ask in the desktop inspector   When two of its options are clicked before a re-render
-//   Then one answer request posts, every option is held and the card says the answer is on its way
-test("M3-context-answer: two clicks on the context card's options before a re-render send one answer, never two", { timeout: 180_000 }, async (t) => {
+// Scenario: the dock sends one answer, never two; number keys pick only inside the dock; Enter answers its own option
+//   Given an open ask in the dock   When "2" is pressed on an option   Then Hold is picked
+//   And a "1" typed in the composer picks nothing; "1" in the dock picks Merge now again
+//   When Enter is pressed on Hold, then Answer is clicked, before a re-render   Then one answer posts, labelled Hold
+test("M3-dock-answer: number keys pick inside the dock only; Enter on an option answers that option once, never the earlier pick", { timeout: 180_000 }, async (t) => {
 	const d = await start(t);
 	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
 	browserShims(t, tab);
-	await expandAsks(tab);
-	const option = (label: string) => tab.find(".workspace-context-option", (o) => o.textContent!.startsWith(label) && !o.hasAttribute("disabled"));
-	const [merge, hold] = [await option("Merge now"), await option("Hold")];
-	// Both clicks land before a re-render (linkedom fires a disabled button's listener too): only the shared
-	// in-flight guard refuses the second. Negative control: removing that guard posts two answers here.
-	tab.click(merge);
-	tab.click(hold);
-	const answers = () => tab.requests.filter((r) => r.method === "POST" && r.path === "/api/operator/message" && /"kind":"answer"/.test(r.body ?? ""));
-	await until(() => answers().length, (n) => n > 0, "the answer request");
+	await ready(tab);
+	const merge = await radio(tab, "Merge now");
+	assert.deepEqual(checked(tab), ["Merge now"], "the suggested option starts picked");
+	tab.key(merge, "2");
+	await until(() => checked(tab), (c) => c[0] === "Hold", "the 2 key");
+	// Negative control: a dock listener on the window would pick Merge now from the composer's keystroke.
+	tab.key(await tab.find(".operator-composer textarea"), "1");
+	await new Promise((done) => setTimeout(done, 50));
+	assert.deepEqual([checked(tab), tab.$(".question-dock-send")!.textContent], [["Hold"], "Answer “Hold”"], "the composer's keys never pick");
+	tab.key(merge, "1");
+	await until(() => checked(tab), (c) => c[0] === "Merge now", "the 1 key in the dock");
+	// Enter on Hold, then Answer (still "Merge now"), both before a re-render; linkedom fires a disabled button's
+	// listener too. Negative controls: Enter sending the earlier pick posts Merge now; no in-flight guard posts two.
+	const send = tab.$(".question-dock-send")!;
+	assert.equal(tab.key(await radio(tab, "Hold"), "Enter").defaultPrevented, true, "Enter on an option is the dock's");
+	tab.click(send);
+	await until(() => answers(tab).length, (n) => n > 0, "the answer request");
 	await new Promise((done) => setTimeout(done, 200));
-	const held = tab.$$(".workspace-context-option").every((b) => b.hasAttribute("disabled"));
-	assert.deepEqual([answers().map((r) => JSON.parse(r.body!).label), held], [["Merge now"], true], "one answer, every option held");
-	assert.match(tab.$(".workspace-context-ask [role=status]")?.textContent ?? "", /the options close when the session records/, "the card says it is on its way");
+	const held = [...tab.$$(".question-dock-card .question-dock-option"), send].every((b) => b.hasAttribute("disabled"));
+	assert.deepEqual([answers(tab).map((r) => JSON.parse(r.body!).label), held], [["Hold"], true], "one answer, the focused option's own; every option held");
+	assert.match(tab.$(".question-dock-card [role=status]")?.textContent ?? "", /the options close when the session records/, "the dock says it is on its way");
 });
 
-// Scenario: the sidebar card is the one place in the chat to answer an open ask
+// Scenario: the question dock is the one place in the chat to answer an open ask (Apple v2 reverses "no inline panel")
 //   Given an open ask carded in the operator chat   When the chat opens on a phone and from 900 px
-//   Then the main chat view renders no decisions panel and no option chips; the sidebar card shows the ask and context
-//   When its "Hold" option is clicked   Then the session receives the dashboard message "<ask-id>: Hold"
-test("M3-context-sole-answer: an open ask renders no decisions panel or option chips in the chat; the sidebar card shows it and its answer reaches the session", { timeout: 180_000 }, async (t) => {
+//   Then the transcript keeps one "Waiting for you" line and no option chips; the Context card has no options
+//   When the dock shows its context and Hold is answered   Then the session receives "<ask-id>: Hold"
+test("M3-dock-sole-answer: the dock is the sole answer surface; the transcript has no option chips and the Context card no options", { timeout: 180_000 }, async (t) => {
 	const d = await dashboard(t, { at: new Date(NOON).toISOString(), seed: (stateDir: string, home: string) => seed(stateDir, home) });
 	const session = await operatorSession(t, d.stateDir);
 	const [ask] = new OperatorAsks(join(d.stateDir, "operator", "asks.jsonl")).open();
 	// Chips were buttons labelled with the ask's options under its bubble; negative control: restoring them fails here.
-	const panel = (tab: Tab) => [tab.$$(".session-panel .session-pinned, .session-panel .decision-card").length, /decisions? waiting/.test(tab.$(".session-panel")!.textContent!),
-		tab.$$(".session-panel button").filter((b) => ["Merge now", "Hold"].includes(b.textContent!)).length, tab.$$(".session-panel .session-ask-pointer").length];
+	const transcript = (tab: Tab) => [tab.$$(".session-transcript .session-pinned, .session-transcript .decision-card").length,
+		tab.$$(".session-transcript button").filter((b) => ["Merge now", "Hold"].includes(b.textContent!)).length, texts(tab, ".session-transcript .session-ask-pointer"),
+		tab.$$(".workspace-context [role=radio]").length];
 	const phone = await openTab(t, d.port, CHAT);
 	await phone.waitText(/REPLY-CARD/);
-	assert.deepEqual(panel(phone), [0, false, 0, 1], "phone: the one-line ask bubble, no decisions panel, no option chips");
+	assert.deepEqual(transcript(phone), [0, 0, ["Waiting for you"], 0], "phone: one waiting line, no chips");
+	assert.deepEqual(texts(phone, ".question-dock-strip .question-dock-count, .question-dock-strip .question-dock-strip-text"), ["1 question", QUESTION], "phone: the dock strip");
 	phone.close();
 	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
 	browserShims(t, tab);
 	await tab.waitText(/REPLY-CARD/);
-	assert.deepEqual(panel(tab), [0, false, 0, 1], "desktop: the one-line ask bubble, no decisions panel, no option chips");
-	await expandAsks(tab);
-	const card = await tab.find("aside.workspace-context .workspace-context-ask");
-	assert.deepEqual([card.querySelector("b")!.textContent, texts(tab, ".workspace-context-option > b"), !!card.querySelector("details.workspace-context-why[open]")],
-		[QUESTION, ["Merge now · suggested", "Hold"], true], "the sidebar card: the question, its options with the suggested one, the context");
-	tab.click(await tab.find(".workspace-context-option", (o) => o.textContent!.startsWith("Hold") && !o.hasAttribute("disabled")));
+	await tab.find("aside.workspace-context");
+	assert.deepEqual(transcript(tab), [0, 0, ["Waiting for you"], 0], "desktop: one waiting line, no chips, no options in Context");
+	const card = tab.$(".question-dock-card")!;
+	assert.deepEqual([card.querySelector(".question-dock-question")!.textContent, /^picp · \d\d:\d\d$/.test(card.querySelector(".question-dock-meta")!.textContent!),
+		tab.$$(".question-dock-card .question-dock-option").map((o) => [o.querySelector("b")!.textContent, o.querySelector(".question-dock-option-text")!.lastChild!.textContent, o.querySelector("kbd")!.textContent]),
+		!!tab.$(".question-dock-context")], [QUESTION, true, [["Merge nowSuggested", "Lands on green CI", "1"], ["Hold", "Waits for a review", "2"]], false],
+		"the question, its project and time, numbered options with the suggested one; context folded");
+	tab.click(tab.$$(".question-dock-card .question-dock-link").find((b) => b.textContent === "Show context")!);
+	assert.deepEqual(await until(() => texts(tab, ".question-dock-context li"), (l) => l.length > 0, "the context"), CONTEXT.split("\n"), "Show context: one bullet a line");
+	await ready(tab);
+	tab.click(await radio(tab, "Hold"));
+	tab.click(await tab.find(".question-dock-send", (b) => b.textContent === "Answer “Hold”"));
 	const [text] = (await until(() => session.injected, (rows) => rows.length > 0, "the injected answer")).at(-1)!;
 	assert.match(text, new RegExp(`^${ask!.id}: Hold\\n\\n\\[cp-dashboard dc-.* — from the dashboard; ask=${ask!.id}\\]$`), "the same ask-id: label dashboard message");
 });
@@ -236,24 +255,27 @@ const ctrlEnter = (tab: Tab, el: Element) => {
 	el.dispatchEvent(event);
 };
 const replies = (tab: Tab) => tab.requests.filter((r) => r.method === "POST" && r.path === "/api/operator/message" && /"kind":"message"/.test(r.body ?? ""));
-const held = (tab: Tab) => tab.$$(".workspace-context-option, .workspace-context-other").every((b) => b.hasAttribute("disabled"));
+const held = (tab: Tab) => tab.$$(".question-dock-option, .question-dock-own").every((b) => b.hasAttribute("disabled"));
 
-// Scenario: the sidebar card's "Other answer…" sends a typed reply tied to its ask, from a centered modal
-//   Given an open ask in the desktop inspector   When "Other answer…" opens the modal and only blanks are typed
+// Scenario: the dock's "Or type your own answer" sends a typed reply tied to its ask, from a centered modal
+//   Given an open ask in the dock   When "Or type your own answer" opens the modal and only blanks are typed
 //   Then Send is refused; Escape with text asks first and a declined confirm keeps the modal and the inspector
-//   When Ctrl+Enter sends a two-line reply   Then one message posts "<ask-id>: <text>", the modal closes, the card locks
-test("M3-context-other: Other answer opens a modal; blanks never send, Escape confirms, Ctrl+Enter sends the reply and locks the card", { timeout: 180_000 }, async (t) => {
+//   When Ctrl+Enter sends a two-line reply   Then one message posts "<ask-id>: <text>", the modal closes, dock locks
+test("M3-dock-other: own answer opens a modal; blanks never send, Escape confirms, Ctrl+Enter sends the reply and locks the dock", { timeout: 180_000 }, async (t) => {
 	const d = await dashboard(t, { at: new Date(NOON).toISOString(), seed: (stateDir: string, home: string) => seed(stateDir, home) });
 	const session = await operatorSession(t, d.stateDir);
 	const [ask] = new OperatorAsks(join(d.stateDir, "operator", "asks.jsonl")).open();
 	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
 	const focused = browserShims(t, tab);
-	await expandAsks(tab);
-	tab.click(await tab.find("aside.workspace-context .workspace-context-other", (b) => !b.hasAttribute("disabled")));
+	await tab.find("aside.workspace-context");
+	tab.click(await tab.find(".question-dock-card .question-dock-own", (b) => !b.hasAttribute("disabled")));
 	const modal = await tab.find("dialog.ask-other[open]");
 	const field = modal.querySelector("textarea")!, send = () => modal.querySelector(".ask-other-send")!;
-	assert.deepEqual([modal.querySelector("h2")!.textContent, focused() === field, tab.$$(".workspace-context-option").length], [QUESTION, true, 2],
+	assert.deepEqual([modal.querySelector("h2")!.textContent, focused() === field, tab.$$(".question-dock-option").length], [QUESTION, true, 2],
 		"the ask's question heads a modal, its textarea focused; the options are unchanged");
+	// Negative control: a dock key listener that ignored the modal would pick Hold from this keystroke.
+	tab.key(field, "2");
+	assert.deepEqual(checked(tab), ["Merge now"], "typing in the modal never picks");
 	tab.type(field, "  \n ");
 	await new Promise((done) => setTimeout(done, 50));
 	ctrlEnter(tab, field);
@@ -272,63 +294,69 @@ test("M3-context-other: Other answer opens a modal; blanks never send, Escape co
 	await until(() => tab.$("dialog.ask-other"), (el) => el === null, "the modal to close on send");
 	assert.deepEqual(replies(tab).map((r) => JSON.parse(r.body!).text), [`${ask!.id}: Hold until Friday\nthen merge`], "one reply, tied to its ask");
 	await new Promise((done) => setTimeout(done, 200));
-	assert.equal(held(tab), true, "the options and Other answer… lock as an option click does");
+	assert.equal(held(tab), true, "the options and the own answer lock as an Answer click does");
 	const [text] = (await until(() => session.injected, (rows) => rows.length > 0, "the injected reply")).at(-1)!;
 	assert.match(text, new RegExp(`^${ask!.id}: Hold until Friday\\nthen merge\\n\\n\\[cp-dashboard dc-.* — from the dashboard\\]$`));
 });
 
-// Scenario: a failed reply from the phone sheet re-enables the card and keeps the typed text
-//   Given the context sheet on a phone and a session whose handoff fails   When the modal opens over the sheet
+// Scenario: on a phone the dock's strip opens the question sheet; a failed reply re-enables it and keeps the text
+//   Given a phone and a session whose handoff fails   When the strip's Answer opens the sheet, the modal over it
 //   Then the textarea has focus and an empty Escape closes only the modal, focus back on its button
-//   When a reply is sent and fails   Then the card shows the failure, re-enables, and the modal reopens with the text
-test("M3-context-other-failed: over the phone sheet the modal stacks; a failed reply re-enables the card and keeps its text", { timeout: 180_000 }, async (t) => {
+//   When a reply is sent and fails   Then the sheet shows the failure, re-enables, and the modal reopens with the text
+//   When Escape closes the sheet   Then focus is back on the strip's Answer
+test("M3-dock-sheet-failed: the phone strip opens the question sheet; the modal stacks over it; a failed reply re-enables and keeps its text", { timeout: 180_000 }, async (t) => {
 	const d = await dashboard(t, { at: new Date(NOON).toISOString(), seed: (stateDir: string, home: string) => seed(stateDir, home) });
 	await operatorSession(t, d.stateDir, () => true, { inject: () => { throw new Error("FIXTURE-HANDOFF-DOWN"); } });
 	const tab = await openTab(t, d.port, CHAT);
 	const focused = browserShims(t, tab);
-	tab.click(await tab.find(".workspace-context-open"));
-	await expandAsks(tab, "dialog.workspace-context-sheet[open]");
-	const other = await tab.find("dialog.workspace-context-sheet[open] .workspace-context-other", (b) => !b.hasAttribute("disabled")) as unknown as HTMLElement;
+	const open = await tab.find(".question-dock-strip .question-dock-open") as unknown as HTMLElement;
+	open.focus();
+	tab.click(open);
+	assert.equal(tab.key(await tab.find("dialog.question-sheet[open]"), "Escape").defaultPrevented, true);
+	await until(() => tab.$("dialog.question-sheet"), (el) => el === null, "Escape to close the sheet");
+	assert.ok(focused() === open, "focus returns to the strip's Answer");
+	tab.click(open);
+	const sheet = await tab.find("dialog.question-sheet[open]");
+	assert.deepEqual([sheet.getAttribute("aria-label"), sheet.querySelector("h2")!.textContent, sheet.querySelector(".question-sheet-send")!.textContent, !!sheet.querySelector(".question-sheet-next")],
+		["Question 1 of 1", QUESTION, "Answer “Merge now”", false], "the sheet: its count, the question, the picked answer, no up next");
+	const other = sheet.querySelector(".question-dock-own") as unknown as HTMLElement;
 	other.focus();
 	tab.click(other);
-	const modal = await tab.find("dialog.workspace-context-sheet[open] dialog.ask-other[open]");
+	const modal = await tab.find("dialog.question-sheet[open] dialog.ask-other[open]");
 	assert.ok(focused() === modal.querySelector("textarea"), "the modal over the sheet takes focus");
 	tab.key(modal.querySelector("textarea")!, "Escape");
 	await until(() => tab.$("dialog.ask-other"), (el) => el === null, "an empty Escape to close the modal");
-	assert.deepEqual([!!tab.$("dialog.workspace-context-sheet[open]"), focused() === other, tab.confirms], [true, true, []], "only the modal closed; nothing to confirm");
+	assert.deepEqual([!!tab.$("dialog.question-sheet[open]"), focused() === other, tab.confirms], [true, true, []], "only the modal closed; nothing to confirm");
 	tab.click(other);
 	tab.type((await tab.find("dialog.ask-other[open] textarea")), "KEEP-THIS-REPLY");
 	tab.click(await tab.find("dialog.ask-other .ask-other-send", (b) => !b.hasAttribute("disabled")));
-	await until(() => tab.$(".workspace-context-ask [role=alert]")?.textContent ?? "", (s) => /FIXTURE-HANDOFF-DOWN/.test(s), "the failure line");
-	await until(() => held(tab), (h) => !h, "the card to re-enable");
+	await until(() => tab.$("dialog.question-sheet [role=alert]")?.textContent ?? "", (s) => /FIXTURE-HANDOFF-DOWN/.test(s), "the failure line");
+	await until(() => held(tab), (h) => !h, "the sheet to re-enable");
 	assert.equal(replies(tab).length, 1);
-	tab.click(other);
+	tab.click(tab.$("dialog.question-sheet .question-dock-own")!);
 	const reopened = await tab.find("dialog.ask-other[open] textarea") as unknown as { value: string };
 	assert.equal(reopened.value, "KEEP-THIS-REPLY", "the typed text survives the failure");
 });
 
-test("M3-context-history: a context-less ask reads not recorded; on an older session file its options refuse", { timeout: 180_000 }, async (t) => {
+test("M3-dock-history: a context-less ask reads not recorded; on an older session file its options refuse", { timeout: 180_000 }, async (t) => {
 	const d = await start(t, null);
 	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
 	browserShims(t, tab);
-	await expandAsks(tab);
-	await tab.find(".workspace-context-option", (o) => !o.hasAttribute("disabled"));
-	assert.deepEqual([tab.$(".workspace-context-ask > .workspace-context-why")?.textContent, !!tab.$(".workspace-context-ask details"), !!tab.$(".workspace-context-history")],
-		["Context not recorded", false, false], "no recorded context: said so, no disclosure; the current file answers");
+	await tab.find(".question-dock-option", (o) => !o.hasAttribute("disabled"));
+	assert.deepEqual([tab.$(".question-dock-card .question-dock-why")?.textContent, texts(tab, ".question-dock-card .question-dock-link"), !!tab.$(".question-dock-history")],
+		["Context not recorded", [], false], "no recorded context: said so, no disclosure; the current file answers");
 	const next = join(d.home, "pi-sessions", "next.jsonl");
 	writeFileSync(next, `${JSON.stringify({ type: "message", timestamp: iso(1), message: { role: "assistant", content: [{ type: "text", text: "NEXT-FILE" }] } })}\n`);
 	appendFileSync(operatorSessionsFile(join(d.stateDir, "sessions")), `${JSON.stringify({ at: iso(1), session_file: next })}\n`);
 	tab.go(`${CHAT}&session=chat.jsonl`);
 	await tab.waitText(/Historical transcript/);
-	if (!tab.$("aside.workspace-context")) tab.click(await tab.find(".workspace-context-open"));
-	await expandAsks(tab);
-	const option = await tab.find(".workspace-context-option");
-	// An older file never answers the live ask. Negative control: dropping `!current`.
-	tab.click(option);
+	await tab.find(".question-dock-history");
+	// An older file never answers the live ask. Negative control: dropping `!current` picks Hold and posts it.
+	tab.click(await radio(tab, "Hold"));
+	tab.click(tab.$(".question-dock-send")!);
 	await new Promise((done) => setTimeout(done, 200));
-	assert.deepEqual([tab.$$(".workspace-context-option").every((o) => o.hasAttribute("disabled")),
-		tab.$(".workspace-context-history")?.textContent, tab.requests.filter((r) => r.method === "POST" && /"kind":"answer"/.test(r.body ?? "")).length],
-		[true, "Open now; answer from the latest transcript, not this older file.", 0], "history: the options refuse, no answer sent");
+	assert.deepEqual([held(tab), checked(tab), tab.$(".question-dock-history")?.textContent, answers(tab).length],
+		[true, ["Merge now"], "Open now; answer from the latest transcript, not this older file.", 0], "history: the options refuse, no answer sent");
 });
 
 test("M3-context-phone: the context sheet and the Conversations drawer are modal, close on Escape back to their button, keep the selection and drop on leaving", { timeout: 180_000 }, async (t) => {
@@ -345,9 +373,8 @@ test("M3-context-phone: the context sheet and the Conversations drawer are modal
 	assert.deepEqual(await until(() => texts(tab, ".session-strip-count, .session-strip-job"), (s) => s[1] !== "· t7ah", "the elapsed join"),
 		["1 working", "· t7ah · 1h 0m"], "an idle worker is not called working");
 	tab.click(button);
-	await expandAsks(tab, "dialog.workspace-context-sheet[open]");
-	await tab.find("dialog.workspace-context-sheet[open] .workspace-context-ask");
-	assert.deepEqual([tab.$("aside.workspace-context"), texts(tab, "dialog.workspace-context h3")], [null, ["Asked you · 1", "In flight · 2"]], "phone: the same content in a sheet");
+	await tab.find("dialog.workspace-context-sheet[open]");
+	assert.deepEqual([tab.$("aside.workspace-context"), texts(tab, "dialog.workspace-context h3")], [null, ["In flight · 2"]], "phone: the same content in a sheet");
 	assert.equal(escape(tab), true);
 	await until(() => tab.$("dialog.workspace-context"), (el) => el === null, "Escape to close the sheet");
 	assert.ok(focused() === button);

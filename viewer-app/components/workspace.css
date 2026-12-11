@@ -68,7 +68,7 @@
 .job-detail-embedded .job-detail-title { order: 2; margin: 0; font-size: 18px; font-weight: 600; line-height: 24px; overflow-wrap: anywhere; }
 
 /* Slice 3: the context (a phone bottom sheet, a 340 px inspector from 900 px) and the phone's Conversations drawer. */
-/* The inspector's icon toggle (design `.cvh` 32 px icons in a 44 px target); an open ask adds its count. */
+/* The inspector's icon toggle (design `.cvh` 32 px icons in a 44 px target); open asks count on the dock instead. */
 .workspace-context-open { position: relative; display: flex; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0; min-width: 44px; min-height: 44px; padding: 0 6px; background: none; color: var(--dim); border: 0; border-radius: 9px; font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
 .workspace-context-open:hover { color: var(--text); }
 .workspace-context-open[aria-expanded=true] { background: var(--toggle); color: var(--text); }
@@ -86,33 +86,10 @@
 .workspace-context-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
 .workspace-context-body > section { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--divider); }
 :where(.workspace-context-body) h3 { margin: 0; font-size: 12px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
-.workspace-context-asked { color: var(--amber); }
-.workspace-context-asked-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; margin: -6px 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: left; cursor: pointer; }
-.workspace-context-chevron { flex-shrink: 0; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); }
-.workspace-context-asked-toggle[aria-expanded=true] > .workspace-context-chevron { transform: rotate(45deg); }
 .workspace-context-body ul { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .workspace-context-body p { margin: 0; font-size: 13px; color: var(--muted); }
-.workspace-context-ask, .workspace-context-job { display: flex; flex-direction: column; gap: 6px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
-.workspace-context-ask { background: var(--ask-card); border-color: var(--ask-border); }
-.workspace-context-ask > b { font-size: 14.5px; font-weight: 600; line-height: 20px; }
-.workspace-context-ask > small { font-size: 12px; color: var(--dim); }
-.workspace-context-ask > .workspace-context-why { font-size: 12.5px; color: var(--muted); }
-.workspace-context-ask > .workspace-context-why > summary { display: flex; align-items: center; min-height: 39px; border-top: 1px solid var(--ask-border); cursor: pointer; }
-.workspace-context-why > summary::before { content: "▸"; width: 14px; color: var(--dim); }
-.workspace-context-why[open] > summary::before { content: "▾"; }
-.workspace-context-why > ul { margin: 0; padding-left: 18px; list-style: disc; font-size: 12.5px; line-height: 19px; }
-.workspace-context-ask > .workspace-context-history { font-size: 12px; color: var(--muted); }
-.workspace-context-ask > .workspace-context-options { gap: 8px; }
-/* The suggested option sits on an open ask: the palette rule's one sanctioned amber highlight. */
-.workspace-context-ask .workspace-context-option { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-height: 44px; padding: 10px 12px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px; font: inherit; text-align: left; cursor: pointer; }
-.workspace-context-ask .workspace-context-option-suggested { background: var(--ask-background); border-color: var(--ask-border); }
-.workspace-context-ask .workspace-context-suggested { font-size: 12px; font-weight: 400; color: var(--amber); }
-.workspace-context-option > b { font-size: 14px; font-weight: 500; }
-.workspace-context-option > small { font-size: 12.5px; line-height: 18px; color: var(--muted); }
-.workspace-context-option:disabled { cursor: default; opacity: 0.6; }
-.workspace-context-ask .workspace-context-other { min-height: 44px; padding: 0 12px; background: transparent; color: var(--muted); border: 1px dashed var(--border); border-radius: 10px; font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
-.workspace-context-other:disabled { cursor: default; opacity: 0.6; }
-/* The ask's typed answer: a centered modal over the sidebar or the phone sheet, wide enough to read a long reply. */
+.workspace-context-job { display: flex; flex-direction: column; gap: 6px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
+/* The ask's typed answer: a centered modal over the dock or the phone's sheet, wide enough for a long reply. */
 .ask-other { width: min(720px, 92vw); max-width: none; max-height: calc(100dvh - 32px); padding: 0; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 24px 64px var(--page); overflow-wrap: anywhere; }
 .ask-other::backdrop { background: var(--page); opacity: 0.7; }
 .ask-other-body { display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; }
@@ -128,7 +105,6 @@
 .ask-other-actions > .ask-other-send { background: var(--text); color: var(--background); border-color: var(--text); }
 .ask-other-actions > button:disabled { cursor: default; opacity: 0.4; }
 @media (max-width: 599px) { .ask-other { width: 100%; margin: auto 0; border-inline: 0; border-radius: 0; } }
-.workspace-context-ask .session-replies-state { font-size: 12.5px; }
 .workspace-context-links > button, .workspace-context-jobs { min-height: 44px; padding: 0 12px; background: var(--background); color: var(--text); border: 1px solid var(--border); border-radius: 9px; font: inherit; font-size: 13px; cursor: pointer; }
 /* Frame 1: glyph, short id, status on the right, then the title; glyph and status stay neutral (palette rule). */
 .workspace-context-job-head { display: flex; align-items: center; gap: 8px; min-width: 0; }

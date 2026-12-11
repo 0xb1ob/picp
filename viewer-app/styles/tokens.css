@@ -32,7 +32,7 @@
  --amber: #ff9f0a;
  --ask-background: #ff9f0a1f;
  --ask-border: var(--sep);
- /* The design's question card `.qa` is a neutral grouped surface; paints `.workspace-context-ask` only. */
+ /* The design's question dock `.dock` is a neutral grouped surface; paints the dock's card and strip only. */
  --ask-card: var(--grp);
  --blue: var(--acc);
  --coral: #ff453a;
