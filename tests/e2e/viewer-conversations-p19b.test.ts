@@ -282,7 +282,7 @@ test("P19-sessions-render: the operator helper, project and bridge chips, the â‹
 		assert.doesNotMatch(other.text(), /Trace a decision|entry for entry/, `no operator helper on ${view}`);
 	}
 
-	const css = await servedCss(d), desktop = css.search(/\.session-heading\{[^}]*min-height:48px;[^}]*padding:0 84px 0 16px/);
+	const css = await servedCss(d), desktop = css.search(/\.session-heading\{[^}]*min-height:54px;[^}]*padding:0 84px 0 20px/);
 	assert.ok(desktop > 0 && css.slice(css.lastIndexOf("@media", desktop)).startsWith("@media(min-width:900px)"), "the heading's 84px clearance is desktop only");
 	assert.match(css.slice(0, desktop), /\.session-heading\{display:none;padding:0 16px 12px[;}]/, "audit P2 #15: the phone heading keeps its own 16px padding");
 	assert.match(css, /\.sessions \.page-header-end>\.shell-live\{font-size:0\}/, "only the status dot sits in the 84px, never a word over Tools N");

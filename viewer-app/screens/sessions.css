@@ -97,6 +97,9 @@
  /* C1: the strip ellipsizes its own suffix and elapsed before the actions. */
  .session-heading > .session-strip { flex: 1 1 auto; }
  .session-heading > .session-filter { display: contents; }
+ .session-heading > .session-ctx-ring { display: none; }
+ /* Apple v2 phone (screen 13): bubble text 16/22, own 16/21. */
+ .session-bubble > .session-body p, .session-bubble .md ul, .session-bubble .md ol { font-size: 16px; line-height: 22px; }
 }
 /* Chat v2 header: avatar, name over the state line (dot · state · model · ctx). */
 .session-heading > .session-avatar { color: var(--text); overflow: visible; }
@@ -126,7 +129,9 @@
  * Chat v2 steps (tool-run.css draws the pill): aligned with the session's replies. Open, an unboxed rail at most 640
  * px (design `.stx`): the wake notice over a hairline, 28 px rows (marker, name, summary, time), then the job link.
  */
-.session-steps { padding-left: 34px; }
+.session-steps { padding-left: 0; }
+.session-steps .session-steps-face { height: 24px; margin-left: -6px; padding: 0 6px; background: transparent; border: 0; border-radius: 6px; font-size: 12px; color: var(--dim); }
+.session-steps-open .session-steps-face { background: var(--toggle); color: var(--muted); }
 .session-steps-card { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .session-steps-open > .session-steps-card { max-width: 640px; margin-bottom: 8px; padding: 2px 0 2px 12px; background: transparent; border: 0; border-left: 2px solid var(--border); border-radius: 0; }
 .session-steps-card > .session-message.session-system { margin: 0; }
@@ -164,7 +169,7 @@
 .session-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .session-who { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--muted); }
 .session-body p { font-size: 15px; line-height: 23px; white-space: pre-wrap; }
-.session-project { flex-shrink: 0; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; color: var(--secondary); }
+.session-project { display: inline-block; flex-shrink: 0; max-width: 100%; height: 18px; padding: 0 7px; border-radius: 9px; background: var(--toggle); font-size: 11px; font-weight: 500; line-height: 18px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A bridge wake on one 44px row: chip, verb and job, receipt (ellipsized first), then the inline notice toggle. */
 .session-bridge-line { display: flex; align-items: center; gap: 6px; flex: 1 1 100%; min-width: 0; min-height: 44px; font-size: 13px; white-space: nowrap; color: var(--muted); }
 /* The compact bridge line (frame 12): "bridge woke <job>" as plain dim text, no bordered chip. */
@@ -193,35 +198,60 @@
 .session-trace summary > span { padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; }
 .session-trace p { white-space: pre-wrap; padding: 10px 12px; background: var(--surface); border-radius: 8px; }
 /*
- * Transcript chat (cp-wfw3, Sessions chat v2; M3 fidelity B): your side a right-hand neutral bubble, time below; the
- * session unboxed text under avatar, name, project and time (design `.tx`; a group's later replies have no header).
+ * Transcript chat (Apple v2 `.me`/`.op`): your side a right-hand accent bubble, source or time below; the session
+ * unboxed text under avatar, name, project and time (a group's later replies have no header).
  */
 .session-message.session-bubble { display: flex; flex-direction: column; gap: 4px; margin-top: 14px; padding: 0; border: 0; }
 .session-message.session-grouped { margin-top: 4px; }
+.session-message.session-other.session-grouped { margin-top: 10px; }
 .session-own { align-items: flex-end; }
 .session-message.session-own { gap: 3px; }
 .session-other { align-items: flex-start; }
 .session-bubble > .session-who { justify-content: flex-start; align-items: baseline; gap: 6px; max-width: 100%; padding: 0; font-size: 11px; color: var(--dim); }
+.session-other > .session-who { margin-bottom: 3px; font-size: 12px; }
+.session-other > .session-who > span:nth-child(2) { color: var(--muted); font-weight: 600; }
 .session-bubble > .session-body { max-width: 100%; gap: 0; overflow-wrap: anywhere; }
-.session-own .session-body p, .session-own .md ul, .session-own .md ol { line-height: 22px; }
+.session-own .session-body p, .session-own .md ul, .session-own .md ol { line-height: 21px; }
 .session-other > .session-body { padding: 0; background: transparent; border: 0; border-radius: 0; }
-.session-own > .session-body { max-width: 84%; padding: 9px 14px; background: var(--session-you); color: var(--session-you-text); border: 0; border-radius: 16px 16px 4px; }
+.session-own > .session-body { max-width: 80%; padding: 9px 14px; background: var(--session-you); color: var(--session-you-text); border: 0; border-radius: 19px; }
 .session-own > .session-who { justify-content: flex-end; }
 .session-own .md a { color: inherit; text-decoration: underline; }
-.session-who > .session-project { padding: 0 5px; border-radius: 4px; font-size: 10.5px; }
-.session-segment + .session-segment { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
-.session-segment > .session-project { display: inline-block; max-width: 100%; overflow-wrap: anywhere; margin-bottom: 4px; }
-.session-original { margin-top: 6px; padding: 0; border: 0; background: none; color: var(--secondary); font-size: 11px; text-decoration: underline; cursor: pointer; }
-.session-message.session-other { position: relative; padding-left: 34px; }
+.session-segment { display: flex; flex-direction: column; gap: 5px; }
+.session-segment + .session-segment { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.session-segment > .session-project { align-self: flex-start; }
+.session-original { align-self: flex-end; margin-top: 6px; padding: 0; border: 0; background: none; color: var(--blue); font-size: 11.5px; cursor: pointer; }
+/* Apple v2 phone (screen 13): replies run the full width, no avatar gutter; from 900 px the 22 px avatar returns. */
+.session-message.session-other { position: relative; padding-left: 0; }
 .session-other > .session-who { min-height: 16px; align-items: center; }
-.session-other > .session-who > .session-avatar { position: absolute; left: 0; top: 0; width: 20px; height: 20px; }
+.session-other > .session-who > .session-avatar { position: absolute; left: 0; top: 0; display: none; }
 .session-avatar { display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; background: var(--avatar-cp); font-size: 10px; font-weight: 600; color: var(--text); }
 .session-avatar-bot { background: linear-gradient(135deg, var(--avatar-bot-from), var(--avatar-bot-to)); color: var(--avatar-bot-text); }
 .session-failed .session-bubble > .session-body { border-color: var(--border); }
 .session-bubble .session-send { margin-top: 4px; }
-/* A browser-local day opens with one centred pill; undated entries never invent one. */
-.session-day { display: flex; justify-content: center; margin: 18px 0 4px; }
-.session-day > time { padding: 2px 10px; border-radius: 999px; background: var(--surface); font-size: 12px; line-height: 20px; color: var(--dim); }
+/* A dashboard click on an ask (design `.me.ans`): "Answered 14:12" beside a compact pill. */
+.session-message.session-answer { flex-direction: row; align-items: center; justify-content: flex-end; gap: 6px; }
+.session-answer > .session-body { padding: 6px 13px; }
+.sessions .session-answer > .session-body p { font-size: 15px; line-height: 20px; }
+/* The chat's asks (design `.qm`): one row each, adjacent rows one card; the open state alone takes amber. */
+.session-message.session-ask-row { display: block; margin: 10px 0 2px; padding: 0; border: 0; }
+.session-ask-row > .session-body { display: grid; grid-template-columns: 18px minmax(0,1fr); align-items: center; gap: 2px 10px; min-height: 48px; padding: 6px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.session-ask-row .session-oneline { min-width: 0; font-size: 15px; line-height: 20px; }
+.session-ask-row .session-ask { grid-column: 2; margin: 0; min-width: 0; }
+.session-ask-row .session-ask-pointer, .session-ask-row .session-ask-settled { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.session-awaiting .session-ask-pointer, .session-awaiting > .session-ask-icon { color: var(--amber); font-weight: 500; }
+.session-ask-icon { display: flex; align-items: center; justify-content: center; color: var(--dim); }
+.session-ask-icon-open { width: 14px; height: 14px; box-sizing: border-box; border: 1.5px solid currentColor; border-radius: 50%; font-size: 10px; font-weight: 700; }
+.session-ask-icon-answered { color: var(--green); }
+.session-entry:has(> .session-ask-row) + .session-entry > .session-ask-row { margin-top: 0; }
+.session-entry:has(> .session-ask-row) + .session-entry > .session-ask-row > .session-body { border-top-left-radius: 0; border-top-right-radius: 0; }
+.session-entry:has(+ .session-entry > .session-ask-row) > .session-ask-row { margin-bottom: 0; }
+.session-entry:has(+ .session-entry > .session-ask-row) > .session-ask-row > .session-body { border-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+/* "Nothing needs you" (design `.done`): only when the Full transcript's open asks are known and none is open. */
+.session-clear { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; font-size: 12px; color: var(--dim); }
+.session-clear > svg { color: var(--green); }
+/* A browser-local day opens with one centred stamp (design `.stamp`); undated entries never invent one. */
+.session-day { display: flex; justify-content: center; margin: 18px 0 10px; }
+.session-day > time { font-size: 11px; font-weight: 500; line-height: 14px; color: var(--dim); }
 /* Pending sends stay after the newest transcript entry, sharing the own bubble's responsive widths. */
 .session-pending > .session-body { background: var(--surface); border: 1px dashed var(--muted); color: var(--subtle); gap: 6px; }
 .session-pending-badge { align-self: flex-start; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; color: var(--muted); }
@@ -323,7 +353,7 @@
  .sessions > .page-header { display: contents; }
  /* The column holds the old title row's place; the <h1> stays for screen readers. */
  .shell .sessions > .page-header > h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
- .sessions > .page-header > .page-header-end { position: absolute; top: 0; right: 8px; z-index: 2; height: 48px; }
+ .sessions > .page-header > .page-header-end { position: absolute; top: 0; right: 8px; z-index: 2; height: 54px; }
  .sessions .page-header-end .shell-clock { display: none; }
  /* Only the dot: a status word ("unknown") would run under the heading's Tools N, which clears 84px. */
  .sessions .page-header-end > .shell-live { font-size: 0; }
@@ -336,38 +366,57 @@
  .session-sidebar section:last-child { margin-top: 14px; }
  .session-sidebar .session-choice { margin: 0; }
  .session-sidebar p { font-size: 12px; color: var(--muted); padding: 10px; }
- /* One 48px row: avatar, name over state · model · ctx; the shell's ⋮ sits at its right end. */
- .session-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; min-height: 48px; padding: 0 84px 0 16px; flex-shrink: 0; }
- .session-heading-id { flex: 1 1 140px; gap: 1px; }
+ /* Apple v2 top bar (design `.tb`): one 54 px row, 28 px avatar, name over "● Idle · model · driver", the context
+    ring at the right; the shell's ⋮ sits at its end. */
+ .session-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; min-height: 54px; padding: 0 84px 0 20px; flex-shrink: 0; }
+ .session-heading > .session-avatar { width: 28px; height: 28px; font-size: 11px; font-weight: 700; }
+ .session-heading-id { flex: 1 1 140px; gap: 0; }
  .session-strip { display: none; }
- .session-heading strong { font-size: 15px; font-weight: 500; }
+ .session-heading strong { font-size: 14px; font-weight: 600; line-height: 18px; }
+ .session-heading-id .session-heading-state { gap: 5px; font-size: 11.5px; line-height: 15px; color: var(--muted); }
+ .session-heading-id .session-heading-state > span { font-size: inherit; }
+ .session-heading-state > .session-dot { width: 6px; height: 6px; }
+ .session-heading-state > .driver-badge { padding: 0; border: 0; font-size: inherit; line-height: inherit; color: inherit; }
+ .session-heading-state > .driver-badge::before { content: "· "; }
+ .session-ctx-ring { display: inline-flex; align-items: center; gap: 7px; flex-shrink: 0; height: 28px; margin-left: auto; padding: 0 10px 0 8px; border-radius: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+ .session-ctx-ring > svg { transform: rotate(-90deg); }
+ .session-ctx-ring + .session-filter { margin-left: 0; }
  .session-heading .session-ctx { font-size: 12px; color: var(--muted); }
  .session-heading > p { display: block; flex-basis: 100%; font-size: 12px; color: var(--dim); }
- /* M3 chat: one centred 720 px column (28 px sides) on 16/8 transcript padding; cards at most 670 px, own pills 72%. */
+ /* Apple v2 chat (design `.col`): one centred 720 px column (32 px sides); cards at most 670 px, own pills 76%. */
  .session-transcript { padding: 16px 0 8px; }
- .session-entries { max-width: 720px; margin: 0 auto; padding: 0 28px; }
- /* M3 fidelity D: the design's 20 px `.mk` avatar and the `.tx` 28 px text inset (frames 1, 4, 5). */
- .session-message.session-other { padding-left: 28px; }
+ .session-entries { max-width: 720px; margin: 0 auto; padding: 0 32px; }
+ /* Design `.op`: a 22 px avatar and a 12 px gap, so reply text sits 34 px in. */
+ .session-message.session-other { padding-left: 34px; }
+ .session-message.session-other:not(.session-grouped) { margin-top: 16px; }
  .session-avatar { width: 32px; height: 32px; font-size: 11px; }
- .session-other > .session-who > .session-avatar { width: 20px; height: 20px; font-size: 10px; }
+ .session-other > .session-who > .session-avatar { display: flex; width: 22px; height: 22px; font-size: 9.5px; font-weight: 700; }
  .session-other > .session-body { max-width: 670px; }
- .session-own > .session-body { max-width: 72%; }
- .session-own > .session-body p, .session-own .md ul, .session-own .md ol { line-height: 21px; }
+ .session-own > .session-body { max-width: 76%; }
+ .session-own > .session-body p, .session-own .md ul, .session-own .md ol { line-height: 20px; }
+ .sessions .session-answer > .session-body p { font-size: 13.5px; }
+ .session-message.session-ask-row { margin-left: 34px; }
+ .session-ask-row > .session-body { grid-template-columns: 16px minmax(0,1fr) auto; min-height: 38px; padding: 6px 12px; }
+ .session-ask-row .session-oneline { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ .session-ask-row .session-ask { grid-column: auto; max-width: 240px; }
+ .session-ask-row .session-ask-pointer, .session-ask-row .session-ask-settled { font-size: 12px; }
+ .session-clear { margin-left: 34px; }
  .session-message.session-system { gap: 12px; }
  .session-message.session-system > .session-time { width: 56px; }
  .session-tool summary { display: grid; grid-template-columns: 56px 112px minmax(0,1fr); gap: 12px; font-size: 13px; }
  .session-tool pre { margin: 4px 0 12px 68px; padding: 12px 14px; font-size: 12px; }
  .session-message { display: grid; grid-template-columns: 56px minmax(0,1fr); gap: 12px; padding: 14px 0; border: 0; }
  .session-body { gap: 6px; }
- .session-body p, .md ul, .md ol { font-size: 14px; line-height: 22px; }
+ .session-body p, .md ul, .md ol { font-size: 14px; line-height: 21px; }
+ .sessions .session-other .md { gap: 10px; }
  .session-notice { margin: 0; padding: 10px 0; background: none; }
  .session-notice .session-body { padding: 14px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; gap: 8px; }
  .session-notice .session-awaiting { border-color: var(--ask-border); }
  .session-notice > .session-time { padding-top: 18px; }
  .session-trace { margin-left: 68px; }
- .session-steps { padding-left: 28px; }
+ .session-steps { padding-left: 34px; }
  .session-steps-link { min-height: 32px; }
- .session-rollup-head, .session-rollup-meta { padding-left: 28px; }
+ .session-rollup-head, .session-rollup-meta { padding-left: 34px; }
  .session-rollup-toggle { min-height: 32px; }
  .session-new-wrap { bottom: 24px; }
 }

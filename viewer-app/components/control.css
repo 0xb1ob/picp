@@ -151,8 +151,8 @@
  .operator-composer-delivery:not(.operator-composer-failed) { display: none; }
 }
 @media (min-width: 900px) {
- /* M3 fidelity D: the transcript's 720 px column with 28 px sides, so the box is at most 664 px and centred. */
- .operator-composer { padding: 12px max(28px, calc((100% - 664px) / 2)) 16px; }
+ /* Apple v2 `.col`: the transcript's 720 px column with 32 px sides, so the box is at most 656 px and centred. */
+ .operator-composer { padding: 12px max(32px, calc((100% - 656px) / 2)) 16px; }
  .operator-composer > * { max-width: none; }
  /* Chat v2: one rounded box, the field over a footer of attach, Options and (right) ⋯ and the round send. */
  .operator-composer-box { flex-direction: column; align-items: stretch; gap: 12px; padding: 14px 12px 10px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; }
@@ -164,7 +164,7 @@
  .operator-composer-more + .operator-composer-send { margin-left: 0; }
  .operator-composer-options > summary { border: 0; background: none; color: var(--muted); }
  /* Frame 4: the menu and typed lists from the box's left edge, 534 px; 36 px rows, details in a column 250 px in. */
- .operator-composer-command-menu, .operator-composer-skills { left: max(28px, calc((100% - 664px) / 2)); right: auto; width: min(534px, calc(100% - 56px)); }
+ .operator-composer-command-menu, .operator-composer-skills { left: max(32px, calc((100% - 656px) / 2)); right: auto; width: min(534px, calc(100% - 64px)); }
  .operator-composer-command-menu button, .operator-composer-skills > li { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; min-height: 36px; padding: 0 10px; }
  .operator-composer-command-menu code, .operator-composer-skills > li > span { flex: 0 0 230px; }
  .operator-composer-at, .operator-composer-slash { width: auto; height: 28px; padding: 0 8px; border: 1px solid var(--border); font-size: 12.5px; color: var(--muted); }

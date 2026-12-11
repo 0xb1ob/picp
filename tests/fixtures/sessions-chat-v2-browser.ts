@@ -22,7 +22,7 @@ import { overview } from "../../src/viewer/overview-view.ts";
 const STAGES = ["pr1", "pr2", "pr3", "pr4", "pr5", "chips", "rollup", "notice", "m3-transcript", "m3-jobs", "m3-context", "m3-composer", "nav-simplify", "p3-quota", "m3-shell",
 	"m3-fidelity-transcript", "m3-fidelity-surfaces", "m3-fidelity-composer", "full-match-shell", "full-match-transcript", "full-match-jobs", "full-match-log", "full-match-status",
 	"full-match-diff", "full-match-commands", "project-sidebar", "reports-cards", "settings-cli", "settings-models", "working-line",
-	"apple-v2-tokens", "apple-v2-shell"];
+	"apple-v2-tokens", "apple-v2-chat", "apple-v2-shell"];
 const { values: args } = parseArgs({ options: { stage: { type: "string" }, chrome: { type: "string", default: "/usr/bin/google-chrome" }, out: { type: "string" } } });
 if (!args.stage || !STAGES.includes(args.stage)) throw new Error(`--stage must be one of ${STAGES.join(", ")} (later stages land with their PRs)`);
 if (!args.out) throw new Error("--out <dir> is required");
@@ -41,6 +41,8 @@ const S2 = args.stage === "full-match-transcript" || args.stage === "full-match-
 const RC = args.stage === "reports-cards";
 /** Apple v2 tokens: the chat at 1440×900 and 390×844, each dark and light, with computed colors and the font stack. */
 const AV = args.stage === "apple-v2-tokens";
+/** Apple v2 chat (design screens 01, 02, 13): a dashboard send, a split reply, two asks open then answered. */
+const AC = args.stage === "apple-v2-chat";
 /** `--background` as the shell computes it per scheme preference (Apple v2 light theme). */
 const WIN = { dark: "#1c1c1e", light: "#ffffff" } as const;
 /** Apple v2 shell: the 248 px sidebar on Chat, Jobs (Fleet open) and More at 1440×900, and the phone tab bar at 390×844. */
@@ -110,6 +112,36 @@ if (args.stage === "pr4" || args.stage === "pr5" || args.stage === "m3-context" 
 	sessions.entries = [...entries, askCard(ask, "2026-10-15T08:04:40Z")];
 	sessions.open_asks = [ask];
 	sessions.operator_context = { tokens: 61_000, window: 200_000, percent: 30.5, level: "ok", reason: null, model: "fixture-model", last_compact_at: null, thinking: null } as SessionsResponse["operator_context"];
+}
+/** Apple v2 chat: `open` gives screen 02's waiting asks; answered gives screen 01's pills and "Nothing needs you". */
+const appleChat = (open: boolean) => {
+	const at = (hm: string) => `2026-10-15T${hm}:00Z`;
+	const asks = [asked("ask-ac01", "Raise the Claude CLI worker limit from 4 to 6?"),
+		asked("ask-ac02", "Drop the stale question job cp-qth9 that has waited since last week for an answer nobody gave it?")];
+	const answers = ["Keep 4", "Drop it"];
+	const card = (i: number) => { const c = askCard(asks[i]!, at("08:10"));
+		return open ? c : { ...c, tag: "answered", ask: { ...c.ask!, state: "answered" as const, answer: answers[i]!, answered_at: at("08:12") } }; };
+	const dashboard = (id: string, hm: string, text: string, ask?: string): SessionEntry =>
+		say(id, at(hm), "Operator (dashboard)", text, { kind: "via", tag: "dashboard", dashboard_id: `dc-20261015${hm.replace(":", "")}00-0123abcd`, ...(ask ? { ask_id: ask } : {}) });
+	const split = [{ text: "Three jobs are still running. One question is open: whether to raise the worker limit from 4 to 6.", projects: ["picp"], source: "header" as const },
+		{ text: "Should I drop the old question job `cp-qth9`? I recommend it. J6 is still waiting for you to say \u201cdone\u201d on the MT5 steps.", projects: ["snipeclub-auto-bot"], source: "header" as const }];
+	sessions.entries = [
+		dashboard("a1", "07:55", "Report, then ask if I should create GitHub/GitLab issues for them and add the GitHub ones to the engineering board. Then ask if I should start working on them."),
+		say("a2", at("08:10"), "Assistant", "I\u2019ve saved my working notes for the next part of this session. Three picp jobs are still running: the pi 1.6.1 upgrade, the worker-role badge, and the queued-time display on the Jobs page.\n\nTwo things need your answer:"),
+		tool("a3", at("08:10"), "thinking", "Two dashboard cards are open; listing both in the update.", "Two dashboard cards are open; listing both in the update."),
+		tool("a4", at("08:10"), "cp_parent", "Arguments\n{\"action\":\"ask\"}\n\nResult\nok", "asks \u2192 ask-ac01, ask-ac02"),
+		card(0), card(1),
+		say("a5", at("08:10"), "Assistant", split.map(p => p.text).join("\n\n"), { segments: split }),
+		...(open ? [] : [dashboard("a6", "08:12", "ask-ac01: Keep 4", "ask-ac01"), dashboard("a7", "08:12", "ask-ac02: Drop it", "ask-ac02"),
+			say("a8", at("08:13"), "Assistant", "Done. The worker limit stays at 4, and `cp-qth9` is dropped. Four picp jobs are still running; queued ones start as slots free up."),
+			tool("a9", at("08:13"), "bash", "Arguments\n{}\n\nResult\nok", "git status")]),
+	];
+	sessions.open_asks = open ? asks : [];
+};
+if (AC) {
+	appleChat(false);
+	sessions.operator_context = { tokens: 72_000, window: 1_000_000, percent: 7.2, compact_at: 200_000, level: "ok", reason: null, model: "anthropic/claude-opus-5-5", last_compact_at: null, thinking: null } as SessionsResponse["operator_context"];
+	sessions.operator_driver = "claude";
 }
 /** M3 shell: committed captures name picp only, so the table's second project reads picp too. */
 const picpOnly = args.stage === "m3-shell" || args.stage === "m3-fidelity-transcript" || args.stage === "m3-fidelity-surfaces" || args.stage === "m3-fidelity-composer" || fullMatch;
@@ -182,6 +214,8 @@ const control: ControlStatusResponse = {
 	],
 	offline: false, held: 0, inbox_token: null, start_unavailable: null, launchers: { tmux: false, herdr: false }, resume: { tmux: false, herdr: false },
 };
+// Apple v2 chat: an idle session with nothing queued (design screens 01, 02, 13).
+if (AC) Object.assign(control, { busy: false, pending: false, sends: [] });
 if (args.stage === "working-line") control.activity = { tool: "cp_parent", action: "send", since: new Date(Date.now() - 9_000).toISOString() };
 /** A done job for the card's "Open job transcript →"; shaped as in tests/viewer-job-detail-render-retained.test.ts. */
 const job = { generated_at: GENERATED, awaiting_count: 0, description: null, mandate: null, timeline: [], timeline_truncated: false, files_href: null, artifact_href: null, artifact_name: null, run_href: null, reports: [], asks: [], questions: [], warnings: [],
@@ -539,7 +573,7 @@ try {
 	const loaded = ".session-entries .session-pending";
 	const stage = args.stage!;
 	const SC = stage === "settings-cli";
-	for (const [device, width, height] of RC || SC || SM || AV || AS ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
+	for (const [device, width, height] of RC || SC || SM || AV || AC || AS ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 		for (const theme of ["dark", "light"] as const) {
 			// Scroll only the transcript to the rollup: the card's head sits above the bottom-pinned view.
 			const toRollup: Step = [`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-rollup").getBoundingClientRect().top - t.getBoundingClientRect().top - 48; })()`, "true"];
@@ -555,7 +589,7 @@ try {
 		await capture("pr1-overview-light-control-1440x1000", "#overview", 1440, 1000, "light", ".shell");
 		const leak = shots.at(-1) as { background: string };
 		if (leak.background !== WIN.light) throw new Error(`Overview ignored the light scheme (${leak.background})`);
-	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AS) {
+	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !AS) {
 		const wakeRun = ".session-steps:has(.session-bridge)";
 		const notice = `document.querySelector("${wakeRun} .session-notice-line").click()`, pill = `document.querySelector("${wakeRun} > .session-tools").click()`;
 		// Scroll only the transcript: scrollIntoView would also pan the phone's visual viewport.
@@ -813,11 +847,11 @@ try {
 				text: p && p.fontSize + "/" + p.lineHeight, rail: rail && [rail.backgroundColor, rail.borderRadius, rail.padding, rail.borderLeftStyle, rail.borderLeftWidth].join(" "),
 				row: row && Math.round(row.getBoundingClientRect().height) + " " + getComputedStyle(row).fontSize + "/" + getComputedStyle(row).lineHeight,
 				queued: box(".session-pending:not(.session-pending-failed) > .session-body"), failed: box(".session-pending-failed > .session-body"),
-				ask: box(".session-message.session-notice:has(.session-oneline)" + (innerWidth < 900 ? "" : " > .session-body")) }; })()`;
+				ask: box(".session-ask-row > .session-body") }; })()`;
 		const shotsB: [string, number, number, Step[]][] = [["desktop", 1440, 1000, []], ["phone", 390, 844, []], ["steps-desktop", 1440, 1000, [open, centre]], ["steps-phone", 390, 844, [open, centre]]];
 		for (const [name, width, height, steps] of shotsB) {
 			await capture(`m3-fidelity-transcript-${name}`, transcript, width, height, "dark", loaded, "bottom", steps);
-			const got = await evaluate(look), want = { reply: "rgba(0, 0, 0, 0) 0px 0px 0px", own: "rgb(10, 132, 255) rgb(255, 255, 255) 16px 16px 4px", text: width < 900 ? "15px/23px" : "14px/22px",
+			const got = await evaluate(look), want = { reply: "rgba(0, 0, 0, 0) 0px 0px 0px", own: "rgb(10, 132, 255) rgb(255, 255, 255) 19px", text: width < 900 ? "16px/22px" : "14px/21px",
 				rail: steps.length ? "rgba(0, 0, 0, 0) 0px 2px 0px 2px 12px solid 2px" : null, row: steps.length ? "28 12.5px/18px" : null,
 				queued: "rgb(40, 40, 43) dashed 1px", failed: "rgb(40, 40, 43) solid 1px", ask: "rgb(40, 40, 43) solid 1px" };
 			const off = Object.entries(want).filter(([k, v]) => got[k] !== v).map(([k, v]) => `${k} ${JSON.stringify(got[k])} (want ${JSON.stringify(v)})`);
@@ -865,9 +899,9 @@ try {
 				menu: menu ? [n(menu.left - box.left), n(menu.width), cs("#operator-composer-command-menu").backgroundColor, cs("#operator-composer-command-menu").padding].join(" ") : null,
 				ask: ask ? [ask.backgroundColor, ask.borderRadius, ask.padding].join(" ") : null }; })()`;
 		const shotsD: [string, number, number, Step[], object][] = [
-			["desktop", 1440, 1000, [], { composer: "0 0 664 14px 12px 10px 16px", avatar: "20x20 inset 28" }],
+			["desktop", 1440, 1000, [], { composer: "0 0 656 14px 12px 10px 16px", avatar: "22x22 inset 34" }],
 			// Full match S1: the phone composer is frame 6's rounded box 4 px past the entries' sides (`full-match-shell` phone).
-			["phone", 390, 844, [reply], { composer: "-4 -4 370 8px 6px 6px 14px", avatar: "20x20 inset 34" }],
+			["phone", 390, 844, [reply], { composer: "-4 -4 370 8px 6px 6px 14px", avatar: "0x0 inset 0" }],
 			// S6 (frame 10): the phone menu spans the 370 px box, 10 px from the screen edges.
 			["menu-desktop", 1440, 1000, [slash], { menu: "0 534 rgb(49, 49, 53) 6px" }], ["menu-phone", 390, 844, [slash], { menu: "0 370 rgb(49, 49, 53) 6px" }],
 			["ask-desktop", 1440, 1000, [context], { ask: "rgb(40, 40, 43) 12px 12px" }], ["ask-phone", 390, 844, [context], { ask: "rgb(40, 40, 43) 12px 12px" }],
@@ -1284,6 +1318,28 @@ try {
 		}
 		await capture("reports-cards-jobs-desktop", "#jobs", 1440, 1000, "dark", ".job-row-done");
 		Object.assign(shots.at(-1)!, { jobs: await evaluate(`[".job-row-flight", ".job-row-done"].map(s => Math.round(document.querySelector(s).getBoundingClientRect().height))`) });
+	}
+	if (AC) {
+		// Design screens 01, 02 and 13 at their artboard sizes: computed sizes, labels and the ring's SVG arc.
+		const look = `(() => { const q = s => document.querySelector(s), cs = s => q(s) && getComputedStyle(q(s)), r = s => q(s)?.getBoundingClientRect(), n = Math.round, all = s => [...document.querySelectorAll(s)];
+			const own = cs(".session-own:not(.session-answer) > .session-body"), p = cs(".session-own:not(.session-answer) > .session-body p"), col = cs(".session-entries"), av = cs(".session-other > .session-who > .session-avatar");
+			const tag = cs(".session-segment > .session-project");
+			return { own: [own.borderRadius, own.padding, own.maxWidth, p.fontSize + "/" + p.lineHeight].join(" "), column: col.maxWidth + " " + col.paddingLeft,
+				avatar: n(r(".session-other > .session-who > .session-avatar").width) + " " + av.display, inset: n(r(".session-other > .session-body").left - r(".session-message.session-other").left),
+				stamp: cs(".session-day > time").fontSize + " " + cs(".session-day > time").fontWeight + " " + cs(".session-day > time").backgroundColor, tag: n(r(".session-segment > .session-project").height) + " " + tag.borderRadius,
+				steps: n(r(".session-steps-face").height), source: all(".session-own:not(.session-answer) .session-source").map(e => e.textContent), codes: all(".session-bubble .session-send").length,
+				answered: all(".session-answer").map(a => a.querySelector(".session-source").textContent + " " + a.querySelector(".session-time").textContent + " " + a.querySelector(".session-body").textContent),
+				asks: all(".session-ask-row").map(a => a.querySelector(".session-oneline").textContent + " | " + a.querySelector(".session-ask").textContent),
+				corners: all(".session-ask-row > .session-body").map(b => getComputedStyle(b).borderRadius), waiting: cs(".session-ask-pointer")?.color ?? null,
+				clear: q(".session-clear")?.textContent ?? null, state: q(".session-heading-state")?.textContent ?? null, ring: q(".session-ctx-ring")?.textContent ?? null,
+				arc: q(".session-ctx-arc")?.getAttribute("stroke-dasharray") ?? null, bar: n(r(".session-heading").height), bar_shown: !!q(".session-ctx-ring")?.getClientRects().length }; })()`;
+		const openSteps: Step = [`document.querySelector(".session-steps > .session-tools").click()`, `!!document.querySelector(".session-steps-open")`];
+		for (const [name, width, height, open] of [["answered-desktop", 1440, 900, false], ["answered-phone", 390, 844, false], ["open-desktop", 1440, 900, true], ["open-phone", 390, 844, true]] as const) {
+			appleChat(open);
+			await capture(`apple-v2-chat-${name}-dark-${width}x${height}`, transcript, width, height, "dark", open ? ".session-ask-row" : ".session-clear", "bottom", open && width > 900 ? [openSteps] : []);
+			Object.assign(shots.at(-1)!, { chat: await evaluate(look) });
+		}
+		if (posts.length) throw new Error(`apple-v2-chat sent ${posts.join(", ")}: the chat only reads`);
 	}
 	if (AV) {
 		const look = `(() => { const own = document.querySelector(".session-own > .session-body"), body = getComputedStyle(document.body);
