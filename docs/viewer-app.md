@@ -444,7 +444,7 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
   `@name` chip each (`components/TranscriptSkills.tsx`, `SessionEntry.skills`, reusing `.session-files`). Job detail
   shows a **Skills** fact (`ViewerJob.skills` from the fleet record, "none" when absent) as one wrapping `<code>` line.
 - **Mobile layout** (below 900 px, every Sessions view; chat v2 PR 5): the global header and the bottom nav give way
-  to one 48 px top bar — a 44 px back to Overview, the 28 px avatar, the name over an 11 px line (the state dot, then
+  to one 48 px top bar — a 44 px back to the Sessions list, the 28 px avatar, the name over an 11 px line (the state dot, then
   the state text), the live dot and a 44 px ⋯ (with the version-alert dot). The ⋯ sheet holds everything the phone moved
   out of the heading and composer: the state line (dot, state · model, ctx %), the session streams (Operator ↔ you,
   CP parent, Workers, each worker with its run phase), the tool-call toggle, Search, the session file
@@ -456,6 +456,14 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
   headless Chrome (`tests/fixtures/sessions-chat-v2-browser.ts --stage pr5` fails on a page scroll, a target under
   44 px, a field under 16 px or a composer overlap); a physical iPhone keyboard remains a device check. The whole app
   disables zoom (viewport `maximum-scale=1, user-scalable=no, viewport-fit=cover`, `touch-action: manipulation`).
+- **Phone Sessions list** (Apple v2 screen 15, cp-design-pr10-phone-list-0ztg): below 900 px `#sessions?list=1`
+  (`withList`: the top bar's back over the chat's own hash, view and selection kept) shows `components/SessionsList.tsx` in place of
+  the chat panel, with the tab bar back: a large "Sessions" title and search, the Operator card (open-ask count and
+  badge, else the preview; from the Operator chat it returns to that chat), "Show messages from" (All projects and each project; a pick keeps the list and checks the
+  row), and the Fleet ("N running": the parent, then each in-flight worker by its job title, id and recorded elapsed).
+  `list` is view-only: `screenDataUrl` and the screen's key drop it, so the chat never refetches or remounts. From
+  900 px it is ignored; the Conversations drawer stays. `--stage apple-v2-phone-list` measures it
+  (`tests/e2e/viewer-apple-v2-phone-list.test.ts`, local only).
 - **Question dock** (Apple v2, cp-design-pr4-dock-nkl2; reverses "No inline decisions panel",
   cp-dashboard-no-inline-decisions-58on): the open asks sit in one dock above the composer (`QuestionDock.tsx`, below);
   the transcript still carries no option chips (cp-dashboard-no-ask-chips-lkq9) and Context no longer lists asks.
