@@ -89,7 +89,7 @@ async function viewer(t: TestContext, prepare: ((s: Seed, home: string) => void)
 		// Another server can take the freed port first (as in tests/harness/dashboard.ts): only this home's identity
 		// counts, and our EADDRINUSE exit retries on a new port.
 		const ours = () => http(`http://127.0.0.1:${port}/api/identity`, { signal: AbortSignal.timeout(5_000) }).then((r) => r.json() as Promise<{ home?: string }>)
-			.then((b) => !!b.home && realpathSync(b.home) === realpathSync(home.path), () => false);
+			.then((b) => { try { return !!b.home && realpathSync(b.home) === realpathSync(home.path); } catch { return false; } }, () => false);
 		for (const end = Date.now() + 60_000; ; await new Promise((done) => setTimeout(done, 100))) {
 			if (view.exitCode !== null || view.signalCode !== null) {
 				if (attempt < 3) break;

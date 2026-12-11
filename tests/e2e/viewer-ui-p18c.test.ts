@@ -307,6 +307,10 @@ test("P18-jobs-render: Jobs, a failed job's detail and Board render empty, faile
 	search.value = "beta";
 	search.dispatchEvent(new jobs.window.Event("input", { bubbles: true }));
 	await until(() => jobs.$$("a.jobs-li").map((a) => a.getAttribute("data-job")).join(), (ids) => ids === "cp-prclosed,cp-ledger-only,cp-beta", "the search keeps beta's rows");
+	search.value = " nothing-here ";
+	search.dispatchEvent(new jobs.window.Event("input", { bubbles: true }));
+	await until(() => [jobs.$$("a.jobs-li").length, jobs.$('p.jobs-empty[role="status"]')?.textContent].join(),
+		(got) => got === "0,No jobs match “nothing-here”", "a search with no match says so");
 	// One Jobs item with a List | Board | Map toggle on each view, the current one marked.
 	const toggle = (tab: Tab) => tab.$$('nav.jobs-views[aria-label="Jobs view"] a').map((a) => [a.getAttribute("href"), a.getAttribute("aria-current")]);
 	assert.deepEqual(toggle(jobs), [["#jobs", "page"], ["#board", null], ["#map", null]]);

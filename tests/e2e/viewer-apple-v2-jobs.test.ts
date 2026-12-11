@@ -1,6 +1,7 @@
 /**
  * Apple v2 Jobs list in real headless Chrome: `tests/fixtures/sessions-chat-v2-browser.ts --stage apple-v2-jobs`
- * serves the built app with every group, two open asks and a long queued job; it fails on any box off screens 05 and 17.
+ * serves the built app with every group, two open asks and a long queued job; it fails on any box off screens 05
+ * and 17.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
