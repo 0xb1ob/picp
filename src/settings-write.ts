@@ -84,6 +84,7 @@ export const RESTORE_ACTIONS: Readonly<Partial<Record<SettingKey, "delete" | "de
 	"sessions.tool_call_cap": "default",
 	"sessions.parent_compact_at_tokens": "default",
 	"sessions.operator_compact_at_tokens": "delete",
+	"sessions.native_compact_at_tokens": "delete",
 	"sessions.operator_busy_delivery": "delete",
 	"models.rubric": "shipped_rubric",
 	"models.parent": "delete",

@@ -565,9 +565,9 @@ SCOPE_CRITERIA	value	9388edda7f794ec9	f6b936a0b926696b
 SEND_RECEIPTS	value	53f26e449a0492e4	accb3174ec423b3d
 SERVICE_HEALTH_JOB_ID	value	f68ce0c71de62b0d	7d9760268f06f964
 SETTING_APPLIES	value	9f683e7ab67697ea	9a7499a0153eb55c
-SETTING_FIELDS	value	b5d02dc00805dc46	0a86f56b13b64e18
+SETTING_FIELDS	value	42de8c88818f5a23	4756f8af03494258
 SETTING_FILE_OWNERS	value	9d603cc99d87c4ad	82647a244b1177c8
-SETTING_KEYS	value	b83ec405916415cb	494b4a2038bdc5d4
+SETTING_KEYS	value	7370bd4a61a15444	69afc02cd52c88eb
 SETTING_ON_INVALID	value	d75772c004b66b0d	8791208d851b9efa
 SETTING_OWNERS	value	a1159d24bdd50fa6	2351d00091ed9d23
 SETTING_OWNER_STATES	value	26af50b76ee2febc	6b41e55f8af105a6
@@ -621,7 +621,7 @@ SendReceiptSchema	value	aefce3dcea736c98	b05c2bee5c930c23
 SettingApplies	type	4b601007050063df	-
 SettingField	type	5f7ce34964a6fd7d	-
 SettingFieldView	type	f2d82ccd2a724d61	-
-SettingFieldViewSchema	value	bf6647d03a2e1d59	46e0313dad3ba24a
+SettingFieldViewSchema	value	bf6647d03a2e1d59	3f6fdd0d1d16ae24
 SettingFileOwner	type	2267dfd1c1d5f2f8	-
 SettingKey	type	97d483d1610b4a3f	-
 SettingOnInvalid	type	fd2bdf6666056094	-
@@ -636,7 +636,7 @@ SettingValueType	type	f0334e085745b15a	-
 SettingsOwnerStatus	type	7ced3cf7e1cb0d1c	-
 SettingsOwnerStatusSchema	value	fd95fe57e1181ee1	9f694d0300da3750
 SettingsSnapshot	type	2450169833ccd2e2	-
-SettingsSnapshotSchema	value	0d2ae6832b784da4	f464da50b944920d
+SettingsSnapshotSchema	value	0d2ae6832b784da4	18875ea342220a89
 ShippedSeenFile	type	30b1541f05f9289b	-
 ShippedSeenFileSchema	value	906a513366037c4b	636ab46eec2d141d
 ShippedSeenSession	type	57978f203a48cb60	-

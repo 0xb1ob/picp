@@ -45,7 +45,7 @@ import { loadRoutingConfig } from "./routing.ts";
 import { type DaemonConfig, readDaemonConfig } from "./service/daemon-files.ts";
 import { readUpdateConfig } from "./service/update.ts";
 import { loadViewerConfig } from "./viewer/host-config.ts";
-import { CODEX_CLASSES, enabledClis, loadNativeConfig, NATIVE_CLASSES, type NativeConfig, nativeConfigFile } from "./worker-driver.ts";
+import { CODEX_CLASSES, enabledClis, loadNativeConfig, NATIVE_CLASSES, NATIVE_COMPACT_AT_TOKENS, type NativeConfig, nativeConfigFile } from "./worker-driver.ts";
 import { strandedRows } from "./drivers/registry.ts";
 
 const ERROR_MAX = 500;
@@ -388,6 +388,7 @@ const OWNERS: Record<SettingFileOwner, Owner> = {
 				"workers.native_codex_ship": n.codex_ship,
 				"workers.native_codex_review": n.codex_review,
 				"budgets.claude_max_concurrent": n.max_concurrent,
+				"sessions.native_compact_at_tokens": n.compact_at_tokens ?? NATIVE_COMPACT_AT_TOKENS,
 			})),
 	},
 	daemon: {

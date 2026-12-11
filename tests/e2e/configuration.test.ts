@@ -845,7 +845,7 @@ const OVERRIDES: Record<SettingFileOwner, unknown> = {
 	update: { enabled: true, interval_min: 30 },
 	routing: { schema_version: 1, allow: ["anthropic/*"], deny_by_role: { planner: ["mock/denied*"] }, rubric: [{ id: "small", role: "implementer", model: "anthropic/claude-haiku" }] },
 	viewer: { strict_host: true },
-	native: { claude_research: true, max_concurrent: 4 },
+	native: { claude_research: true, max_concurrent: 4, compact_at_tokens: 300000 },
 	daemon: { ...DAEMON_MIN, boards_port: 8767, boards_host: "0.0.0.0", boards_index: true },
 };
 
@@ -865,7 +865,7 @@ test("P16-settings-read: the operator session's settings_get serves the catalog 
 	const catalog = empty.catalog;
 	assert.deepEqual(catalog.map((field) => field.key), [...SETTING_KEYS]);
 	assert.deepEqual(catalog, JSON.parse(JSON.stringify(SETTING_FIELDS)));
-	assert.equal(new Set(catalog.map((field) => field.key)).size, 47);
+	assert.equal(new Set(catalog.map((field) => field.key)).size, 48);
 	for (const field of catalog) assert.ok(field.key.startsWith(`${field.section}.`), field.key);
 	assert.deepEqual(catalog.filter((field) => !field.editable).map((field) => field.key), []);
 	assert.ok(!catalog.some((field) => field.key === ("models.allow" as string)), "the retired Allowed models fence is not served");
@@ -969,7 +969,7 @@ test("P16-settings-read: the operator session's settings_get serves the catalog 
 		["review.timeout_ms", 60_000], ["review.quality_verify", true], ["review.quality_completeness", false, "code"], ["review.quality_voters", 3],
 		["capacity.five_hour", 70], ["capacity.seven_day", 85, "code"], ["capacity.balance_margin", null], ["maintenance.update_enabled", true],
 		["maintenance.update_interval_min", 30], ["viewer.strict_host", true],
-		["sessions.tool_call_cap", 300], ["budgets.claude_max_concurrent", 4],
+		["sessions.tool_call_cap", 300], ["budgets.claude_max_concurrent", 4], ["sessions.native_compact_at_tokens", 300000],
 		["models.rubric", [{ id: "small", role: "implementer", model: "anthropic/claude-haiku" }]], ["models.parent", "anthropic/claude-opus-5-5"], ["models.operator", "openai/gpt-5"],
 		["models.parent_thinking", "high"], ["models.operator_thinking", "low"], ["models.parent_driver", "pi", "code"], ["models.operator_driver", "pi", "code"],
 		["boards.port", 8767], ["boards.host", "0.0.0.0"], ["boards.index", true], ["boards.public_url", null, "code"],
@@ -1060,7 +1060,7 @@ const SET: Partial<Record<SettingKey, unknown>> = {
 	"grants.job_cap": 7, "budgets.spawn_cap": 5, "sessions.wall_clock_seconds": 200, "sessions.parent_compact_at_tokens": 300,
 	"sessions.operator_compact_at_tokens": 400, "review.timeout_ms": 60_000, "review.quality_verify": true, "capacity.five_hour": 70,
 	"maintenance.update_interval_min": 30, "viewer.strict_host": true,
-	"sessions.tool_call_cap": 250, "budgets.claude_max_concurrent": 3, "budgets.per_job_cost_usd": 20,
+	"sessions.tool_call_cap": 250, "budgets.claude_max_concurrent": 3, "sessions.native_compact_at_tokens": 300000, "budgets.per_job_cost_usd": 20,
 };
 const RUBRIC = [
 	{ id: "risky", role: "researcher", risk: "high", model: "anthropic/claude-opus-5-5", fallbacks: ["openai/gpt-6.1-sol"], thinking: "xhigh", note: "legacy role word" },
@@ -1089,7 +1089,7 @@ test("P16-settings-write: the operator session's settings_apply sets, restores a
 	assert.deepEqual(ownerJson(home, "mandate-defaults"), { ...SCAFFOLD_MANDATE_DEFAULTS, job_cap: 7 });
 	assert.deepEqual(ownerJson(home, "budgets"), { ...DEFAULT_BUDGET_CONFIG, cumulative_cost_usd: 5, spawn_cap: 5, per_job_cost_usd: 20 });
 	assert.deepEqual(ownerJson(home, "worker-bounds"), { wall_clock_seconds: 200, tool_call_cap: 250 });
-	assert.deepEqual(ownerJson(home, "native"), { max_concurrent: 3 });
+	assert.deepEqual(ownerJson(home, "native"), { max_concurrent: 3, compact_at_tokens: 300000 });
 	assert.deepEqual(ownerJson(home, "operator"), { compact_at_tokens: 400, handoffs_dir: "/tmp/handoffs" });
 	assert.deepEqual(ownerJson(home, "quality"), { model: "anthropic/claude-haiku", verify: true });
 	assert.deepEqual(ownerJson(home, "capacity"), { ...SECRET_CAPACITY, quota: { five_hour: 70 } });
@@ -1117,7 +1117,7 @@ test("P16-settings-write: the operator session's settings_apply sets, restores a
 	const restoredValue = (key: string, fallback: unknown) => (key === "models.parent" ? "env/parent" : fallback);
 	for (const field of editable) assert.deepEqual(view(restored.snapshot!, field.key)?.value, restoredValue(field.key, field.default), field.key);
 	const actions = Object.fromEntries((restored.changes ?? []).map((change) => [change.key, change.action]));
-	for (const key of ["review.timeout_ms", "sessions.operator_compact_at_tokens", "capacity.five_hour", "capacity.seven_day", "viewer.strict_host", "maintenance.update_interval_min", "budgets.claude_max_concurrent"]) assert.equal(actions[key], "delete", key);
+	for (const key of ["review.timeout_ms", "sessions.operator_compact_at_tokens", "capacity.five_hour", "capacity.seven_day", "viewer.strict_host", "maintenance.update_interval_min", "budgets.claude_max_concurrent", "sessions.native_compact_at_tokens"]) assert.equal(actions[key], "delete", key);
 	for (const key of ["grants.job_cap", "grants.ask_on", "budgets.spawn_cap", "budgets.warn_ratio", "sessions.wall_clock_seconds", "sessions.tool_call_cap", "sessions.parent_compact_at_tokens", "maintenance.update_enabled"]) assert.equal(actions[key], "set", key);
 
 	// Maintenance restore: the installer seed on an installed home (dry run shows it), else false; 409 when unreadable.

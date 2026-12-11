@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import { configureLayout, type Delivery, paths, type Usage } from "../contracts.ts";
+import { loadNativeConfig, NATIVE_COMPACT_AT_TOKENS, NATIVE_COMPACT_BUFFER, nativeCompactAtValid, nativeConfigFile } from "../worker-driver.ts";
 import { ENVELOPE_FILE } from "../../extensions/worker-reporter/index.ts";
 import { estimatedRunUsage, liveUsageUpdate, NATIVE_REPORTED_GRACE_MS, NATIVE_RESULT_GRACE_MS, nativeDenials, nativeRunUsage, noteStreamedUsage, type StreamedUsage } from "./claude-usage.ts";
 import { checkpointCommit, commitIdentityEnv } from "./native-forge.ts";
@@ -53,15 +54,17 @@ if (env.CP_HOME) configureLayout("multi", env.CP_HOME);
 const NATIVE_MAX_TURNS = 500;
 const turnOverride = Number(env.CP_NATIVE_MAX_TURNS);
 const maxTurns = Number.isInteger(turnOverride) && turnOverride > 0 ? turnOverride : NATIVE_MAX_TURNS;
-/** Each claude process auto-compacts here (pi: reserveTokens 750000 on 1M); `CP_NATIVE_COMPACT_AT_TOKENS` overrides. */
-const NATIVE_COMPACT_AT_TOKENS = 250_000;
-// claude 2.1.322 compacts 33000 under CLAUDE_CODE_AUTO_COMPACT_WINDOW (getContextUsage); its window range is 100K–1M.
-const COMPACT_BUFFER = 33_000;
-const compactOverride = Number(env.CP_NATIVE_COMPACT_AT_TOKENS);
-const compactAt = Number.isInteger(compactOverride) && compactOverride >= 100_000 - COMPACT_BUFFER && compactOverride <= 1_000_000 - COMPACT_BUFFER
-	? compactOverride
-	: NATIVE_COMPACT_AT_TOKENS;
-const COMPACT_ENV = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(compactAt + COMPACT_BUFFER) };
+function filedCompactAt(): number | undefined {
+	try {
+		return env.CP_HOME ? loadNativeConfig(nativeConfigFile(env.CP_HOME)).compact_at_tokens : undefined;
+	} catch (error) {
+		process.stderr.write(`data/native.json unreadable (${(error as Error).message}); the compaction threshold comes from CP_NATIVE_COMPACT_AT_TOKENS or the default\n`);
+		return undefined;
+	}
+}
+/** data/native.json `compact_at_tokens` > `CP_NATIVE_COMPACT_AT_TOKENS` > 250000, read once per worker process. */
+const compactAt = [filedCompactAt(), Number(env.CP_NATIVE_COMPACT_AT_TOKENS)].find(nativeCompactAtValid) ?? NATIVE_COMPACT_AT_TOKENS;
+const COMPACT_ENV = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(compactAt + NATIVE_COMPACT_BUFFER) };
 const sessionFile = join(env.CP_RUN_DIR ?? "", NATIVE_SESSION_FILE);
 let run: Promise<number> | undefined;
 let busy = false;
