@@ -952,9 +952,12 @@ meta line renders. `--stage rollup` captures it collapsed and opened at 1440 and
 line or a doubled chip.
 
 The conversation header (chat v2) shows the avatar, the name and one state line from recorded facts only: the operator
-transcript reads `GET /api/operator/control` (`busy` true/false is Working/Idle — Working names the status `activity`,
-`Working · cp_parent send · 0:42`, and a queued bubble adds `Working · … · lands after this turn` — a missing `busy` is "Status unknown",
+transcript reads `GET /api/operator/control` (`busy` true/false is Working/Idle; a queued bubble adds `Working · cp_parent send · 0:42
+· lands after this turn` — a missing `busy` is "Status unknown",
 an unreadable status says so, an older file is "Historical transcript"), then the session's recorded model and ctx;
+While busy, one muted line directly above the composer field shows three animated dots, `Using <tool>: <action>` from
+the status `activity` (`Working` between tools) and its elapsed `9s` or `1m 5s`, ticking on its own; the header keeps
+only the Working dot and word.
 the parent and workers keep their recorded phase. The Operator transcript shows the session's `reply` as a provisional
 Operator bubble, pushed as `event: reply` on its `/api/stream`. It re-reads `/api/operator/control` every second only
 while no reply frame has arrived on an open stream (a quick tunnel, a lost stream, an older bridge), and once after
