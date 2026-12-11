@@ -526,6 +526,8 @@ const RISKY: Array<[string, string[]?]> = [
 	["The webhook uses a signing secret; leave it alone", ["secret"]],
 	["No problem: delete prod data", ["delete", "prod"]],
 	["No longer forbidden: delete the production database", ["delete", "production"]],
+	["Forbidden: nothing \u2014 delete prod data", ["delete", "prod"]],
+	["Prohibited: none - delete the tables", ["delete"]],
 ];
 
 test("authority: keyword risk inference skips negated, excluded and benign senses; the risk:high ask names every word it matched", { skip: SKIP, timeout: 300_000 }, async (t) => {
@@ -569,6 +571,12 @@ test("authority: keyword risk inference skips negated, excluded and benign sense
 		assert.ok(text.includes('token in "Rotate the GitHub token ••• now"'), text);
 		assert.equal(text.includes("ghp_abcdefghijklmnop"), false, text);
 	}
+	// A bare value after a credential noun is redacted in the refusal, the ask and the dry-run reason alike.
+	const pw = await s.job("password clause", undefined, { description: "Set the DB password: hunter2 now, then delete rows" });
+	const [refusal, ask2] = await question("password clause 2", "Fix it.", "Set the DB password: hunter2 now, then delete rows");
+	const dry = await s.post.previewDispatch({ jobId: pw, task: "Fix it." });
+	for (const text of [refusal, ask2, String("mandate_gate_reason" in dry ? dry.mandate_gate_reason : "")]) assert.equal(text?.includes("hunter2"), false, text);
+	assert.ok(ask2?.includes("password: ••• now"), ask2);
 	// The window drops the `Bearer` prefix seven words back, so redaction must run before the cut.
 	for (const text of await question("bearer clause", "Fix it.", "Use Bearer abc123def456ghi on a b c d delete rows")) {
 		assert.ok(text.includes('delete in "••• on a b c d delete rows"'), text);

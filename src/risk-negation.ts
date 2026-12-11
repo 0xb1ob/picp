@@ -9,7 +9,7 @@ import { redactSecrets } from "./redact-secrets.ts";
 // mention (riskkw-f10), plus spend `tokens`, "Migration: none" and a read-only audit's history-rewrite fix (cp-wkv1).
 // ponytail: bounded clause patterns, not a grammar parser; see docs/contracts.md.
 const NEGATION_TAIL_RE = /\b(?:(?:do\s+not|must\s+not|don't|no|never|stop\s+(?:advising|recommending|suggesting|telling)|forbidden|prohibited)(?!\W+(?:wait|hesitate|forget|fail|neglect|omit|skip)\b)(?:\W+[\w'-]+){0,3}|(?:not|without)(?:\W+(?:[\w'-]+ing|expose|touch|change|modify|reveal|leak))?(?:\W+(?:the|a|an|any))?)\W*$/i;
-const CLAUSE_BREAK_RE = /[.;:!?,\n]|\b(but|and|then|instead(?!\s+of\b)|however)\b/gi;
+const CLAUSE_BREAK_RE = /[.;:!?,\n\u2013\u2014]|\s-\s|\b(but|and|then|instead(?!\s+of\b)|however)\b/gi;
 // cp-ukqv: a risk word negated directly by a verbal cue ("never force-push") lends that negation to the risk words
 // listed right after it ("or rewrite history", ", purge"), with up to three object words before the join.
 // `avoid`, `instead of` and `rather than` negate only an immediately adjacent risk word: "avoid downtime by deleting rows" stays evidence.
@@ -19,6 +19,7 @@ const NEGATED_HEAD_RE = /\b(?:do\s+not|must\s+not|don't|never|avoid(?:ing)?|inst
 const PROHIBIT_LABEL = String.raw`[\s>#*_\x60-]*(?:forbidden|prohibited|never|do\s+not|don't|must\s+not)[\s*_\x60"']*`;
 const PROHIBIT_LABEL_RE = new RegExp(`^${PROHIBIT_LABEL}$`, "i");
 const LABEL_HEAD_RE = new RegExp(`(?:^|[.;:!?,\\n])${PROHIBIT_LABEL}:[\\s*_\\x60"']*$`, "i");
+const LABELED_RE = new RegExp(`^${PROHIBIT_LABEL}:`, "i");
 const CLAUSE_START_CUE_RE = /^\W*(?:forbid|prohibit)(?:\W+[\w'-]+){0,3}\W*$/i;
 const LIST_JOIN_RE = /^[`*_"']*(?:\s+(?!(?:but|and|then|instead|however)\b)[^\s,.;:!?()]+){0,3}(?:\s*,\s*(?:(?:or|nor)\s+)?|\s+(?:or|nor)\s+)[`*_"']*$/i;
 
