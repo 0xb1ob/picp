@@ -256,7 +256,7 @@ const REPLY_WATCH_RETRY_MS = 2_000;
 const REPLY_WATCH_BUFFER_MAX = 1 << 20;
 /**
  * The bridge's `reply` from its `reply_watch` op: the current value first, then each change; null when the session
- * goes. Retries every 2 s while no bridge answers; a bridge that refused the op is not asked again. Returns stop.
+ * goes. Retries every 2 s while none answers; a record whose bridge refused or closed unanswered is not tried again.
  */
 export function watchReply(stateDir: string, onReply: (reply: NonNullable<ControlStatusResponse["reply"]> | null) => void): () => void {
 	let stopped = false;
@@ -287,7 +287,8 @@ export function watchReply(stateDir: string, onReply: (reply: NonNullable<Contro
 			if (buffer.length > REPLY_WATCH_BUFFER_MAX) conn.destroy();
 		});
 		conn.once("error", () => conn.destroy());
-		conn.once("close", () => { if (answered && !stopped) onReply(null); retry(); });
+		// Closed unanswered: that record's bridge is gone or refuses; only a new session record (token) is tried again.
+		conn.once("close", () => { if (!answered) refused = token; else if (!stopped) onReply(null); retry(); });
 	}
 	attempt();
 	return () => { stopped = true; clearTimeout(timer); socket?.destroy(); };

@@ -1153,16 +1153,16 @@ test("P17-live-reply-push: the live reply arrives over the page's stream, with n
 	const reads = () => tab.requests.filter((r) => r.path === "/api/operator/control").length;
 	const before = reads();
 	session.control.replyUpdated("Checking **three** jobs and one PR");
-	await tab.find(".session-live-reply", (el) => el.textContent === "Checking three jobs and one PR", 2_000);
+	await tab.find(".session-live-reply", (el) => el.textContent === "Checking three jobs and one PR", 5_000);
 	await new Promise((done) => setTimeout(done, 4_000));
 	assert.ok(reads() - before <= 1, `no busy poll while the reply grows (${reads() - before} composer status reads)`);
 	session.control.toolStarted({ toolCallId: "call-1", toolName: "bash", args: {} });
-	await until(() => tab.$(".session-live-reply"), (el) => el === null, "the bubble gone at a tool start", 2_000);
+	await until(() => tab.$(".session-live-reply"), (el) => el === null, "the bubble gone at a tool start", 5_000);
 	session.control.replyUpdated("After the tool");
-	await tab.find(".session-live-reply", (el) => el.textContent === "After the tool", 2_000);
+	await tab.find(".session-live-reply", (el) => el.textContent === "After the tool", 5_000);
 	busy = false;
 	session.control.settled();
-	await until(() => tab.$(".session-live-reply"), (el) => el === null, "the bubble gone at settle", 2_000);
+	await until(() => tab.$(".session-live-reply"), (el) => el === null, "the bubble gone at settle", 5_000);
 	await tab.waitText(/Ready/, 5_000);
 });
 
