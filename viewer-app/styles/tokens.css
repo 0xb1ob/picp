@@ -80,6 +80,10 @@
  --session-code-mix: 7%;
  --session-own-code-ink: #ffffff;
  --session-own-code-mix: 7%;
+ /* Session menu: `.pop`/`.vp` drop shadow, `.dim` scrim (opacity .45 in CSS), white `.btn.p`/`.msw` ink. */
+ --pop-shadow: #00000080;
+ --shade: #000000;
+ --on-accent: #ffffff;
  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
 }
@@ -105,5 +109,6 @@
   --map-stranded-border: #a85600;
   --avatar-cp: #8e8e93;
   --session-code-ink: #000000;
+  --pop-shadow: #00000029;
  }
 }

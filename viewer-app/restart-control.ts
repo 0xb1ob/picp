@@ -49,7 +49,7 @@ export function restartLine(status: ControlStatus | null | undefined, restarting
  if (restarting?.state === "restarted") return restarting.reason ?? `Operator session restarted · ${file}`;
  if (restarting?.state === "refused") return `Refused: ${restarting.reason ?? "unknown"}`;
  if (restarting?.state === "failed") return `Failed: ${restarting.reason ?? "unknown"}`;
- return restartDisabled(status) ?? "Restart stops this session and resumes the same session file in its terminal";
+ return restartDisabled(status) ?? "Restart resumes the same session file in its terminal. Restart clean starts a fresh one.";
 }
 
 const cleanTarget = (handoff: string | null | undefined): string =>

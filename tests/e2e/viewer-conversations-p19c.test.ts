@@ -576,19 +576,19 @@ test("P19-tools-toggle: tool calls hide by default, a run is one pill that opens
 	await tab.find(".session-tools-toggle");
 	assert.deepEqual(toolTexts(tab), [], "no tool call renders before the toggle");
 	assert.deepEqual(pills(tab), ["≡ 3 steps · Read 42 lines ▸", "≡ 1 step · Read 2 lines ▸", "≡ 1 step · Completed ▸"], "consecutive calls collapse into one pill with the hidden count");
-	assert.deepEqual([toggle().textContent, toggle().getAttribute("aria-pressed")], ["Tools 5", "false"], "the toggle counts everything hidden");
+	assert.deepEqual([toggle().textContent, toggle().getAttribute("aria-pressed")], ["Tool calls5", "false"], "the toggle counts everything hidden");
 	for (const text of ["MESSAGE-ONE", "MESSAGE-TWO", "SYSTEM-NOTICE", "CARD-QUESTION"]) assert.match(tab.text(), new RegExp(text), `${text} is never hidden`);
 	tab.click(tab.$$(".session-tools")[0]!);
 	await until(() => toolTexts(tab).length, (n) => n === 3, "the first run open");
 	assert.deepEqual(toolTexts(tab).map((text) => /TOOL-\w+/.exec(text)?.[0]), ["TOOL-ONE", "TOOL-TWO", "TOOL-THREE"], "only the clicked run expands");
 	assert.deepEqual(pills(tab).slice(0, 2), ["≡ 3 steps ▾", "≡ 1 step · Read 2 lines ▸"], "open, the pill drops its preview; the other run is untouched");
 	assert.equal(tab.$$(".session-steps-open .session-steps-rows .session-tool").length, 3, "the opened run's rows sit in one card");
-	assert.equal(toggle().textContent, "Tools 5", "the count is every tool call, open or not");
+	assert.equal(toggle().textContent, "Tool calls5", "the count is every tool call, open or not");
 	tab.click(tab.$$(".session-tools")[0]!);
 	await until(() => toolTexts(tab).length, (n) => n === 0, "the run collapsed again");
 	tab.click(toggle());
 	assert.equal((await until(() => toolTexts(tab), (all) => all.length === 5, "every call shown")).length, 5);
-	assert.deepEqual([pills(tab), toggle().textContent, tab.storage.get(TOOLS_KEY)], [[], "Tools 5", "1"], "no pills while shown; one key written");
+	assert.deepEqual([pills(tab), toggle().textContent, tab.storage.get(TOOLS_KEY)], [[], "Tool calls5", "1"], "no pills while shown; one key written");
 	tab = await tab.reopen();
 	assert.equal((await until(() => toolTexts(tab), (all) => all.length === 5, "shown after a reload")).length, 5, "the shown choice survives a reload");
 	tab.click(await tab.find(".session-tools-toggle"));
@@ -716,7 +716,7 @@ test("P19-bridge-steps: a wake and the calls after it are one run of steps; noti
 
 // cp-b60y D: with Tools and Activity off (a fresh browser), tool steps and every bridge row (quiet relays, Q1) are
 // hidden; the replies stay. The Activity toggle restores both and is remembered. Tools on shows everything and hides
-// the Activity toggle (heading and ⋯ sheet), ignoring a stored Activity on; Tools off brings it back, still clearable.
+// the Activity toggle (both ⊙ Session menus), ignoring a stored Activity on; Tools off brings it back, still clearable.
 test("P19-activity-default: tool steps and every bridge row hide behind a remembered Activity toggle; replies stay", { timeout: 120_000 }, async (t) => {
 	const d = await bridged(t, (stateDir) => [
 		line("13:59", { role: "assistant", content: [{ type: "text", text: "MESSAGE-ONE" }] }),
@@ -730,7 +730,7 @@ test("P19-activity-default: tool steps and every bridge row hide behind a rememb
 	let tab = await openTab(t, d.port, OPERATOR, new Map());
 	const toggle = () => tab.$(".session-activity-toggle")!;
 	await tab.find(".session-activity-toggle");
-	assert.deepEqual([toggle().textContent, toggle().getAttribute("aria-pressed")], ["Activity 4", "false"], "the wake, the escalation and two calls are counted");
+	assert.deepEqual([toggle().textContent, toggle().getAttribute("aria-pressed")], ["Activity4", "false"], "the wake, the escalation and two calls are counted");
 	assert.deepEqual([tab.$$(".session-steps").length, verbs(tab)], [0, []], "no steps pill and no bridge row: the escalation row is Activity too");
 	for (const text of ["MESSAGE-ONE", "MESSAGE-TWO"]) assert.match(tab.text(), new RegExp(text));
 	tab.click(toggle());
@@ -738,7 +738,7 @@ test("P19-activity-default: tool steps and every bridge row hide behind a rememb
 	assert.deepEqual([verbs(tab), tab.storage.get("cp-sessions-activity")], [["woke cp-xrhq", "escalation cp-other"], "1"], "the wake row back; the choice written");
 	tab = await tab.reopen();
 	await until(() => tab.$$(".session-steps").length, (n) => n === 1, "remembered across a reload");
-	const activityButtons = (on: Tab) => on.$$(".session-bar-sheet button").filter((b) => /activity/.test(b.textContent ?? "")).length;
+	const activityButtons = (on: Tab) => on.$$(".session-menu-sheet button").filter((b) => /activity/.test(b.textContent ?? "")).length;
 	for (const activity of [[], [["cp-sessions-activity", "1"]]] as [string, string][][]) {
 		const tools = await openTab(t, d.port, OPERATOR, new Map([["cp-sessions-tool-calls", "1"], ...activity]));
 		await until(() => toolTexts(tools).length, (n) => n === 2, "Tools on shows every call");
@@ -754,20 +754,20 @@ test("P19-activity-default: tool steps and every bridge row hide behind a rememb
 	}
 });
 
-// Scenario: the phone's ⋯ sheet shares the tool toggle and the chat shows no decisions panel
-//   Given an operator chat with a tool run and an open ask   When the ⋯ sheet's toggle is tapped
+// Scenario: the phone's ⊙ Session sheet shares the tool toggle and the chat shows no decisions panel
+//   Given an operator chat with a tool run and an open ask   When the ⊙ sheet's toggle is tapped
 //   Then tool calls show and the choice is remembered, no decisions panel renders, and the 390 px rules hold at 1440
-test("P19-tools-sheet: the ⋯ sheet's tool toggle is the same remembered choice; an open ask renders no decisions panel; the 390 px toggle and notice rules hold at 1440", { timeout: 120_000 }, async (t) => {
+test("P19-tools-sheet: the ⊙ sheet's tool toggle is the same remembered choice; an open ask renders no decisions panel; the 390 px toggle and notice rules hold at 1440", { timeout: 120_000 }, async (t) => {
 	const d = await chat(t, [line("14:00", { role: "user", content: [{ type: "text", text: "MESSAGE-ONE" }] }), ...toolRun("t1", "read", "Read 42 lines\nTOOL-ONE")], (stateDir) => {
 		new OperatorAsks(join(stateDir, "operator", "asks.jsonl")).open({ project: "demo", question: "OPEN-QUESTION", recommendation: "Keep", options: [{ label: "Keep", consequence: "Paused" }] });
 	});
 	await operatorSession(t, d.stateDir);
 	const tab = await d.open(OPERATOR);
-	const sheet = await tab.find(".session-bar-more .session-bar-sheet button[aria-pressed]", (b) => /tool calls/.test(b.textContent ?? ""));
-	assert.equal(sheet.textContent, "Show tool calls (1)");
+	const sheet = await tab.find(".session-menu-sheet .session-tools-toggle[aria-pressed]");
+	assert.deepEqual([sheet.getAttribute("aria-label"), sheet.textContent], ["Show tool calls (1)", "Tool calls1"]);
 	tab.click(sheet);
 	await until(() => toolTexts(tab).length, (n) => n === 1, "the sheet's toggle shows tool calls");
-	assert.deepEqual([tab.storage.get(TOOLS_KEY), tab.$(".session-tools-toggle")?.textContent], ["1", "Tools 1"], "remembered like the heading toggle: one state behind both");
+	assert.deepEqual([tab.storage.get(TOOLS_KEY), tab.$(".session-tools-toggle")?.getAttribute("aria-pressed")], ["1", "true"], "remembered like the heading toggle: one state behind both");
 	assert.deepEqual([tab.$$(".session-pinned, .decision-card").length, /decisions? waiting/.test(tab.text())], [0, false], "no inline decisions panel");
 	const css = await servedCss(d);
 	const wide = css.indexOf(".session-entries{max-width:720px"), desktop = css.slice(css.lastIndexOf("@media(min-width:900px)", wide), css.indexOf("}}", wide) + 2);

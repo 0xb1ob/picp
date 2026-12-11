@@ -987,9 +987,10 @@ test("P17-composer: open asks render no decisions panel in the chat; it sends, s
 	assert.equal(settled.textContent, "Keep", "an answered ask reads its label, the time in the title");
 	const labels = (view: Tab) => view.$$(".session-panel button").map((b) => b.textContent).filter((text) => text === "Yes" || text === "No");
 	assert.deepEqual([labels(tab), tab.$$(".session-ask-pointer").length], [[], 1], "the open ask's options are no chips in the chat");
-	const sheet = (await tab.find("details.session-bar-more .session-bar-file")).closest(".session-bar-sheet")!;
-	assert.deepEqual([sheet.parentElement?.querySelector("summary")?.getAttribute("aria-label"), sheet.querySelector('.session-bar-views a[aria-current="page"]')?.textContent, [...sheet.querySelectorAll("button")].some((b) => b.textContent === "Search"), sheet.querySelector(".session-bar-state .session-dot")?.getAttribute("class")], ["More", "Operator ↔ you", true, "session-dot session-dot-idle"], "the ⋯ sheet");
-	assert.match(sheet.querySelector(".session-bar-file")?.textContent ?? "", /^Delivers to \S+\.jsonl$/);
+	// The phone ⊙ Session sheet (design screen 20) replaced the ⋯ sheet; the bar keeps the state dot.
+	await tab.find("header.session-bar .session-bar-sub .session-dot-idle");
+	const sheet = await tab.find("header.session-bar details.session-menu-sheet");
+	assert.deepEqual([sheet.querySelector("summary")?.getAttribute("aria-label"), !!sheet.querySelector(".session-menu-restart .operator-restart-button"), tab.$("header.session-bar .session-bar-sub .session-dot")?.getAttribute("class")], ["Session menu", true, "session-dot session-dot-idle"], "the ⊙ sheet");
 	assert.deepEqual([[404, 401, 403].includes(tab.requests.find((r) => r.path === "/api/devices/notices")?.status ?? 0), tab.$(".device-notices")?.outerHTML], [true, undefined], "off: no notices");
 
 	const field = await tab.find("textarea");
@@ -1009,7 +1010,7 @@ test("P17-composer: open asks render no decisions panel in the chat; it sends, s
 	tab = await tab.reopen();
 	assert.ok(await tab.find(".operator-composer-send", (b) => b.getAttribute("aria-label") === "Send after this turn"), "busy: follow-up");
 	await tab.waitText(/Session busy — send after this turn, steer, or abort/);
-	assert.equal(tab.$("header.session-bar .session-bar-state .session-dot")?.getAttribute("class"), "session-dot session-dot-working", "busy: the bar's dot");
+	assert.equal(tab.$("header.session-bar .session-bar-sub .session-dot")?.getAttribute("class"), "session-dot session-dot-working", "busy: the bar's dot");
 	assert.deepEqual(tab.$$(".operator-composer-menu button").map((b) => b.textContent), ["Steer now", "Abort turn"]);
 	tab.type(tab.$("textarea")!, "steer this way");
 	tab.click(await tab.find(".operator-composer-menu button", (b) => b.textContent === "Steer now" && !b.hasAttribute("disabled")));
@@ -1246,7 +1247,7 @@ test("P17-restart: Restart session says why it cannot, confirms, posts {restart:
 	const d = await dashboard(t);
 	const plain = await operatorSession(t, d.stateDir);
 	let tab = await d.open(OPERATOR);
-	const button = ".session-bar-restart .operator-restart-button", line = ".session-bar-restart .operator-restart-line";
+	const button = ".session-menu-sheet .session-menu-restart .operator-restart-button", line = ".session-menu-sheet .session-menu-restart .operator-restart-line";
 	const composer = (off: boolean) => tab.find("textarea", (f) => f.hasAttribute("disabled") === off);
 	await tab.find(button, (b) => b.hasAttribute("disabled") && b.getAttribute("title") === RESTART_UNSUPPORTED);
 	assert.equal(tab.$(line)?.textContent, RESTART_UNSUPPORTED, "a session cp-operator cannot relaunch: the manual way");
@@ -1263,8 +1264,8 @@ test("P17-restart: Restart session says why it cannot, confirms, posts {restart:
 	idle = true;
 	tab = await tab.reopen();
 	tab.click(await tab.find(button, (b) => !b.hasAttribute("disabled") && b.textContent === "Restart session"));
-	assert.equal(tab.$(line)?.textContent, "Restart stops this session and resumes the same session file in its terminal");
-	const confirm = await tab.find(".session-bar-restart .operator-restart-confirm");
+	assert.equal(tab.$(line)?.textContent, "Restart resumes the same session file in its terminal. Restart clean starts a fresh one.");
+	const confirm = await tab.find(".session-menu-sheet .session-menu-restart .operator-restart-confirm");
 	assert.equal(confirm.textContent, "Tap again to restart · resumes operator-session.jsonl");
 	assert.equal(posts(tab, RESTART).length, 0, "one tap opens the confirm; nothing is sent yet");
 	idle = false;
@@ -1275,7 +1276,7 @@ test("P17-restart: Restart session says why it cannot, confirms, posts {restart:
 	idle = true;
 	tab = await tab.reopen();
 	tab.click(await tab.find(button, (b) => !b.hasAttribute("disabled")));
-	tab.click(await tab.find(".session-bar-restart .operator-restart-confirm"));
+	tab.click(await tab.find(".session-menu-sheet .session-menu-restart .operator-restart-confirm"));
 	await until(() => shutdowns, (n) => n === 1, "the session asked to stop");
 	const [sent] = posts(tab, RESTART);
 	assert.deepEqual([sent!.body, sent!.headers["x-cp-control-token"], sent!.status], ['{"restart":true}', String((await d.get("/api/operator/control")).body.token), 202]);
@@ -1299,7 +1300,7 @@ test("P17-restart: Restart session says why it cannot, confirms, posts {restart:
 	d.pin(new Date(Date.now() + 61_000).toISOString());
 	tab = await tab.reopen();
 	tab.click(await tab.find(button, (b) => !b.hasAttribute("disabled")));
-	tab.click(await tab.find(".session-bar-restart .operator-restart-confirm"));
+	tab.click(await tab.find(".session-menu-sheet .session-menu-restart .operator-restart-confirm"));
 	await until(() => shutdowns, (n) => n === 2, "the second stop");
 	control.stop();
 	await tab.find(line, (p) => p.textContent === "Relaunching · resumes operator-session.jsonl", 30_000);
@@ -1499,9 +1500,9 @@ test("P17-restart-clean: Restart clean confirms, posts fresh, and says when an o
 	let control = await startDashboardControl({ stateDir: d.stateDir, ports, log: () => {} }) as DashboardControl;
 	t.after(() => control.stop());
 	const tab = await d.open(OPERATOR);
-	const line = ".session-bar-restart .operator-restart-line";
-	tab.click(await tab.find(".session-bar-restart .operator-restart-clean", (b) => !b.hasAttribute("disabled") && b.textContent === "Restart clean"));
-	const confirm = await tab.find(".session-bar-restart .operator-restart-confirm");
+	const line = ".session-menu-sheet .session-menu-restart .operator-restart-line";
+	tab.click(await tab.find(".session-menu-sheet .session-menu-restart .operator-restart-clean", (b) => !b.hasAttribute("disabled") && b.textContent === "Restart clean"));
+	const confirm = await tab.find(".session-menu-sheet .session-menu-restart .operator-restart-confirm");
 	assert.equal(confirm.textContent, "Tap again to restart clean · starts a new session on the newest handoff");
 	assert.equal(posts(tab, RESTART).length, 0, "one tap sends nothing");
 	tab.click(confirm);

@@ -1,7 +1,8 @@
 import type { ComponentChildren } from "preact";
 import type { NavId } from "../routes.ts";
 // Paths and stroke widths from design screens 00, 04, 05, 09, 10 and 11.
-export function Icon({name, size = 20}: {name:NavId | "awaiting" | "copy" | "check" | "search" | "file" | "back" | "down" | "send" | "vmore" | "attach" | "close" | "refresh" | "notifications" | "panel"; size?:number}) {
+export function Icon({name, size = 20}: {name:NavId | "awaiting" | "copy" | "check" | "search" | "file" | "back" | "down" | "send" | "vmore" | "attach" | "close" | "refresh" | "notifications" | "panel"
+ | "session" | "terminal" | "activity" | "link" | "restart" | "bell" | "layers" | "alert" | "chevron"; size?:number}) {
  let content: ComponentChildren;
  switch (name) {
   case "overview": content = <><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></>; break;
@@ -30,6 +31,16 @@ export function Icon({name, size = 20}: {name:NavId | "awaiting" | "copy" | "che
   case "notifications": content = <><path d="M5 17h14l-2-3V9a5 5 0 0 0-10 0v5zM10 20h4" stroke-linecap="round" stroke-linejoin="round"/></>; break;
   case "close": content = <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke-linecap="round"/>; break;
   case "panel": content = <><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15"/></>; break;
+  // Session menu rows and Versions (design screens 03 and 10).
+  case "session": content = <><circle cx="12" cy="12" r="8.5"/><circle cx="8.3" cy="12" r=".9"/><circle cx="12" cy="12" r=".9"/><circle cx="15.7" cy="12" r=".9"/></>; break;
+  case "terminal": content = <path d="M5.5 8l4 4-4 4M12.5 16.5h6" stroke-linecap="round" stroke-linejoin="round"/>; break;
+  case "activity": content = <path d="M3.5 12h4l2.5-6 4 12 2.5-6h4" stroke-linecap="round" stroke-linejoin="round"/>; break;
+  case "link": content = <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" stroke-linecap="round"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" stroke-linecap="round"/></>; break;
+  case "restart": content = <><path d="M19 12a7 7 0 1 1-2.2-5.1" stroke-linecap="round"/><path d="M19 4.5V8h-3.5" stroke-linecap="round" stroke-linejoin="round"/></>; break;
+  case "bell": content = <><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5z" stroke-linejoin="round"/><path d="M10 20h4" stroke-linecap="round"/></>; break;
+  case "layers": content = <><path d="M12 4l8.5 4.5L12 13 3.5 8.5z" stroke-linejoin="round"/><path d="M3.5 12.5L12 17l8.5-4.5M3.5 16.5L12 21l8.5-4.5" stroke-linecap="round" stroke-linejoin="round"/></>; break;
+  case "alert": content = <><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.2v.1" stroke-linecap="round"/></>; break;
+  case "chevron": content = <path d="M9.5 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/>; break;
  }
  const dots = name === "more" || name === "vmore";
  return <svg width={size} height={size} viewBox="0 0 24 24" fill={dots ? "currentColor" : "none"} stroke={dots ? "none" : "currentColor"} stroke-width={name === "check" ? 2 : 1.6} aria-hidden="true">{content}</svg>;

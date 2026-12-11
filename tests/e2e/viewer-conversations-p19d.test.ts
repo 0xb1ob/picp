@@ -578,7 +578,7 @@ test("P19-chat-steps: a run of steps takes the one wake notice above it and link
 	assert.match(cssRules(css, ".session-steps-rows .session-tool summary>code:nth-child(2)") + cssRules(css, ".session-tool summary>code:nth-child(2)"), /overflow:hidden;.*text-overflow:ellipsis/, "a longer name ellipsizes");
 });
 
-test("P19-chat-chats: the Operator preview is the newest loaded message of the latest file; history, Decisions and other tiers never borrow it; the ⋯ sheet lists every stream", { timeout: 120_000 }, async (t) => {
+test("P19-chat-chats: the Operator preview is the newest loaded message of the latest file; history, Decisions and other tiers never borrow it; the chat list links every stream", { timeout: 120_000 }, async (t) => {
 	const at9 = local(15, 9), at10 = local(15, 10);
 	const d = await home(t, [reply(at9, "**Reply** with `code`\n\nand more"), ...toolPair(at10, "t1")], (stateDir) => {
 		write(join(stateDir, "fleet.json"), { jobs: [{ job_id: "cp-idle", project: "demo", phase: "held" }] });
@@ -593,9 +593,9 @@ test("P19-chat-chats: the Operator preview is the newest loaded message of the l
 	};
 	let tab = await openTab(t, d.port, OPERATOR);
 	assert.deepEqual(await until(() => operator(tab), (row) => row?.[0] !== undefined && row[1] !== null, "the preview"), ["Reply with code and more", at9], "markdown marks dropped, tools skipped");
-	const sheet = tab.$(".session-bar-more")!;
-	assert.deepEqual([...sheet.querySelectorAll(".session-bar-views > a")].slice(0, 3).map((a) => a.textContent), ["Operator ↔ you", "CP parent", "Workers"]);
-	assert.ok([...sheet.querySelectorAll("button")].some((b) => b.textContent === "Search"), "Search stays one tap into the sheet");
+	// The ⊙ Session sheet (design screen 20) holds session rows only; the chat list owns every stream.
+	assert.ok(tab.$("header.session-bar details.session-menu-sheet"), "the phone bar has the ⊙ Session sheet");
+	assert.deepEqual(["view=you", "view=parent", "view=workers"].map((v) => tab.$$(".session-sidebar-chats a").some((a) => a.getAttribute("href")?.includes(v))), [true, true, true], "the chat list links every stream");
 	assert.match(tab.$(".session-sidebar section:last-child h2")?.textContent ?? "", /^Fleet · 1 live$/, "a held-idle worker still counts as live");
 	assert.equal(tab.$(".session-choice-nested strong")?.getAttribute("title"), "cp-idle", "workers nest under CP parent, full id in the title");
 	d.append(stamped(local(15, 11), { role: "user", content: [{ type: "text", text: "ship it" }] }));

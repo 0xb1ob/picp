@@ -1,7 +1,9 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ProcessVersion, VersionResponse } from "../../src/viewer/api-types.ts";
 import { elapsed } from "../format.ts";
 import { badgeView, pageScript, type VersionState } from "../use-version.ts";
+import { Icon } from "./icons.tsx";
 
 export const ROLE: Record<ProcessVersion["role"], string> = {viewer: "Viewer server", host: "Parent host", parent: "CP parent", operator: "Operator session"};
 const ago = (at: string | null): string => at && !Number.isNaN(Date.parse(at)) ? `${elapsed(Math.max(0, (Date.now() - Date.parse(at)) / 1000))} ago` : "unknown";
@@ -16,6 +18,48 @@ function upstreamText(view: VersionResponse): string {
   : u.state === "ahead" ? `${u.ahead} ahead of origin/main`
   : `diverged: ${u.behind} behind, ${u.ahead} ahead`;
  return `${refs}; ${u.checked_at ? `fetched ${ago(u.checked_at)}` : "no recent fetch, so origin/main may be old"}`;
+}
+
+/** What needs attention: an outdated page and each stale process; `summary` is the Session menu's Versions row. */
+export function versionAttention(state: VersionState) {
+ const badge = badgeView(state, typeof document === "undefined" ? null : pageScript());
+ const stale = state.view?.processes.filter(p => p.state === "stale") ?? [];
+ const count = stale.length + (badge.pageStale ? 1 : 0);
+ const summary = count ? `${count} need${count === 1 ? "s" : ""} attention` : badge.level === "ok" ? "Up to date" : badge.label;
+ return {badge, stale, count, summary};
+}
+const STATE: Record<ProcessVersion["state"], string> = {current: "Current", stale: "Stale", unknown: "Unknown", down: "Down"};
+const short = (sha: string | null | undefined) => sha ? <code>{sha.slice(0,7)}</code> : "an unknown commit";
+/**
+ * The Session menu's Versions panel (design screen 10): an attention card per outdated page or stale process, every
+ * running process with its state, then Deployed/Upstream/Updater. Read-only but for the browser's own reload.
+ */
+export function VersionsPanel({state}: {state: VersionState}) {
+ const {badge, stale} = versionAttention(state);
+ const view = state.view;
+ const row = (key: string, ok: boolean, name: string, detail: ComponentChildren, word: string, title?: string) => <div key={key} title={title}>
+  <span class={ok ? "session-versions-ok" : "session-versions-warn"}><Icon name={ok ? "check" : "alert"} size={15}/></span>
+  <span class="session-versions-name"><b>{name}</b><small>{detail}</small></span><span class={ok ? "session-versions-word" : "session-versions-word session-versions-wn"}>{word}</span></div>;
+ return <div class="session-versions">
+  {badge.pageStale && <div class="session-versions-act"><Icon name="alert" size={17}/><b>This page is out of date</b><p>The server is running a newer build of the viewer than this page.</p>
+   <span class="session-versions-ar"><button type="button" class="session-versions-btn" onClick={() => location.reload()}>Reload page</button></span></div>}
+  {stale.map(p => <div key={p.role} class="session-versions-act"><Icon name="alert" size={17}/><b>The {ROLE[p.role]} is on an older version</b>
+   <p>It started {ago(p.started_at)} on {short(p.commit)}. Restart it to pick up {short(view?.deployed?.sha)}.</p>
+   {p.fix && <span class="session-versions-ar"><span>{p.fix}</span></span>}</div>)}
+  {!view && <p class="session-versions-head">{badge.headline}</p>}
+  {view && <>
+   <p class="session-versions-cap">Running now</p>
+   <div class="session-versions-list">
+    {view.processes.map(p => row(p.role, p.state === "current", ROLE[p.role], <>{p.commit && <>{short(p.commit)} · </>}{p.started_at ? `started ${ago(p.started_at)}` : p.why}</>, STATE[p.state], p.why))}
+    {row("page", !badge.pageStale, "This page", badge.pageStale ? "Older build than the server" : "Current build", badge.pageStale ? "Outdated" : "Current")}
+   </div>
+   <dl class="session-versions-keys">
+    <dt>Deployed</dt><dd>{view.deployed ? <>{short(view.deployed.sha)} · committed {ago(view.deployed.at)}</> : "checkout HEAD unreadable"}</dd>
+    <dt>Upstream</dt><dd>{upstreamText(view)}</dd>
+    <dt>Updater</dt><dd>{view.upstream.updater ? <>{view.upstream.updater.enabled ? "" : "auto-update off · "}{view.upstream.updater.progress ?? view.upstream.updater.result ?? "no result"}{view.upstream.updater.last_run_at && ` · last run ${ago(view.upstream.updater.last_run_at)}`}</> : "never ran (no state/update.json)"}</dd>
+   </dl>
+  </>}
+ </div>;
 }
 
 /**

@@ -263,7 +263,7 @@ test("P19-rollup-chips: the header chip stays when the latest relay names no PR;
 
 // ---- Sessions and Files: empty, awaiting, failed and confined states --------------------------------------------
 
-test("P19-sessions-render: the operator helper, project and bridge chips, the ⋮ file picker and worker run phases", { timeout: 120_000 }, async (t) => {
+test("P19-sessions-render: the operator helper, project and bridge chips, the ⊙ file picker and worker run phases", { timeout: 120_000 }, async (t) => {
 	const stamped = "2026-09-27T08:24:05Z";
 	const d = await viewer(t, { seed: (stateDir, home) => {
 		const job = (job_id: string, phase: string) => ({ job_id, project: "picp", phase });
@@ -319,7 +319,7 @@ test("P19-sessions-render: the operator helper, project and bridge chips, the �
 	assert.doesNotMatch(full.text(), /Second line/, "a collapsed notice shows its first line only");
 	assert.equal(full.$(".sessions > .page-header > h1")?.textContent, "Chats", "the desktop title row stays inside the direct-child screen");
 	assert.equal(full.$('.session-choice[aria-current="page"] strong')?.textContent, "Operator");
-	assert.equal(full.$(".shell-more .session-menu label")?.firstChild?.textContent, "Transcript", "amendment 2: the file picker sits in the ⋮ menu");
+	assert.equal(full.$(".page-header-end .session-menu-pop .session-file-picker > span")?.textContent, "Transcript", "amendment 2: the file picker sits in the ⊙ Session menu");
 	assert.equal(full.$('.session-heading select[aria-label="Operator session file"]') === null, true, "the heading keeps only the filter pill");
 	assert.doesNotMatch(full.$(".session-heading")?.textContent ?? "", /entry for entry|Full transcript/);
 
@@ -328,7 +328,7 @@ test("P19-sessions-render: the operator helper, project and bridge chips, the �
 	assert.ok(fleet.$(".session-dot-working") && fleet.$(".session-dot-held") && !fleet.$(".session-dot-waiting"), "audit P2 #14: held-idle is live; a running worker shows its run phase");
 	assert.ok(fleet.$$("small.session-model").some((s) => s.textContent === "m · working"), "S8: the short model with the observed run phase");
 	assert.doesNotMatch(fleet.text(), /waiting · m/);
-	assert.deepEqual(fleet.$$("nav.session-bar-views .session-bar-worker small").map((s) => s.textContent), ["working", "idle", "no run status", "exited"], "an unknown run phase reads 'no run status', never 'waiting'");
+	assert.deepEqual(fleet.$$(".session-choice-nested small.session-model").map((s) => s.textContent?.split(" · ").at(-1)), ["working", "no run status", "idle", "exited"], "an unknown run phase reads 'no run status', never 'waiting'");
 });
 
 test("P19-render-states: an awaiting ask's markup is text, its untimestamped trace hidden; Files' empty, escaped, oversized and binary states", { timeout: 120_000 }, async (t) => {

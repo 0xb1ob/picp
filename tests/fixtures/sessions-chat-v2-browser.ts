@@ -22,7 +22,7 @@ import { overview } from "../../src/viewer/overview-view.ts";
 const STAGES = ["pr1", "pr2", "pr3", "pr4", "pr5", "chips", "rollup", "notice", "m3-transcript", "m3-jobs", "m3-context", "m3-composer", "nav-simplify", "p3-quota", "m3-shell",
 	"m3-fidelity-transcript", "m3-fidelity-surfaces", "m3-fidelity-composer", "full-match-shell", "full-match-transcript", "full-match-jobs", "full-match-log", "full-match-status",
 	"full-match-diff", "full-match-commands", "project-sidebar", "reports-cards", "settings-cli", "settings-models", "working-line",
-	"apple-v2-tokens", "apple-v2-chat"];
+	"apple-v2-tokens", "apple-v2-chat", "apple-v2-menu"];
 const { values: args } = parseArgs({ options: { stage: { type: "string" }, chrome: { type: "string", default: "/usr/bin/google-chrome" }, out: { type: "string" } } });
 if (!args.stage || !STAGES.includes(args.stage)) throw new Error(`--stage must be one of ${STAGES.join(", ")} (later stages land with their PRs)`);
 if (!args.out) throw new Error("--out <dir> is required");
@@ -43,6 +43,8 @@ const RC = args.stage === "reports-cards";
 const AV = args.stage === "apple-v2-tokens";
 /** Apple v2 chat (design screens 01, 02, 13): a dashboard send, a split reply, two asks open then answered. */
 const AC = args.stage === "apple-v2-chat";
+/** Apple v2 Session menu (design screens 03, 10, 20, 21): the ⊙ popover and its Versions panel, then the phone sheet. */
+const AM = args.stage === "apple-v2-menu";
 /** `--background` as the shell computes it per scheme preference (Apple v2 light theme). */
 const WIN = { dark: "#1c1c1e", light: "#ffffff" } as const;
 /** Settings models: the pickers' own list read, loading then filled, beside a long saved model pi does not list. */
@@ -213,7 +215,9 @@ const control: ControlStatusResponse = {
 	offline: false, held: 0, inbox_token: null, start_unavailable: null, launchers: { tmux: false, herdr: false }, resume: { tmux: false, herdr: false },
 };
 // Apple v2 chat: an idle session with nothing queued (design screens 01, 02, 13).
-if (AC) Object.assign(control, { busy: false, pending: false, sends: [] });
+if (AC || AM) Object.assign(control, { busy: false, pending: false, sends: [] });
+// The Session menu's Restart rows enabled, as screen 03 draws them.
+if (AM) Object.assign(control, { restart: { supported: true, reason: null, blockers: [] } });
 if (args.stage === "working-line") control.activity = { tool: "cp_parent", action: "send", since: new Date(Date.now() - 9_000).toISOString() };
 /** A done job for the card's "Open job transcript →"; shaped as in tests/viewer-job-detail-render-retained.test.ts. */
 const job = { generated_at: GENERATED, awaiting_count: 0, description: null, mandate: null, timeline: [], timeline_truncated: false, files_href: null, artifact_href: null, artifact_name: null, run_href: null, reports: [], asks: [], questions: [], warnings: [],
@@ -512,7 +516,7 @@ try {
 				chats: [...document.querySelectorAll(".session-sidebar .session-choice strong")].map(e => e.getAttribute("aria-label") ?? e.textContent),
 				page_scroll: document.documentElement.scrollHeight - innerHeight, scroll_top: Math.round(document.querySelector(".session-transcript")?.scrollTop ?? -1),
 				jump: !!document.querySelector(".session-new"), overlap: Math.round((document.querySelector(".session-transcript")?.getBoundingClientRect().bottom ?? 0) - (document.querySelector(".operator-composer")?.getBoundingClientRect().top ?? Infinity)),
-				small_targets: [...document.querySelectorAll(".session-bar-icon, .session-bar-more > summary, .session-bar-sheet button, .session-bar-views > a, .operator-composer-box button, .operator-composer-more > summary, .session-pending-actions button")]
+				small_targets: [...document.querySelectorAll(".session-bar-icon, .session-menu-sheet > summary, .session-menu-sheet .session-menu-row, .session-menu-head > button, .session-menu-sheet .operator-restart-button, .operator-composer-box button, .operator-composer-more > summary, .session-pending-actions button")]
 					.filter(e => e.getClientRects().length && e.getBoundingClientRect().height < 44).map(e => e.className || e.textContent),
 				small_fields: [...document.querySelectorAll("textarea, select, input")].filter(e => e.getClientRects().length && parseFloat(getComputedStyle(e).fontSize) < 16).map(e => e.getAttribute("aria-label")) }; })()`);
 		// reports-cards leaves a sideways scroll to its test, which names it beside the card geometry.
@@ -561,7 +565,7 @@ try {
 	const loaded = ".session-entries .session-pending";
 	const stage = args.stage!;
 	const SC = stage === "settings-cli";
-	for (const [device, width, height] of RC || SC || SM || AV || AC ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
+	for (const [device, width, height] of RC || SC || SM || AV || AC || AM ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 		for (const theme of ["dark", "light"] as const) {
 			// Scroll only the transcript to the rollup: the card's head sits above the bottom-pinned view.
 			const toRollup: Step = [`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-rollup").getBoundingClientRect().top - t.getBoundingClientRect().top - 48; })()`, "true"];
@@ -577,7 +581,7 @@ try {
 		await capture("pr1-overview-light-control-1440x1000", "#overview", 1440, 1000, "light", ".shell");
 		const leak = shots.at(-1) as { background: string };
 		if (leak.background !== WIN.light) throw new Error(`Overview ignored the light scheme (${leak.background})`);
-	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC) {
+	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !AM) {
 		const wakeRun = ".session-steps:has(.session-bridge)";
 		const notice = `document.querySelector("${wakeRun} .session-notice-line").click()`, pill = `document.querySelector("${wakeRun} > .session-tools").click()`;
 		// Scroll only the transcript: scrollIntoView would also pan the phone's visual viewport.
@@ -619,9 +623,9 @@ try {
 		}
 		// Step names at phone width: cp_integrate and fetch_content fit, every summary at one x (the run fails otherwise).
 		await capture("pr4-steps-phone-dark-390x844", transcript, 390, 844, "dark", loaded, "bottom", [[`document.querySelector(".session-steps:has(.session-bridge) > .session-tools").click()`, `!!document.querySelector(".session-steps-open")`], at(".session-steps-open")]);
-		// The ⋮ menu carries the transcript file picker and Tools N above the shell's rows.
-		await capture("pr4-header-menu-desktop-dark-1440x1000", transcript, 1440, 1000, "dark", loaded, "bottom", [[`document.querySelector(".page-header .shell-more > summary").click()`,
-			`!!document.querySelector(".shell-more[open] .session-menu .session-file-picker") && !!document.querySelector(".shell-more[open] .session-menu .session-tools-toggle")`]]);
+		// The ⊙ Session menu carries the transcript file picker and Tool calls above the shell's rows.
+		await capture("pr4-header-menu-desktop-dark-1440x1000", transcript, 1440, 1000, "dark", loaded, "bottom", [[`document.querySelector(".page-header .session-menu > summary").click()`,
+			`!!document.querySelector(".session-menu-pop[open] .session-file-picker") && !!document.querySelector(".session-menu-pop[open] .session-tools-toggle")`]]);
 		sessions.operator_sessions = [{ id: "op-newer.jsonl", at: GENERATED }, { id: "op.jsonl", at: "2026-10-15T08:00:00Z" }];
 		await capture("pr4-history-desktop-light-1440x1000", transcript, 1440, 1000, "light", loaded, "bottom", [["true", `/Historical transcript/.test(document.querySelector(".session-heading").innerText)`]]);
 		sessions.operator_sessions = [{ id: "op.jsonl", at: GENERATED }];
@@ -631,14 +635,14 @@ try {
 	}
 	if (stage === "pr5") {
 		const phone = (name: string, steps: Step[], scroll: "top" | "bottom" = "bottom", height = 844) => capture(`pr5-${name}-phone-dark-390x${height}`, transcript, 390, height, "dark", loaded, scroll, steps);
-		const more = `document.querySelector(".session-bar-more > summary").click()`, opened = `!!document.querySelector(".session-bar-more[open] .session-bar-sheet")`;
-		// Every action the phone moved out of the composer and heading: one ⋯ sheet, the state line first.
+		const more = `document.querySelector(".session-menu-sheet > summary").click()`, opened = `!!document.querySelector(".session-menu-sheet[open] .session-menu-panel")`;
+		// Every action the phone moved out of the composer and heading: one ⊙ Session sheet (design screen 20).
 		await phone("menu", [[more, opened]]);
 		await capture("pr5-menu-phone-light-390x844", transcript, 390, 844, "light", loaded, "bottom", [[more, opened]]);
-		// Escape closes the sheet and hands focus back to ⋯ (the Sessions screen's document handler, not a reload).
-		await phone("menu-escape", [[`(() => { const s = document.querySelector(".session-bar-more > summary"); s.focus(); s.click(); })()`, opened],
-			[`document.querySelector(".session-bar-more").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
-				`!document.querySelector(".session-bar-more[open]") && document.activeElement === document.querySelector(".session-bar-more > summary")`]]);
+		// Escape closes the sheet and hands focus back to ⊙ (a document handler, not a reload).
+		await phone("menu-escape", [[`(() => { const s = document.querySelector(".session-menu-sheet > summary"); s.focus(); s.click(); })()`, opened],
+			[`document.querySelector(".session-menu-sheet").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+				`!document.querySelector(".session-menu-sheet[open]") && document.activeElement === document.querySelector(".session-menu-sheet > summary")`]]);
 		await phone("pending-edit", [[`document.querySelector(".session-pending-edit").click()`, `!!document.querySelector(".session-pending-editor textarea")`],
 			[`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop = t.scrollHeight; })()`, "true"]]);
 		await phone("skills", [[`(() => { const i = document.querySelector(".operator-composer textarea"); i.focus(); i.value = "Run @cp"; i.setSelectionRange(7, 7); i.dispatchEvent(new Event("input", { bubbles: true })); })()`,
@@ -1326,6 +1330,41 @@ try {
 			Object.assign(shots.at(-1)!, { chat: await evaluate(look) });
 		}
 		if (posts.length) throw new Error(`apple-v2-chat sent ${posts.join(", ")}: the chat only reads`);
+	}
+	if (AM) {
+		// Design screens 03/10 (1440×900) and 20/21 (390×844); a long transcript file id holds the layout at both widths.
+		const sha = "4be1c0de9f2a7b3c1d5e6f708192a3b4c5d6e7f8", old = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+		const proc = (role: string, state: string, commit: string, fix: string | null = null) => ({ role, state, commit, started_at: "2026-10-15T06:00:00Z", pid_alive: true, why: `${role} ${state}`, fix });
+		const version = (stale: boolean) => ({ generated_at: GENERATED, deployed: { sha, at: "2026-10-15T05:00:00Z" }, bundle: { script: stale ? "/assets/viewer/app-newer.js" : app.script },
+			upstream: { state: "current", behind: 0, ahead: 0, reason: null, checked_at: GENERATED, updater: { enabled: true, phase: "idle", result: "ok", since: null, last_run_at: "2026-10-15T15:00:00Z", detail: null, fetch_failures: 0, progress: null, progress_short: null } },
+			processes: [proc("viewer", "current", sha), proc("host", "current", sha), proc("parent", "current", sha),
+				proc("operator", stale ? "stale" : "current", stale ? old : sha, stale ? "Restart session in this menu, or `cp_operator restart` in its terminal" : null)],
+			overall: stale ? { level: "warn", label: "Restart needed", headline: "Restart needed" } : { level: "ok", label: "Current", headline: "Current" } });
+		sessions.operator_sessions = [{ id: `op-${"a-long-operator-session-file-name-".repeat(3)}2026-10-15.jsonl`, at: GENERATED }, { id: "op.jsonl", at: "2026-10-15T08:00:00Z" }];
+		sessions.operator_session = sessions.operator_sessions[0]!.id;
+		const look = `(() => { const q = s => document.querySelector(s), r = s => q(s)?.getBoundingClientRect(), n = Math.round, all = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length);
+			const panel = all(".session-menu[open] > .session-menu-panel")[0], box = panel?.getBoundingClientRect(), vp = all(".session-menu-versions")[0]?.getBoundingClientRect();
+			return { panel: box && [n(box.width), n(box.left), n(box.right), n(box.top)], versions: vp ? [n(vp.width), n(vp.left), n(vp.right)] : null,
+				rows: all(".session-menu[open] .session-menu-row, .session-menu[open] .operator-restart-button").map(e => (e.querySelector("span")?.textContent ?? e.textContent) + " " + n(e.getBoundingClientRect().height)),
+				right: all(".session-menu[open] .session-menu-r").map(e => e.textContent), dot: all(".session-menu-dot").length,
+				acts: all(".session-versions-act > b").map(e => e.textContent), list: all(".session-versions-list > div").map(e => e.textContent),
+				outside: all(".session-menu[open] *").filter(e => { const b = e.getBoundingClientRect(); return b.width && (b.left < -0.5 || b.right > innerWidth + 0.5); }).length,
+				title: q(".session-menu-head > b")?.textContent ?? null }; })()`;
+		const pop = `document.querySelector(".page-header .session-menu > summary").click()`, popped = `!!document.querySelector(".session-menu-pop[open] .session-menu-restart")`;
+		const sheet = `document.querySelector(".session-menu-sheet > summary").click()`, sheeted = `!!document.querySelector(".session-menu-sheet[open] .session-menu-restart")`;
+		const versions = `[...document.querySelectorAll(".session-menu[open] .session-menu-row")].find(b => b.textContent.startsWith("Versions")).click()`;
+		const shots6: [string, boolean, number, number, "dark" | "light", Step[]][] = [
+			["menu-desktop-dark", false, 1440, 900, "dark", [[pop, popped]]], ["menu-desktop-light", false, 1440, 900, "light", [[pop, popped]]],
+			["versions-desktop-dark", true, 1440, 900, "dark", [[pop, popped], [versions, `!!document.querySelector(".session-menu-versions .session-versions-act")`]]],
+			["sheet-phone-dark", false, 390, 844, "dark", [[sheet, sheeted]]], ["sheet-phone-light", true, 390, 844, "light", [[sheet, sheeted]]],
+			["versions-phone-dark", true, 390, 844, "dark", [[sheet, sheeted], [versions, `!!document.querySelector(".session-menu-sheet .session-versions-act")`]]],
+		];
+		for (const [name, stale, width, height, theme, steps] of shots6) {
+			routes["/api/version"] = version(stale);
+			await capture(`apple-v2-menu-${name}-${width}x${height}`, transcript, width, height, theme, ".session-menu > summary", "bottom", steps);
+			Object.assign(shots.at(-1)!, { menu: await evaluate(look) });
+		}
+		if (posts.length) throw new Error(`apple-v2-menu sent ${posts.join(", ")}: opening the menu and Versions only reads`);
 	}
 	if (AV) {
 		const look = `(() => { const own = document.querySelector(".session-own > .session-body"), body = getComputedStyle(document.body);
