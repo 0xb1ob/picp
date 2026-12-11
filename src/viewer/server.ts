@@ -53,7 +53,7 @@ import { sidebar, type ViewerState } from "./sessions.ts";
 import { discardBounded, handlePushSubscription, handlePushTest, PUSH_STATUS_PATH, PUSH_SUBSCRIPTION_PATH, PUSH_TEST_PATH, pushStatus } from "./push-api.ts";
 import type { PushFetch } from "../push/webpush.ts";
 import { CONTROL_MESSAGE_PATH, CONTROL_STATUS_PATH, type ControlLimiter, handleControlMessage, handleControlStatus, handleOperatorStart, handleScheduleControl, handleScheduleControlStatus, OPERATOR_START_PATH, type OperatorStart, SCHEDULE_CONTROL_PATH, SCHEDULE_CONTROL_STATUS_PATH } from "./control-api.ts";
-import { handleSchedulePolicy, SCHEDULE_POLICY_PATH } from "./control-api.ts";
+import { handleSchedulePolicy, readAllowed, SCHEDULE_POLICY_PATH, watchReply } from "./control-api.ts";
 import { handleOperatorRestart } from "./operator-restart.ts";
 import { handleOperatorQueue, OPERATOR_QUEUE_PATH } from "./operator-queue.ts";
 import { handleSettingsModels, handleSettingsStatus, handleSettingsWrite, SETTINGS_APPLY_PATH, SETTINGS_MODELS_PATH, SETTINGS_PATH, SETTINGS_RESTORE_PATH } from "./settings-api.ts";
@@ -523,7 +523,9 @@ export function dispatch(req: IncomingMessage, res: ServerResponse, options: Vie
 		}
 		case "/api/stream": {
 			const views = streamViews(url.searchParams);
-			if (views) { refreshStream(req, res, views, (wanted, onChange) => subscribe(options, wanted, onChange, options.clock), streamValidity(req)); return; }
+			// The live operator reply rides a Sessions stream, behind the status route's own read gate.
+			const replies = views?.includes("sessions") && readAllowed(req, options) ? (push: (reply: unknown) => void) => watchReply(options.stateDir, push) : undefined;
+			if (views) { refreshStream(req, res, views, (wanted, onChange) => subscribe(options, wanted, onChange, options.clock), streamValidity(req), replies); return; }
 			send(res, 404, "text/plain; charset=utf-8", "no such view\n");
 			return;
 		}

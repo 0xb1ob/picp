@@ -19,9 +19,10 @@ function viewsOf(streamUrl: string): string[] {
 	return (query.get("views") ?? query.get("view") ?? "").split(",").filter(Boolean);
 }
 
-const fire = (type: string, only?: ReadonlySet<string>) => {
+const fire = (type: string, only?: ReadonlySet<string>, data?: string) => {
 	for (const subscriber of [...subscribers]) {
-		if (!only || subscriber.views.some((view) => only.has(view))) subscriber.target.dispatchEvent(new Event(type));
+		if (only && !subscriber.views.some((view) => only.has(view))) continue;
+		subscriber.target.dispatchEvent(Object.assign(new Event(type), data === undefined ? {} : { data }));
 	}
 };
 
@@ -33,6 +34,7 @@ function onRefresh(event: Event): void {
 	} catch { /* unparsable data refreshes every subscriber */ }
 	fire("refresh", named);
 }
+const onReply = (event: Event) => fire("reply", undefined, String((event as MessageEvent).data));
 const onOpen = () => { attempt = 0; fire("open"); };
 function onError(): void {
 	fire("error");
@@ -43,6 +45,7 @@ function onError(): void {
 function close(): void {
 	source?.removeEventListener("open", onOpen);
 	source?.removeEventListener("refresh", onRefresh);
+	source?.removeEventListener("reply", onReply);
 	source?.removeEventListener("error", onError);
 	source?.close();
 	source = null; key = "";
@@ -67,6 +70,7 @@ function connect(): void {
 	}
 	source.addEventListener("open", onOpen);
 	source.addEventListener("refresh", onRefresh);
+	source.addEventListener("reply", onReply);
 	source.addEventListener("error", onError);
 }
 
@@ -79,7 +83,10 @@ function sync(): void {
 	else if (wanted !== key && source) schedule(REOPEN_MS);
 }
 
-/** A resource's `Stream` over the shared source: `refresh` only for its views, `open`/`error` always; `close` leaves. */
+/**
+ * A resource's `Stream` over the shared source: `refresh` only for its views, `reply` (with `data`), `open`/`error`
+ * always; `close` leaves.
+ */
 export function liveStreamFor(streamUrl: string): Stream {
 	const target = new EventTarget();
 	const subscriber: Subscriber = { views: viewsOf(streamUrl), target };

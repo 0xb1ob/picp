@@ -6768,7 +6768,9 @@ running (cleared at its end and at settle; the Claude CLI operator fires it for 
 MCP tools included, and ends it when the tool's result reaches the session). It also reports
 `reply` `{text, since}`: the busy session's current assistant text (last 16,000 chars), from pi's `message_update` (the
 Claude CLI operator: SDK partial messages, `includePartialMessages`, never the native parent's), cleared at a tool
-start, a new message and settle, never journaled; the viewer passes it on non-`?sends=0` reads only. A click on option *Keep* of open ask `ask-abcd` sends `ask-abcd: Keep` (the reply the Awaiting
+start, a new message and settle, never journaled; the `reply_watch` op keeps its connection, answering `{reply}` at
+once and again on each change (the viewer's `/api/stream` relays it); the viewer passes `reply` on non-`?sends=0`
+status reads only. A click on option *Keep* of open ask `ask-abcd` sends `ask-abcd: Keep` (the reply the Awaiting
 screen copies). Every injected message ends with one marker line, `[cp-dashboard dc-… — from the dashboard]`
 (a click adds `; ask=<id>`), so the transcript shows it tagged `dashboard`. **A click is the human's answer, never
 an authorization**: it never calls `cp_decide`, a `cp_parent` action or the parent host, and never writes
