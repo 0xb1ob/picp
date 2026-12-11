@@ -18,6 +18,8 @@ const palette = new Set(("#0b0b0a #111110 #141413 #191917 #1f1f1d #22221f #2a292
  "#1c1c1e #232325 #28282b #313135 #ffffff1c #f5f5f7 #ebebf5a8 #ebebf594 #ffffff14 #0a84ff #30d158 #ff9f0a #ff9f0a1f #ff453a #30d15824 " +
  "#00000014 #1d1d1f #3c3c43db #3c3c43c2 #0068d9 #1a7f37 #a85600 #a856001a #d70015 #28a7451f " +
  "#ffb36b #ff6a3d #636366 #8e8e93 " +
+ // Apple v2 `--fill` (the sidebar search field `.sf`): rgba(255,255,255,.07) dark, rgba(0,0,0,.045) light.
+ "#ffffff12 #0000000b " +
  // Apple v2 More (screens 06/18): indigo and cyan tiles, `.sw:after` knob shadow, phone `.light .ph.grpd` canvas.
  "#5e5ce6 #64d2ff #00000033 #f2f2f7").split(" "));
 function violations(path: string, text: string): string[] {

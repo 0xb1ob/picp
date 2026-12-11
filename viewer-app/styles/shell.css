@@ -65,11 +65,12 @@ h3 { font-size: 12px; font-weight: 600; color: var(--dim); }
 .shell-header-subpage { padding: 0 8px; justify-content: flex-start; }
 .shell-header-subpage .shell-brand { flex: 1; }
 .shell-sidebar, .sidebar-resizer { display: none; }
+/* Apple v2 phone `.tab`: 10 px labels in the tertiary label colour, the current item in the accent, no pill. */
 .shell-tabs { display: flex; padding: 6px 8px 22px; padding-bottom: max(22px,env(safe-area-inset-bottom)); border-top: 1px solid var(--divider); background: var(--nav); flex-shrink: 0; }
-.shell-tabs a { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 48px; padding-top: 4px; text-decoration: none; font-size: 11px; font-weight: 500; color: var(--muted); }
+.shell-tabs a { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 48px; padding-top: 4px; text-decoration: none; font-size: 10px; font-weight: 500; color: var(--dim); }
 .shell-nav-icon { position: relative; display: flex; padding: 4px 14px; border-radius: 999px; }
-.shell-tabs a[aria-current=page] { color: var(--text); }
-.shell-tabs a[aria-current=page] .shell-nav-icon { background: var(--tab-selected); }
+.shell-tabs a[aria-current=page] { color: var(--acc); }
+.shell-tabs .shell-count { top: -2px; right: auto; left: calc(50% + 4px); min-width: 17px; height: 17px; border-radius: 9px; font-size: 11px; }
 .shell-count { position: absolute; top: -2px; right: 4px; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 8px; background: var(--amber); color: var(--badge-text); font-size: 10px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
 /* iOS zooms into any focused field under 16px; every field on mobile stays at 16px or more. */
 @media (max-width: 899px) {
@@ -113,18 +114,35 @@ h3 { font-size: 12px; font-weight: 600; color: var(--dim); }
 @media (min-width: 900px) {
  .shell { flex-direction: row; }
  .shell-header, .shell-tabs { display: none; }
- .shell-sidebar { display: flex; flex-direction: column; gap: 20px; padding: 16px 10px; width: var(--sidebar-width,208px); flex-shrink: 0; border-right: 1px solid var(--divider); background: var(--nav); overflow-y: auto; }
- .shell-sidebar .shell-brand { padding: 0 8px; height: 23px; }
- .shell-desktop-search { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; color: var(--muted); font-size: 13px; }
- .shell-desktop-search kbd { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--dim); }
- .shell-sidebar-nav { display: flex; flex-direction: column; gap: 2px; }
- .shell-sidebar-nav > a, .shell-sidebar-nav > span { display: flex; align-items: center; gap: 12px; min-height: 34px; padding: 0 10px; border-radius: 8px; text-decoration: none; font-size: 14px; color: var(--muted); }
- .shell-sidebar-nav [aria-current=page] { background: var(--nav-selected); color: var(--text); }
- .shell-sidebar-nav .shell-nav-icon { padding: 0; }
- .shell-sidebar-nav .shell-count { left: 106px; right: auto; }
- .shell-sidebar-status { margin-top: auto; padding: 0 10px; }
- /* Chat's rail is the 261 px combined column (Sessions draws it once loaded); other screens keep theirs. */
- .shell-sessions > .shell-sidebar { width: var(--sidebar-width,261px); padding: 14px 10px; gap: 12px; }
+ /* Apple v2 `.sb` (picp-new-design-2026-12-11.html): a 248 px column, 28 px search and nav rows, 26 px groups. */
+ .shell-sidebar { display: flex; flex-direction: column; padding: 14px 10px 12px; width: var(--sidebar-width,248px); flex-shrink: 0; border-right: 1px solid var(--divider); background: var(--nav); overflow-y: auto; }
+ .shell-desktop-search { display: flex; flex-shrink: 0; align-items: center; gap: 6px; height: 28px; margin-bottom: 12px; padding: 0 8px; background: var(--fill); border: 0; border-radius: 7px; color: var(--dim); font-size: 13px; }
+ .shell-desktop-search kbd { margin-left: auto; font-family: var(--font-sans); font-size: 11px; }
+ .shell-sidebar-nav { display: flex; flex-direction: column; }
+ .shell-sidebar-nav > a { display: flex; align-items: center; gap: 9px; height: 28px; padding: 0 8px; border-radius: 7px; text-decoration: none; font-size: 13px; color: var(--text); }
+ .shell-sidebar-nav [aria-current=page] { background: var(--nav-selected); }
+ .shell-sidebar-nav .shell-nav-icon { padding: 0; color: var(--acc); }
+ .shell-sidebar-nav > .shell-nav-operator { display: grid; grid-template-columns: 30px minmax(0,1fr) auto; column-gap: 10px; height: auto; margin-bottom: 6px; padding: 8px; border-radius: 10px; }
+ .shell-nav-operator > .session-avatar { width: 30px; height: 30px; font-size: 11.5px; font-weight: 700; }
+ .shell-nav-who { display: flex; flex-direction: column; min-width: 0; }
+ .shell-nav-who > .shell-nav-label { font-weight: 600; }
+ .shell-nav-who > small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ .shell-sidebar-nav:not(.shell-icon-nav) .shell-count { position: static; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font-size: 11px; }
+ .shell-nav-count { margin-left: auto; font-size: 12px; color: var(--dim); white-space: nowrap; }
+ .shell-groups { display: flex; flex-direction: column; min-width: 0; }
+ .shell-group { display: flex; align-items: center; gap: 4px; width: 100%; height: 26px; margin-top: 14px; padding: 0 8px; border: 0; background: none; font-size: 11px; font-weight: 600; color: var(--dim); text-align: left; text-decoration: none; }
+ .shell-group + .shell-group { margin-top: 0; }
+ .shell-group > .shell-nav-count { font-size: 11px; font-weight: 400; }
+ .shell-group-chevron { width: 6px; height: 6px; margin: 0 4px 0 2px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+ .shell-group[aria-expanded=true] > .shell-group-chevron { transform: rotate(135deg); }
+ .shell-fleet { margin: 0; padding: 0; list-style: none; }
+ .shell-fleet-note { padding: 5px 8px; font-size: 12px; color: var(--dim); }
+ .shell-fleet-row { display: grid; grid-template-columns: 8px minmax(0,1fr) auto; column-gap: 9px; align-items: center; padding: 5px 8px; border-radius: 7px; text-decoration: none; color: var(--text); }
+ .shell-fleet-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
+ .shell-fleet-working { background: var(--green); }
+ .shell-fleet-title { min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ .shell-fleet-time { font-size: 11.5px; color: var(--dim); }
+ .shell-fleet-id { grid-column: 2; min-width: 0; margin-top: 1px; font-size: 10.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
  /* Straddles the rail's border: 7px to grab, the 1px divider stays the only visible line until hover or focus. */
  .sidebar-resizer { display: block; position: relative; z-index: 3; flex-shrink: 0; width: 7px; margin: 0 -4px 0 -3px; cursor: col-resize; touch-action: none; }
  .sidebar-resizer:hover, .sidebar-resizer:focus-visible { background: var(--divider); }
