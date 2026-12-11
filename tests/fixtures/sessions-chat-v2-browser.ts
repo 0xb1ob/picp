@@ -936,7 +936,8 @@ try {
 	}
 	if (stage === "full-match-transcript") {
 		// Full match S2 (frames 1/5/7/12, C1) per capture. Negative controls: a missing join fails `clock`, time-last rows
-		// `time_first`, no disclosure `earlier`, a title-first card `head`, a folded dock context `context`, no clock `strip`.
+		// `time_first`, no disclosure `earlier`, a title-first card `head`, a folded dock context `context`,
+		// no clock `strip`.
 		const look = `(() => { const q = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length);
 			const box = s => { const r = q(s)?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].map(Math.round).join(" ") : null; };
 			const over = e => { const range = document.createRange(); range.selectNodeContents(e); return range.getBoundingClientRect().width - e.getBoundingClientRect().width; };
@@ -1336,12 +1337,14 @@ try {
 		}
 	}
 	if (DOCK) {
-		// Design `.dock`/`.oc`/`.btn`/`.dmin` and the sheet's measured boxes (picp-new-design-2026-12-11.html). Negative controls: the
-		// old Context card would fail `card`, a phone dock card `strip`, a clamp-less long question `clamped`, a stray button `outside`.
+		// Design `.dock`/`.oc`/`.btn`/`.dmin`, the sheet's measured boxes and the `--grp` fill
+		// (picp-new-design-2026-12-11.html).
+		// Negative controls: the old Context card fails `card`, a phone dock card `strip`, another fill `fill`,
+		// a clamp-less long question `clamped`, a stray button `outside`.
 		const look = `(() => { const q = s => [...document.querySelectorAll(s)].find(e => e.getClientRects().length) ?? null, cs = s => q(s) && getComputedStyle(q(s));
 			const h = s => q(s) ? Math.round(q(s).getBoundingClientRect().height) : null, c = cs(".question-dock-card"), o = cs(".question-dock-option"), t = cs(".question-dock-question");
 			const clamp = q(".question-dock-clamped"), sheet = q("dialog.question-sheet[open]");
-			return { card: c && [c.borderRadius, c.padding].join(" "), option: o && [o.borderRadius, o.padding].join(" "), question: t && t.fontSize + "/" + t.lineHeight + " " + t.fontWeight,
+			return { fill: (c ?? cs(".question-dock-strip"))?.backgroundColor ?? null, card: c && [c.borderRadius, c.padding].join(" "), option: o && [o.borderRadius, o.padding].join(" "), question: t && t.fontSize + "/" + t.lineHeight + " " + t.fontWeight,
 				send: h(".question-dock-send") + " " + cs(".question-dock-send")?.borderRadius, strip: q(".question-dock-strip") ? h(".question-dock-strip") + " " + cs(".question-dock-strip").borderRadius : null,
 				clamped: clamp ? clamp.scrollHeight > clamp.clientHeight + 1 : null, context: document.querySelectorAll(".question-dock-context li").length,
 				sheet: sheet ? [Math.round(sheet.getBoundingClientRect().top), h(".question-sheet-head"), h(".question-sheet-send") + " " + cs(".question-sheet-send").borderRadius,
@@ -1358,12 +1361,13 @@ try {
 		const typed: Step = [`(f => { f.value = ${JSON.stringify("Skip the row, but only after the billing owner confirms it is safe. ".repeat(8))}; f.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector("dialog.ask-other textarea"))`,
 			`!document.querySelector("dialog.ask-other .ask-other-send").disabled`];
 		const min: Step = [`document.querySelector("[aria-label='Minimize questions']").click()`, `!!document.querySelector(".question-dock-min")`];
-		const desk = { card: "18px 18px 22px 22px 6px", option: "12px 10px 12px", question: "15px/21px 600", send: "28 8px", strip: null, outside: "" };
+		const DARK = "rgb(40, 40, 43)", LIGHT = "rgb(245, 245, 247)";
+		const desk = { fill: DARK, card: "18px 18px 22px 22px 6px", option: "12px 10px 12px", question: "15px/21px 600", send: "28 8px", strip: null, outside: "" };
 		const shotsQ: [string, number, number, "dark" | "light", Step[], object][] = [
-			["00-desktop-dark", 1440, 900, "dark", [], { ...desk, clamped: null, context: 0 }], ["00-desktop-light", 1440, 900, "light", [], { ...desk, clamped: null }],
+			["00-desktop-dark", 1440, 900, "dark", [], { ...desk, clamped: null, context: 0 }], ["00-desktop-light", 1440, 900, "light", [], { ...desk, fill: LIGHT, clamped: null }],
 			["08-long-desktop-dark", 1440, 900, "dark", [next], { ...desk, clamped: true }], ["09-context-desktop-dark", 1440, 900, "dark", [why], { ...desk, context: 2 }],
-			["min-desktop-dark", 1440, 900, "dark", [min], { card: null, strip: "40 18px", outside: "" }],
-			["14-phone-dark", 390, 844, "dark", [], { card: null, strip: "40 18px", outside: "" }], ["14-phone-light", 390, 844, "light", [], { card: null, strip: "40 18px", outside: "" }],
+			["min-desktop-dark", 1440, 900, "dark", [min], { fill: DARK, card: null, strip: "40 18px", outside: "" }],
+			["14-phone-dark", 390, 844, "dark", [], { fill: DARK, card: null, strip: "40 18px", outside: "" }], ["14-phone-light", 390, 844, "light", [], { fill: LIGHT, card: null, strip: "40 18px", outside: "" }],
 			["19-sheet-phone-dark", 390, 844, "dark", [sheet], { sheet: "58 | 52 | 50 14px | 48 12px", option: "12px 12px 14px", outside: "" }],
 			["19-sheet-phone-light", 390, 844, "light", [sheet], { sheet: "58 | 52 | 50 14px | 48 12px", outside: "" }],
 			["19-sheet-long-phone-dark", 390, 844, "dark", [sheet, sheetNext], { clamped: true, outside: "" }],

@@ -1,6 +1,6 @@
 /**
- * Apple v2 question dock in real headless Chrome: `tests/fixtures/sessions-chat-v2-browser.ts --stage apple-v2-dock` serves
- * the built app with two open asks (one long) and fails on any box off the design (screens 00, 08, 09, 14, 19).
+ * Apple v2 question dock in real headless Chrome: `tests/fixtures/sessions-chat-v2-browser.ts --stage apple-v2-dock`
+ * serves the built app with two open asks (one long) and fails on any box off the design (screens 00, 08, 09, 14, 19).
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -15,9 +15,10 @@ const CHROME = "/usr/bin/google-chrome";
 type Shot = { file: string; overflow: number; dock: { outside: string; card: string | null; strip: string | null; sheet: string | null } };
 
 // Scenario: the dock, its minimized strip and the phone's question sheet keep the design's boxes with long text
-//   Given two open asks, the second over 180 characters, and a long option label   When the chat opens at 1440×900 and 390×844
+//   Given two open asks, the second over 180 characters, and a long option label
+//   When the chat opens at 1440×900 and 390×844
 //   Then the dock card, options and Answer match the design; the long question clamps; the phone shows the strip,
-//   and its sheet sits 58 px down with the design's header, field and Answer; nothing scrolls sideways and nothing posts
+//   and its sheet sits 58 px down with the design's header, field and Answer; no sideways scroll, nothing posts
 test("apple-v2-dock: the question dock, strip and sheet keep the design's boxes at 1440 and 390, long text included",
 	{ skip: process.env.CI ? "Chrome cannot start as the CI cpci user (sandbox, crashpad); run locally: npm run test:one -- tests/e2e/viewer-apple-v2-dock.test.ts"
 		: existsSync(CHROME) ? false : `no Chrome at ${CHROME}`, timeout: 300_000 }, async (t) => {

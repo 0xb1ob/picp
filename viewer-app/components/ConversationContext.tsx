@@ -23,7 +23,7 @@ function Clock({job}: {job: ViewerJob | undefined}) {
   {limit !== null && limit > 0 && <progress aria-label="Wall clock" max="100" value={percent(spent, limit)}/>}</span>;
 }
 
-/** The live workers, joined to `/api/jobs` by exact id; nothing the record lacks is shown as a value. Asks live in the dock. */
+/** The live workers, joined to `/api/jobs` by exact id; nothing unrecorded shows as a value. Asks live in the dock. */
 function Body({live, selection, jobs, jobsError, onClose, onJob, onJobs}: ContextProps) {
  return <>
   <header class="workspace-context-head">

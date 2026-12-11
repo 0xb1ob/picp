@@ -20,7 +20,8 @@ const typing = (target: EventTarget | null) => !!(target as Element | null)?.clo
 interface Props { asks: AwaitingDetail[]; control: ControlView | undefined; answering: Answering; current: boolean }
 
 /** One ask's question, context and option radios; `sheet` is the phone's stacked layout. */
-function Question({ask, picked, off, current, sheet, onPick}: {ask: AwaitingDetail; picked: string | undefined; off: boolean; current: boolean; sheet: boolean; onPick: (label: string) => void}) {
+function Question({ask, picked, off, current, sheet, onPick, onAnswer}: {ask: AwaitingDetail; picked: string | undefined; off: boolean; current: boolean; sheet: boolean;
+ onPick: (label: string) => void; onAnswer: (label: string) => void}) {
  const [more, setMore] = useState(false), [why, setWhy] = useState(false);
  const lines = contextLines(ask), long = ask.question.length > LONG_QUESTION;
  const Heading = sheet ? "h2" : "h3";
@@ -34,7 +35,8 @@ function Question({ask, picked, off, current, sheet, onPick}: {ask: AwaitingDeta
   {why && <ul class="question-dock-context">{lines.map((line, i) => <li key={i}>{line}</li>)}</ul>}
   {!current && <small class="question-dock-history" role="note">Open now; answer from the latest transcript, not this older file.</small>}
   <div class="question-dock-options" role="radiogroup" aria-label="Answers">{ask.options.map((option, i) => <button key={option.label} type="button" role="radio"
-   aria-checked={option.label === picked} class="question-dock-option" disabled={off} onClick={() => onPick(option.label)}>
+   aria-checked={option.label === picked} class="question-dock-option" disabled={off} onClick={() => onPick(option.label)}
+   onKeyDown={event => { if (event.key === "Enter" && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); onAnswer(option.label); } }}>
    <span class="question-dock-radio" aria-hidden="true"/>
    <span class="question-dock-option-text"><b>{option.label}{option.label === ask.recommendation && <i>Suggested</i>}</b>{option.consequence}</span>
    {i < 9 && <kbd>{i + 1}</kbd>}
@@ -42,11 +44,11 @@ function Question({ask, picked, off, current, sheet, onPick}: {ask: AwaitingDeta
  </>;
 }
 
-/** The phone's question sheet: a modal bottom sheet over the chat, Escape and the backdrop close it. */
-function Sheet({label, onClose, children}: {label: string; onClose: () => void; children: ComponentChild}) {
+/** The phone's question sheet: a modal bottom sheet; Escape and the backdrop close it, focus back on `opener`. */
+function Sheet({label, opener, onClose, children}: {label: string; opener: HTMLElement | null; onClose: () => void; children: ComponentChild}) {
  const dialog = useRef<HTMLDialogElement>(null);
  useLayoutEffect(() => {
-  const opener = document.activeElement as HTMLElement | null, element = dialog.current!;
+  const element = dialog.current!;
   element.showModal();
   return () => { element.close(); if (opener?.isConnected) opener.focus(); };
  }, []);
@@ -64,6 +66,8 @@ function Sheet({label, onClose, children}: {label: string; onClose: () => void; 
 export function QuestionDock({asks, control, answering, current}: Props) {
  const [index, setIndex] = useState(0), [min, setMin] = useState(false), [sheet, setSheet] = useState(false), [other, setOther] = useState(false);
  const [picks, setPicks] = useState<Record<string, string>>({}), [drafts, setDrafts] = useState<Record<string, string>>({});
+ // The strip's Answer, recorded from the click: iOS Safari does not focus a tapped button.
+ const opener = useRef<HTMLElement | null>(null);
  // The sheet is a phone surface: crossing to 900 px closes it, as the Context sheet does.
  useEffect(() => {
   if (!sheet || typeof matchMedia !== "function") return;
@@ -77,24 +81,25 @@ export function QuestionDock({asks, control, answering, current}: Props) {
  const pick = (label: string) => { if (!off) setPicks(all => ({...all, [ask.id]: label})); };
  // No disabled check here: the shared in-flight hold alone refuses a second click that lands before a re-render.
  const answer = () => { if (current && picked !== undefined) answering.answer(ask, picked); };
+ // Enter on an option answers that option, never an earlier pick.
+ const answerWith = (label: string) => { if (off || !current) return; pick(label); answering.answer(ask, label); };
  const go = (to: number) => { setIndex(Math.max(0, Math.min(n - 1, to))); setOther(false); };
  const keys = (event: KeyboardEvent) => {
   if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || typing(event.target)) return;
   const option = /^[1-9]$/.test(event.key) ? ask.options[Number(event.key) - 1] : undefined;
   if (option) { event.preventDefault(); pick(option.label); }
-  else if (event.key === "Enter" && (event.target as Element | null)?.getAttribute?.("role") === "radio") { event.preventDefault(); answer(); }
  };
  const draft = drafts[ask.id] ?? "";
  const own = () => <button type="button" class="question-dock-own" aria-haspopup="dialog" disabled={off} onClick={() => { if (!off) setOther(true); }}>Or type your own answer</button>;
  const otherAnswer = other && <OtherAnswer ask={ask} text={draft} disabled={off} onText={text => setDrafts(all => ({...all, [ask.id]: text}))}
   onClose={() => setOther(false)} onSend={() => { answering.reply(ask, draft); setOther(false); }}/>;
  const send = (extra: string) => <button type="button" class={`question-dock-send${extra}`} disabled={off || picked === undefined} onClick={answer}>Answer “{picked}”</button>;
- const question = (inSheet: boolean) => <Question key={ask.id} ask={ask} picked={picked} off={off} current={current} sheet={inSheet} onPick={pick}/>;
+ const question = (inSheet: boolean) => <Question key={ask.id} ask={ask} picked={picked} off={off} current={current} sheet={inSheet} onPick={pick} onAnswer={answerWith}/>;
  return <section class={min ? "question-dock question-dock-min" : "question-dock"} aria-label="Questions for you" onKeyDown={keys}>
   <div class="question-dock-strip">
    <b class="question-dock-count"><Icon name="question" size={15}/>{counted(n)}</b>
    <span class="question-dock-strip-text">{ask.question}</span>
-   <button type="button" class="question-dock-open" onClick={() => { if (wide()) setMin(false); else setSheet(true); }}>Answer</button>
+   <button type="button" class="question-dock-open" onClick={event => { if (wide()) setMin(false); else { opener.current = event.currentTarget; setSheet(true); } }}>Answer</button>
    <button type="button" class="question-dock-icon question-dock-expand" aria-label="Expand questions" onClick={() => setMin(false)}><Icon name="expand" size={15}/></button>
   </div>
   <div class="question-dock-card"><div class="question-dock-body">
@@ -115,7 +120,7 @@ export function QuestionDock({asks, control, answering, current}: Props) {
    </div>
    {!sheet && <AnswerLine ask={ask} control={control} answering={answering}/>}
   </div>{!sheet && own()}{!sheet && otherAnswer}</div>
-  {sheet && <Sheet label={`Question ${i + 1} of ${n}`} onClose={() => { setSheet(false); setOther(false); }}>
+  {sheet && <Sheet label={`Question ${i + 1} of ${n}`} opener={opener.current} onClose={() => { setSheet(false); setOther(false); }}>
    <header class="question-sheet-head">
     <button type="button" onClick={() => { setSheet(false); setOther(false); }}>Close</button>
     <b>Question {i + 1} of {n}</b>

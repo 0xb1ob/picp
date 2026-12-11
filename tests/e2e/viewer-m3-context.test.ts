@@ -181,10 +181,11 @@ test("M3-dock-pager: the dock counts and pages the open asks, keeps its question
 	assert.deepEqual(answers(tab).map((r) => JSON.parse(r.body!).label), ["Yes"], "the shown ask's picked option answers");
 });
 
-// Scenario: the dock sends one answer, never two; number keys pick only inside the dock
-//   Given an open ask in the dock   When "2" is pressed on an option   Then Hold is picked; a "1" typed in the composer picks nothing
-//   When Answer is clicked twice before a re-render   Then one answer request posts, every option is held, the line says so
-test("M3-dock-answer: number keys pick inside the dock only; two Answer clicks before a re-render send one answer, never two", { timeout: 180_000 }, async (t) => {
+// Scenario: the dock sends one answer, never two; number keys pick only inside the dock; Enter answers its own option
+//   Given an open ask in the dock   When "2" is pressed on an option   Then Hold is picked
+//   And a "1" typed in the composer picks nothing; "1" in the dock picks Merge now again
+//   When Enter is pressed on Hold, then Answer is clicked, before a re-render   Then one answer posts, labelled Hold
+test("M3-dock-answer: number keys pick inside the dock only; Enter on an option answers that option once, never the earlier pick", { timeout: 180_000 }, async (t) => {
 	const d = await start(t);
 	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
 	browserShims(t, tab);
@@ -197,15 +198,17 @@ test("M3-dock-answer: number keys pick inside the dock only; two Answer clicks b
 	tab.key(await tab.find(".operator-composer textarea"), "1");
 	await new Promise((done) => setTimeout(done, 50));
 	assert.deepEqual([checked(tab), tab.$(".question-dock-send")!.textContent], [["Hold"], "Answer “Hold”"], "the composer's keys never pick");
-	// Both clicks land before a re-render (linkedom fires a disabled button's listener too): only the shared
-	// in-flight guard refuses the second. Negative control: removing that guard posts two answers here.
+	tab.key(merge, "1");
+	await until(() => checked(tab), (c) => c[0] === "Merge now", "the 1 key in the dock");
+	// Enter on Hold, then Answer (still "Merge now"), both before a re-render; linkedom fires a disabled button's
+	// listener too. Negative controls: Enter sending the earlier pick posts Merge now; no in-flight guard posts two.
 	const send = tab.$(".question-dock-send")!;
-	tab.click(send);
+	assert.equal(tab.key(await radio(tab, "Hold"), "Enter").defaultPrevented, true, "Enter on an option is the dock's");
 	tab.click(send);
 	await until(() => answers(tab).length, (n) => n > 0, "the answer request");
 	await new Promise((done) => setTimeout(done, 200));
 	const held = [...tab.$$(".question-dock-card .question-dock-option"), send].every((b) => b.hasAttribute("disabled"));
-	assert.deepEqual([answers(tab).map((r) => JSON.parse(r.body!).label), held], [["Hold"], true], "one answer, every option held");
+	assert.deepEqual([answers(tab).map((r) => JSON.parse(r.body!).label), held], [["Hold"], true], "one answer, the focused option's own; every option held");
 	assert.match(tab.$(".question-dock-card [role=status]")?.textContent ?? "", /the options close when the session records/, "the dock says it is on its way");
 });
 
@@ -256,7 +259,7 @@ const held = (tab: Tab) => tab.$$(".question-dock-option, .question-dock-own").e
 // Scenario: the dock's "Or type your own answer" sends a typed reply tied to its ask, from a centered modal
 //   Given an open ask in the dock   When "Or type your own answer" opens the modal and only blanks are typed
 //   Then Send is refused; Escape with text asks first and a declined confirm keeps the modal and the inspector
-//   When Ctrl+Enter sends a two-line reply   Then one message posts "<ask-id>: <text>", the modal closes, the dock locks
+//   When Ctrl+Enter sends a two-line reply   Then one message posts "<ask-id>: <text>", the modal closes, dock locks
 test("M3-dock-other: own answer opens a modal; blanks never send, Escape confirms, Ctrl+Enter sends the reply and locks the dock", { timeout: 180_000 }, async (t) => {
 	const d = await dashboard(t, { at: new Date(NOON).toISOString(), seed: (stateDir: string, home: string) => seed(stateDir, home) });
 	const session = await operatorSession(t, d.stateDir);
@@ -295,8 +298,8 @@ test("M3-dock-other: own answer opens a modal; blanks never send, Escape confirm
 	assert.match(text, new RegExp(`^${ask!.id}: Hold until Friday\\nthen merge\\n\\n\\[cp-dashboard dc-.* — from the dashboard\\]$`));
 });
 
-// Scenario: on a phone the dock is a strip that opens the question sheet; a failed reply re-enables it and keeps the text
-//   Given a phone and a session whose handoff fails   When the strip's Answer opens the sheet and the modal opens over it
+// Scenario: on a phone the dock's strip opens the question sheet; a failed reply re-enables it and keeps the text
+//   Given a phone and a session whose handoff fails   When the strip's Answer opens the sheet, the modal over it
 //   Then the textarea has focus and an empty Escape closes only the modal, focus back on its button
 //   When a reply is sent and fails   Then the sheet shows the failure, re-enables, and the modal reopens with the text
 //   When Escape closes the sheet   Then focus is back on the strip's Answer

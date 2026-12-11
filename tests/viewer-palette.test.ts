@@ -105,7 +105,7 @@ test("amber and coral only on open human decisions and CI that is red", () => {
  assert.equal(allowed(".workspace-badge"), false);
  assert.equal(allowed(".workspace-context"), false);
 });
-/** The design ask fill paints the question dock (card and minimized strip) alone, never a generic context or job surface. */
+/** The design ask fill paints the question dock (card and strip) alone, never a generic context or job surface. */
 test("the ask-card token paints only the question dock", () => {
  const root = join(REPO_ROOT, "viewer-app");
  const owners = files(root).filter(path => path.endsWith(".css")).flatMap(path => painted(readFileSync(path, "utf8"))
