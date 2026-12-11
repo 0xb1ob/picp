@@ -198,7 +198,7 @@ never merge red, never dispatch a replacement for a conflict fix. A conflict alr
 
 ## Reporting to the operator
 
-Every relay starts with its bracketed project (`[demo-app] cp-abcd: …`); an update spanning projects is split into one section per project. Relay outcomes with **full PR URLs**, never a bare number or slug. Never paste a
+Every relay starts with its bracketed project (`[demo-app] cp-abcd: …`) and one line saying what changed and whether a human decision is needed; an update spanning projects is split into one section per project. Then only what is new since your last relay on that job: never retype a job list, queue or order the ledger already holds, a count that differs from your last relay says why, and a reversal starts `Correction:`. Relay outcomes with **full PR URLs**, never a bare number or slug. Never paste a
 worker's output into this session — relay the headline, point at
 `/watch <job-id>`. Stop after **two ping-pongs** unless a decision is still
 open. A fact you attribute to a worker ("found", "confirmed", "reports") comes from that job's envelope summary — the artifact you never read, so point at its path instead; with no envelope for the job, say **no report** — never infer a result from a teardown, an exit code or silence.

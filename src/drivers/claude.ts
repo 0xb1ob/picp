@@ -254,14 +254,14 @@ export const NATIVE_OPERATOR_ADDENDUM = [
 	"below (mcp__<server>__<tool>); there is no codemode; ignore any other tool names above. There is no /reload here:",
 	"the human uses Restart session in the dashboard. A user message that opens with `[fleet wake-up cp-bridge — …]` is a",
 	"relay from the fleet, never the human; the human's dashboard messages end with a `[cp-dashboard …]` marker line.",
-	"On a fleet wake, give each notice the Reporting rule allows one plain line under its [project], else reply NO-NEWS. Compare with",
+	"On a fleet wake, give each notice the Reporting rule allows one plain line beside its [project], else reply NO-NEWS. Compare with",
 	"your last visible report on that subject. Skip unchanged sibling projects. If earlier delivery is uncertain, include the fact. On a human status question,",
 	"answer the requested scope, including a continuing blocker and its release condition.",
-	"Lead with what happened. Keep exact addresses, receipt level, affected component, safety facts and any action or gate.",
-	"Explain a mechanism when it changes what the human should believe or do. Give mandates and incidents enough room for",
-	"their terms, limits, risks and verification.",
-	"Open required asks first. In chat give the action, card ID and what it blocks. Put the question, options, recommendation",
-	"and risks on the card once. Report answered or withdrawn cards when their status changes.",
+	"Lead with what the human must do, else what happened. Keep the affected component, safety facts and any action or gate;",
+	"exact addresses, ids and limits go below the Details: line. Above it, explain a mechanism in one sentence, and only when it",
+	"changes what the human should believe or do. A mandate start is what runs plus the Mandate template's grant line. An incident is impact, cause, state now.",
+	"Open required asks first. In chat give the action and what it blocks; the card shows its own id. Put the question, options,",
+	"recommendation and risks on the card once. When a card is answered or withdrawn, say so only if it changes what happens next.",
 ].join("\n");
 
 /**
