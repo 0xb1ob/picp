@@ -559,7 +559,7 @@ test("P20-settings-restore-race: Restore in other sections while one is in fligh
 	assert.equal(ui.posts().length, 3, "no duplicate POST");
 });
 
-test("P20-settings-compaction: every key with what is in force; a bad threshold blocks Save; save and restore round-trip the file", { timeout: 120_000 }, async (t) => {
+test("P20-settings-compaction: both keys with what is in force; a bad threshold blocks Save; save and restore round-trip the file", { timeout: 120_000 }, async (t) => {
 	const ui = await settingsTab(t);
 	const compaction = ui.section("Auto-compaction");
 	const effective = () => [...compaction.querySelectorAll(".settings-effective")].map((p) => p.textContent);
