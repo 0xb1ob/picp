@@ -47,7 +47,7 @@ function WorkingLine({status}: {status: ControlView["status"]}) {
  * The Full transcript's composer, into the running operator session. One rounded box (chat v2): the growing textarea
  * over attach, Options, busy ⋯ (steer, confirm-tap abort) and send; one row below 900 px. Up to 8 attachments.
  */
-export function OperatorComposer({control, draft, reference, chat}: {control:ControlView; draft?:string; reference?:string; chat?:ComposerMenuContext | null}) {
+export function OperatorComposer({control, draft, reference, chat, working = true}: {control:ControlView; draft?:string; reference?:string; chat?:ComposerMenuContext | null; working?:boolean}) {
  // A reference link (composerHref) keeps saved text: its draft is only a suggestion for an empty composer.
  const linked = useMemo(() => parseReference(reference), [reference]);
  const [text,setText] = useState(linked ? "" : (draft ?? "").slice(0, CONTROL_TEXT_MAX));
@@ -223,7 +223,8 @@ export function OperatorComposer({control, draft, reference, chat}: {control:Con
   onDrop={e => { if (!upload || sending || !e.dataTransfer?.files.length) return; e.preventDefault(); attach([...e.dataTransfer.files]); }}>
   <p class={ready && status.running ? "operator-composer-state operator-composer-state-ready" : "operator-composer-state"}>{controlLine(status)}</p>
   <StartSession control={control}/>
-  {busy && <WorkingLine status={status}/>}
+  {/* The transcript's working block (Apple v2) takes this line's place wherever it renders. */}
+  {busy && working && <WorkingLine status={status}/>}
   {ready && attachments.length > 0 && <ul class="operator-composer-attachments" aria-label="Attachments">
    {attachments.map(a => <li key={a.key} class={a.state === "failed" ? "operator-composer-attachment-failed" : a.text ? "operator-composer-file" : undefined}>
     {a.state === "ready" && a.id ? a.text ? <span class="operator-composer-file-name">{a.name}<small>{attachmentSize(a.bytes)}</small></span> : <img class="operator-composer-thumb" src={uploadUrl(a.id)} alt={a.name || "Attached image"}/> : <span class="operator-composer-attachment-state" role={a.state === "failed" ? "alert" : undefined}>{a.state === "failed" ? a.reason : "Uploading…"}</span>}
