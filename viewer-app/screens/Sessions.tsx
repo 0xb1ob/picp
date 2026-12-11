@@ -3,7 +3,7 @@ import { type ComponentChild, createContext } from "preact";
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { matchesSelection, type ProjectSelection, selectionHash, selectionValue } from "../project-filter.ts";
 import type { ContextUsage, SessionEntry, SessionsResponse } from "../../src/viewer/api-types.ts";
-import { contextText, tokens } from "../components/ContextChip.tsx";
+import { contextText } from "../components/ContextChip.tsx";
 import { modelText } from "../../src/viewer/model-text.ts";
 import { elapsed, jobSuffix, stamp, time } from "../format.ts";
 import { jobHref, jobTranscriptHref, newTab, sessionHref } from "../routes.ts";
@@ -62,16 +62,24 @@ function ctxTitle(u: ContextUsage): string {
  return [`${full(u.tokens)} tokens used`, c !== null ? `compaction at ${full(u.compact_at!)} (${c}%)` : null,
   u.window !== null && u.percent !== null ? `model max ${full(u.window)} (${Math.round(u.percent)}%)` : u.reason].filter(Boolean).join(" · ");
 }
-/**
- * The context percent alone (`16%`), or with `label` the header's `ctx 4% of compact · 3% of 200K`; full figures
- * sit in its title.
- */
+/** The header's share: of the compaction threshold when known, else of the model window. */
+const headerPct = (u: ContextUsage): number | null => compactPct(u) ?? (u.percent !== null ? Math.round(u.percent) : null);
+/** The context percent alone (`16%`), or with `label` the header's `36% context`; full figures sit in its title. */
 function CtxPct({usage,label=false}: {usage:ContextUsage | null | undefined;label?:boolean}) {
  if (!usage) return null;
- const c = label ? compactPct(usage) : null;
- const parts = [c !== null ? `${c}% of compact` : null, usage.percent !== null ? `${Math.round(usage.percent)}%${label ? ` of ${tokens(usage.window!)}` : ""}` : null].filter(Boolean);
- const text = parts.length === 0 ? "ctx n/a" : `${label ? "ctx " : ""}${parts.join(" · ")}`;
+ const pct = label ? headerPct(usage) : usage.percent !== null ? Math.round(usage.percent) : null;
+ const text = pct === null ? "ctx n/a" : label ? `${pct}% context` : `${pct}%`;
  return <span class={`session-ctx ctx-${usage.level ?? "unknown"}`} title={ctxTitle(usage)}>{text}</span>;
+}
+/** Apple v2 context ring (design `.ctx`): an r=6 arc drawn by SVG attributes, so the CSP needs no style attribute. */
+const RING = 2 * Math.PI * 6;
+function CtxRing({usage}: {usage:ContextUsage | null | undefined}) {
+ if (!usage) return null;
+ const pct = headerPct(usage);
+ return <span class="session-ctx-ring"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+  <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-opacity=".22" stroke-width="2.2"/>
+  {pct !== null && <circle class="session-ctx-arc" cx="8" cy="8" r="6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-dasharray={`${(Math.min(pct,100)/100*RING).toFixed(1)} ${RING.toFixed(1)}`}/>}
+ </svg><CtxPct usage={usage} label/></span>;
 }
 const workerPhase = (w: Worker): string => w.run_phase ?? "no run status";
 const workerDot = (w: Worker): string => w.phase === "held" || w.phase === "failed" ? w.phase : w.run_phase ?? "unknown";
@@ -259,15 +267,19 @@ function Bubble({entry:e,first,you}: {entry:SessionEntry;first:boolean;you:boole
  // The original toggle always renders the untouched entry; a selection only narrows the split sections.
  const [original, setOriginal] = useState(false), split = e.segments && !original ? visible ?? e.segments : undefined;
  const folded = e.collapsed && !original ? (e.collapsed === "hidden" ? "NO-PROJECT reply" : "original reply (re-sent with project headers)") : undefined;
+ // Apple v2: a dashboard click on an ask is a compact "Answered 14:12 [Keep]" pill; the dc- id moves to a title.
+ const answer = e.dashboard_id && e.ask_id && e.text.startsWith(`${e.ask_id}: `) ? e.text.slice(e.ask_id.length+2) : null;
+ const source = e.dashboard_id ? <span class="session-source" title={`dashboard ${e.dashboard_id}${e.ask_id ? ` · ${e.ask_id}` : ""}`}>{answer !== null ? "Answered" : "From dashboard"}</span> : e.tag && <span>{e.tag}</span>;
  // A group names its author once: later own bubbles keep only their time (the "You" name is screen-reader text).
- const meta = <div class="session-who">{own ? (you || first) && <span class={you ? "session-who-name" : undefined}>{who}</span> : <><span class={`session-avatar${who === "Operator" ? " session-avatar-bot" : ""}`} aria-hidden="true">{initials(who)}</span><span>{who}</span></>}{e.project && <span class="session-project">{e.project}</span>}{e.tag && <span>{e.tag}</span>}{dayKey(e.at) && <time class="session-time" dateTime={e.at}>{time(e.at)}</time>}</div>;
- return <article class={`session-message session-say session-bubble ${own ? "session-own" : "session-other"}${first ? "" : " session-grouped"}`}>
+ const meta = <div class="session-who">{own ? (you || first) && <span class={you ? "session-who-name" : undefined}>{who}</span> : <><span class={`session-avatar${who === "Operator" ? " session-avatar-bot" : ""}`} aria-hidden="true">{initials(who)}</span><span>{who}</span></>}{e.project && <span class="session-project">{e.project}</span>}{source}{dayKey(e.at) && <time class="session-time" dateTime={e.at}>{time(e.at)}</time>}</div>;
+ return <article class={`session-message session-say session-bubble ${own ? "session-own" : "session-other"}${answer !== null ? " session-answer" : ""}${first ? "" : " session-grouped"}`}>
   {!own && first && meta}
-  <div class="session-body">{folded ? <button type="button" class="session-original session-collapsed" aria-expanded={false} onClick={()=>setOriginal(true)}>{folded}</button> : split ? split.map((s,i)=><section key={i} class="session-segment">{s.projects.length > 0 && <span class="session-project">{s.projects.join(", ")}</span>}<Markdown text={s.text} links={e.links} fold={!own}/></section>) : <Markdown text={e.text} links={e.links} fold={!own}/>}{e.segments && !folded && <button type="button" class="session-original" aria-pressed={original} onClick={()=>setOriginal(!original)}>{original ? "Split by project" : "Show original"}</button>}{e.images?.length ? <TranscriptImages ids={e.images}/> : null}{e.files?.length ? <TranscriptFiles ids={e.files} metadata={e.file_metadata}/> : null}{e.skills?.length ? <TranscriptSkills names={e.skills}/> : null}{e.send_id && <code class="session-send">send {e.send_id}</code>}{e.dashboard_id && <code class="session-send">dashboard {e.dashboard_id}{e.ask_id ? ` · ${e.ask_id}` : ""}</code>}</div>
-  {own && meta}
+  {answer !== null && meta}
+  {answer !== null ? <div class="session-body"><p>{answer}</p></div> : <div class="session-body">{folded ? <button type="button" class="session-original session-collapsed" aria-expanded={false} onClick={()=>setOriginal(true)}>{folded}</button> : split ? split.map((s,i)=><section key={i} class="session-segment">{s.projects.length > 0 && <span class="session-project">{s.projects.join(", ")}</span>}<Markdown text={s.text} links={e.links} fold={!own}/></section>) : <Markdown text={e.text} links={e.links} fold={!own}/>}{e.segments && !folded && <button type="button" class="session-original" aria-pressed={original} onClick={()=>setOriginal(!original)}>{original ? "Split by project" : "Show original"}</button>}{e.images?.length ? <TranscriptImages ids={e.images}/> : null}{e.files?.length ? <TranscriptFiles ids={e.files} metadata={e.file_metadata}/> : null}{e.skills?.length ? <TranscriptSkills names={e.skills}/> : null}{e.send_id && <code class="session-send">send {e.send_id}</code>}</div>}
+  {own && answer === null && meta}
  </article>;
 }
-function Entry({entry:e,first=true,you=false}: {entry:SessionEntry;first?:boolean;you?:boolean}) {
+function Entry({entry:e,first=true,you=false,chat=false}: {entry:SessionEntry;first?:boolean;you?:boolean;chat?:boolean}) {
  const trace=e.trace.filter(step=>step.at);
  const clock=clockOf(e);
  const head=e.kind === "tool" && e.text.length > TOOL_TEXT_MAX ? e.text.slice(0,TOOL_TEXT_MAX) : e.text;
@@ -275,6 +287,10 @@ function Entry({entry:e,first=true,you=false}: {entry:SessionEntry;first?:boolea
   {e.kind === "tool" ? <details class="session-tool"><summary>{clock}<code title={e.name ?? undefined}>{e.name === "thinking" ? "think" : e.name}</code><span>{e.summary}</span></summary><pre><Linked text={head} links={e.links} chips={false}/></pre>{head !== e.text && <details class="session-tool-all"><summary>show all</summary><pre><Linked text={e.text.slice(TOOL_TEXT_MAX)} links={e.links} chips={false}/></pre></details>}</details> :
    e.kind === "system" || e.tag === "bridge" ? (e.bridge ? <BridgeNotice entry={e} clock={clock}/> : <Notice entry={e} clock={clock}/>) :
    isBubble(e) ? <Bubble entry={e} first={first} you={you}/> :
+   // The chat's ask cards are design `.qm` rows; the Decisions trace keeps the card below.
+   chat && e.ask ? <article class="session-message session-ask-row"><div class={`session-body${e.ask.state === "open" ? " session-awaiting" : ""}`} title={e.text}>
+    <span class={`session-ask-icon session-ask-icon-${e.ask.state}`} aria-hidden="true">{e.ask.state === "open" ? "?" : e.ask.state === "answered" ? <Icon name="check" size={14}/> : "–"}</span>
+    <p class="session-oneline"><InlineText text={e.text} links={e.links}/></p><TranscriptAsk ask={e.ask}/></div></article> :
    // Ask and decision cards keep their card look.
    <article class="session-message session-notice">
     {clock}<div class={`session-body ${e.tag === "awaiting you" ? "session-awaiting" : ""}`}><div class="session-who"><span>{e.who}</span>{e.tag && <span>{e.tag}</span>}</div><p class={e.ask?.state === "open" ? "session-oneline" : undefined}><InlineText text={e.text} links={e.links}/></p>{e.ask && <TranscriptAsk ask={e.ask}/>}{e.send_id && <code class="session-send">send {e.send_id}</code>}{e.dashboard_id && <code class="session-send">dashboard {e.dashboard_id}{e.ask_id ? ` · ${e.ask_id}` : ""}</code>}</div>
@@ -384,7 +400,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const rowList=rows(visible,dayStarts(visible,null),order);
  // Tools on, every row stands alone: rollups fold relay turns only in the chat view of the operator transcript.
  const renderRows=(list:SessionEntry[],prev:string | null)=>{const days=dayStarts(list,prev), base=rows(list,days,order), rl=data.transcript === true && !showTools ? rollups(base,days,order,data.pr_chips ?? {}) : base, st=groupStarts(rl,days);
- const node=(row:Row):ComponentChild=>row.kind === "entry" ? <Entry key={row.entry.id} entry={row.entry} first={st.has(row.entry.id)} you={data.selected === "you"}/> : row.kind === "steps" ? <Steps key={row.key} row={row} open={showTools || openRuns.includes(row.key)} onToggle={showTools ? undefined : ()=>toggleRun(row.key)} onTranscript={toTranscript}/> : <RelayRollup key={row.key} row={row} render={node} onTranscript={toTranscript}/>;
+ const node=(row:Row):ComponentChild=>row.kind === "entry" ? <Entry key={row.entry.id} entry={row.entry} first={st.has(row.entry.id)} you={data.selected === "you"} chat={data.transcript === true}/> : row.kind === "steps" ? <Steps key={row.key} row={row} open={showTools || openRuns.includes(row.key)} onToggle={showTools ? undefined : ()=>toggleRun(row.key)} onTranscript={toTranscript}/> : <RelayRollup key={row.key} row={row} render={node} onTranscript={toTranscript}/>;
  return rl.flatMap(row=>{
   const head=rowHead(row), label=days.get(head.id);
   return label ? [dayPill(head.id,head.at,label),node(row)] : [node(row)];
@@ -446,7 +462,8 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
    <SessionBar data={data} control={control} context={context} toolCalls={toolCalls} showTools={showTools} hiddenTools={hiddenTools} onTools={toggleTools} activity={activity} showActivity={showActivity} onActivity={toggleActivity} state={state} conversations={workspace.conversations}/>
    {/* One compact row: identity and actions from 900 px; on a phone the live/ask strip and the same actions. */}
    <header class="session-heading">{data.selected !== "workers" && <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>}
-    <div class="session-heading-id"><strong>{data.selected === "you" && data.transcript === true ? "Operator" : data.title}</strong><span class="session-heading-state"><span class={`session-dot session-dot-${state.dot}`}/><span>{state.text}</span><DriverBadge driver={selectedDriver(data)}/><CtxPct usage={context} label/></span></div>
+    <div class="session-heading-id"><strong>{data.selected === "you" && data.transcript === true ? "Operator" : data.title}</strong><span class="session-heading-state"><span class={`session-dot session-dot-${state.dot}`}/><span>{state.text}</span><DriverBadge driver={selectedDriver(data)}/></span></div>
+    <CtxRing usage={context}/>
     {data.selected === "you" && data.transcript !== true && <p>Trace a decision: parent’s question → operator’s answer → the message you saw.</p>}
     {filterable && <div class="session-strip"><span class="session-strip-run" aria-hidden="true"/><span class="session-strip-count">{working.length ? `${working.length} working` : "none working"}</span>{working[0] && <span class="session-strip-job" title={working[0].id}>· {jobSuffix(working[0].id)}{stripClock !== null && ` · ${elapsed(stripClock)}`}</span>}
      {open.length > 0 && <><span class="session-strip-sep" aria-hidden="true"/><span class="workspace-badge workspace-badge-ask">{open.length}</span><span class="session-strip-what"> asked you</span></>}</div>}
@@ -454,7 +471,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
    {control?.pending_error && <p class="session-warning" role="status" aria-live="polite" aria-atomic="true">{control.pending_error}</p>}
    {control?.pending && <p class="session-pending-live" aria-live="polite" aria-atomic="true">{pending.length ? pending.map(send=>`Message at ${time(send.at)}: ${send.state}${send.reason ? `, ${send.reason}` : ""}`).join(". ") : "No pending messages"}</p>}
    <div class="session-transcript" role="region" aria-label="Transcript" ref={scroller} onScroll={()=>{const el=scroller.current; if(el){follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<48; setAtBottom(follow.current);}}}>
-    <div class="session-entries"><PrChips.Provider value={data.pr_chips ?? {}}><VisibleSections.Provider value={picked.sections}>{data.warnings.map(w=><p class="session-warning" role="alert" key={w}>{w}</p>)}{control?.status && !("error" in control.status) && control.status.sends_error && <p class="session-warning" role="alert">Queued messages unavailable: {control.status.sends_error}</p>}{data.truncated && <p class="session-empty">Recent entries only</p>}{!data.entries.length && !pending.length && <p class="session-empty">No recorded entries</p>}{data.entries.length > 0 && !shown.length && selection && <p class="session-empty" role="status">{"project" in selection ? `No loaded entries for ${selection.project}` : "No untagged loaded entries"}</p>}{renderRows(visible,null)}{live && <article class="session-message session-say session-bubble session-other session-live-reply" aria-live="polite" aria-label="Operator reply in progress"><div class="session-body"><Markdown text={live}/></div></article>}{pending.flatMap(send=>{const label=pendingDays.get(send.key), node=<PendingBubble key={send.key} send={send} position={queued.indexOf(send)+1} total={queued.length} control={control!} viewing={data.operator_session ?? null} truncated={data.truncated === true}/>; return label ? [dayPill(send.key,send.at,label),node] : [node];})}</VisibleSections.Provider></PrChips.Provider></div>
+    <div class="session-entries"><PrChips.Provider value={data.pr_chips ?? {}}><VisibleSections.Provider value={picked.sections}>{data.warnings.map(w=><p class="session-warning" role="alert" key={w}>{w}</p>)}{control?.status && !("error" in control.status) && control.status.sends_error && <p class="session-warning" role="alert">Queued messages unavailable: {control.status.sends_error}</p>}{data.truncated && <p class="session-empty">Recent entries only</p>}{!data.entries.length && !pending.length && <p class="session-empty">No recorded entries</p>}{data.entries.length > 0 && !shown.length && selection && <p class="session-empty" role="status">{"project" in selection ? `No loaded entries for ${selection.project}` : "No untagged loaded entries"}</p>}{renderRows(visible,null)}{filterable && !history && data.open_asks?.length === 0 && shown.length > 0 && !pending.length && !live && <p class="session-clear" role="status"><Icon name="check" size={14}/>Nothing needs you</p>}{live && <article class="session-message session-say session-bubble session-other session-live-reply" aria-live="polite" aria-label="Operator reply in progress"><div class="session-body"><Markdown text={live}/></div></article>}{pending.flatMap(send=>{const label=pendingDays.get(send.key), node=<PendingBubble key={send.key} send={send} position={queued.indexOf(send)+1} total={queued.length} control={control!} viewing={data.operator_session ?? null} truncated={data.truncated === true}/>; return label ? [dayPill(send.key,send.at,label),node] : [node];})}</VisibleSections.Provider></PrChips.Provider></div>
     {!atBottom && <div class="session-new-wrap"><button class="session-new" type="button" aria-label="Jump to the newest entries" onClick={()=>{scrollToEnd();follow.current=true;setAtBottom(true);}}><Icon name="down" size={16}/>Jump to latest</button></div>}
    </div>
    {data.transcript === true && control && <OperatorComposer control={control} draft={draft} reference={reference} chat={workspace.composer}/>}

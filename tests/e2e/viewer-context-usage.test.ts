@@ -128,9 +128,9 @@ test("P19-ctx-compact: the header shows the compaction threshold's share beside 
 		const ctx = await tab.find(".session-heading .session-ctx");
 		return [ctx.textContent, ctx.getAttribute("title")];
 	};
-	assert.deepEqual(await heading(), ["ctx 12% of compact · 6% of 100K", "6,000 tokens used · compaction at 50,000 (12%) · model max 100,000 (6%)"]);
+	assert.deepEqual(await heading(), ["12% context", "6,000 tokens used · compaction at 50,000 (12%) · model max 100,000 (6%)"]);
 	write(settings(at.stateDir), { driver: "claude" });
-	assert.deepEqual(await heading(), ["ctx 4% of compact · 6% of 100K", "6,000 tokens used · compaction at 150,000 (4%) · model max 100,000 (6%)"]);
+	assert.deepEqual(await heading(), ["4% context", "6,000 tokens used · compaction at 150,000 (4%) · model max 100,000 (6%)"]);
 });
 
 test("P19-ctx-model: the latest model_change and thinking_level_change, else the last assistant model; unknown model explicit, unknown thinking omitted", { timeout: 120_000 }, async (t) => {

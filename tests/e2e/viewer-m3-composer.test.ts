@@ -181,11 +181,11 @@ test("M3-composer-menu: the `/ command` and `@ job` chips prepare commands and a
 	assert.match(raised, /max-height:45dvh;.*padding:6px;background:var\(--raised\);border:1px solid var\(--border\);border-radius:12px;/, "raised, padding 6");
 	// Full match S6 (frame 10): 10 px phone sides, a 370 px menu at 390 (was 14 px, 362); desktop keeps the box's edge.
 	assert.match(raised, /^position:absolute;left:10px;right:10px;/, "phone: 10 px from each side");
-	assert.match(rule(".operator-composer-command-menu,.operator-composer-skills"), /^left:max\(28px,calc\(\(100% - 664px\) ?\/ ?2\)\);right:auto;width:min\(534px,calc\(100% - 56px\)\)$/,
+	assert.match(rule(".operator-composer-command-menu,.operator-composer-skills"), /^left:max\(32px,calc\(\(100% - 656px\) ?\/ ?2\)\);right:auto;width:min\(534px,calc\(100% - 64px\)\)$/,
 		"desktop: the box's left edge, at most 534 px, typed lists included");
 	// Full match S1 (design frame 6): the phone composer's sides are 10 px, inside the transcript's 14 px.
-	assert.match(rule(".operator-composer"), /padding-left:10px;padding-right:10px;padding:12px max\(28px,calc\(\(100% - 664px\) ?\/ ?2\)\) 16px$/,
-		"10 px phone sides; from 900 px the 720 px column's 28 px sides");
+	assert.match(rule(".operator-composer"), /padding-left:10px;padding-right:10px;padding:12px max\(32px,calc\(\(100% - 656px\) ?\/ ?2\)\) 16px$/,
+		"10 px phone sides; from 900 px the 720 px column's 32 px sides (Apple v2 `.col`)");
 	assert.match(rule(".operator-composer-box"), /gap:12px;padding:14px 12px 10px 16px;background:var\(--surface\)/, "the design box's 14/12/10/16 padding");
 	// One focus ring (dc-20261104054137-77cdca05): the box's --focus border, never the global outline on its field too.
 	assert.deepEqual([rule(".operator-composer-box textarea:focus-visible"), rule(".operator-composer-box:focus-within")], ["outline:none", "border-color:var(--focus);border-color:var(--focus)"],
