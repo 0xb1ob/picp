@@ -21,7 +21,8 @@ import { overview } from "../../src/viewer/overview-view.ts";
 
 const STAGES = ["pr1", "pr2", "pr3", "pr4", "pr5", "chips", "rollup", "notice", "m3-transcript", "m3-jobs", "m3-context", "m3-composer", "nav-simplify", "p3-quota", "m3-shell",
 	"m3-fidelity-transcript", "m3-fidelity-surfaces", "m3-fidelity-composer", "full-match-shell", "full-match-transcript", "full-match-jobs", "full-match-log", "full-match-status",
-	"full-match-diff", "full-match-commands", "project-sidebar", "reports-cards", "settings-cli", "settings-models", "working-line"];
+	"full-match-diff", "full-match-commands", "project-sidebar", "reports-cards", "settings-cli", "settings-models", "working-line",
+	"apple-v2-tokens"];
 const { values: args } = parseArgs({ options: { stage: { type: "string" }, chrome: { type: "string", default: "/usr/bin/google-chrome" }, out: { type: "string" } } });
 if (!args.stage || !STAGES.includes(args.stage)) throw new Error(`--stage must be one of ${STAGES.join(", ")} (later stages land with their PRs)`);
 if (!args.out) throw new Error("--out <dir> is required");
@@ -38,6 +39,10 @@ const PS = args.stage === "project-sidebar", LONG_PROJECT = "billing-and-invoice
 const S2 = args.stage === "full-match-transcript" || args.stage === "full-match-jobs" || args.stage === "full-match-log" || S5 || S7 || S6 || PS;
 /** Reports card titles: both Reports grids with long titles, plus S3's Jobs list as the unchanged control. */
 const RC = args.stage === "reports-cards";
+/** Apple v2 tokens: the chat at 1440×900 and 390×844, each dark and light, with computed colors and the font stack. */
+const AV = args.stage === "apple-v2-tokens";
+/** `--background` as the shell computes it per scheme preference (Apple v2 light theme). */
+const WIN = { dark: "#1c1c1e", light: "#ffffff" } as const;
 /** Settings models: the pickers' own list read, loading then filled, beside a long saved model pi does not list. */
 const SM = args.stage === "settings-models", LONG_MODEL = "openrouter/vendor-preview-model-with-a-very-long-identifier-2026-11-10";
 const MODEL_IDS = ["anthropic/claude-fable-5-2", "anthropic/claude-haiku-5", "anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5", "openai/gpt-5", "openai/gpt-6.1-sol"];
@@ -522,7 +527,7 @@ try {
 	const loaded = ".session-entries .session-pending";
 	const stage = args.stage!;
 	const SC = stage === "settings-cli";
-	for (const [device, width, height] of RC || SC || SM ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
+	for (const [device, width, height] of RC || SC || SM || AV ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 		for (const theme of ["dark", "light"] as const) {
 			// Scroll only the transcript to the rollup: the card's head sits above the bottom-pinned view.
 			const toRollup: Step = [`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-rollup").getBoundingClientRect().top - t.getBoundingClientRect().top - 48; })()`, "true"];
@@ -537,8 +542,8 @@ try {
 	if (stage === "pr1") {
 		await capture("pr1-overview-light-control-1440x1000", "#overview", 1440, 1000, "light", ".shell");
 		const leak = shots.at(-1) as { background: string };
-		if (leak.background !== "#0d0d0d") throw new Error(`Overview left the dark palette (${leak.background})`);
-	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM) {
+		if (leak.background !== WIN.light) throw new Error(`Overview ignored the light scheme (${leak.background})`);
+	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV) {
 		const wakeRun = ".session-steps:has(.session-bridge)";
 		const notice = `document.querySelector("${wakeRun} .session-notice-line").click()`, pill = `document.querySelector("${wakeRun} > .session-tools").click()`;
 		// Scroll only the transcript: scrollIntoView would also pan the phone's visual viewport.
@@ -626,8 +631,8 @@ try {
 		for (const [device, width, height] of [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 			for (const theme of ["dark", "light"] as const) for (const [id, root] of screens) await capture(`m3-${id}-${device}-${theme}-${width}x${height}`, `#${id}`, width, height, theme, `.shell-main > ${root}`);
 		}
-		const off = (shots as Array<{ file: string; background: string; color_scheme: string }>).filter(s => s.background !== "#0d0d0d" || s.color_scheme !== "dark");
-		if (off.length) throw new Error(`m3: not the dark palette: ${off.map(s => `${s.file} ${s.background} ${s.color_scheme}`).join(", ")}`);
+		const off = (shots as Array<{ file: string; theme: "dark" | "light"; background: string; color_scheme: string }>).filter(s => s.background !== WIN[s.theme] || s.color_scheme !== "light dark");
+		if (off.length) throw new Error(`m3: not the scheme's palette: ${off.map(s => `${s.file} ${s.background} ${s.color_scheme}`).join(", ")}`);
 	}
 	if (stage === "m3-jobs") {
 		// Real clicks and a CDP Ctrl+J (modifiers 2) on the chat; each capture fails on a target under 44 px or off screen.
@@ -798,9 +803,9 @@ try {
 		const shotsB: [string, number, number, Step[]][] = [["desktop", 1440, 1000, []], ["phone", 390, 844, []], ["steps-desktop", 1440, 1000, [open, centre]], ["steps-phone", 390, 844, [open, centre]]];
 		for (const [name, width, height, steps] of shotsB) {
 			await capture(`m3-fidelity-transcript-${name}`, transcript, width, height, "dark", loaded, "bottom", steps);
-			const got = await evaluate(look), want = { reply: "rgba(0, 0, 0, 0) 0px 0px 0px", own: "rgb(42, 42, 42) rgb(237, 237, 237) 16px 16px 4px", text: width < 900 ? "15px/23px" : "14px/22px",
+			const got = await evaluate(look), want = { reply: "rgba(0, 0, 0, 0) 0px 0px 0px", own: "rgb(10, 132, 255) rgb(255, 255, 255) 16px 16px 4px", text: width < 900 ? "15px/23px" : "14px/22px",
 				rail: steps.length ? "rgba(0, 0, 0, 0) 0px 2px 0px 2px 12px solid 2px" : null, row: steps.length ? "28 12.5px/18px" : null,
-				queued: "rgb(22, 22, 22) dashed 1px", failed: "rgb(22, 22, 22) solid 1px", ask: "rgb(22, 22, 22) solid 1px" };
+				queued: "rgb(40, 40, 43) dashed 1px", failed: "rgb(40, 40, 43) solid 1px", ask: "rgb(40, 40, 43) solid 1px" };
 			const off = Object.entries(want).filter(([k, v]) => got[k] !== v).map(([k, v]) => `${k} ${JSON.stringify(got[k])} (want ${JSON.stringify(v)})`);
 			if (off.length) throw new Error(`m3-fidelity-transcript-${name}: ${off.join("; ")}`);
 		}
@@ -818,10 +823,10 @@ try {
 			return [r.left, r.top, r.width, r.height].map(Math.round).join(" ") + " " + getComputedStyle(e).backgroundColor; })()`;
 		const shotsC: [string, number, number, Step[], string, string][] = [
 			// Full match S5: from 900 px the pane and drawer end above the 37 px status footer (`full-match-status`).
-			["log-desktop", 1440, 1000, log, ".workspace-job", "919 0 521 963 rgb(13, 13, 13)"], ["log-phone", 390, 844, log, ".workspace-job", "0 0 390 844 rgb(13, 13, 13)"],
-			["jobs-desktop", 1440, 1000, [jobs], ".workspace-jobs", "579 0 861 963 rgb(22, 22, 22)"], ["jobs-phone", 390, 844, [jobs], ".workspace-jobs", "0 96 390 748 rgb(18, 18, 18)"],
-			["context-phone", 390, 844, [context], ".workspace-context-sheet", "0 96 390 748 rgb(18, 18, 18)"],
-			["conversations-phone", 390, 844, [drawer], ".workspace-sessions", "0 0 317 844 rgb(18, 18, 18)"],
+			["log-desktop", 1440, 1000, log, ".workspace-job", "919 0 521 963 rgb(28, 28, 30)"], ["log-phone", 390, 844, log, ".workspace-job", "0 0 390 844 rgb(28, 28, 30)"],
+			["jobs-desktop", 1440, 1000, [jobs], ".workspace-jobs", "579 0 861 963 rgb(40, 40, 43)"], ["jobs-phone", 390, 844, [jobs], ".workspace-jobs", "0 96 390 748 rgb(35, 35, 37)"],
+			["context-phone", 390, 844, [context], ".workspace-context-sheet", "0 96 390 748 rgb(35, 35, 37)"],
+			["conversations-phone", 390, 844, [drawer], ".workspace-sessions", "0 0 317 844 rgb(35, 35, 37)"],
 		];
 		for (const [name, width, height, steps, selector, want] of shotsC) {
 			await capture(`m3-fidelity-surfaces-${name}`, transcript, width, height, "dark", loaded, "bottom", steps);
@@ -850,8 +855,8 @@ try {
 			// Full match S1: the phone composer is frame 6's rounded box 4 px past the entries' sides (`full-match-shell` phone).
 			["phone", 390, 844, [reply], { composer: "-4 -4 370 8px 6px 6px 14px", avatar: "20x20 inset 34" }],
 			// S6 (frame 10): the phone menu spans the 370 px box, 10 px from the screen edges.
-			["menu-desktop", 1440, 1000, [slash], { menu: "0 534 rgb(27, 27, 27) 6px" }], ["menu-phone", 390, 844, [slash], { menu: "0 370 rgb(27, 27, 27) 6px" }],
-			["ask-desktop", 1440, 1000, [context], { ask: "rgb(31, 26, 18) 12px 12px" }], ["ask-phone", 390, 844, [context], { ask: "rgb(31, 26, 18) 12px 12px" }],
+			["menu-desktop", 1440, 1000, [slash], { menu: "0 534 rgb(49, 49, 53) 6px" }], ["menu-phone", 390, 844, [slash], { menu: "0 370 rgb(49, 49, 53) 6px" }],
+			["ask-desktop", 1440, 1000, [context], { ask: "rgb(40, 40, 43) 12px 12px" }], ["ask-phone", 390, 844, [context], { ask: "rgb(40, 40, 43) 12px 12px" }],
 		];
 		for (const [name, width, height, steps, want] of shotsD) {
 			await capture(`m3-fidelity-composer-${name}`, transcript, width, height, "dark", loaded, "bottom", steps);
@@ -984,7 +989,7 @@ try {
 		const toFocus: Step = [`(() => { const l = document.querySelector(".workspace-jobs-list"); l.scrollTop += document.activeElement.getBoundingClientRect().top - l.getBoundingClientRect().top - 200; })()`, "true"];
 		const toChip: Step = [`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-message a.pr-chip").getBoundingClientRect().top - t.getBoundingClientRect().top - 200; })()`, "true"];
 		const groups = "In flight · 2,With the team · 1,Queued · 1,Done today · 7", cols = "Job,Title / context,Status,Done,Cost";
-		const statuses = "Working,Held,With the team,Queued,Merged #700,Done", tones = "rgb(95, 211, 154) | rgb(147, 180, 245) | rgb(180, 180, 180)";
+		const statuses = "Working,Held,With the team,Queued,Merged #700,Done", tones = "rgb(48, 209, 88) | rgb(10, 132, 255) | rgba(235, 235, 245, 0.66)";
 		// The committed five: desktop, desktop-query, phone, phone-more and pr-chip (dark, picp only).
 		const shotsJ: [string, number, number, Step[], object][] = [
 			["desktop", 1440, 1000, [open], { drawer: "579 0 861 963", one_row: true, query_row: true, pill: "All projects▾", select_shown: 0, segs: "Today11,In flight2", statuses, tones, cols, groups, rows: 9, more: "Show 2 more", outside: "" }],
@@ -1029,7 +1034,7 @@ try {
 			`document.querySelector(".workspace-log-send").getAttribute("href").includes("draft=")`];
 		const ask: Step = [`document.querySelector(".workspace-log-send").click()`, `!!document.querySelector(".evidence-chip")`];
 		const gone: Step = [`fetch("/fixture/report-gone")`, "true"];
-		const tones = "rgb(180, 180, 180)", who = "implementer · fixture-model · high | picp worktree", phone = "Report,Files,Diff,Details";
+		const tones = "rgba(235, 235, 245, 0.66)", who = "implementer · fixture-model · high | picp worktree", phone = "Report,Files,Diff,Details";
 		const desk = "report.md,Files,Diff,Details";
 		const logged = { chat: true, phase: "Working", transcript: true, tones, ring: false, small: "", outside: "" };
 		const readonly = `Read-only. Steer this job from the chat with @${JOB}`;
@@ -1127,7 +1132,7 @@ try {
 		const rest: Step = ["document.activeElement?.blur()", "true"];
 		const update: Step = [`(() => { document.querySelectorAll(".workspace-job .job-transcript .tool-run-solid > button").forEach(b => b.click()); setTimeout(() => document.querySelector(".workspace-log-edit")?.scrollIntoView({ block: "center" }), 0); })()`,
 			`!!document.querySelector(".workspace-log-edit")`];
-		const shas = `base ${diffShas.base} · envelope | head ${diffShas.head} · envelope`, tones = "rgb(95, 211, 154) | rgb(16, 41, 29) | rgb(138, 138, 138) | rgb(27, 27, 27) | rgb(147, 180, 245)";
+		const shas = `base ${diffShas.base} · envelope | head ${diffShas.head} · envelope`, tones = "rgb(48, 209, 88) | rgba(48, 209, 88, 0.14) | rgba(235, 235, 245, 0.58) | rgb(49, 49, 53) | rgb(10, 132, 255)";
 		const meta = `Recorded base...head of ${JOB} in the picp clone; not the live worktree or PR`;
 		// The page's six sockets are held by its streams, so the refusals are probed from here, on the same server.
 		const probes = ["&path=../../etc/passwd", "&rev=HEAD~1", "&id=cp-other"].map(x => `/api/diff?id=${JOB}${x}`).concat(["../x", "HEAD"].map(id => `/api/diff?id=${id}`));
@@ -1194,9 +1199,9 @@ try {
 		const focus: Step = [`document.querySelector(".operator-composer textarea").focus()`, `document.activeElement === document.querySelector(".operator-composer textarea")`];
 		const open: Step = [`(() => { ${JOBS_CHORD}; setTimeout(() => document.activeElement?.blur(), 0); })()`,
 			`!!document.querySelector(".workspace-jobs[open] .workspace-jobs-row") && document.activeElement === document.body`];
-		const commands = "/status,/jobs,/stop", green = "rgb(95, 211, 154)", live = "@cp-transcript-steps-t7ah Working · 9m,@cp-held-review-k2pq Held · 1h 2m";
+		const commands = "/status,/jobs,/stop", green = "rgb(48, 209, 88)", live = "@cp-transcript-steps-t7ah Working · 9m,@cp-held-review-k2pq Held · 1h 2m";
 		const rowsD = `${live},@cp-sessions-v2-m4xq Done 15:47`;
-		const menuD = { menu: "rgb(27, 27, 27) 6px 12px", head: "11px rgb(138, 138, 138) uppercase", commands, rows: "36", inset: 10, chips: "@ job 28,/ command 28", outside: false };
+		const menuD = { menu: "rgb(49, 49, 53) 6px 12px", head: "11px rgba(235, 235, 245, 0.58) uppercase", commands, rows: "36", inset: 10, chips: "@ job 28,/ command 28", outside: false };
 		const refused = "unsupported: this session's cp-bridge predates dashboard commands; restart the session (⋮ → Restart session) or send the text as a message";
 		// Committed: desktop-menu, phone-menu, stop-target, refused, focused-composer, jobs-desktop; prepared-phone measures.
 		const shotsC: [string, number, number, Step[], object][] = [
@@ -1265,6 +1270,15 @@ try {
 		}
 		await capture("reports-cards-jobs-desktop", "#jobs", 1440, 1000, "dark", ".job-row-done");
 		Object.assign(shots.at(-1)!, { jobs: await evaluate(`[".job-row-flight", ".job-row-done"].map(s => Math.round(document.querySelector(s).getBoundingClientRect().height))`) });
+	}
+	if (AV) {
+		const look = `(() => { const own = document.querySelector(".session-own > .session-body"), body = getComputedStyle(document.body);
+			return { body: body.backgroundColor, text: body.color, font: body.fontFamily, scheme: getComputedStyle(document.documentElement).colorScheme,
+				own: own && getComputedStyle(own).backgroundColor, own_text: own && getComputedStyle(own).color }; })()`;
+		for (const [device, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]] as const) for (const theme of ["dark", "light"] as const) {
+			await capture(`apple-v2-tokens-${device}-${theme}-${width}x${height}`, transcript, width, height, theme, ".session-own > .session-body", "bottom");
+			Object.assign(shots.at(-1)!, { tokens: await evaluate(look) });
+		}
 	}
 	if (unexpected.length) throw new Error(`unexpected routes: ${[...new Set(unexpected)].join(", ")}`);
 	writeFileSync(join(out, "manifest.json"), `${JSON.stringify({ stage: args.stage, chrome: version.product, posts, shots }, null, 2)}\n`);

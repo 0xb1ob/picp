@@ -14,10 +14,13 @@ import { activityOn, openTab, until } from "../harness/dashboard.ts";
 const servedCss = async (d: { get(path: string): Promise<{ text: string }> }) => (await d.get(String(/<link rel="stylesheet" href="([^"]+)"/.exec((await d.get("/")).text)?.[1]))).text;
 /** Every declaration the served CSS gives `selector` in `sheet`, in order. */
 const rules = (sheet: string, selector: string) => [...sheet.matchAll(/(?<=^|[{}])([^{}@]+)\{([^{}]*)\}/g)].filter((m) => m[1] === selector).map((m) => m[2]).join(";");
-/** The design's dark roles (new-design-picp-2026-11-01.html), as tokens.css serves them to every screen. */
-const DESIGN = { page: "#0d0d0d", background: "#0d0d0d", nav: "#121212", surface: "#161616", raised: "#1b1b1b", "nav-selected": "#232323",
-	border: "#2a2a2a", divider: "#1e1e1e", text: "#ededed", muted: "#b4b4b4", dim: "#8a8a8a", green: "#5fd39a", "check-background": "#10291d",
-	"check-border": "#1f4a35", coral: "#f2917f", amber: "#f0b35a", blue: "#93b4f5", focus: "#7f9fd8" };
+/** Apple minimal v2 (picp-new-design-2026-12-11.html): the design's dark tokens and the roles tokens.css aliases to them. */
+const DESIGN = { win: "#1c1c1e", side: "#232325", grp: "#28282b", grp2: "#313135", l1: "#f5f5f7", l2: "#ebebf5a8", l3: "#ebebf594", sep: "#ffffff14",
+	acc: "#0a84ff", grn: "#30d158", page: "var(--win)", background: "var(--win)", nav: "var(--side)", surface: "var(--grp)", raised: "var(--grp2)",
+	border: "var(--sep)", divider: "var(--sep)", text: "var(--l1)", muted: "var(--l2)", dim: "var(--l3)", green: "var(--grn)", coral: "#ff453a",
+	amber: "#ff9f0a", blue: "var(--acc)", focus: "var(--acc)" };
+/** The light overrides (the design's `.light`): the window turns white and the accent darkens. */
+const LIGHT = { win: "#ffffff", side: "#f5f5f7", l1: "#1d1d1f", acc: "#0068d9", amber: "#a85600", coral: "#d70015" };
 /** Each screen: its root class, the nav item it lights (desktop, phone) and its desktop section order on an empty home. */
 const SCREENS: Array<[string, string, string, string, string[]]> = [
 	// Full match S1: the current operator chat opens its inspector by default from 900 px.
@@ -34,13 +37,16 @@ const SCREENS: Array<[string, string, string, string, string[]]> = [
 	["#map", "map-screen", "Jobs", "Jobs", ["Select a job or mandate"]],
 ];
 
-test("M3-transcript-theme: one dark palette on Sessions and all eight other screens, light or dark device; layouts and section order kept", { timeout: 180_000 }, async (t) => {
+test("M3-transcript-theme: one token set on Sessions and all eight other screens, dark with a light-scheme block; layouts and section order kept", { timeout: 180_000 }, async (t) => {
 	const d = await viewer(t);
 	const css = await servedCss(d);
 	const root = rules(css, ":root");
-	assert.match(root, /color-scheme:dark/, "the canvas and native controls are dark whatever the device prefers");
+	assert.match(root, /color-scheme:light dark/, "the canvas and native controls follow the device's scheme");
 	for (const [name, hex] of Object.entries(DESIGN)) assert.ok(root.includes(`--${name}: ${hex};`), `design token --${name}: ${hex}`);
-	assert.equal(css.match(/prefers-color-scheme/g), null, "no light-scheme block: a light device gets the same dark palette");
+	assert.equal(css.match(/prefers-color-scheme/g)?.length, 1, "one light-scheme block");
+	const light = rules(css.slice(css.indexOf("@media(prefers-color-scheme:light)")), ":root");
+	for (const [name, hex] of Object.entries(LIGHT)) assert.ok(light.includes(`--${name}: ${hex};`), `light token --${name}: ${hex}`);
+	assert.doesNotMatch(css, /\brgba?\(/, "translucent tokens are 8-digit hex, never rgba");
 	const others = [...css.matchAll(/(?<=^|[{}])([^{}@]+)\{([^{}]*)\}/g)].filter((m) => m[1] !== ":root");
 	assert.deepEqual(others.filter((m) => /(?:^|;)--(?:page|background|nav|surface|raised|border|divider|text|muted|dim|green):/.test(m[2]!)).map((m) => m[1]), [],
 		"no screen redefines a palette role");
@@ -98,7 +104,7 @@ test("M3-transcript-chat: the operator chat keeps its steps pill and cards in a 
 	assert.doesNotMatch(answers.text(), /acknowledg/i);
 });
 
-test("M3-fidelity-transcript: replies are unboxed text, own bubbles neutral, an open run an inline rail; pending sends, asks and relays stay boxed", { timeout: 180_000 }, async (t) => {
+test("M3-fidelity-transcript: replies are unboxed text, own bubbles the accent, an open run an inline rail; pending sends, asks and relays stay boxed", { timeout: 180_000 }, async (t) => {
 	const d = await viewer(t, { seed: (stateDir, home) => {
 		const file = join(home, "pi-sessions", "chat.jsonl");
 		write(file, jsonl([
@@ -110,7 +116,7 @@ test("M3-fidelity-transcript: replies are unboxed text, own bubbles neutral, an 
 	} });
 	const css = await servedCss(d);
 	// Negative control: restoring the raised reply card or the filled steps card (design frames 1, 5, 6, 12) fails here.
-	assert.match(rules(css, ":root"), /--session-you: var\(--border\);--session-you-text: var\(--text\);/, "the own bubble is the neutral palette role");
+	assert.match(rules(css, ":root"), /--session-you: var\(--acc\);--session-you-text: #ffffff;/, "Apple v2: the own bubble is the accent with white text");
 	assert.equal(rules(css, ".session-other>.session-body"), "padding:0;background:transparent;border:0;border-radius:0;max-width:670px", "a reply is unboxed text");
 	assert.match(rules(css, ".session-own>.session-body"), /background:var\(--session-you\);color:var\(--session-you-text\);border:0;border-radius:16px 16px 4px;/);
 	assert.equal(rules(css, ".session-grouped.session-other>.session-body"), "", "a grouped reply has no card radius either");

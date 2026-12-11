@@ -517,7 +517,7 @@ test("P19-transcript-scroll: the transcript stays pinned to the bottom unless sc
 	assert.equal(short!.querySelector(".session-notice-more") === null, true, "nothing to hide, no Show more");
 });
 
-test("P19-transcript-css: phone pills reach 84% and cards the column; desktop one 720 px column, 670 px cards, 72% pills; code and tables scroll inside; one dark palette on every device", { timeout: 120_000 }, async (t) => {
+test("P19-transcript-css: phone pills reach 84% and cards the column; desktop one 720 px column, 670 px cards, 72% pills; code and tables scroll inside; dark and light tokens", { timeout: 120_000 }, async (t) => {
 	const css = await servedCss(await viewer(t));
 	const wide = css.indexOf(".session-entries{max-width:720px"), split = css.lastIndexOf("@media(min-width:900px)", wide);
 	assert.ok(split > 0 && wide > split, "the 720 px column is desktop only");
@@ -540,9 +540,9 @@ test("P19-transcript-css: phone pills reach 84% and cards the column; desktop on
 	assert.match(rules(phone, ".session-transcript"), /flex:1;min-height:0;overflow-y:auto/, "the transcript is the one scroller");
 	assert.match(rules(css, ".operator-composer"), /flex-shrink:0/, "the composer keeps its height at the bottom of the panel");
 	const root = rules(css, ":root");
-	assert.match(root, /color-scheme:dark/, "M3 dark-only: native controls and the canvas stay dark on a light-scheme device");
-	for (const pair of ["--background: #0d0d0d;", "--nav: #121212;", "--raised: #1b1b1b;", "--text: #ededed;", "--dim: #8a8a8a;", "--green: #5fd39a;"]) assert.ok(root.includes(pair), `M3 dark token: ${pair}`);
-	assert.equal(css.match(/prefers-color-scheme/g), null, "no light block in any served stylesheet");
+	assert.match(root, /color-scheme:light dark/, "Apple v2: native controls and the canvas follow the device's scheme");
+	for (const pair of ["--win: #1c1c1e;", "--side: #232325;", "--grp2: #313135;", "--l1: #f5f5f7;", "--l3: #ebebf594;", "--grn: #30d158;"]) assert.ok(root.includes(pair), `Apple v2 dark token: ${pair}`);
+	assert.equal(css.match(/prefers-color-scheme/g)?.length, 1, "one light block, in tokens.css");
 });
 
 // ---- tool calls and bridge notices in the transcript ----------------------------------------------------------------
