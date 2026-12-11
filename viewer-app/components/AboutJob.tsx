@@ -13,12 +13,13 @@ import { Markdown } from "./Markdown.tsx";
 import "./about.css";
 
 type Worker = SessionsResponse["workers"][number];
-/** A worker session's job (Apple v2 screens 04, 16), read exactly as the chat's JobPane reads it; null id reads nothing. */
+/** A worker session's job (Apple v2 screens 04, 16), read exactly as the chat's JobPane reads it;
+ * a null id reads nothing. */
 export const useAboutJob = (id: string | null) => useScreenData<JobResponse>(id ? `/api/job/${encodeURIComponent(id)}` : null, "/api/stream?view=job");
 const mins = (seconds: number) => `${Math.floor(seconds / 60)} min`;
-/** "Running · 14 min": the run's state word, then the job's recorded elapsed time when known. */
+/** "Running · 14 min": the run's state word (else the fleet phase), then the job's recorded elapsed time when known. */
 export function aboutState(w: Worker, job: JobResponse["job"] | undefined): string {
- const run = w.run_phase ?? "no run status", word = run === "working" ? "Running" : run[0]!.toUpperCase() + run.slice(1);
+ const run = w.run_phase ?? w.phase ?? "no run status", word = run === "working" ? "Running" : run[0]!.toUpperCase() + run.slice(1);
  return job?.elapsed_seconds != null ? `${word} · ${mins(job.elapsed_seconds)}` : word;
 }
 const size = (n: number) => n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : `${Math.round(n / 1000)}K`;
@@ -62,7 +63,8 @@ function Body({id, data, error, worker, onClose}: {id: string; data: JobResponse
  </>;
 }
 
-/** The inspector beside the chat from 900 px (`sheet` false) or a modal bottom sheet on a phone; Escape closes the sheet. */
+/** The inspector beside the chat from 900 px (`sheet` false) or a modal bottom sheet on a phone;
+ * Escape closes the sheet. */
 export function AboutJob(props: {id: string; data: JobResponse | null; error: string | null; worker: Worker; sheet: boolean; onClose: () => void}) {
  const dialog = useRef<HTMLDialogElement>(null);
  useLayoutEffect(() => { const el = dialog.current; if (!el) return; el.showModal(); return () => el.close(); }, []);
@@ -71,7 +73,8 @@ export function AboutJob(props: {id: string; data: JobResponse | null; error: st
   onClick={e => { if (e.target === e.currentTarget) props.onClose(); }}><span class="workspace-handle" aria-hidden="true"/><Body {...props}/></dialog>;
 }
 
-/** The phone's About card above the transcript (design `.pabout`): what the job is, then its current step; opens the sheet. */
+/** The phone's About card above the transcript (design `.pabout`): what the job is, then its current step;
+ * it opens the sheet. */
 export function AboutCard({data, onOpen}: {data: JobResponse | null; onOpen: () => void}) {
  const todos = data?.job.todos ?? [], {current, step} = todoStep(todos), now = todos[current];
  return <button type="button" class="about-card" aria-haspopup="dialog" onClick={onOpen}>

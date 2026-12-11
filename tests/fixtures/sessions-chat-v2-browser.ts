@@ -1483,7 +1483,8 @@ try {
 		if (posts.length) throw new Error(`apple-v2-dock sent ${posts.join(", ")}: paging, context, the sheet and a typed draft only read`);
 	}
 	if (WK) {
-		// Design `.insp`/`.ih`/`.stpill`/`.ab h2`/`.plan`/`.kv`/`.brief`/`.rob`/`.pabout`/`.prob`/`.sheet` (picp-new-design-2026-12-11.html).
+		// Design (picp-new-design-2026-12-11.html): `.insp`/`.ih`/`.stpill`/`.ab h2`/`.plan`/`.kv`/`.brief`,
+		// `.rob`/`.pabout`/`.prob`/`.sheet`.
 		// Negative controls: a closed inspector fails `aside`, an unclamped brief `clamped`, a box past its column `inside`.
 		const look = `(() => { const q = s => [...document.querySelectorAll(s)].find(e => e.getClientRects().length) ?? null, cs = s => q(s) && getComputedStyle(q(s));
 			const h = s => q(s) ? Math.round(q(s).getBoundingClientRect().height) : null, txt = s => q(s)?.textContent ?? null, box = q("aside.about-job, dialog.about-job-sheet[open]");

@@ -539,6 +539,8 @@ test("P19-chat-worker-names: grouped own bubbles in a worker view name the autho
 	await tab.waitText(/done/);
 	assert.deepEqual(tab.$$(".session-bubble").map((b) => [...b.querySelectorAll(".session-who > span:not(.session-avatar)")].map((s) => s.textContent).join(",")), ["Parent", "", "Worker", ""]);
 	assert.equal(tab.$$(".session-own .session-who time").length, 2, "each own bubble keeps its time");
+	// Apple v2 heading (screens 04, 16): state, then project; no run status recorded, so the fleet phase names the state.
+	await tab.find(".session-heading-state > span:not(.session-dot)", (s) => s.textContent === "Held · demo");
 	assert.match(tab.$(".session-brief")?.textContent ?? "", /Brief from CP parent.*brief one/, "the first Parent message is the brief card");
 });
 

@@ -17,7 +17,7 @@ type Shot = { file: string; overflow: number; worker: { aside: number | null; ca
 // Scenario: a worker chat shows its heading, brief, About inspector (sheet on a phone) and watch bar like the design
 //   Given a running worker job with a Parent brief, a five-step plan and long-title/long-description variants
 //   When the worker chat opens at 1440×900 and 390×844, and the ⓘ toggle, brief and About card are clicked
-//   Then the heading reads "Running · 14 min · picp", the inspector is 320 px, the sheet opens, nothing overflows or posts
+//   Then the heading reads "Running · 14 min · picp", a 320 px inspector, the sheet opens; no overflow, no POST
 test("apple-v2-worker: the worker heading, brief, About inspector and sheet keep the design's boxes at 1440 and 390",
 	{ skip: process.env.CI ? "Chrome cannot start as the CI cpci user (sandbox, crashpad); run locally: npm run test:one -- tests/e2e/viewer-apple-v2-worker.test.ts"
 		: existsSync(CHROME) ? false : `no Chrome at ${CHROME}`, timeout: 300_000 }, async (t) => {

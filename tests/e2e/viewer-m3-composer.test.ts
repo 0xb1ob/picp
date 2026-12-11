@@ -254,6 +254,7 @@ test("M3-composer-viewport: crossing 900 px with the context open closes it, so 
 	const toggle = await tab.find(".workspace-context-open");
 	// Full match S1: from 900 px the chat opens its inspector by default, so no click is needed here.
 	await tab.find(".sessions > aside.workspace-context");
+	assert.equal(listeners.size, 2, "the open context and the status footer watch 900 px; the operator chat has no About");
 	await cross(false);
 	await until(() => n(tab, ".workspace-context"), (c) => c === 0, "crossing 900 px closes the inspector");
 	assert.deepEqual([toggle.getAttribute("aria-expanded"), escapeBody(tab)], ["false", false], "not expanded, and Escape is not eaten");
