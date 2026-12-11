@@ -1,0 +1,1 @@
+- Risk classifier: a dash after `Forbidden:`/`Prohibited:` now ends the negation, and `redactSecrets` also hides the value after `password`/`token`/`secret`/`key`/`passphrase` followed by `:` or a space.
