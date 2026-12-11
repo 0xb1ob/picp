@@ -8,8 +8,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { CommandPost } from "../../src/command-post.ts";
 import { DEFAULT_ORIGIN, EMPTY_USAGE, isoTimestamp, paths } from "../../src/contracts.ts";
-import { git, routeNamed, type ScriptStep, waitFor } from "../harness/index.ts";
+import { git, REPO_ROOT, routeNamed, type ScriptStep, waitFor } from "../harness/index.ts";
 import { json, MERGE, SKIP, startStack } from "./landing-helpers.ts";
 
 type Stack = Awaited<ReturnType<typeof startStack>>;
@@ -48,8 +49,8 @@ const report = (s: Stack, jobId: string, branch: string, url: string): ScriptSte
 	args: () => ({ job_id: jobId, kind: "ship", status: "done", summary: "Continued the PR.", branch, pr_url: url, head_sha: remoteHead(s, branch) }) }] });
 
 // S1/S2/S3/S5/S7/S8: a finished schedule-style child opened PR #301; a later job under its own mandate continues it. A live
-//   holder is refused first; once done, the bound worker's force push and --no-verify are refused by the bash guard and a
-//   plain push fast-forwards through the hook. The unbound source pushed with --no-verify unrefused (unbound is unchanged).
+//   holder is refused first; once done, the bound worker's force push, --no-verify and env -i/-u pushes are refused by
+//   the bash guard and a plain push fast-forwards through the hook. The unbound source's --no-verify push is unrefused.
 test("continuation: a done child's PR branch is continued fast-forward under its own mandate", { skip: SKIP, timeout: 240_000 }, async (t) => {
 	const s = await startStack(t, { github: true });
 	const a = await s.held("continuation source", 301, { command: (branch) => `printf 'v1\\n' > change.txt && git add -A && git commit -q -m v1 && git push -q --no-verify -u origin ${branch}` });
@@ -60,6 +61,8 @@ test("continuation: a done child's PR branch is continued fast-forward under its
 	const model = s.provider.addScript(script, [
 		bash(`git push --force origin ${a.jobId}`),
 		bash(`git push --no-verify origin ${a.jobId}`),
+		bash(`env -i git push origin ${a.jobId}`),
+		bash(`env -u HOME git push origin ${a.jobId}`),
 		bash(`printf 'v2\\n' > change.txt && git commit -qam v2 && git push -q origin ${a.jobId}`),
 		waitGate(gate), report(s, b.id, a.jobId, a.prUrl), { kind: "text", text: "standing by" },
 	], { onExhausted: "repeat" });
@@ -90,6 +93,7 @@ test("continuation: a done child's PR branch is continued fast-forward under its
 	const results = toolResults(s, script);
 	assert.match(results, /never rewrites its branch/);
 	assert.match(results, /never skips or replaces git hooks/);
+	for (const shape of ["env -i", "env -u HOME"]) assert.ok(results.includes(`git hooks (${shape} git push origin ${a.jobId})`), shape);
 	assert.ok(s.ghCalls().every((call) => !call.startsWith("pr create")));
 	assert.deepEqual(readFileSync(join(s.home, paths.runDir(b.id), "bound-pushes"), "utf8").trim().split("\n"), [a.head, v2]);
 });
@@ -111,6 +115,33 @@ test("continuation: a push after an outside push is refused because origin moved
 	const results = await waitFor(() => toolResults(s, b.script), (text) => text.includes("bound push refused"), { timeoutMs: 90_000, what: "the hook refusal reaches the worker" });
 	assert.ok(results.includes(`bound push refused: origin moved to ${outside}`), results);
 	assert.equal(remoteHead(s, src.id), outside);
+});
+
+// S3 on revive (prepareBoundHooks reseed=false): the bound worker pushes v2, the post restarts, an outside push lands, and the
+//   revived worker's merge-and-push is refused by the re-installed hook. bound-pushes keeps the bind head and v2 (no reseed).
+test("continuation: a revived bound worker's push after an outside push is refused", { skip: SKIP, timeout: 240_000 }, async (t) => {
+	const s = await startStack(t, { github: true });
+	const src = await source(s);
+	const b = await bind(s, src, "continuation-revived", () => [
+		bash(`printf 'v2\\n' > v2.txt && git add v2.txt && git commit -qm v2 && git push -q origin ${src.id}`), { kind: "text", text: "pushed v2" },
+		bash(`git fetch -q origin && git merge -q --no-edit origin/${src.id} && git commit -q --allow-empty -m mine && git push origin ${src.id}`)]);
+	const v2 = await waitFor(() => remoteHead(s, src.id), (head) => head !== src.head, { timeoutMs: 90_000, what: "the bound worker pushed v2" });
+	await waitFor(() => s.provider.requests(b.script).length, (n) => n >= 2, { timeoutMs: 30_000, what: "the v2 turn ended" });
+	await s.post.shutdown();
+	s.repo.git("fetch", "-q", "origin", src.id);
+	s.repo.git("switch", "-q", "-c", "outside", "FETCH_HEAD");
+	s.repo.write("outside.txt", "outside\n");
+	const outside = s.repo.commitAll("outside push");
+	s.repo.git("push", "-q", "origin", `HEAD:refs/heads/${src.id}`);
+	s.repo.git("switch", "-q", "main");
+	const restarted = new CommandPost({ home: s.home, packageRoot: REPO_ROOT, parentEnv: { ...process.env, ...s.agentDir.env }, holdsParentLock: () => true });
+	t.after(() => restarted.shutdown());
+	await restarted.revive(b.id);
+	await restarted.send({ jobId: b.id, message: "Merge origin and push again." });
+	const results = await waitFor(() => toolResults(s, b.script), (text) => text.includes("bound push refused"), { timeoutMs: 90_000, what: "the revived hook refuses" });
+	assert.ok(results.includes(`bound push refused: origin moved to ${outside}`), results);
+	assert.equal(remoteHead(s, src.id), outside);
+	assert.deepEqual(readFileSync(join(s.home, paths.runDir(b.id), "bound-pushes"), "utf8").trim().split("\n"), [src.head, v2]);
 });
 
 // S3 (force via config): a `+` refspec from `-c remote.origin.push` slips past the bash guard, so the pre-push hook must

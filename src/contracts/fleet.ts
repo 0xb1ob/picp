@@ -222,8 +222,9 @@ export const FleetRecordSchema = Type.Object(
 		checkpoint_ref: Type.Optional(Type.String({ pattern: "^refs/cp-checkpoints/[^\\s]+$", maxLength: 300 })),
 		branch: Type.String({ minLength: 1 }),
 		/**
-		 * Set only by `cp_dispatch pr`: `branch` is this PR's head branch, which the job did not create; integrate never deletes it.
-		 * `head_sha` is the bind-time head (push guard, intake ancestry, review delta); `continues` the other ledger job that created it.
+		 * Set only by `cp_dispatch pr`: `branch` is this PR's head branch, which the job did not create;
+		 * integrate never deletes it. `head_sha` is the bind-time head (push guard, intake ancestry, review delta);
+		 * `continues` the other ledger job that created it.
 		 */
 		bound_pr: Type.Optional(
 			Type.Object(

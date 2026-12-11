@@ -115,7 +115,10 @@ export function bindFromOrigin(originUrl: (project: string) => string | undefine
 	};
 }
 
-/** A live job on `branch`: a launching, waiting, held or failed one; a done or handed-off (awaiting_merge) job released it. */
+/**
+ * A live job on `branch`: a launching, waiting, held or failed one.
+ * A done or handed-off (awaiting_merge) job released it.
+ */
 export function branchHolder(jobs: readonly FleetRecord[], jobId: string, branch: string): FleetRecord | undefined {
 	return jobs.find((job) => job.job_id !== jobId && job.phase !== "done" && job.phase !== "awaiting_merge" && job.branch === branch);
 }
@@ -130,7 +133,10 @@ export function assertBranchFree(jobs: readonly FleetRecord[], jobId: string, he
 	}
 }
 
-/** Only a branch a same-project ledger ship job created (its id) binds; returns that job when it is another one (`continues`). */
+/**
+ * Only a branch a same-project ledger ship job created (its id) binds.
+ * Returns that job when it is another one (`continues`).
+ */
 export function boundSource(jobs: readonly Job[], project: string, head: string, jobId: string): string | undefined {
 	const creator = jobs.find((job) => job.id === head && parseJobLabels(job.labels).project === project && (parseJobLabels(job.labels).kind ?? "ship") === "ship");
 	if (!creator) {
@@ -148,8 +154,8 @@ export async function assertFastForward(cwd: string, from: string, to: string, e
 }
 
 /**
- * The pi push guard: `<runDir>/bound-hooks` (the project's own hooks symlinked, plus src/bound-hooks/pre-push) set as
- * core.hooksPath through GIT_CONFIG_* env for this worker only. A dispatch reseeds `bound-pushes`; a revive keeps what it pushed.
+ * The pi push guard: `<runDir>/bound-hooks` (project hooks symlinked, plus src/bound-hooks/pre-push) as core.hooksPath
+ * through GIT_CONFIG_* env for this worker only. A dispatch reseeds `bound-pushes`; a revive keeps what it pushed.
  * Fails closed when git ignores the env.
  */
 export async function prepareBoundHooks(git: GitRunner, worktree: string, runDir: string, head: string, headSha: string, reseed: boolean): Promise<Record<string, string>> {
@@ -242,7 +248,7 @@ export function boundPrNote(facts: BoundPrFacts): string {
 	return (
 		`Bound to ${facts.url} (${facts.draft ? "draft" : "open"}), head ${facts.head} at ${facts.headSha.slice(0, 12)}, base ${facts.base}: ` +
 		`push to ${facts.head}, do not open a PR, report ${facts.url} as pr_url; the reviewed diff is this whole PR vs ${facts.base}, commits made before this job included. ` +
-		`This branch is not yours (it may be an outside contributor's), so this overrides the checklist's rebase and --force-with-lease steps: ` +
+		`This branch is not yours (another ledger job created it), so this overrides the checklist's rebase and --force-with-lease steps: ` +
 		`update the branch by merging origin/${facts.base} into it, never by rebase; push fast-forward only (plain git push, never --force or --force-with-lease); ` +
 		`never rewrite or drop existing commits. Any push that is not a fast-forward of the head this job last saw on origin is refused; ` +
 		`if it says origin moved, report blocked rather than merging the outside push.`
