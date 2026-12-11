@@ -8,7 +8,7 @@
  * else escalating) has recorded `low`, or the task / job description declares
  * it in its header (`Scope S, risk low.`), that keyword-only high no longer
  * stops `ask_on: [risk:high]` from dispatching — it becomes a one-line warning
- * naming the matched keywords and where the low was recorded, carried on the
+ * naming each matched keyword and its clause and where the low was recorded, carried on the
  * result, in the run journal and relayed by the cp-bridge. Routing is
  * unchanged: the inferred high still keeps the job off a risk-low row. A high
  * that was `explicit` or `assessed` gates exactly as before, and a recorded or
@@ -110,6 +110,21 @@ export function riskKeywords(text: string, alsoBenign?: (text: string, index: nu
 	return [...new Set(acceptedRiskMatches(text, alsoBenign).map((m) => m.word.toLowerCase()))].slice(0, 8);
 }
 
+/** Each matched word grouped under its clause: `delete, production in "Delete the production database"` (≤8 words). */
+export function riskTriggers(text: string, alsoBenign?: (text: string, index: number, word: string) => boolean): string {
+	const seen = new Set<string>(), byClause = new Map<string, string[]>();
+	for (const { word, clause } of acceptedRiskMatches(text, alsoBenign)) {
+		const w = word.toLowerCase();
+		if (seen.has(w) || seen.size >= 8) continue;
+		seen.add(w);
+		byClause.set(clause, [...(byClause.get(clause) ?? []), w]);
+	}
+	return [...byClause].map(([clause, words]) => `${words.join(", ")} in "${clause}"`).join("; ");
+}
+
+/** The classify risk-source evidence every refusal, warning and dry run names. */
+export const classifyEvidence = (text: string): string => `risk source: classify (word: ${riskTriggers(text) || "none matched"})`;
+
 // riskkw-qno: senses only the warning drops (inference and the gate still count them): an audit tag
 // (`delete:`), a named item that is not approved (`P5 (migration) is not approved`), and deleting a named source/doc
 // file or explicitly dead code (`Delete src/x.ts`, `delete dead code`; the ponytail batches). The `gh auth status` probe
@@ -156,7 +171,7 @@ export function inferredRiskGate(input: {
 	if (recorded !== "low" || (routed === "high" && recordedProvenance(routedFrom))) {
 		if (routed !== "high") return { risk: routed };
 		if (RISK_SOURCE[routedFrom] !== "classify") return { risk: "high", evidence: `risk source: ${RISK_SOURCE[routedFrom]}` };
-		const evidence = `risk source: classify (word: ${riskKeywords(input.text).join(", ") || "none matched"})`;
+		const evidence = classifyEvidence(input.text);
 		const grant = operatorChatGrant(input);
 		return grant
 			? { risk: "low", evidence, warning: `${job.jobId}: warning: risk:high inferred from keywords only; ${evidence}; grant ${grant} was issued from operator chat, so ask_on risk:high warned instead of gating` }
@@ -166,7 +181,7 @@ export function inferredRiskGate(input: {
 	// Every hit was a warning-only benign sense: the risk is low either way, so no wake line.
 	if (keywords.length === 0 && (routed !== "high" || riskKeywords(input.text).length > 0)) return { risk: "low" };
 	if (!input.mandates?.wouldAskRiskHigh(job, "high", input.jobs ?? [])) return { risk: "low" };
-	const words = keywords.length > 0 ? keywords.join(", ") : "matched at dispatch";
+	const words = keywords.length > 0 ? riskTriggers(input.text, warningOnlyBenign) : "matched at dispatch";
 	return {
 		risk: "low",
 		warning: `${job.jobId}: warning: risk:high inferred from keywords only (${words}); risk low was ${input.recordedFrom ? RECORDED_AS[input.recordedFrom] : "recorded"}, so ask_on risk:high warned instead of gating`,

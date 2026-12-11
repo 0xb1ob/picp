@@ -324,6 +324,7 @@ export class Dispatcher {
 		const selected = options.mandates?.selection("dispatch", { jobId: issue.id, project: labels.project, kind, pathHints: [task.forInference] }, options.fleet.read().jobs);
 		const ownership = kind === "ship" && options.mandates ? workflowHandoff(options.mandates, issue.id, labels.project, task.forInference) : {};
 		error ??= ownership.refusal;
+		const gate = riskGate(options.mandates, request, issue, task, { jobId: issue.id, project: labels.project, kind, ops: request.profile === OPS_PROFILE_NAME }, inputs, options.fleet.read().jobs);
 		return {
 			preview: true,
 			job_id: issue.id,
@@ -351,7 +352,7 @@ export class Dispatcher {
 				...(request.taskFile === undefined ? {} : { path: request.taskFile }),
 			},
 			...(blockers.length > 0 ? { blockers } : {}),
-			...(options.mandates?.wouldAskRiskHigh({ jobId: issue.id, project: labels.project, kind, pathHints: [task.forInference], readOnly: profile.frontmatter.readOnly === true, ops: request.profile === OPS_PROFILE_NAME }, riskGate(options.mandates, request, issue, task, { jobId: issue.id, project: labels.project, kind, ops: request.profile === OPS_PROFILE_NAME }, inputs, options.fleet.read().jobs).risk, options.fleet.read().jobs) ? { mandate_gate: "would ask: risk:high" } : {}),
+			...(options.mandates?.wouldAskRiskHigh({ jobId: issue.id, project: labels.project, kind, pathHints: [task.forInference], readOnly: profile.frontmatter.readOnly === true, ops: request.profile === OPS_PROFILE_NAME }, gate.risk, options.fleet.read().jobs) ? { mandate_gate: "would ask: risk:high", ...(gate.evidence ? { mandate_gate_reason: gate.evidence } : {}) } : {}),
 			...(skills.length ? { skills } : {}),
 		};
 	}

@@ -385,7 +385,7 @@ test("P9g-send-risk: a promotion's risk gates, warns or proceeds on an answered 
 	await route(inferred, { risk: "high", inferred: true, provenance: { scope: "defaulted", risk: "inferred" }, recorded_risk: "low" });
 	const warned = await d.post.send({ jobId: inferred, message: "re-brief", task: "Delete the stale fixture." });
 	assert.equal(warned.receipt, "delivered");
-	assert.match(warned.risk_warning ?? "", /risk:high inferred from keywords only \(delete\)/);
+	assert.match(warned.risk_warning ?? "", /risk:high inferred from keywords only \(delete in "Delete the stale fixture"\)/);
 	assert.equal(d.events(inferred, "prompt_sent").at(-1)?.risk_warning, warned.risk_warning, "the same line is in the run journal");
 	assert.deepEqual(escalated(inferred), [], "nothing was escalated");
 	await d.idle(inferred, "inferred", 4);
@@ -395,7 +395,7 @@ test("P9g-send-risk: a promotion's risk gates, warns or proceeds on an answered 
 
 	const chat = await d.post.send({ jobId: classify, message: "re-brief", task: "Delete the stale fixture." });
 	assert.equal(chat.receipt, "delivered");
-	assert.match(chat.risk_warning ?? "", /risk source: classify \(word: delete\); grant md-\w+ was issued from operator chat/);
+	assert.match(chat.risk_warning ?? "", /risk source: classify \(word: delete in "Delete the stale fixture"\); grant md-\w+ was issued from operator chat/);
 	assert.deepEqual(escalated(classify), []);
 	await d.idle(classify, "classify", 4);
 	await assert.rejects(d.post.send({ jobId: classify, message: "re-brief", task: "Delete the fixture, then force push the branch." }), /risk:high under ask_on/, "a hard stop still escalates");
@@ -403,7 +403,7 @@ test("P9g-send-risk: a promotion's risk gates, warns or proceeds on an answered 
 	await route(header, { risk: "low", inferred: false, provenance: { scope: "defaulted", risk: "defaulted" } });
 	const declared = await d.post.send({ jobId: header, message: "re-brief", task: "Scope S, risk low.\n\nDelete the stale fixture." });
 	assert.equal(declared.receipt, "delivered");
-	assert.match(declared.risk_warning ?? "", /\(delete\); risk low was recorded in the task header/);
+	assert.match(declared.risk_warning ?? "", /\(delete in "Delete the stale fixture"\); risk low was recorded in the task header/);
 	assert.deepEqual(escalated(header), []);
 	await d.idle(header, "header", 4);
 	await assert.rejects(d.post.send({ jobId: header, message: "re-brief", task: "Risk: high\n\nFix the typo." }), /risk:high under ask_on/);

@@ -4913,7 +4913,7 @@ so `decide()` answers it through `EscalationStore.answer` and never through
 ids it names only; a new job id needs a new decision, and an escalation answered `drop`
 leaves the job refused. `cp_dispatch dry_run` reports `mandate_gate: "would ask:
 risk:high"` from the same predicate (`MandateStore.wouldAskRiskHigh`), with
-nothing escalated.
+nothing escalated, and `mandate_gate_reason` beside it: the gate's risk-source evidence (a script preview too).
 
 **A classify-sourced high on an operator-chat grant warns** (#321). When the gate's high was neither recorded nor
 explicit/planner-assessed (provenance `inferred` or `defaulted`: keyword classify), and the covering grant that would
@@ -4922,8 +4922,11 @@ returns risk `low` with a `risk_warning` instead of escalating; routing still ta
 serves `cp_dispatch` (and its `dry_run`), the pipeline implementer dispatch and the `cp_send` promotion alike. A
 `bridge` grant, a schedule run, an ops job, an explicit/planner/recorded high and any hard stop in the task text
 (`hardStops`, `src/risk-preapproval.ts`: credentials, `rm -rf`, `auth.json`, force push, publishing) still gate.
-Every classify source names its matched words, on the warning and on a gated escalation alike:
-`risk source: classify (word: delete, migrate)`. There is no home-level opt-out: a grant that must ask on a
+Every classify source names its matched words, each grouped under the clause it came from (`clauseAt`: at most six
+whole words each side, one sentence, `redactSecrets` before and after the cut, parens and double quotes stripped), on the warning, a gated
+escalation, the refusal and the dry run alike: `risk source: classify (word: delete, migrate in "Delete X and migrate
+Y")`. A `cp_escalate batch_risk_high` question carries each row's whole trailing group, nested `(word: …)` included.
+There is no home-level opt-out: a grant that must ask on a
 classify high is issued with `channel: bridge`.
 
 Read-only planning (research with a readOnly profile) is never gated: planners cannot edit code; the ship
@@ -4951,9 +4954,12 @@ its task text names no **hard stop** (`hardStops`: credential handling outside t
 rotate/revoke/print/leak a secret/token/key/credential; data deletion — `rm -rf`, `drop table|database`,
 delete/purge/wipe production/user/customer data; force push — `force push`, `git push -f|--force|--force-with-lease|+ref`;
 external publishing — `npm publish`, `gh release create`, `docker push`, publish to npm/pypi/registry, deploy to
-production — each skipped when negated, `negatedAt`/`negatedHeadAt`/`benignSenseAt`). A hard stop raises today's
+production — each skipped when negated, `negatedAt`/`negatedHeadAt`/`benignSenseAt`, prohibitive cues included:
+`Forbidden: rm -rf` is none, `do not hesitate to rm -rf` still is one). Every risk:high refusal (and a schedule
+run's `risk:high requires operator text`) appends the gate's risk source (`; risk source: …`, classify words with
+their bounded, redacted clause). A hard stop raises today's
 escalation with `hard stop <kind>: <words>` added to its evidence, and the thrown refusal appends only the canonical
-`<kind>` labels (deduplicated, at most four, never the matched words or other task text) with a note that no standing
+`<kind>` labels (deduplicated, at most four, never the matched words) with a note that no standing
 pre-approval covers a hard stop, so another `preapprove_risk` will not clear it — the `cp_decide` operator-quote route
 is unchanged; an uncovered job raises it unchanged, with the generic refusal. Caps and
 parallelism still bind afterwards; only a pass writes one audit row to the grant's `risk_preapproved` (newest 500
@@ -9712,7 +9718,14 @@ nfm). `not` and `without` retain the narrower gerund/safety-verb rule
 ("without touching production"). Punctuation or `but`/`and`/`then` ends the clause.
 "Never force-push" is not evidence, while "deploy without tests to
 production", "do not wait to purge the table" (b-qbi.6) and an affirmative
-match elsewhere still are. Coordinated credential nouns share the negation
+match elsewhere still are. Prohibitive cues negate the same way (cp-row1): `forbidden`/`prohibited` with up to three
+words ("it is forbidden to delete branches"), a clause-start imperative `forbid`/`prohibit` ("forbid deleting
+branches"), and a label colon (`Forbidden:`, `Prohibited:`, `Never:`, `Do not:`) that keeps the label in the clause
+and heads a list ("Forbidden: delete, prod, password, token") only when the label opens its clause ("No longer
+forbidden: delete X" stays evidence). A reversal verb keeps the act: "do not
+hesitate/forget/fail/neglect/omit/skip/wait to delete" is evidence. Limits, all evidence on purpose: an active
+mid-clause `forbids` ("remove the rule that forbids deleting prod"), a prohibition after the word ("deleting is
+forbidden"), and a quoted word outside the delete/backfill mention rule. Coordinated credential nouns share the negation
 ("never expose secrets or tokens"), but a new action does not ("or delete rows"
 or "or rotate credentials"). `or` starts a fresh clause by default, except
 for coordinated credential nouns and schema/data/database migration modifiers;

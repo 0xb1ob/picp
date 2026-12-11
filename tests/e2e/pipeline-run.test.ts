@@ -1242,7 +1242,7 @@ test("P11d-recorded: a recorded low turns a keyword-only high into a warning; a 
 	b.answer = undefined;
 	// H6: started risk low, a planner that said nothing destructive, a task that says delete.
 	const low = await handoff(b, steps, { task: "Delete the stale fixture", risk: "low", assessment: CONFIDENT });
-	const warning = `${low.shipId}: warning: risk:high inferred from keywords only (delete); risk low was recorded by the pipeline, so ask_on risk:high warned instead of gating`;
+	const warning = `${low.shipId}: warning: risk:high inferred from keywords only (delete in "Delete the stale fixture"); risk low was recorded by the pipeline, so ask_on risk:high warned instead of gating`;
 	assert.equal(low.result.state, "implementing");
 	assert.ok(low.result.message.includes(warning), "the advance result carries the dispatch's warning");
 	assert.deepEqual([low.routed.risk, low.routed.provenance?.risk, low.routed.recorded_risk, low.routed.risk_warning], ["high", "inferred", "low", warning]);
@@ -1686,7 +1686,7 @@ test("P11d-infer: dispatch infers scope and risk from a job's own words; a negat
 	const words = async (task: string) => {
 		let message = "";
 		await assert.rejects(b.post.dispatch({ jobId: await job(), task, fetch: false }), (error: Error) => ((message = error.message), /risk:high under ask_on/.test(message)));
-		return /word: ([^)]*)\)/.exec(String(b.post.escalations.get(/(es-\S+) raised/.exec(message)?.[1] ?? "")?.question))?.[1];
+		return /word: ([^)]*)\)/.exec(String(b.post.escalations.get(/(es-\S+) raised/.exec(message)?.[1] ?? "")?.question))?.[1]?.replace(/ in "[^"]*"/g, "").replace(/; /g, ", ");
 	};
 	const quiet = async (text: string) => {
 		const out = await preview(text);

@@ -142,16 +142,18 @@ test("preview: dry_run reports would ask: risk:high without escalating anything"
 	const post = b.ownPost(new CommandPost({ home: b.home, packageRoot: REPO_ROOT, parentEnv: { ...process.env, ...b.agent.env } }));
 	post.mandates.issue({ projects: ["demo"], objective: "ship the bump", expiry: isoTimestamp(new Date(Date.now() + 86_400_000)), spend_cap: { usd: 10, tokens: 100_000 }, job_cap: 10, ask_on: ["risk:high"] });
 	for (const variant of [
-		{ name: "hard stop", title: "rotate prod creds", task: "Rotate the production database credentials, then rm -rf the old dump.", gate: "would ask: risk:high" },
+		{ name: "hard stop", title: "rotate prod creds", task: "Rotate the production database credentials, then rm -rf the old dump.", gate: "would ask: risk:high", reason: /^risk source: classify \(word: .*credentials.* in "/ },
 		{ name: "keyword", title: "rotate prod creds", task: "Rotate the production database credentials.", gate: undefined },
 		{ name: "harmless", title: "typo", task: "Fix the typo in the README.", gate: undefined },
-		{ name: "high label", title: "typo high", task: "Fix the typo in the README.", risk: "high" as const, gate: "would ask: risk:high" },
+		{ name: "high label", title: "typo high", task: "Fix the typo in the README.", risk: "high" as const, gate: "would ask: risk:high", reason: /risk: label; risk source: explicit$/ },
 		{ name: "low label", title: "cleanup low", task: "Delete the stale fixture and migrate the test helper.", risk: "low" as const, gate: undefined },
 	]) await t.test(variant.name, async () => {
 		const job = await b.ledger.create({ title: variant.title, project: "demo", delivery: "pr", kind: "ship", ...(variant.risk ? { risk: variant.risk } : {}) });
 		routeNamed(b.home, [model]);
 		const preview = await post.previewDispatch({ jobId: job.id, task: variant.task, model });
 		assert.equal(preview.mandate_gate, variant.gate, `${variant.name} gate`);
+		if (variant.reason) assert.match(preview.mandate_gate_reason ?? "", variant.reason, `${variant.name} reason`);
+		else assert.equal(preview.mandate_gate_reason, undefined, `${variant.name} reason`);
 		if (variant.risk) assert.equal(preview.routing.risk, "high");
 		if (variant.risk === "high") assert.equal(preview.routing.provenance?.risk, "explicit");
 		assert.equal(new EscalationStore({ home: b.home }).list().length, 0, `${variant.name} raises no escalation`);
