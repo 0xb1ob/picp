@@ -345,7 +345,8 @@ export class Preflight {
 					message: `primary checkout ${primary} is detached (want ${base})`,
 					fix: `git -C ${primary} switch ${base}`,
 				});
-			} else if (branch !== base) {
+			} else if (branch !== base && !request.pr) {
+				// A bound job is built from origin/<head> in its lease; the primary is never switched.
 				findings.push({
 					code: "primary_off_base",
 					level: "fail",

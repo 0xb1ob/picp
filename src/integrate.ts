@@ -67,6 +67,7 @@ import { type CiConfiguredVerdict, ghWorkflowsArgs, readCiConfigured } from "./c
 import { CI_READ_NEEDED, CI_UNREADABLE_LABEL, ciReadDenied } from "./ci-access.ts";
 import type { InfraRerunInput, InfraRerunOutcome } from "./ci-infra-rerun.ts";
 import type { FleetStore } from "./fleet.ts";
+import { branchHolder } from "./pr-bind.ts";
 import { finalFixGate, finalFixMergeRefusal } from "./final-fix.ts";
 import { atomicWriteJson } from "./json-store.ts";
 import { IntegrationHolds } from "./integration-hold.ts";
@@ -1155,7 +1156,9 @@ export class Integrator {
 		//    bound PR's branch: the job did not create it (record.bound_pr).
 		const bound = record?.bound_pr !== undefined;
 		if (bound) facts.push(`origin/${branch} kept: bound PR branch, not created by ${jobId}`);
-		const onRemote = bound ? undefined : await this.#branchOnRemote(cwd, branch);
+		const holder = branchHolder(fleet.read().jobs, jobId, branch); // a live continuation (cp_dispatch pr) still pushes there
+		if (holder) facts.push(`origin/${branch} kept: ${holder.job_id} (${holder.phase}) continues it`);
+		const onRemote = bound || holder ? undefined : await this.#branchOnRemote(cwd, branch);
 		if (onRemote === true) {
 			const deleted = await this.#run(cwd, "git", ["push", "origin", "--delete", branch]);
 			if (deleted.status !== 0) {
@@ -1204,7 +1207,7 @@ export class Integrator {
 				merge,
 				...(teardown ? { teardown } : {}),
 				reason:
-					`${jobId}: merged, torn down and the head ${bound ? "kept (bound PR)" : "deleted"}, but the job is still open ` +
+					`${jobId}: merged, torn down and the head ${bound ? "kept (bound PR)" : holder ? `kept (${holder.job_id} continues it)` : "deleted"}, but the job is still open ` +
 					`(${(error as Error).message.split("\n")[0]}). Retry, or close it by hand with a reason.`,
 			});
 		}

@@ -264,23 +264,24 @@ test("NF-5: a pr-bound native implementer pushes to the bound PR head, never ori
 		done,
 	]);
 	const bare = git(h.b.clone, "remote", "get-url", "origin");
-	git(h.b.clone, "push", "-q", "origin", "HEAD:refs/heads/bound-head");
+	const boundHead = (await h.job("ship", "pr")).id; // only a ledger job's branch binds
+	git(h.b.clone, "push", "-q", "origin", `HEAD:refs/heads/${boundHead}`);
 	const seed = git(h.b.clone, "rev-parse", "HEAD");
 	await new ProjectRegistry({ home: h.b.home }).update("demo", { clone_url: BOUND_TRANSPORT });
 	const dir = mkdtempSync(join(tmpdir(), "cp-nf5-bound-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
-	boundPrBin(dir, bare, "bound-head", h.env.PATH);
+	boundPrBin(dir, bare, boundHead, h.env.PATH);
 	const job = await h.job("ship", "pr");
 	id = job.id;
 	const ends = await h.run([job.dispatch("Finish the bound PR.", { pr: "7" }), h.awaitEnvelope(id)], { PATH: `${dir}${delimiter}${h.env.PATH}` });
 	assert.notEqual(ends[0]?.isError, true, text(ends[0]));
 	const results = toolResults(h.claude.requests);
 	const all = results.join("\n---\n");
-	assert.match(results[2] ?? "", /^Pushed HEAD to https:\/\/github\.com\/o\/r\/pull\/7 \(bound-head\)\./, all);
-	assert.match(results[3] ?? "", new RegExp(`^\\[error\\] Refused: git_push pushes only to origin/bound-head, this job's branch, not ${id}\\.`), all);
+	assert.match(results[2] ?? "", new RegExp(`^Pushed HEAD to https://github\\.com/o/r/pull/7 \\(${boundHead}\\)\\.`), all);
+	assert.match(results[3] ?? "", new RegExp(`^\\[error\\] Refused: git_push pushes only to origin/${boundHead}, this job's branch, not ${id}\\.`), all);
 	assert.match(results[4] ?? "", /^Bound to existing PR: https:\/\/github\.com\/o\/r\/pull\/7$/, all);
 	const refs = h.originRefs();
-	const tip = refs["refs/heads/bound-head"] ?? "";
+	const tip = refs[`refs/heads/${boundHead}`] ?? "";
 	assert.equal(tip, git(h.worktree(id), "rev-parse", "HEAD"), JSON.stringify(refs));
 	assert.notEqual(tip, seed, "the bound head moved off the seed");
 	assert.equal(git(bare, "show", `${tip}:src/nf5.ts`), "export const nf5 = true;", "the pushed tip holds the worker's commit");

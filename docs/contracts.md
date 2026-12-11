@@ -3107,7 +3107,8 @@ Checks, in order, all fail-closed:
    becomes a finding, `fetch_contention`, once retries are exhausted — it
    names contention, not a broken remote), `origin/<base>`
    exists (`base_missing`), primary checkout on the base branch
-   (`primary_detached`, `primary_off_base`), and, when no worktree is named
+   (`primary_detached`, `primary_off_base`; the latter skipped for a `pr` bind, built from `origin/<head>` in its
+   lease, so the primary is never switched), and, when no worktree is named
    yet, no leftover `refs/heads/<job-id>` (`branch_exists`; skipped for a `cp_dispatch <id> pr <n>` bind,
    which checks out the PR head and fast-forwards or salvages a leftover local branch, never deletes it);
 3. **target worktree** — a linked worktree of *this* clone (`worktree_missing`,
@@ -11138,24 +11139,50 @@ and the dispatch is refused, naming cause and fix, when: the job is not
 `kind:ship delivery:pr` (or is a script job, or also passes `base`); the project has
 no GitHub origin or gh cannot be read (fail closed); a url names another repo; the PR
 is `MERGED` or `CLOSED`; it comes from a fork (`isCrossRepository`); its base is not
-the project's default base; another job whose phase is not `done` holds the head
-branch, or another worktree has it checked out; or a re-dispatch of a bound job
-names no `pr` or a different PR. Draft PRs bind; `cp_integrate` marks them ready
+the project's default base; its head is `main` or the base, or
+`gh api repos/<r>/branches/<head> --jq .protected` answers anything but `false`
+(protected, or protection unknown); a live job (phase not `done` or `awaiting_merge`)
+holds the head branch, or another worktree has it checked out; no ledger job of the
+same project created the head (a job's branch is its id); or a re-dispatch of a bound
+job names no `pr` or a different PR. Draft PRs bind; `cp_integrate` marks them ready
 after a passing review as for any draft.
+
+**Continuation (cp-56l7).** Binding a branch another ledger job created records
+`continues: <that job>` on the receipt, the `pr_bound` event and `bound_pr`, which also
+keeps the bind-time head as `head_sha`. A `done` or parked (`awaiting_merge`) job
+releases its branch; a parked source stays parked, and its `cp_integrate` tail keeps
+`origin/<branch>` while a live job still holds it. The continuation is admitted under
+its own mandate. Its first `cp_review` is a delta from `head_sha`: `full-diff.md` is
+the whole PR, the source's review of exactly that head (if any) is `prior-verdict.json`,
+and the brief names the source and says earlier commits are not this job's work.
+
+**Push guard (pi workers).** A bound pi worker's git gets `core.hooksPath` set to
+`<run dir>/bound-hooks` through `GIT_CONFIG_COUNT`/`KEY`/`VALUE` env for that process only
+(the clone's config is untouched; dispatch refuses when git ignores the env). The dir
+symlinks the project's own executable hooks and replaces `pre-push` with
+`src/bound-hooks/pre-push`, which refuses any ref but `refs/heads/<head>`, a delete, a
+remote head not recorded in `<run dir>/bound-pushes` (seeded with the bind head, appended
+on each accepted push — a compare-and-swap with the server's advertised head, so an
+outside push makes the next push fail: report blocked), and a non-fast-forward; then it
+runs the project's own `pre-push`. Revive re-applies it. The bash guard refuses that
+worker `git push --no-verify`, `git -c core.hooksPath=…` and assigning or unsetting
+`GIT_CONFIG_*`/`CP_BOUND_*`; unbound workers are unchanged. Native drivers keep
+`verifyRepair`. Intake also refuses a bound report whose head does not descend from
+`head_sha`.
 
 In the leased worktree the head branch is checked out losslessly: absent locally,
 it is created tracking `origin/<head>`; behind origin, it is fast-forwarded;
 diverged, its tip is kept at `refs/cp-salvage/<job-id>/<utc>` and the branch reset
 to `origin/<head>`. HEAD must then equal the PR's `headRefOid`. The fleet record
-carries `branch: <head>` and `bound_pr: {number, url, base}`; the brief's
+carries `branch: <head>` and `bound_pr: {number, url, base, head_sha, continues?}`; the brief's
 `${branch}`/`${base}` are the PR's, and a bound note (also appended to the frozen
 original task, so the reviewer knows the reviewed diff is the whole PR) tells the
 worker to push to the head, open no PR, and **never rewrite history**: update by
 merging `origin/<base>` (never rebase), push fast-forward only, never drop commits.
 
 **Never deleted.** A failed dispatch only detaches the worktree (no `branch -D`), and
-`cp_integrate` never runs `git push origin --delete` on a bound branch (it records
-`origin/<branch> kept`). Intake resolves a bound job's PR by number (`gh pr view`,
+`cp_integrate` never runs `git push origin --delete` on a bound branch, nor on a branch
+a live job still holds (it records `origin/<branch> kept`). Intake resolves a bound job's PR by number (`gh pr view`,
 whose `headRefName` must equal the job's branch), never by `gh pr list --head`, and
 refuses a `pr_url` naming another PR. Every gate is unchanged: exact reviewed head,
 green CI, review pass, merge policy; teardown and the merge receipt (`bound: true`)
