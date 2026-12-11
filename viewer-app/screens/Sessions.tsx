@@ -23,7 +23,6 @@ import { DriverBadge, RoleBadge } from "../components/JobSignals.tsx";
 import { FleetGroups } from "../components/FleetGroups.tsx";
 import { transcriptHasSend } from "../pending-sends.ts";
 import { ShellContext } from "../components/Shell.tsx";
-import { WorkspaceStatus } from "../components/WorkspaceStatus.tsx";
 import { PageHeader } from "../components/PageHeader.tsx";
 import { VersionBadge } from "../components/VersionBadge.tsx";
 import { badgeView } from "../use-version.ts";
@@ -452,8 +451,8 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  // Combine: from 900 px the chat column carries the rail's chrome, so the shell drops its own rail.
  useLayoutEffect(()=>shell.claimRail?.(),[shell.claimRail]);
  const projectRows=(you:string)=><ProjectRows names={data.projects ?? []} selection={selection} filterable={filterable} you={you}/>;
- /** Chats: the sidebar from 900 px; the phone's Conversations drawer passes an Operator href keeping the selection. */
- const chats=(you:string)=><><section aria-label="Operator">{row(you,"Operator",history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),data.selected === "you",{avatar:"OP",at:last?.at,context:preview ? null : data.operator_context,preview:!!preview})}{projectRows(you)}</section>
+ /** Chats: the sidebar from 900 px (the nav draws Operator) and the phone drawer, whose href keeps the selection. */
+ const chats=(you:string,operator=true)=><><section aria-label="Operator">{operator && row(you,"Operator",history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),data.selected === "you",{avatar:"OP",at:last?.at,context:preview ? null : data.operator_context,preview:!!preview})}{projectRows(you)}</section>
   <section><h2>Fleet · {data.workers.filter(countedLive).length} live</h2>{row(sessionHref("parent"),"CP parent",`${modelText(data.parent.context ?? {})} · ${data.parent.live ? "recent activity" : "no recent activity"}`,data.selected === "parent",{avatar:"CP",phase:data.parent.live ? "working" : "unknown",at:data.parent.last_activity,context:data.parent.context})}<FleetGroups workers={data.workers} done={data.done_workers ?? []} selected={data.selected === "workers" ? data.session_id : null} row={(w,note,href)=>row(href ?? sessionHref("workers",w.id),w.id,`${modelText({model:w.context?.model ?? w.model,thinking:w.thinking})} · ${workerPhase(w)}`,data.session_id === w.id,
    {phase:workerDot(w),at:w.last_activity,context:w.context,role:w.worker_role ?? null,note})}/>
    {!data.workers.length && !data.done_workers?.length && <p>No workers</p>}</section></>;
@@ -476,10 +475,11 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   </div> : undefined}/>
   <aside class="session-sidebar" aria-label="Session streams">
    {shell.rail?.head}
-   <div class="session-sidebar-chats">{chats(sessionHref("you"))}</div>
+   {shell.rail?.nav({text:history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),at:last?.at})}
+   <div class="session-sidebar-chats">{chats(sessionHref("you"),false)}</div>
    {shell.rail?.status}
   </aside>
-  {shell.resizer?.(261)}
+  {shell.resizer?.(248)}
   <div class="session-panel">
    <SessionBar data={data} control={control} context={context} toolCalls={toolCalls} showTools={showTools} hiddenTools={hiddenTools} onTools={toggleTools} activity={activity} showActivity={showActivity} onActivity={toggleActivity} state={state} conversations={workspace.conversations} name={name}
     about={worker && <button type="button" class="session-bar-icon session-about-info" aria-haspopup="dialog" aria-label="About this job" title="About this job" onClick={()=>setAbout("sheet")}><Icon name="info"/></button>}/>
@@ -506,6 +506,5 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   </div>
   {workspace.surfaces}
   {worker && jobId && about && <AboutJob key={about} id={jobId} data={job.data} error={job.error} worker={worker} sheet={about === "sheet"} onClose={()=>setAbout(null)}/>}
-  <WorkspaceStatus/>
  </div>;
 }

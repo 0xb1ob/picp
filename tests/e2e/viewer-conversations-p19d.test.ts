@@ -593,7 +593,8 @@ test("P19-chat-chats: the Operator preview is the newest loaded message of the l
 	write(older, jsonl([reply(at9, "older file")]));
 	write(operatorSessionsFile(join(d.stateDir, "sessions")), jsonl([{ at: ago(172_800_000), session_file: older }, { at: ago(86_400_000), session_file: d.file }]));
 	const operator = (tab: Tab) => {
-		const row = tab.$('section[aria-label="Operator"] .session-choice');
+		// Apple v2: the desktop sidebar's Operator nav row carries the preview (design `.oprow`).
+		const row = tab.$(".session-sidebar .shell-nav-operator");
 		return row && [row.querySelector("small")!.textContent, row.querySelector("time")?.getAttribute("datetime") ?? null];
 	};
 	let tab = await openTab(t, d.port, OPERATOR);
