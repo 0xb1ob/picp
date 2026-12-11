@@ -525,6 +525,7 @@ const RISKY: Array<[string, string[]?]> = [
 	["Forbid nothing; delete the tables", ["delete"]],
 	["The webhook uses a signing secret; leave it alone", ["secret"]],
 	["No problem: delete prod data", ["delete", "prod"]],
+	["No longer forbidden: delete the production database", ["delete", "production"]],
 ];
 
 test("authority: keyword risk inference skips negated, excluded and benign senses; the risk:high ask names every word it matched", { skip: SKIP, timeout: 300_000 }, async (t) => {
@@ -567,6 +568,11 @@ test("authority: keyword risk inference skips negated, excluded and benign sense
 	for (const text of await question("redacted clause", "Fix it.", "Rotate the GitHub token ghp_abcdefghijklmnop now")) {
 		assert.ok(text.includes('token in "Rotate the GitHub token ••• now"'), text);
 		assert.equal(text.includes("ghp_abcdefghijklmnop"), false, text);
+	}
+	// The window drops the `Bearer` prefix seven words back, so redaction must run before the cut.
+	for (const text of await question("bearer clause", "Fix it.", "Use Bearer abc123def456ghi on a b c d delete rows")) {
+		assert.ok(text.includes('delete in "••• on a b c d delete rows"'), text);
+		assert.equal(text.includes("abc123def456ghi"), false, text);
 	}
 	const [, long] = await question("long clause", "Keep the README. Please carefully and with great attention to every detail now delete the old rows from every single one of our many tables; then stop.");
 	assert.ok(long?.includes('delete in "great attention to every detail now delete the old rows from every single"'), long);
@@ -810,7 +816,7 @@ test("authority: a recorded or declared low turns a keyword-only high into a war
 
 	// #321: a named operator-chat grant warns on a keyword-only high with its words; a supplied, recorded or hard-stop
 	// high still gates under it.
-	const [chatty, explicit, assessed, labelled, ...stops] = [await job(), await job(), await job(), await job(["risk:high"]), await job(), await job(), await job(), await job(), await job()];
+	const [chatty, explicit, assessed, labelled, ...stops] = [await job(), await job(), await job(), await job(["risk:high"]), await job(), await job(), await job(), await job(), await job(), await job()];
 	const chat = s.issue([chatty, explicit, assessed, labelled, ...stops], { ask_on: ["risk:high"] });
 	const chatWarning = `${chatty}: warning: risk:high inferred from keywords only; risk source: classify (word: delete, migration in "Delete the old migration helper"); grant ${chat.id} was issued from operator chat, so ask_on risk:high warned instead of gating`;
 	assert.equal(await warned(chatty, "Delete the old migration helper"), chatWarning);
@@ -826,6 +832,8 @@ test("authority: a recorded or declared low turns a keyword-only high into a war
 	const forbidden = `${DELETE} Forbidden: rm -rf build.`;
 	assert.equal(await gate(stops[4] as string, forbidden), undefined);
 	assert.match(String(await warned(stops[4] as string, forbidden)), /risk source: classify \(word: delete in "Delete the stale fixture"\)/);
+	// A negated label is no prohibition: "No longer forbidden:" leaves the hard stop standing.
+	assert.equal(await gate(stops[5] as string, `${DELETE} No longer forbidden: rm -rf build.`), "would ask: risk:high");
 });
 
 test("authority: an operator-quoted risk:high pre-approval lets covered dispatches and promotions proceed with an audit row; anything else still asks", { skip: SKIP, timeout: 600_000 }, async (t) => {
