@@ -1147,14 +1147,15 @@ test("P17-live-reply-push: the live reply arrives over the page's stream, with n
 	session.control.replyUpdated("Checking **three** jobs");
 	const tab = await openTab(t, d.port, OPERATOR, new Map(), undefined, {}, false, { liveStream: true });
 	await tab.find(".session-live-reply", (el) => el.textContent === "Checking three jobs");
-	// The stream's open `refresh`, then its first `reply` frame: from here the push carries the reply.
-	await until(() => tab.streams.find((s) => s.path.includes("sessions") && s.bytes > 0)?.events ?? 0, (n) => n >= 2, "the first reply frame");
-	const reads = () => tab.requests.filter((r) => r.path.startsWith("/api/operator/control")).length;
+	// A `reply` frame (an event that is not a logged `refresh`) has arrived: from here the push carries the reply.
+	await until(() => tab.streams.reduce((n, s) => n + s.events - s.data.length, 0), (n) => n >= 1, "the first reply frame");
+	// The composer's own read, the only one the poll makes; a stream reopening for a new view refreshes it at most once.
+	const reads = () => tab.requests.filter((r) => r.path === "/api/operator/control").length;
 	const before = reads();
 	session.control.replyUpdated("Checking **three** jobs and one PR");
 	await tab.find(".session-live-reply", (el) => el.textContent === "Checking three jobs and one PR", 2_000);
-	await new Promise((done) => setTimeout(done, 3_000));
-	assert.ok(reads() - before <= 1, `no busy poll while the reply grows (${reads() - before} status reads; one may be a clock refresh)`);
+	await new Promise((done) => setTimeout(done, 4_000));
+	assert.ok(reads() - before <= 1, `no busy poll while the reply grows (${reads() - before} composer status reads)`);
 	session.control.toolStarted({ toolCallId: "call-1", toolName: "bash", args: {} });
 	await until(() => tab.$(".session-live-reply"), (el) => el === null, "the bubble gone at a tool start", 2_000);
 	session.control.replyUpdated("After the tool");
