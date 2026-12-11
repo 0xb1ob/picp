@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { EvidenceReference } from "../../src/evidence-reference.ts";
-import type { JobDeploy, JobQuotaContinuation, JobResponse, JobRunning, TimelineFinding, ViewerJob } from "../../src/viewer/api-types.ts";
+import type { JobDeploy, JobQuotaContinuation, JobResponse, JobRunning, JobTodo, TimelineFinding, ViewerJob } from "../../src/viewer/api-types.ts";
 import { AskAbout } from "../components/EvidenceReference.tsx";
 import { ReviewGuide } from "../components/ReviewGuide.tsx";
 import { findingReference } from "../evidence-ref.ts";
@@ -21,6 +21,15 @@ function ModelFact({job}: {job: ViewerJob}) {
  if (!id) return <>not recorded</>;
  const provider = id.includes("/") ? id.slice(0,id.lastIndexOf("/")) : null;
  return <><ModelName job={job}/>{provider && <span class="job-provider">{provider}</span>}<DriverBadge driver={job.driver}/></>;
+}
+
+/** The Claude CLI worker's task list: step N of M counts the completed items plus the current one. */
+function Progress({todos}: {todos: JobTodo[]}) {
+ const current = todos.findIndex(t => t.status === "in_progress");
+ const completed = todos.filter(t => t.status === "completed").length;
+ const step = Math.min(todos.length, completed + (current >= 0 ? 1 : 0));
+ return <section class="job-card job-progress"><h2>Progress · step {step} of {todos.length}</h2><ol>{todos.map((t, i) =>
+  <li key={i} class={`job-progress-${t.status}`} aria-current={i === current ? "step" : undefined}><label><input type="checkbox" checked={t.status === "completed"} disabled/>{i === current && t.active_form ? t.active_form : t.content}</label></li>)}</ol></section>;
 }
 
 /** C1b: an unknown USD cost (a codex run, an estimated Claude run) never reads as a measured $0.00. */
@@ -212,6 +221,7 @@ export function JobDetail({data, wide, initial, embedded = false}: {data: JobRes
     {active === "timeline" && <section class="job-timeline"><h2>Timeline</h2>{data.timeline_truncated && <p class="job-meta">Recent recorded events shown</p>}{unsupported && <p role="status" class="job-meta">Asking about evidence is unsupported: {unsupported}</p>}{data.timeline.map((event, index) => <div class={`job-event job-event-${event.tone}`} key={`${event.at}-${index}`}><code>{time(event.at)}</code><span class="job-event-stem" aria-hidden="true"><span/></span><div><span>{event.label}</span><TimelineMeta meta={event.meta}/>{event.reference && <AskAbout reference={event.reference} unsupported={unsupported}>{event.reference.kind === "job" ? "Ask about this job" : "Ask about this"}</AskAbout>}{event.reference && event.findings && <Findings review={event.reference} findings={event.findings} elided={event.findings_elided ?? 0} unsupported={unsupported}/>}</div></div>)}{!data.timeline.length && <p class="jobs-empty">No recorded events.</p>}{job.phase !== "done" && <div class="job-event job-event-pending"><code></code><span class="job-event-stem" aria-hidden="true"><span/></span><div><span>Merge</span><p>not yet</p></div></div>}</section>}
    </div>
    <div class="job-detail-side">
+    {job.todos?.length ? <Progress todos={job.todos}/> : null}
     {data.description && <section class="job-card"><h2>Job</h2><p class="jt-clamp">{data.description}</p></section>}
     {data.mandate && <MandateSnippet mandate={data.mandate}/>}
     <dl class="job-facts">

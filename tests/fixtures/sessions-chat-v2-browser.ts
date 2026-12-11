@@ -217,6 +217,12 @@ try {
 		put(".pi-command-post/jobs.json", { jobs: [...ids.map(id => ({ id, title: `${id} fixture`, status: "in_progress", labels: ["project:demo", "kind:ship"] })),
 			{ id: "cp-s3-fallback-f4bk", title: "Research the picp Quota line's Claude item", status: "in_progress", labels: ["project:picp", "kind:research"] },
 			{ id: "cp-s3-native-n4tv", title: "Research the picp Driver fact", status: "in_progress", labels: ["project:picp", "kind:research"] }] });
+		// The native run's TodoWrite list for its Progress card: one item at 180 chars, step 2 of 3.
+		const todos = [{ content: "Read the Driver fact's routing record", status: "completed", active_form: "Reading the routing record" },
+			{ content: "Write the plan", status: "in_progress", active_form: `Writing the plan: ${"a-long-unbroken-progress-item-".repeat(6)}`.slice(0, 180) },
+			{ content: "Report the plan", status: "pending", active_form: "Reporting the plan" }];
+		put(join(LAYOUT.runs, "cp-s3-native-n4tv", "status.json"), { schema_version: 1, job_id: "cp-s3-native-n4tv", phase: "working", turns: 2, tool_calls: 3, todos,
+			usage: { input: 0, output: 0, cache_read: 0, cache_write: 0, total_tokens: 0, cost_usd: 0 }, started_at: ago(30), last_activity_at: ago(1), event_count: 6, reported: false });
 		const intent = (job_id: string, delivery: string, reason?: string) => ({ continuation_id: `${job_id}:quota:1`, job_id, generation: 1, state: "pending", delivery, capability_version: "mock-quota-reset/1",
 			signal: { resetsAtUtc: ago(30), resetsAtEpochSeconds: Math.floor(Date.parse(ago(30)) / 1000) }, attempts: delivery === "waiting" ? 0 : 1, ...(reason ? { reason } : {}) });
 		put(join(LAYOUT.state, "quota-continuation.json"), { schema_version: 1, eligibility: {}, policy: { home: { enabled: true, changed_at: ago(90), actor: "operator" }, jobs: {} },
@@ -713,6 +719,11 @@ try {
 			["true", `(() => { const e = document.querySelector(${JSON.stringify(selector)}), r = e.getBoundingClientRect();
 			return e.textContent.includes(${JSON.stringify(text)}) && r.left >= -0.5 && r.right <= innerWidth + 0.5 && document.documentElement.scrollWidth <= innerWidth; })()`],
 			["document.activeElement?.blur()", "true"]];
+		// The Claude run's task list (a 180-char current item at both widths); a pi job shows no card.
+		for (const [name, width, height] of [["desktop-dark-1440x1000", 1440, 1000], ["phone-dark-390x844", 390, 844]] as const) {
+			await capture(`native-progress-${name}`, "#job/cp-s3-native-n4tv", width, height, "dark", ".job-progress", undefined, fits(".job-progress", "Progress · step 2 of 3"));
+		}
+		await capture("native-progress-none-phone-dark-390x844", "#job/cp-s3-fallback-f4bk", 390, 844, "dark", ".job-facts", undefined, [["true", `!document.querySelector(".job-progress")`]]);
 		const fallback = "pi (preferred claude: window seven_day_opus rejected";
 		for (const [name, hash, width, height, ready, selector, text] of [
 			["driver-fallback-desktop-dark-1440x1000", "#job/cp-s3-fallback-f4bk", 1440, 1000, ".job-fact-driver", ".job-fact-driver dd", fallback],

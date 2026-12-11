@@ -246,7 +246,10 @@ export interface ViewerJob extends FlightJob {
  queue_wait?: QueueWait | null;
  /** A started job's wait from its recorded park stamp to dispatch; null when no stamp was recorded. */
  waited?: QueueWaited | null;
+ /** Job detail only: the Claude CLI worker's last task list; absent when it kept none. */
+ todos?: JobTodo[];
 }
+export interface JobTodo { content: string; status: "pending" | "in_progress" | "completed"; active_form: string }
 export type QueueWaitKind = "dependency" | "cli_slot" | "worker_slot" | "grant_slot" | "no_grant" | "grant_paused"
  | "grant_expired" | "backlog" | "anchor" | "ready" | "unknown";
 export type QueuedAtSource = "dispatch_queue" | "native_wait" | "refused_dispatch" | "unblocked" | "created";

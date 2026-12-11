@@ -1,7 +1,8 @@
 /**
  * Claude/pi worker parity (WP4+) through the real `cp_dispatch` of a pi parent (mock model), fake-claude as the CLI on
  * CI, only boundary services faked. NP-4*: the planner role's web tools; NP-5*: user MCP servers and the lockdown;
- * NP-6a: per-job skills; NP-7a: the ops profile's audited ssh; NP-8a: Ponytail at full in every role.
+ * NP-6a: per-job skills; NP-7a: the ops profile's audited ssh; NP-8a: Ponytail at full in every role;
+ * NP-9*: the task list and its lockdown.
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -11,6 +12,7 @@ import { CommandPost } from "../../src/command-post.ts";
 import { LAYOUT, paths } from "../../src/contracts.ts";
 import { REPORT_TOOL } from "../../src/drivers/claude-spike.ts";
 import { VERDICT_TOOL } from "../../src/drivers/claude-verdict.ts";
+import { readStatusFile } from "../../src/run-artifacts.ts";
 import { HOST_AUDIT_FILE } from "../../src/worker-host-guard.ts";
 import { type ClaudeStep, type ClaudeToolUse, FAKE_NATIVE_MODEL, type RecordedClaudeRequest, toolResults } from "../harness/claude-mock-provider.ts";
 import { readRunEvents, REPO_ROOT, type ScriptStep, waitFor } from "../harness/index.ts";
@@ -153,6 +155,80 @@ test("NP-8a: every native role starts with Ponytail loaded at level full", { ski
 		assert.ok(keys === undefined ? REAL_CLAUDE : keys.includes("PONYTAIL_DEFAULT_MODE"), JSON.stringify(keys));
 	}
 	assert.equal(h.claude.overrun(), 0);
+});
+
+// Scenario: Given an implementer, a planner and a gate reviewer on the Claude CLI, When the implementer writes its task
+//   list twice, Then the run status holds the second list (snake_case, clipped to 200 chars), only the two workers are
+//   offered TodoWrite and told to seed it from the plan, and the lockdown passes with Tasks off in the child env.
+//   Regression: without the applyEvent branch `todos` is undefined; without the normalizeToolCall mapping denials = 2.
+test("NP-9a: an implementer's TodoWrite list lands in its run status; reviewers never get the tool", { skip: NATIVE, timeout: 420_000 }, async (t) => {
+	const ids = { ship: "", planner: "" };
+	const verdict = () => ({ job_id: ids.planner, verdict: "pass", reasons: ["checked"], flags: { destructive_scope: false, scope_growth: false, blocking_unknowns: false } });
+	const long = "x".repeat(250);
+	const h = await nativeWorkerHome(t, [
+		calls({ name: "TodoWrite", input: { todos: [
+			{ content: "Read the plan", status: "completed", activeForm: "Reading the plan" },
+			{ content: "Edit src", status: "in_progress", activeForm: "Editing src" },
+			{ content: "Run tests", status: "pending", activeForm: "Running tests" },
+		] } }),
+		calls({ name: "TodoWrite", input: { todos: [
+			{ content: "Read the plan", status: "completed", activeForm: "Reading the plan" },
+			{ content: "Edit src", status: "completed", activeForm: "Editing src" },
+			{ content: "Run tests", status: "in_progress", activeForm: "Running tests" },
+			{ content: long, status: "pending", activeForm: long },
+		] } }),
+		calls({ name: REPORT_TOOL, input: () => blocked(ids.ship) }),
+		done,
+		calls({ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(ids.planner)), content: "# native\n" }) }),
+		calls({ name: REPORT_TOOL, input: () => researchReport(ids.planner, h.b.home) }),
+		done,
+		calls({ name: VERDICT_TOOL, input: verdict }),
+		{ kind: "text", text: "Reviewed." },
+	]);
+	const ship = await h.job("ship");
+	const planner = await h.job("research");
+	[ids.ship, ids.planner] = [ship.id, planner.id];
+	const { shipFirst, plannerFirst, reviewer } = await shipPlannerReviewer(t, h, ship, planner);
+	for (const [who, request, has] of [["implementer", shipFirst, true], ["planner", plannerFirst, true], ["reviewer", reviewer, false]] as const) {
+		assert.equal(offered(request).includes("TodoWrite"), has, `${who}: ${offered(request).join(", ")}`);
+		assert.equal(/seed the list from its\s+Implementation order/.test(system(request)), has, `${who}: the TodoWrite addendum`);
+	}
+	assert.deepEqual(readStatusFile(h.b.home, ship.id)?.todos, [
+		{ content: "Read the plan", status: "completed", active_form: "Reading the plan" },
+		{ content: "Edit src", status: "completed", active_form: "Editing src" },
+		{ content: "Run tests", status: "in_progress", active_form: "Running tests" },
+		{ content: long.slice(0, 200), status: "pending", active_form: long.slice(0, 200) },
+	]);
+	assert.equal(readStatusFile(h.b.home, planner.id)?.todos, undefined, "a planner that kept no list has none");
+	const [run] = await h.runs(ship.id);
+	assert.deepEqual([run?.lockdown, run?.denials, run?.report], ["ok", 0, true], JSON.stringify(run));
+	const keys = h.spawnedEnvKeys(ship.id);
+	assert.ok(keys === undefined ? REAL_CLAUDE : keys.includes("CLAUDE_CODE_ENABLE_TASKS"), JSON.stringify(keys));
+	assert.equal(h.claude.overrun(), 0);
+});
+
+// Scenario: Given a native planner whose CLI does not load TodoWrite (Tasks on, as claude 2.1.322 does by default),
+//   When it starts, Then the lockdown counts the missing expected tool (tools 1), refuses before any tool runs, and the
+//   job fails as a named lockdown stop. NP-9a is the control: the same planner with TodoWrite loaded passes.
+test("NP-9b: the lockdown refuses a planner whose CLI did not load TodoWrite", { skip: NATIVE || (REAL_CLAUDE && "FAKE_CLAUDE_DROP_TOOLS is a fake-claude knob"), timeout: 300_000 }, async (t) => {
+	let id = "";
+	const h = await nativeWorkerHome(t, [
+		calls({ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(id)), content: "# native\n" }) }),
+		calls({ name: REPORT_TOOL, input: () => researchReport(id, h.b.home) }),
+		done,
+	], { settingsEnv: { FAKE_CLAUDE_DROP_TOOLS: "TodoWrite" } });
+	const job = await h.job("research");
+	id = job.id;
+	const ends = await h.run([job.dispatch("Name the package.")]);
+	assert.notEqual(ends[0]?.isError, true, text(ends[0]));
+	const record = await waitFor(() => h.record(id), (entry) => entry?.phase === "failed", { timeoutMs: 120_000, what: "the failed native job" });
+	assert.equal(record?.failure?.class, "spawn_failed");
+	const [run] = await h.runs(id);
+	assert.deepEqual([run?.lockdown, run?.report, run?.stop], ["refused", false, "lockdown"], JSON.stringify(run));
+	const native = readRunEvents(h.b.home, id).find((event) => event.type === "native_run")?.payload as { extra?: Record<string, number> } | undefined;
+	assert.equal(native?.extra?.tools, 1, JSON.stringify(native));
+	assert.equal(accepted(h.b.home, id), 0);
+	assert.equal(existsSync(join(h.b.home, paths.artifactFile(id))), false, "no tool ran before the lockdown");
 });
 
 type Home = Awaited<ReturnType<typeof nativeWorkerHome>>;

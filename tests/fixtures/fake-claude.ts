@@ -43,7 +43,9 @@ const model = flag("--model") ?? "claude-picp-fake";
 const effort = flag("--effort");
 const replay = args.includes("--replay-user-messages");
 const partials = args.includes("--include-partial-messages");
-const builtins = flag("--tools")?.split(",").filter(Boolean) ?? [];
+/** Test knob (settings env): a built-in the CLI did not load, as claude 2.1.322 does to TodoWrite with Tasks on. */
+const dropped = (env.FAKE_CLAUDE_DROP_TOOLS ?? "").split(",");
+const builtins = flag("--tools")?.split(",").filter((name) => name !== "" && !dropped.includes(name)) ?? [];
 /** The built-ins offered to the model beside the MCP tools, as claude lists them in each request. */
 const builtinDefs = builtins.map((name) => ({ name, input_schema: { type: "object" } }));
 /** Test knob (settings env): `off` skips every SDK hook callback, PreToolUse and Stop alike (a negative control). */
@@ -215,6 +217,7 @@ async function builtin(name: string, input: Record<string, unknown>, toolUseId: 
 			return done(found.length > 0 ? found.join("\n") : "No files found");
 		}
 		if (name === "Bash") return done(execFileSync("sh", ["-c", String(input.command ?? "")], { encoding: "utf8" }));
+		if (name === "TodoWrite") return done("Todos have been modified successfully.");
 	} catch (error) {
 		return done((error as Error).message, true);
 	}

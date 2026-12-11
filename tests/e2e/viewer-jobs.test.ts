@@ -16,7 +16,7 @@ import { PRODUCTION_QUOTA_RESET_ADAPTER } from "../../src/quota-reset-signal.ts"
 import { PRODUCTION_QUOTA_CAPABILITY } from "../../src/viewer/quota-view.ts";
 import type { BoardResponse, JobResponse, JobsResponse, JobTranscriptResponse, OverviewResponse } from "../../src/viewer/api-types.ts";
 import { routeNamed, createScratchHome, git, readRunEvents, REPO_ROOT, waitFor } from "../harness/index.ts";
-import { startViewer } from "../harness/dashboard.ts";
+import { openTab, startViewer } from "../harness/dashboard.ts";
 import { writeWindowPass } from "../harness/review-window.ts";
 import { json, MERGE, mergedCalls, run as ciRun, SKIP, startStack } from "./landing-helpers.ts";
 
@@ -795,6 +795,40 @@ test("S3-driver: Job detail names the driver and a claude fallback's reason; a l
 	const legacy = await view.open("#job/cp-legacy");
 	await legacy.find(".job-fact-model");
 	assert.equal(legacy.$(".job-fact-driver"), null, "a legacy record grew a Driver fact");
+});
+
+// Scenario: Given a Claude job whose run status holds a TodoWrite list and a pi job with none, When each Job detail
+//   opens (phone and desktop rail), Then the first shows "Progress · step 2 of 3" with the done item checked and the
+//   current one in its active form, and the second shows no Progress card and no warning.
+test("Progress: Job detail shows a Claude worker's task list; a job with none shows no card", { timeout: 120_000 }, async (t) => {
+	const scratch = createScratchHome();
+	t.after(() => scratch.cleanup());
+	const s = seed(scratch.path);
+	s.ledger(["cp-progress", "cp-plain"].map((id) => ({ id, title: id, status: "in_progress", labels: ["project:picp", "kind:ship"] })));
+	s.fleet([
+		{ job_id: "cp-progress", project: "picp", kind: "ship", phase: "waiting", dispatched_at: iso(60), worker: { model: "anthropic/claude-opus-5-5", driver: "claude" } },
+		{ job_id: "cp-plain", project: "picp", kind: "ship", phase: "waiting", dispatched_at: iso(60), worker: { model: "mock/pi-model" } },
+	]);
+	const todos = [
+		{ content: "Read the plan", status: "completed", active_form: "Reading the plan" },
+		{ content: "Edit src", status: "in_progress", active_form: "Editing src" },
+		{ content: "Run tests", status: "pending", active_form: "Running tests" },
+	];
+	s.put(s.run("cp-progress", "status.json"), { job_id: "cp-progress", phase: "working", started_at: iso(60), todos });
+	s.put(s.run("cp-plain", "status.json"), { job_id: "cp-plain", phase: "working", started_at: iso(60) });
+	const view = await startViewer(t, { home: scratch.path, requireTailnet: false, at: new Date(NOON).toISOString() });
+	const api = async (id: string) => JSON.parse((await view.get(`/api/job/${id}`)).text) as JobResponse;
+	assert.deepEqual((await api("cp-progress")).job.todos, todos);
+	const plain = await api("cp-plain");
+	assert.deepEqual([plain.job.todos, plain.warnings], [undefined, []]);
+	for (const tab of [await view.open("#job/cp-progress"), await openTab(t, view.port, "#job/cp-progress", new Map(), undefined, {}, true)]) {
+		assert.equal((await tab.find(".job-progress h2")).textContent, "Progress · step 2 of 3");
+		assert.equal(tab.$(".job-progress li[aria-current=step]")?.textContent, "Editing src");
+		assert.deepEqual(tab.$$(".job-progress input[type=checkbox]").map((box) => box.hasAttribute("checked")), [true, false, false]);
+	}
+	const none = await view.open("#job/cp-plain");
+	await none.find(".job-facts");
+	assert.equal(none.$(".job-progress"), null, "a job with no list grew a Progress card");
 });
 
 test("P18-not-found: a missing job or worker is a 404 page with a way back; only observed live workers are offered", { timeout: 120_000 }, async (t) => {

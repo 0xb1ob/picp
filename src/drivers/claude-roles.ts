@@ -13,9 +13,12 @@ import { worktreePathRefusal } from "./claude-bash-scope.ts";
 import type { SpikeGuard, SpikeJob } from "./native-guards.ts";
 
 export type NativeRole = "research" | "implementer" | "reviewer";
+/** Claude Code's task list tool, shown on the job page as Progress. */
+export const TODO_TOOL = "TodoWrite";
+// TodoWrite is required by the lockdown like every role built-in; a reviewer never gets it.
 const TOOLS: Record<NativeRole, readonly string[]> = {
-	research: ["Read", "Grep", "Glob", "Bash", "Write"],
-	implementer: ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
+	research: ["Read", "Grep", "Glob", "Bash", "Write", TODO_TOOL],
+	implementer: ["Read", "Grep", "Glob", "Edit", "Write", "Bash", TODO_TOOL],
 	reviewer: ["Read", "Grep", "Glob"],
 };
 export const RESEARCH_TOOLS = TOOLS.research;
