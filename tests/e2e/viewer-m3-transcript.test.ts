@@ -230,7 +230,7 @@ test("M3-nav: the desktop sidebar adds Overview and Decisions; the phone keeps C
 		tab.go("#more");
 		await tab.find(".more-menu");
 		assert.deepEqual(tab.$$(".more-menu > a").map((a) => [a.getAttribute("href"), a.getAttribute("class") || null]),
-			["#overview", "#decisions", "#stats", "#reports", "#schedules", "#files", "#settings"].map((href) => [href, null]), "More: seven rows on both widths");
+			["#overview", "#decisions", "#stats", "#reports", "#schedules", "#files", "#settings"].map((href) => [href, null]), "More: seven rows on both widths (desktop CSS hides Overview and Decisions, apple-v2-more)");
 		const proto = tab.window.HTMLElement.prototype as { showModal?: () => void; close?: () => void };
 		proto.showModal ??= function (this: Element) { this.setAttribute("open", ""); };
 		proto.close ??= function (this: Element) { this.removeAttribute("open"); };

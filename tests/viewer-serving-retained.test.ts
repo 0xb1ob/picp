@@ -403,7 +403,7 @@ test("Overview is executive: health strip, awaiting, blocked, in flight and ship
  assert.match(html,/Landed today · 1 merged · 4 closed without PR · <span title="merged jobs only, worker plus reviewer">\$1\.50/); assert.match(html,/#1 ↗<\/a><span class="overview-meta overview-merge" title="b{40}"><span class="overview-merge-word">merged <\/span><code>bbbbbbb<\/code>/);
  assert.match(html,/CI red</,"audit P3 #21: a held row says why it is held"); assert.doesNotMatch(html,/overview-project/,"one project: no tag");
  assert.match(html,/other · paused/);
- data.availability.fleet = "unavailable"; assert.match(screen(data),/Jobs unavailable/); assert.match(screen(data,true),/- live worktrees/);
+ data.availability.fleet = "unavailable"; assert.match(screen(data),/Jobs unavailable/); assert.match(screen(data,true),/· - worktrees/);
  // A pid a crashed parent left behind is down, and the chip says when the lock went stale (cp-hvbj).
  data.fleet.parent.alive = false; data.fleet.parent.stale_since = "2026-09-26T05:41:07Z";
  assert.match(screen(data), /parent<\/span><strong title="down \(stale lock since [^"]+\)">down \(stale lock since/);
