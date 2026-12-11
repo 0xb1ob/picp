@@ -308,11 +308,12 @@ shows the observation date/time and source job, not a current gateway claim.
 
 ## Web Push
 
-More → **Notifications** turns Web Push on or off for this device; a push opens
+More → **Notifications** has a switch (`role="switch"`, Apple v2 `.sw`) that turns Web Push on or off for this
+device, and once on a **Send** row for one test push; a push opens
 Awaiting you. The parent sends (docs/contracts.md §Web Push); the viewer only
 stores subscriptions and serves the worker. The control states exactly why it
-cannot offer Turn on: needs the HTTPS address (with a link), add to Home Screen
-first (iPhone/iPad: Share → Add to Home Screen; Turn on appears only when
+cannot offer the switch: needs the HTTPS address (with a link), add to Home Screen
+first (iPhone/iPad: Share → Add to Home Screen; the switch appears only when
 `navigator.standalone` or `display-mode: standalone`), no Web Push in this
 browser, not set up on this home, or blocked in browser settings. It also shows
 the device count and pushes undelivered in the last 24 h from `/api/push`.
@@ -726,6 +727,9 @@ without Chrome) and fails unless they are the design's `#1c1c1e`/`#ffffff` windo
 (none on a phone), 11 px stamp, 18 px tag, 24 px steps pill, `From dashboard` label, grouped 12 px ask rows, amber
 `Waiting for you` only while open, `Answered` pills, `Nothing needs you` only with none open, the 54 px bar's
 `Idle · model · driver` and the context ring match design screens 01, 02 and 13, with no POST and no sideways scroll.
+`apple-v2-more` captures More at 1440×900 and 390×844, dark and light, with push on (the browser's push service is
+the one fake), plus a long push error; `tests/e2e/viewer-apple-v2-more.test.ts` runs it locally and fails unless the
+grouped lists, tiles, switch, `Send` and `Updated` match design screens 06 and 18, with no POST and no sideways scroll.
 `apple-v2-working` captures a busy turn after your message (three recorded steps, a running tool, a streaming reply) at
 1440×900 and 390×844, steps closed and open; `tests/e2e/viewer-apple-v2-working.test.ts` runs it locally and fails
 unless the block's 22 px avatar (none on a phone), 24/26 px line at 14/16 px, 14/16 px spinner, reply line, turn clock,
