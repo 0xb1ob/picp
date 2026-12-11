@@ -691,17 +691,21 @@ test("P18-jobs-ui: the served Jobs, Job detail, Board and Overview tabs show not
 	const note = (await view.get("/api/jobs").then((r) => JSON.parse(r.text) as JobsResponse)).jobs.find((j) => j.id === "cp-recorded")!.note;
 
 	const jobs = await view.open("#jobs");
-	await jobs.find(".job-ci-red");
+	await jobs.find('a.jobs-li[data-job="cp-recorded"]');
 	assert.doesNotMatch(jobs.root.innerHTML, /md-original|md-revoked|github\.com/, "the routing and mandate line left the list rows");
 	assert.match(jobs.text(), /Final-fix approval open/);
 	assert.deepEqual(jobs.$$(".job-note").map((el) => el.getAttribute("title")), ["blocked by cp-idle", note]);
-	for (const color of ["red", "green", "running"]) assert.match(jobs.$(`.job-ci-${color} > .job-ci-dot`)?.parentElement?.textContent ?? `no ${color} glyph`, new RegExp(`CI ${color}`));
-	assert.equal(jobs.$$(".job-pr").length, 0);
-	assert.match(jobs.text(), /With the team · 2/);
-	assert.match(jobs.text(), /In flight · \d/);
+	assert.equal(jobs.$$(".job-ci, .job-pr").length, 0, "CI and PR left the list for Job detail");
+	assert.equal(jobs.$$('section[aria-label="With the team"] a.jobs-li').length, 2);
+	assert.ok(jobs.$$('section[aria-label="Running"] a.jobs-li').length > 0);
+	// The CI glyph moved from the list to Job detail: red, green and running each read there.
+	for (const [id, color] of [["cp-run", "green"], ["cp-legacy", "running"]] as const) {
+		const tab = await view.open(`#job/${id}`);
+		assert.match((await tab.find(`.job-badges .job-ci-${color} > .job-ci-dot`)).parentElement!.textContent!, new RegExp(`CI ${color}`));
+	}
 
 	const detail = await view.open("#job/cp-recorded");
-	await detail.find(".job-ci-red");
+	assert.match((await detail.find(".job-badges .job-ci-red > .job-ci-dot")).parentElement!.textContent!, /CI red/);
 	assert.match(detail.text(), /md-original/, "Job detail still names the recorded grant");
 	assert.doesNotMatch(detail.text(), /Running here/, "no merge, no running fact");
 	const running = async (id: string) => (await (await view.open(`#job/${id}`)).find(".job-fact-running dd")).textContent;

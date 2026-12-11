@@ -203,9 +203,9 @@ test("P2-review-guide: parked, moved, reopened, equivalent, truncated and merged
 	assert.equal(proseTab.$(".review-guide-files .review-guide-meta")?.textContent, "no validated file or line location is recorded; a path named in the text above is not checked",
 		"prose citing src/app.ts:12 is not called location-free, nor validated");
 
-	// Both With the team entry points carry an explicit Review guide link to the job page.
+	// Both With the team entry points link to the job page and its guide: the Jobs row is itself the link.
 	const jobs = await view.open("#jobs");
-	const fromJobs = await jobs.find("a.job-guide-link", (a) => a.getAttribute("href") === "#job/cp-delta");
+	const fromJobs = await jobs.find('section[aria-label="With the team"] a.jobs-li', (a) => a.getAttribute("href") === "#job/cp-delta");
 	jobs.go(fromJobs.getAttribute("href")!);
 	await jobs.find(".review-guide-task .review-guide-sha");
 	const overview = await view.open("#overview");

@@ -41,5 +41,6 @@ test("reports-card-titles: titles wrap inside their cards in two lines beside th
 	assert.equal(phone.under, true, "reports-cards-phone.png: the intro starts under the page title");
 	const jobs = shots.at(-1)!;
 	assert.equal(jobs.overflow, 0, `${name(jobs)}: scrollWidth - innerWidth is 0`);
-	assert.deepEqual(jobs.jobs, [40, 36], "Jobs keeps its approved compact rows at 1440: 40px in flight, 36px done");
+	// Screen 05's two-line row: 9 + 18 + 2 + 17 + 9 px, over its 54px floor.
+	assert.deepEqual(jobs.jobs, [55, 55], "Jobs keeps design screen 05's rows at 1440, running and done alike");
 });
