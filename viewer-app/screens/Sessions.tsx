@@ -30,6 +30,7 @@ import { ParentRestart } from "../components/ParentRestart.tsx";
 import { type ControlView, controlReady, liveReply } from "../control.ts";
 import { useViewportFit } from "../viewport-fit.ts";
 import { useAnswering } from "../components/Answering.tsx";
+import { QuestionDock } from "../components/QuestionDock.tsx";
 import { dayKey, dayStarts, isActivity, isOwn, lastDay, rollups, type Row, rowHead, rows } from "../session-rows.ts";
 import { InRollup, type OpenTranscript, RelayRollup, transcriptClick } from "../components/RelayRollup.tsx";
 
@@ -435,7 +436,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   <section><h2>Fleet · {data.workers.filter(countedLive).length} live</h2>{row(sessionHref("parent"),"CP parent",`${modelText(data.parent.context ?? {})} · ${data.parent.live ? "recent activity" : "no recent activity"}`,data.selected === "parent",{avatar:"CP",phase:data.parent.live ? "working" : "unknown",at:data.parent.last_activity,context:data.parent.context})}<FleetGroups workers={data.workers} done={data.done_workers ?? []} selected={data.selected === "workers" ? data.session_id : null} row={(w,note,href)=>row(href ?? sessionHref("workers",w.id),w.id,`${modelText({model:w.context?.model ?? w.model,thinking:w.thinking})} · ${workerPhase(w)}`,data.session_id === w.id,
    {phase:workerDot(w),at:w.last_activity,context:w.context,role:w.worker_role ?? null,note})}/>
    {!data.workers.length && !data.done_workers?.length && <p>No workers</p>}</section></>;
- const workspace=useWorkspaceSurfaces(filterable,selection,{session:data.operator_session ?? null,current:!history,asks:open,live:data.workers.filter(countedLive),chats,control,answering});
+ const workspace=useWorkspaceSurfaces(filterable,selection,{session:data.operator_session ?? null,current:!history,live:data.workers.filter(countedLive),chats});
  // Live counts held and idle workers too; the strip calls working only a recorded `working` run.
  const working=data.workers.filter(w=>countedLive(w) && w.run_phase === "working");
  // C1: the first working job's elapsed, joined by exact id; unknown is omitted, never 0.
@@ -474,6 +475,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
     <div class="session-entries"><PrChips.Provider value={data.pr_chips ?? {}}><VisibleSections.Provider value={picked.sections}>{data.warnings.map(w=><p class="session-warning" role="alert" key={w}>{w}</p>)}{control?.status && !("error" in control.status) && control.status.sends_error && <p class="session-warning" role="alert">Queued messages unavailable: {control.status.sends_error}</p>}{data.truncated && <p class="session-empty">Recent entries only</p>}{!data.entries.length && !pending.length && <p class="session-empty">No recorded entries</p>}{data.entries.length > 0 && !shown.length && selection && <p class="session-empty" role="status">{"project" in selection ? `No loaded entries for ${selection.project}` : "No untagged loaded entries"}</p>}{renderRows(visible,null)}{filterable && !history && data.open_asks?.length === 0 && shown.length > 0 && !pending.length && !live && <p class="session-clear" role="status"><Icon name="check" size={14}/>Nothing needs you</p>}{live && <article class="session-message session-say session-bubble session-other session-live-reply" aria-live="polite" aria-label="Operator reply in progress"><div class="session-body"><Markdown text={live}/></div></article>}{pending.flatMap(send=>{const label=pendingDays.get(send.key), node=<PendingBubble key={send.key} send={send} position={queued.indexOf(send)+1} total={queued.length} control={control!} viewing={data.operator_session ?? null} truncated={data.truncated === true}/>; return label ? [dayPill(send.key,send.at,label),node] : [node];})}</VisibleSections.Provider></PrChips.Provider></div>
     {!atBottom && <div class="session-new-wrap"><button class="session-new" type="button" aria-label="Jump to the newest entries" onClick={()=>{scrollToEnd();follow.current=true;setAtBottom(true);}}><Icon name="down" size={16}/>Jump to latest</button></div>}
    </div>
+   {filterable && open.length > 0 && <QuestionDock asks={open} control={control} answering={answering} current={!history}/>}
    {data.transcript === true && control && <OperatorComposer control={control} draft={draft} reference={reference} chat={workspace.composer}/>}
   </div>
   {workspace.surfaces}

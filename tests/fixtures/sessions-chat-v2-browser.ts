@@ -22,7 +22,7 @@ import { overview } from "../../src/viewer/overview-view.ts";
 const STAGES = ["pr1", "pr2", "pr3", "pr4", "pr5", "chips", "rollup", "notice", "m3-transcript", "m3-jobs", "m3-context", "m3-composer", "nav-simplify", "p3-quota", "m3-shell",
 	"m3-fidelity-transcript", "m3-fidelity-surfaces", "m3-fidelity-composer", "full-match-shell", "full-match-transcript", "full-match-jobs", "full-match-log", "full-match-status",
 	"full-match-diff", "full-match-commands", "project-sidebar", "reports-cards", "settings-cli", "settings-models", "working-line",
-	"apple-v2-tokens", "apple-v2-chat"];
+	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock"];
 const { values: args } = parseArgs({ options: { stage: { type: "string" }, chrome: { type: "string", default: "/usr/bin/google-chrome" }, out: { type: "string" } } });
 if (!args.stage || !STAGES.includes(args.stage)) throw new Error(`--stage must be one of ${STAGES.join(", ")} (later stages land with their PRs)`);
 if (!args.out) throw new Error("--out <dir> is required");
@@ -43,6 +43,8 @@ const RC = args.stage === "reports-cards";
 const AV = args.stage === "apple-v2-tokens";
 /** Apple v2 chat (design screens 01, 02, 13): a dashboard send, a split reply, two asks open then answered. */
 const AC = args.stage === "apple-v2-chat";
+/** Apple v2 question dock (screens 00, 08, 09, 14, 19): two open asks, one long, at 1440×900 and 390×844. */
+const DOCK = args.stage === "apple-v2-dock";
 /** `--background` as the shell computes it per scheme preference (Apple v2 light theme). */
 const WIN = { dark: "#1c1c1e", light: "#ffffff" } as const;
 /** Settings models: the pickers' own list read, loading then filled, beside a long saved model pi does not list. */
@@ -95,7 +97,7 @@ const sessions: SessionsResponse = {
 	generated_at: GENERATED, selected: "you", session_id: "op-session", entries, title: "Operator ↔ you", subtitle: "Full transcript", warnings: [], truncated: false,
 	parent: { id: "cp-parent", kind: "parent", live: true, last_activity: "2026-10-15T08:04:20Z" }, workers, transcript: true, operator_sessions: [{ id: "op.jsonl", at: GENERATED }], operator_session: "op.jsonl",
 };
-/** PR 4: one open ask carded in the transcript; its options answer on the Context card, never as chips in the chat. */
+/** PR 4: one open ask carded in the transcript; its options answer on the question dock, never as chips in the chat. */
 const asked = (id: string, question: string) => ({ id, project: "picp", question, created_at: "2026-10-15T08:04:40Z", recommendation: "Merge after CI",
 	options: [{ label: "Merge after CI", consequence: "Lands once the pushed head is green", reply: "" }, { label: "Hold for review", consequence: "Waits for a second review pass", reply: "" },
 		{ label: "Close the PR without merging and file the remaining work as a new job", consequence: "Nothing lands; a long label wraps inside its chip", reply: "" }],
@@ -105,7 +107,7 @@ const askCard = (ask: ReturnType<typeof asked>, at: string): SessionEntry => ({ 
 	ask: { id: ask.id, question: ask.question, options: ask.options, recommendation: ask.recommendation, state: "open", answer: null, answered_at: null, reason: null } });
 const fullMatch = args.stage === "full-match-shell" || S2;
 if (args.stage === "pr4" || args.stage === "pr5" || args.stage === "m3-context" || args.stage === "m3-shell" || args.stage === "m3-fidelity-transcript" || args.stage === "m3-fidelity-surfaces"
-	|| args.stage === "m3-fidelity-composer" || fullMatch) {
+	|| args.stage === "m3-fidelity-composer" || fullMatch || DOCK) {
 	const ask = asked("ask-pr4a", "PR #321 is green on its pushed head. Merge it, or hold it for another review?");
 	sessions.entries = [...entries, askCard(ask, "2026-10-15T08:04:40Z")];
 	sessions.open_asks = [ask];
@@ -143,6 +145,9 @@ if (AC) {
 }
 /** M3 shell: committed captures name picp only, so the table's second project reads picp too. */
 const picpOnly = args.stage === "m3-shell" || args.stage === "m3-fidelity-transcript" || args.stage === "m3-fidelity-surfaces" || args.stage === "m3-fidelity-composer" || fullMatch;
+if (DOCK) sessions.open_asks = [{ ...sessions.open_asks![0]!, context: "- CI is green on the pushed head 3f2a9c1.\n- One review attempt passed; its two notes do not block the merge." },
+	asked("ask-pr4b", "The nightly import job has failed three nights running on the same malformed row in the billing export. Re-run it with the bad row skipped and file the row for a human, "
+		+ "or keep it paused until the export is fixed upstream, which may take until next week and leaves the dashboards stale meanwhile?")];
 if (picpOnly) sessions.entries = sessions.entries.map(e => ({ ...e, text: e.text.replaceAll("demo-app", "picp") }));
 /** M3 fidelity B: an own message before the ask, so one capture holds a bubble, a reply, the ask and both sends. */
 if (args.stage === "m3-fidelity-transcript") sessions.entries.splice(-1, 0, say("e7", "2026-10-15T08:04:30Z", "Operator", "Hold the merge until I have read the review."));
@@ -480,9 +485,6 @@ try {
 	mkdirSync(out, { recursive: true });
 	/** `steps`: [script, ready expression] pairs run in order after load — real clicks on real handlers, each awaited. */
 	type Step = [string | { cdp: string; params: object }, string];
-	/** Opens the context with `open`, then its "Asked you" disclosure (collapsed on every mount) once it renders. */
-	const openAsks = (open: string) => `(async () => { ${open}; const t = () => document.querySelector(".workspace-context .workspace-context-asked-toggle[aria-expanded=false]");
-		for (let i = 0; i < 100 && !t(); i++) await new Promise(r => setTimeout(r, 20)); t()?.click(); })()`;
 	// The chat's Jobs drawer has no header button: Ctrl+J on the window is its entry point.
 	const JOBS_CHORD = `window.dispatchEvent(new KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true, cancelable: true }))`;
 	const capture = async (name: string, hash: string, width: number, height: number, theme: "light" | "dark", ready: string, scroll?: "top" | "bottom", steps: Step[] = []) => {
@@ -561,7 +563,7 @@ try {
 	const loaded = ".session-entries .session-pending";
 	const stage = args.stage!;
 	const SC = stage === "settings-cli";
-	for (const [device, width, height] of RC || SC || SM || AV || AC ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
+	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 		for (const theme of ["dark", "light"] as const) {
 			// Scroll only the transcript to the rollup: the card's head sits above the bottom-pinned view.
 			const toRollup: Step = [`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-rollup").getBoundingClientRect().top - t.getBoundingClientRect().top - 48; })()`, "true"];
@@ -577,7 +579,7 @@ try {
 		await capture("pr1-overview-light-control-1440x1000", "#overview", 1440, 1000, "light", ".shell");
 		const leak = shots.at(-1) as { background: string };
 		if (leak.background !== WIN.light) throw new Error(`Overview ignored the light scheme (${leak.background})`);
-	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC) {
+	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK) {
 		const wakeRun = ".session-steps:has(.session-bridge)";
 		const notice = `document.querySelector("${wakeRun} .session-notice-line").click()`, pill = `document.querySelector("${wakeRun} > .session-tools").click()`;
 		// Scroll only the transcript: scrollIntoView would also pan the phone's visual viewport.
@@ -691,8 +693,7 @@ try {
 	}
 	if (stage === "m3-context") {
 		// Real clicks open the context (inspector from 900 px, sheet below) and the phone's Conversations drawer.
-		const asked = `!!document.querySelector(".workspace-context .workspace-context-ask")`;
-		const context: Step = [openAsks(`document.querySelector(".workspace-context-open[aria-expanded=false]")?.click()`),asked];
+		const context: Step = [`document.querySelector(".workspace-context-open[aria-expanded=false]")?.click()`, `!!document.querySelector(".workspace-context .workspace-context-job")`];
 		const drawer: Step = [`document.querySelector(".workspace-sessions-open").click()`, `!!document.querySelector(".workspace-sessions[open] .session-choice")`];
 		const fits: Step = ["true", `[...document.querySelectorAll(".workspace-close, .workspace-context-open, .workspace-sessions-open, .workspace-context button, .workspace-context a, .workspace-sessions .session-choice")]
 			.filter(e => e.getClientRects().length).every(e => { const r = e.getBoundingClientRect(); return r.left >= -0.5 && r.right <= innerWidth + 0.5; })`];
@@ -804,7 +805,7 @@ try {
 	}
 	if (stage === "m3-shell") {
 		// Combine: [shell rail, chat column, conversation] widths; Context open at 1440 leaves 1440 - 261 - 340.
-		const context: Step = [openAsks(`document.querySelector(".workspace-context-open[aria-expanded=false]")?.click()`),`!!document.querySelector("aside.workspace-context .workspace-context-ask")`];
+		const context: Step = [`document.querySelector(".workspace-context-open[aria-expanded=false]")?.click()`, `!!document.querySelector("aside.workspace-context .workspace-context-job")`];
 		const family = `(() => { const s = document.querySelector(".stats select"); return !!s && getComputedStyle(s).fontFamily === getComputedStyle(document.body).fontFamily; })()`;
 		const shots6: [string, string, string, number, number, Step[], string][] = [
 			["desktop-dark-1440x1000", transcript, loaded, 1440, 1000, [context], "0,261,839"], ["900-dark-900x1000", transcript, loaded, 900, 1000, [], "0,261,639"],
@@ -851,7 +852,7 @@ try {
 		const log: Step[] = [[`document.querySelector(".session-steps:has(.session-bridge) > .session-tools").click()`, `!!document.querySelector(".session-steps-link")`],
 			[`document.querySelector(".session-steps-link").click()`, `!!document.querySelector(".sessions > .workspace-job .job-detail-embedded[data-tab=transcript] .job-transcript") && location.hash === ${JSON.stringify(transcript)}`]];
 		const jobs: Step = [JOBS_CHORD, `document.querySelectorAll(".workspace-jobs[open] .workspace-jobs-row").length === 4`];
-		const context: Step = [openAsks(`document.querySelector(".workspace-context-open").click()`),`!!document.querySelector("dialog.workspace-context-sheet[open] .workspace-context-ask")`];
+		const context: Step = [`document.querySelector(".workspace-context-open").click()`, `!!document.querySelector("dialog.workspace-context-sheet[open] .workspace-context-job")`];
 		const drawer: Step = [`document.querySelector(".workspace-sessions-open").click()`, `!!document.querySelector(".workspace-sessions[open] .session-choice")`];
 		const box = (selector: string) => `(() => { const e = document.querySelector(${JSON.stringify(selector)}), r = e.getBoundingClientRect();
 			return [r.left, r.top, r.width, r.height].map(Math.round).join(" ") + " " + getComputedStyle(e).backgroundColor; })()`;
@@ -871,26 +872,23 @@ try {
 	}
 	if (stage === "m3-fidelity-composer") {
 		// Design frames 1/4/5/6/7/10: the box in the transcript column with `.cb` padding, a 20 px avatar and text 28 px in,
-		// the raised padding-6 menu from the box's edge, the ask fill. Negative control: a surface/padding-4 menu fails.
+		// the raised padding-6 menu from the box's edge. Negative control: a surface/padding-4 menu fails.
 		// S6: three commands, then the two in-flight jobs and the one done today.
 		const slash: Step = [`document.querySelector(".operator-composer-slash").click()`, `document.querySelectorAll("#operator-composer-command-menu button").length === 6`];
-		const context: Step = [openAsks(`document.querySelector(".workspace-context-open[aria-expanded=false]")?.click()`),`!!document.querySelector(".workspace-context .workspace-context-ask")`];
 		const reply: Step = [`(() => { const t = document.querySelector(".session-transcript"), m = [...document.querySelectorAll(".session-message.session-other")].at(-1);
 			t.scrollTop += m.getBoundingClientRect().top - t.getBoundingClientRect().top - 120; })()`, "true"];
 		const look = `(() => { const q = s => document.querySelector(s), r = s => q(s)?.getBoundingClientRect(), cs = s => q(s) && getComputedStyle(q(s)), n = Math.round;
 			const box = r(".operator-composer-box"), list = r(".session-entries"), pad = cs(".session-entries"), avatar = r(".session-other > .session-who > .session-avatar");
-			const left = list.left + parseFloat(pad.paddingLeft), right = list.right - parseFloat(pad.paddingRight), menu = r("#operator-composer-command-menu"), ask = cs(".workspace-context-ask");
+			const left = list.left + parseFloat(pad.paddingLeft), right = list.right - parseFloat(pad.paddingRight), menu = r("#operator-composer-command-menu");
 			return { composer: [n(box.left - left), n(right - box.right), n(box.width), cs(".operator-composer-box").padding].join(" "),
 				avatar: avatar.width + "x" + avatar.height + " inset " + n(r(".session-other > .session-body").left - r(".session-message.session-other").left),
-				menu: menu ? [n(menu.left - box.left), n(menu.width), cs("#operator-composer-command-menu").backgroundColor, cs("#operator-composer-command-menu").padding].join(" ") : null,
-				ask: ask ? [ask.backgroundColor, ask.borderRadius, ask.padding].join(" ") : null }; })()`;
+				menu: menu ? [n(menu.left - box.left), n(menu.width), cs("#operator-composer-command-menu").backgroundColor, cs("#operator-composer-command-menu").padding].join(" ") : null }; })()`;
 		const shotsD: [string, number, number, Step[], object][] = [
 			["desktop", 1440, 1000, [], { composer: "0 0 656 14px 12px 10px 16px", avatar: "22x22 inset 34" }],
 			// Full match S1: the phone composer is frame 6's rounded box 4 px past the entries' sides (`full-match-shell` phone).
 			["phone", 390, 844, [reply], { composer: "-4 -4 370 8px 6px 6px 14px", avatar: "0x0 inset 0" }],
 			// S6 (frame 10): the phone menu spans the 370 px box, 10 px from the screen edges.
 			["menu-desktop", 1440, 1000, [slash], { menu: "0 534 rgb(49, 49, 53) 6px" }], ["menu-phone", 390, 844, [slash], { menu: "0 370 rgb(49, 49, 53) 6px" }],
-			["ask-desktop", 1440, 1000, [context], { ask: "rgb(40, 40, 43) 12px 12px" }], ["ask-phone", 390, 844, [context], { ask: "rgb(40, 40, 43) 12px 12px" }],
 		];
 		for (const [name, width, height, steps, want] of shotsD) {
 			await capture(`m3-fidelity-composer-${name}`, transcript, width, height, "dark", loaded, "bottom", steps);
@@ -898,7 +896,7 @@ try {
 			const off = Object.entries(want).filter(([k, v]) => got[k] !== v).map(([k, v]) => `${k} ${JSON.stringify(got[k])} (want ${JSON.stringify(v)})`);
 			if (off.length) throw new Error(`m3-fidelity-composer-${name}: ${off.join("; ")}`);
 		}
-		if (posts.length) throw new Error(`m3-fidelity-composer sent ${posts.join(", ")}: the menu and context only read`);
+		if (posts.length) throw new Error(`m3-fidelity-composer sent ${posts.join(", ")}: the menu only reads`);
 	}
 	if (stage === "full-match-shell") {
 		// Full match S1 (frames 1/6/11) per capture. Negative controls: a closed inspector fails `inspector` at 1440; a 48 px
@@ -938,46 +936,48 @@ try {
 	}
 	if (stage === "full-match-transcript") {
 		// Full match S2 (frames 1/5/7/12, C1) per capture. Negative controls: a missing join fails `clock`, time-last rows
-		// `time_first`, no disclosure `earlier`, a title-first card `head`, a closed context `context`, no clock `strip`.
+		// `time_first`, no disclosure `earlier`, a title-first card `head`, a folded dock context `context`,
+		// no clock `strip`.
 		const look = `(() => { const q = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length);
 			const box = s => { const r = q(s)?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].map(Math.round).join(" ") : null; };
 			const over = e => { const range = document.createRange(); range.selectNodeContents(e); return range.getBoundingClientRect().width - e.getBoundingClientRect().width; };
 			const row = q(".session-steps-open .session-steps-rows .session-tool > summary"), cell = (i) => row?.children[i]?.getBoundingClientRect().left ?? 0;
 			const chip = q(".session-bubble a.pr-chip, .session-message a.pr-chip"), strip = q(".session-strip-job"), job = q(".workspace-context-job");
-			return { options: all(".workspace-context-option").length, clock: q(".workspace-context-job dd")?.textContent ?? null, job: q(".workspace-context-job code")?.textContent ?? null,
+			return { options: all(".question-dock-option").length, clock: q(".workspace-context-job dd")?.textContent ?? null, job: q(".workspace-context-job code")?.textContent ?? null,
 				modal: (m => m ? Math.round(m.width) + (Math.abs(m.left + m.width / 2 - innerWidth / 2) < 1 ? " centered" : " off-center") : null)(q("dialog.ask-other[open]")?.getBoundingClientRect()),
 				head: job ? [...job.firstElementChild.children].map(c => c.className || c.tagName).join() + "|" + job.children[1].className : null,
-				context: [...document.querySelectorAll(".workspace-context-why[open] li")].length + (q(".workspace-context-why[open]") ? " open" : " closed"),
+				context: [...document.querySelectorAll(".question-dock-context li")].length + (q(".question-dock-context") ? " open" : " closed"),
 				earlier: q(".session-steps-earlier")?.textContent ?? null, time_first: !!row && row.children[0].classList.contains("session-time") && cell(0) < cell(1),
 				chip: chip ? [...chip.children].slice(1).map(c => c.textContent).join(" | ") : null,
 				strip: innerWidth < 900 && strip ? q(".session-strip-count").textContent + " " + strip.textContent + (over(strip) > 0.01 ? " (clipped " + over(strip).toFixed(2) + "px)" : "") : null,
-				measure: { ask: box(".workspace-context-ask"), option: box(".workspace-context-option"), job: box(".workspace-context-job"), sheet: box("dialog.workspace-context[open]"),
+				measure: { ask: box(".question-dock-card"), option: box(".question-dock-option"), job: box(".workspace-context-job"), sheet: box("dialog.workspace-context[open]"),
 					cols: row ? [...row.children].map(c => Math.round(c.getBoundingClientRect().left - row.getBoundingClientRect().left)).join(" ") : null, step: box(".session-steps-rows .session-tool > summary"),
 					bridge: box(".session-bridge-line"), bridge_chip_border: q(".session-bridge-chip") ? getComputedStyle(q(".session-bridge-chip")).borderTopWidth : null, chip: box("a.pr-chip"), strip: box(".session-strip") },
-				outside: all(".workspace-context button, .workspace-context a, .session-steps-earlier, .session-steps-link, .pr-chip, .session-strip-job")
+				outside: all(".workspace-context button, .workspace-context a, .question-dock button, .session-steps-earlier, .session-steps-link, .pr-chip, .session-strip-job")
 					.filter(e => { const r = e.getBoundingClientRect(); return r.left < -0.5 || r.right > innerWidth + 0.5; }).map(e => e.className).join() }; })()`;
-		const context: Step = [openAsks(`document.querySelector(".workspace-context-open[aria-expanded=false]")?.click()`),`!!document.querySelector(".workspace-context .workspace-context-option")`];
+		const context: Step = [`document.querySelector(".workspace-context-open[aria-expanded=false]")?.click()`, `!!document.querySelector(".workspace-context .workspace-context-job")`];
+		const sheet: Step = [`document.querySelector(".question-dock-strip .question-dock-open").click()`, `!!document.querySelector("dialog.question-sheet[open] .question-dock-option")`];
 		const joined: Step = ["true", `document.querySelector(".workspace-context-job dd")?.textContent === "9m / 2h 0m"`];
-		const why = `document.querySelector(".workspace-context-why > summary")`;
-		const toggled: Step[] = [[`${why}.click()`, `!document.querySelector(".workspace-context-why").open`], [`${why}.click()`, `document.querySelector(".workspace-context-why").open`]];
+		const why = `[...document.querySelectorAll(".question-dock-card .question-dock-link")].find(b => b.textContent === "Show context")`;
+		const toggled: Step[] = [[`${why}.click()`, `!!document.querySelector(".question-dock-context")`]];
 		const steps: Step = [`document.querySelector('.session-steps > .session-tools[title="${JOB}"]').click()`, `!!document.querySelector(".session-steps-earlier")`];
 		// Scroll only the transcript (scrollIntoView would pan the page and hide the header and strip).
 		const into = (s: string, gap: number) => `(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(${JSON.stringify(s)}).getBoundingClientRect().top - t.getBoundingClientRect().top - ${gap}; })()`;
 		const toEarlier: Step = [into(".session-steps-open", 12), "true"], toChip: Step = [into(".session-message a.pr-chip", 200), "true"];
 		const head = "workspace-context-job-glyph,CODE,workspace-context-job-status|workspace-context-job-title";
-		const card = { options: 3, clock: "9m / 2h 0m", job: "t7ah", head, context: "3 open", outside: "" }, disclosed = { earlier: "2 earlier ▸", time_first: true, outside: "" };
-		// "Other answer…": the centered modal over the inspector or the phone sheet, a long reply typed in it.
+		const card = { options: 3, clock: "9m / 2h 0m", job: "t7ah", head, context: "3 open", outside: "" }, phoneCard = { clock: "9m / 2h 0m", job: "t7ah", head, outside: "" }, disclosed = { earlier: "2 earlier ▸", time_first: true, outside: "" };
+		// The dock's own answer: the centered modal over the dock or the phone's question sheet, a long reply typed in it.
 		const reply = "Hold the merge until Friday. ".repeat(14);
-		const open: Step = [`document.querySelector(".workspace-context-other").click()`, `!!document.querySelector("dialog.ask-other[open] textarea")`];
+		const open: Step = [`[...document.querySelectorAll(".question-dock-own")].find(b => b.getClientRects().length).click()`, `!!document.querySelector("dialog.ask-other[open] textarea")`];
 		const typed: Step = [`(f => { f.value = ${JSON.stringify(reply)}; f.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector("dialog.ask-other textarea"))`,
 			`!document.querySelector("dialog.ask-other .ask-other-send").disabled`];
 		// The committed five: desktop, steps, phone-ask, phone and pr-chip (dark, picp only).
 		const shotsT: [string, number, number, Step[], object][] = [
 			["desktop", 1440, 1000, [joined, ...toggled], card], ["steps", 1440, 1000, [steps, toEarlier], disclosed],
-			["phone-ask", 390, 844, [context, joined], card], ["phone", 390, 844, [steps, toEarlier], { ...disclosed, strip: "1 working · t7ah · 9m" }],
+			["phone-ask", 390, 844, [context, joined], phoneCard], ["phone", 390, 844, [steps, toEarlier], { ...disclosed, strip: "1 working · t7ah · 9m" }],
 			["pr-chip", 1440, 1000, [toChip], { chip: "#321 | ✓ Review | ○ CI | ○ Merge", outside: "" }],
 			["other-answer", 1440, 1000, [joined, open, typed], { modal: "720 centered", outside: "" }],
-			["phone-other-answer", 390, 844, [context, open, typed], { modal: "390 centered", outside: "" }],
+			["phone-other-answer", 390, 844, [sheet, open, typed], { modal: "390 centered", outside: "" }],
 		];
 		for (const [name, width, height, run, want] of shotsT) {
 			await capture(`full-match-transcript-${name}`, transcript, width, height, "dark", loaded, "bottom", run);
@@ -1335,6 +1335,52 @@ try {
 			await capture(`apple-v2-tokens-${device}-${theme}-${width}x${height}`, transcript, width, height, theme, ".session-own > .session-body", "bottom");
 			Object.assign(shots.at(-1)!, { tokens: await evaluate(look) });
 		}
+	}
+	if (DOCK) {
+		// Design `.dock`/`.oc`/`.btn`/`.dmin`, the sheet's measured boxes and the `--grp` fill
+		// (picp-new-design-2026-12-11.html).
+		// Negative controls: the old Context card fails `card`, a phone dock card `strip`, another fill `fill`,
+		// a clamp-less long question `clamped`, a stray button `outside`.
+		const look = `(() => { const q = s => [...document.querySelectorAll(s)].find(e => e.getClientRects().length) ?? null, cs = s => q(s) && getComputedStyle(q(s));
+			const h = s => q(s) ? Math.round(q(s).getBoundingClientRect().height) : null, c = cs(".question-dock-card"), o = cs(".question-dock-option"), t = cs(".question-dock-question");
+			const clamp = q(".question-dock-clamped"), sheet = q("dialog.question-sheet[open]");
+			return { fill: (c ?? cs(".question-dock-strip"))?.backgroundColor ?? null, card: c && [c.borderRadius, c.padding].join(" "), option: o && [o.borderRadius, o.padding].join(" "), question: t && t.fontSize + "/" + t.lineHeight + " " + t.fontWeight,
+				send: h(".question-dock-send") + " " + cs(".question-dock-send")?.borderRadius, strip: q(".question-dock-strip") ? h(".question-dock-strip") + " " + cs(".question-dock-strip").borderRadius : null,
+				clamped: clamp ? clamp.scrollHeight > clamp.clientHeight + 1 : null, context: document.querySelectorAll(".question-dock-context li").length,
+				sheet: sheet ? [Math.round(sheet.getBoundingClientRect().top), h(".question-sheet-head"), h(".question-sheet-send") + " " + cs(".question-sheet-send").borderRadius,
+					h("dialog.question-sheet .question-dock-own") + " " + cs("dialog.question-sheet .question-dock-own").borderRadius].join(" | ") : null,
+				outside: [...document.querySelectorAll(".question-dock button, .question-sheet button, dialog.ask-other button")].filter(e => e.getClientRects().length)
+					.filter(e => { const r = e.getBoundingClientRect(); return r.left < -0.5 || r.right > innerWidth + 0.5; }).map(e => e.className || e.textContent).join() }; })()`;
+		const ready = ".question-dock-strip";
+		const link = (text: string) => `[...document.querySelectorAll(".question-dock-link")].find(b => b.getClientRects().length && b.textContent === ${JSON.stringify(text)}).click()`;
+		const next: Step = [link("Next question"), `document.querySelector(".question-dock-card .question-dock-count").textContent === "Question 2 of 2"`];
+		const why: Step = [link("Show context"), `!!document.querySelector(".question-dock-context li")`];
+		const sheet: Step = [`document.querySelector(".question-dock-strip .question-dock-open").click()`, `!!document.querySelector("dialog.question-sheet[open] .question-dock-option")`];
+		const sheetNext: Step = [`[...document.querySelectorAll(".question-sheet-head button")].find(b => b.textContent === "Next").click()`, `!!document.querySelector("dialog.question-sheet .question-dock-clamped")`];
+		const own: Step = [`document.querySelector("dialog.question-sheet .question-dock-own").click()`, `!!document.querySelector("dialog.ask-other[open] textarea")`];
+		const typed: Step = [`(f => { f.value = ${JSON.stringify("Skip the row, but only after the billing owner confirms it is safe. ".repeat(8))}; f.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector("dialog.ask-other textarea"))`,
+			`!document.querySelector("dialog.ask-other .ask-other-send").disabled`];
+		const min: Step = [`document.querySelector("[aria-label='Minimize questions']").click()`, `!!document.querySelector(".question-dock-min")`];
+		const DARK = "rgb(40, 40, 43)", LIGHT = "rgb(245, 245, 247)";
+		const desk = { fill: DARK, card: "18px 18px 22px 22px 6px", option: "12px 10px 12px", question: "15px/21px 600", send: "28 8px", strip: null, outside: "" };
+		const shotsQ: [string, number, number, "dark" | "light", Step[], object][] = [
+			["00-desktop-dark", 1440, 900, "dark", [], { ...desk, clamped: null, context: 0 }], ["00-desktop-light", 1440, 900, "light", [], { ...desk, fill: LIGHT, clamped: null }],
+			["08-long-desktop-dark", 1440, 900, "dark", [next], { ...desk, clamped: true }], ["09-context-desktop-dark", 1440, 900, "dark", [why], { ...desk, context: 2 }],
+			["min-desktop-dark", 1440, 900, "dark", [min], { fill: DARK, card: null, strip: "40 18px", outside: "" }],
+			["14-phone-dark", 390, 844, "dark", [], { fill: DARK, card: null, strip: "40 18px", outside: "" }], ["14-phone-light", 390, 844, "light", [], { fill: LIGHT, card: null, strip: "40 18px", outside: "" }],
+			["19-sheet-phone-dark", 390, 844, "dark", [sheet], { sheet: "58 | 52 | 50 14px | 48 12px", option: "12px 12px 14px", outside: "" }],
+			["19-sheet-phone-light", 390, 844, "light", [sheet], { sheet: "58 | 52 | 50 14px | 48 12px", outside: "" }],
+			["19-sheet-long-phone-dark", 390, 844, "dark", [sheet, sheetNext], { clamped: true, outside: "" }],
+			["other-phone-dark", 390, 844, "dark", [sheet, own, typed], { outside: "" }],
+		];
+		for (const [name, width, height, theme, steps, want] of shotsQ) {
+			await capture(`apple-v2-dock-${name}-${width}x${height}`, transcript, width, height, theme, ready, "bottom", steps);
+			const got = await evaluate(look);
+			Object.assign(shots.at(-1)!, { dock: got });
+			const off = Object.entries(want).filter(([k, v]) => got[k] !== v).map(([k, v]) => `${k} ${JSON.stringify(got[k])} (want ${JSON.stringify(v)})`);
+			if (off.length) throw new Error(`apple-v2-dock-${name}: ${off.join("; ")}`);
+		}
+		if (posts.length) throw new Error(`apple-v2-dock sent ${posts.join(", ")}: paging, context, the sheet and a typed draft only read`);
 	}
 	if (unexpected.length) throw new Error(`unexpected routes: ${[...new Set(unexpected)].join(", ")}`);
 	writeFileSync(join(out, "manifest.json"), `${JSON.stringify({ stage: args.stage, chrome: version.product, posts, shots }, null, 2)}\n`);
