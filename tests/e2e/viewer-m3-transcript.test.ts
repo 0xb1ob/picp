@@ -74,7 +74,7 @@ const call = (id: string, name: string, result: string) => [
 	line("14:00", { role: "toolResult", toolCallId: id, toolName: name, content: [{ type: "text", text: result }] }),
 ];
 
-test("M3-transcript-chat: the operator chat keeps its steps pill and cards in a 720 px column (28 px sides, 14 px on a phone); Reports keeps its boards; nothing to acknowledge", { timeout: 180_000 }, async (t) => {
+test("M3-transcript-chat: the operator chat keeps its steps pill and cards in a 720 px column (32 px sides, 14 px on a phone); Reports keeps its boards; nothing to acknowledge", { timeout: 180_000 }, async (t) => {
 	const d = await viewer(t, { seed: (stateDir, home) => {
 		const file = join(home, "pi-sessions", "chat.jsonl");
 		write(file, jsonl([
@@ -88,7 +88,7 @@ test("M3-transcript-chat: the operator chat keeps its steps pill and cards in a 
 	const wide = css.indexOf(".session-entries{max-width:720px"), split = css.lastIndexOf("@media(min-width:900px)", wide);
 	assert.ok(split > 0 && wide > split, "the 720 px column is desktop only");
 	assert.match(rules(css.slice(0, split), ".session-entries"), /^padding:0 14px$/, "phone: 14 px sides");
-	assert.match(rules(css.slice(split), ".session-entries"), /^max-width:720px;margin:0 auto;padding:0 28px$/, "desktop: 720 px, 28 px sides");
+	assert.match(rules(css.slice(split), ".session-entries"), /^max-width:720px;margin:0 auto;padding:0 32px$/, "desktop: 720 px, 32 px sides (Apple v2 `.col`)");
 	assert.match(rules(css, ".session-steps-open>.session-steps-card"), /max-width:640px/, "an open steps card stays compact");
 	for (const desktop of [false, true]) {
 		const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", activityOn(), undefined, {}, desktop);
@@ -118,24 +118,24 @@ test("M3-fidelity-transcript: replies are unboxed text, own bubbles the accent, 
 	// Negative control: restoring the raised reply card or the filled steps card (design frames 1, 5, 6, 12) fails here.
 	assert.match(rules(css, ":root"), /--session-you: var\(--acc\);--session-you-text: #ffffff;/, "Apple v2: the own bubble is the accent with white text");
 	assert.equal(rules(css, ".session-other>.session-body"), "padding:0;background:transparent;border:0;border-radius:0;max-width:670px", "a reply is unboxed text");
-	assert.match(rules(css, ".session-own>.session-body"), /background:var\(--session-you\);color:var\(--session-you-text\);border:0;border-radius:16px 16px 4px;/);
+	assert.match(rules(css, ".session-own>.session-body"), /background:var\(--session-you\);color:var\(--session-you-text\);border:0;border-radius:19px;/, "Apple v2 `.me .bb`: a 19 px pill");
 	assert.equal(rules(css, ".session-grouped.session-other>.session-body"), "", "a grouped reply has no card radius either");
 	assert.match(rules(css, ".session-body p"), /^font-size:15px;line-height:23px/, "phone reply text 15/23");
-	assert.equal(rules(css, ".session-own .session-body p,.session-own .md ul,.session-own .md ol"), "line-height:22px", "only the own bubble tightens to 22 px");
+	assert.equal(rules(css, ".session-own .session-body p,.session-own .md ul,.session-own .md ol"), "line-height:21px", "only the own bubble tightens to 21 px");
 	assert.match(rules(css, ".session-steps-open>.session-steps-card"), /padding:2px 0 2px 12px;background:transparent;border:0;border-left:2px solid var\(--border\);border-radius:0$/, "the open run is a rail");
 	assert.match(rules(css, ".session-steps-rows .session-tool summary"), /min-height:28px;padding:2px 0;font-size:12\.5px;line-height:18px$/, "28 px step rows");
 	assert.match(rules(css, ".session-pending>.session-body"), /background:var\(--surface\);border:1px dashed var\(--muted\)/, "a queued send keeps its dashed box");
 	assert.match(rules(css, ".session-pending-failed>.session-body"), /border-style:solid/, "a failed send keeps its solid box");
 	assert.match(rules(css, ".session-notice"), /background:var\(--surface\);border:1px solid var\(--border\);border-radius:14px/, "an ask keeps its card");
 	assert.match(rules(css, ".session-rollup"), /border:1px solid var\(--border\);border-radius:12px/, "a relay rollup keeps its card");
-	// M3 fidelity D: the 20 px `.mk` avatar on both widths (frames 1, 4-7) and from 900 px the 28 px `.tx` inset.
-	// Negative control: restoring the 26/32 px avatar or the 42 px inset fails here.
-	assert.match(rules(css, ".session-other>.session-who>.session-avatar"), /^position:absolute;left:0;top:0;width:20px;height:20px;/,
-		"phone: a 20 px reply avatar in the 34 px gutter");
+	// Apple v2 `.op`: no reply avatar on a phone (screen 13); from 900 px a 22 px `.av` with the 34 px inset.
+	// Negative control: restoring the 20 px avatar or the 28 px inset fails here.
+	assert.match(rules(css, ".session-other>.session-who>.session-avatar"), /^position:absolute;left:0;top:0;display:none;/,
+		"phone: replies run full width without an avatar");
 	const wide = css.slice(css.lastIndexOf("@media(min-width:900px)", css.indexOf(".session-entries{max-width:720px")));
-	assert.equal(rules(wide, ".session-other>.session-who>.session-avatar"), "width:20px;height:20px;font-size:10px", "desktop: a 20 px reply avatar");
+	assert.equal(rules(wide, ".session-other>.session-who>.session-avatar"), "display:flex;width:22px;height:22px;font-size:9.5px;font-weight:700", "desktop: a 22 px reply avatar");
 	assert.deepEqual([".session-message.session-other", ".session-steps", ".session-rollup-head,.session-rollup-meta"].map((s) => rules(wide, s)),
-		["padding-left:28px", "padding-left:28px", "padding-left:28px"], "desktop: reply text, runs and rollups 28 px in");
+		["padding-left:34px", "padding-left:34px", "padding-left:34px"], "desktop: reply text, runs and rollups 34 px in");
 	for (const desktop of [false, true]) {
 		const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", activityOn(), undefined, {}, desktop);
 		await tab.waitText(/REPLY-CARD/);
