@@ -18,7 +18,7 @@ import { messageText } from "../parent-outbox.ts";
 import { resolveClaude } from "./claude-cli.ts";
 import { checkSurface, mcpToolPrefix } from "./claude-lockdown.ts";
 import { parentLog, wakeBlock } from "./claude-parent-log.ts";
-import { type ContextUsage, type CustomMessage, type HeadlessHost, type HostModel, type HostPorts, ParentRecord, type SendOptions } from "./claude-parent-session.ts";
+import { type ContextUsage, type CustomMessage, type HeadlessHost, type HostModel, type HostPorts, ParentRecord, type SendOptions, streamReply } from "./claude-parent-session.ts";
 import { buildChildEnv, CHILD_MANAGED_SETTINGS, nativeEffortOptions, operatorClaudeSettings } from "./claude-spike.ts";
 import { nativeModelId } from "./claude.ts";
 import type { SessionEntry } from "../worker-process.ts";
@@ -57,6 +57,7 @@ export interface ClaudeSessionConfig {
 	mcpServers?: Record<string, McpServerConfig>;
 	/** The loaded-surface lockdown on each query's init, which every tool call waits on; `optionalTools` may be absent. */
 	lockdown?: { optionalTools: readonly string[] };
+	/** Partial assistant text as pi's `message_update` (the operator's live reply); off for the parent. */ streamText?: boolean;
 }
 
 /** Engine state an entry may wire into its host as the optional `HostPorts` (the parent reads only `operatorTexts`). */
@@ -311,7 +312,7 @@ export async function startClaudeSession(config: ClaudeSessionConfig): Promise<v
 				await Promise.race([settled, new Promise<void>((done) => (wake = done))]);
 			}
 		}
-		let q: Query | undefined;
+		let q: Query | undefined, partial = "";
 		live = {
 			push: (message) => {
 				if (!open || interrupted) return false;
@@ -335,6 +336,7 @@ export async function startClaudeSession(config: ClaudeSessionConfig): Promise<v
 			q = query({ prompt: input(), options: sdkOptions(claude.path, abort) });
 			for await (const message of q) {
 				log.relay(message);
+				if (message.type === "stream_event") { partial = streamReply(host, partial, message); continue; }
 				if (message.type === "system" && message.subtype === "init") {
 					if (message.session_id !== sessionId) record.setSessionId((sessionId = message.session_id));
 					const optionalTools = config.lockdown?.optionalTools ?? [];
@@ -560,6 +562,7 @@ export async function startClaudeSession(config: ClaudeSessionConfig): Promise<v
 			...nativeEffortOptions(thinking),
 			systemPrompt: config.systemPrompt(promptSections),
 			...(sessionId ? { resume: sessionId } : {}),
+			...(config.streamText ? { includePartialMessages: true } : {}),
 		};
 	}
 

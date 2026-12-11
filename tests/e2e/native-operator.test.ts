@@ -450,6 +450,27 @@ test("NO-13: the skills index and the web tools reach the Claude CLI operator", 
 	assert.ok(tools.includes("WebSearch") && tools.includes("WebFetch"), argv.join(" "));
 });
 
+// Scenario: Given the Claude CLI operator, When its model's reply streams and fake-claude holds it after the text deltas,
+// Then the status carries the text as `reply` while the native transcript has no reply yet; released, the transcript
+// shows it and `reply` is gone. Fails on base: the engine never asks for partial messages, so no `reply` appears.
+test("NO-16: the Claude CLI operator's streaming reply reaches the status before its assistant message lands", { timeout: 180_000 }, async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "cp-no16-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const release = join(dir, "release");
+	const op = await nativeOperator(t, [{ kind: "text", text: "NO16-LIVE partial words" }], { settingsEnv: { FAKE_CLAUDE_PARTIAL_HOLD: release } });
+	assert.equal((await op.send("send", { kind: "message", text: "NO16 go" })).ok, true);
+	const live = await op.view("/api/operator/control", (status) => status.reply?.text === "NO16-LIVE partial words", "the streaming reply");
+	assert.equal(live.busy, true);
+	const before = await op.get("/api/sessions?view=you&transcript=1");
+	assert.ok(!JSON.stringify(before.entries).includes("NO16-LIVE"), "the native transcript has no reply yet");
+	writeFileSync(release, "");
+	await op.view("/api/sessions?view=you&transcript=1", (view) => JSON.stringify(view.entries).includes("NO16-LIVE"), "the recorded reply");
+	await op.view("/api/operator/control", (status) => status.busy === false && !("reply" in status), "the reply dropped at settle");
+	const [record] = readOperatorSessions(join(op.state, "sessions"));
+	const spawns = readFileSync(join(dirname(record!.file), "native-operator-claude", "config", "fake-claude", "spawns.jsonl"), "utf8").trim().split("\n");
+	assert.ok((JSON.parse(spawns.at(-1)!) as { argv: string[] }).argv.includes("--include-partial-messages"));
+});
+
 const PROBE_SERVER = join(REPO_ROOT, "tests/fixtures/mcp-probe-server.mjs");
 const PROBE_TOOLS = ["delete_thing", "odd_thing", "plain", "read_thing", "write_thing"];
 

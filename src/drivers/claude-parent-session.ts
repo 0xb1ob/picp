@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import type { SDKPartialAssistantMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { CompactOptions, ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { SessionEntry } from "../worker-process.ts";
 import { isNativeModel } from "./claude.ts";
@@ -195,6 +196,23 @@ export class HeadlessHost {
 		}
 		return results;
 	}
+}
+
+/**
+ * The Claude CLI's partial messages (`includePartialMessages`) as pi's `message_update`: the top-level reply's text so
+ * far after `message`, fired on `host` (never awaited: the query loop must reach the `assistant` line before a Stop
+ * hook reads the turn) and returned; an event that carries no text change returns `text` unfired.
+ */
+export function streamReply(host: HeadlessHost, text: string, message: SDKPartialAssistantMessage): string {
+	const event = message.event;
+	let next: string;
+	if (message.parent_tool_use_id !== null) return text;
+	if (event.type === "message_start") next = "";
+	else if (event.type === "content_block_start" && event.content_block.type === "text") next = text ? `${text}\n` : text;
+	else if (event.type === "content_block_delta" && event.delta.type === "text_delta") next = text + event.delta.text;
+	else return text;
+	void host.fire("message_update", { message: { role: "assistant", content: [{ type: "text", text: next }] }, assistantMessageEvent: { type: "text_delta" } });
+	return next;
 }
 
 /** pi's RPC-mode ctx: `notify` is an `extension_ui_request` line, dialogs resolve unanswered, the widget is a no-op. */

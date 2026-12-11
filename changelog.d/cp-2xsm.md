@@ -1,0 +1,1 @@
+- The dashboard chat shows the operator's reply as it is written (both operator CLIs); a running operator session needs Restart session to pick it up.

@@ -108,4 +108,5 @@ await startClaudeSession({
 	mcpServers: mcp.servers,
 	// The CLI may leave these out (web where its provider lacks it, ToolSearch with nothing deferred).
 	lockdown: { optionalTools: [...WEB_TOOLS, ...MCP_TOOLS] },
+	streamText: true,
 });

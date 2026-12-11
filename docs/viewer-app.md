@@ -952,7 +952,9 @@ The conversation header (chat v2) shows the avatar, the name and one state line 
 transcript reads `GET /api/operator/control` (`busy` true/false is Working/Idle — Working names the status `activity`,
 `Working · cp_parent send · 0:42`, and a queued bubble adds `Working · … · lands after this turn` — a missing `busy` is "Status unknown",
 an unreadable status says so, an older file is "Historical transcript"), then the session's recorded model and ctx;
-the parent and workers keep their recorded phase. The file picker and *Tools N* sit in the ⋮ menu. The composer is
+the parent and workers keep their recorded phase. While busy, the Operator transcript re-reads `/api/operator/control`
+every second and shows its `reply` as a provisional Operator bubble; it goes once the recorded reply carries the same
+text or the session is idle. The file picker and *Tools N* sit in the ⋮ menu. The composer is
 one rounded box at 900 px and up: the field over the paperclip (disabled, its title saying why, while the session
 takes no attachments), `Options ▾` (the session file) and the round send; below 900 px one row. The chat offers no
 quick-reply chips for an open ask (cp-dashboard-no-ask-chips-lkq9): its card is one bubble ("open, answer in Context") and

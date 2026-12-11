@@ -245,6 +245,13 @@ function activityOf(value: unknown): { activity: NonNullable<ControlStatusRespon
 	return { activity: { tool: a.tool.slice(0, 80), ...(typeof a.action === "string" ? { action: a.action.slice(0, 40) } : {}), since: a.since } };
 }
 
+/** The bridge's streaming `reply`, only as its own well-formed shape, capped to the last CONTROL_TEXT_MAX chars. */
+function replyOf(value: unknown): { reply: NonNullable<ControlStatusResponse["reply"]> } | undefined {
+	const r = value as { text?: unknown; since?: unknown } | null;
+	if (!r || typeof r.text !== "string" || !r.text || typeof r.since !== "string" || Number.isNaN(Date.parse(r.since))) return undefined;
+	return { reply: { text: r.text.slice(-CONTROL_TEXT_MAX), since: r.since } };
+}
+
 function statusBase(now: Date): ControlStatusResponse {
 	return { generated_at: now.toISOString(), enabled: false, running: false, reason: null, token: null, busy: null, pending: null, session_file: null, recent: [], offline: false, held: 0, inbox_token: null, start_unavailable: null, launchers: { tmux: false, herdr: false }, resume: { tmux: false, herdr: false } };
 }
@@ -280,6 +287,7 @@ export async function handleControlStatus(req: IncomingMessage, options: Control
 			...(status.commands === true ? { commands: true } : {}),
 			...(parent ? { parent_restart: parent } : {}),
 			...(activityOf(status.activity) ?? {}),
+			...(statusOnly ? {} : replyOf(status.reply) ?? {}),
 			...(status.busy_delivery === "steer" || status.busy_delivery === "queue" ? { busy_delivery: status.busy_delivery } : {}),
 		} satisfies ControlStatusResponse,
 	};
