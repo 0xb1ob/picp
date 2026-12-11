@@ -15,6 +15,10 @@ import { type FleetRecord, isoTimestamp, paths, SALVAGE_REF_PREFIX } from "./con
 import { parsePrUrl } from "./ci-watch.ts";
 import { DispatchError, type GitRunner } from "./dispatch.ts";
 import { recordedPr } from "./drivers/native-gh-read.ts";
+import { projectForge } from "./forge-runtime.ts";
+import type { ForgeRepository } from "./forge-url.ts";
+import type { ForgeObserver } from "./forges/adapter.ts";
+import { gitlabBranchProtected, gitlabObserver } from "./forges/gitlab.ts";
 import { lastLine } from "./job-branch-cleanup.ts";
 import { type Job, parseJobLabels } from "./ledger.ts";
 import { githubRepoFromCloneUrl } from "./mandate.ts";
@@ -32,6 +36,8 @@ export interface BoundPrFacts {
 	/** `headRefOid`: the worktree must land exactly here. */
 	headSha: string;
 	base: string;
+	/** Set for a GitLab MR bind; `repo` is then the GitLab project path. */
+	forge?: "gitlab";
 }
 
 /** The one input a binder gets: the operator's ref, and where/against what to read it. */
@@ -107,9 +113,40 @@ export async function readBoundPr(input: BindPrInput & { ownerRepo: string | und
 	return { repo: input.ownerRepo, number: parsed.number, url, draft: row.isDraft === true, head, headSha, base };
 }
 
-/** The default binder: `owner/repo` from the project's origin remote, then `readBoundPr`. */
-export function bindFromOrigin(originUrl: (project: string) => string | undefined) {
+/**
+ * A GitLab MR bind (S10/S11): read through the project's GitLab observer, refused unless open, same-project, on the
+ * default base, with a head that is neither main, the base nor a protected branch (404 = unprotected; else refused).
+ */
+export async function readBoundMr(input: BindPrInput & { repository: ForgeRepository }): Promise<BoundPrFacts> {
+	const refuse = (why: string, fix: string): never => {
+		throw new DispatchError(`cannot bind pr ${input.ref}: ${why} — ${fix}`);
+	};
+	const read = await gitlabObserver(input.repository).readChangeRequest(input.ref.trim());
+	if (!read.ok) return refuse(`${read.reason}: ${read.detail}`, "pass the MR IID or its url in this project and check GitLab access");
+	const { url, state, number, head_sha: headSha, source_branch: head, target_branch: base } = read.observation;
+	if (state !== "open") return refuse(`${url} is ${state}`, "a merged or closed MR is not finishable; open a new job without pr");
+	if (!headSha || !head) return refuse(`GitLab's answer for ${url} names no head`, "hand off to the operator");
+	if (base !== input.base) return refuse(`${url} targets ${base}, not the project's default base ${input.base}`, "retarget it to the default base or have a human finish it");
+	if (["main", input.base].includes(head)) return refuse(`protected head ${head}`, "hand off to the operator");
+	const guarded = await gitlabBranchProtected(input.repository, head);
+	if (!guarded.ok || guarded.protected) return refuse(`protected head ${head} (or protection unknown${guarded.ok ? "" : `: ${guarded.detail}`})`, "hand off to the operator");
+	return { forge: "gitlab", repo: input.repository.path, number, url, draft: false, head, headSha, base };
+}
+
+/** Intake: the bound MR is still open on `branch` at exactly the reported head. */
+export async function checkBoundMr(observer: ForgeObserver, url: string, branch: string, headSha: string | undefined): Promise<void> {
+	const read = await observer.readChangeRequest(url);
+	if (!read.ok) throw new Error(`bound MR ${url} could not be read (${read.reason}: ${read.detail})`);
+	const mr = read.observation;
+	if (mr.state !== "open" || mr.source_branch !== branch) throw new Error(`bound MR ${url} is ${mr.state} on "${mr.source_branch}", not open on this job's branch "${branch}"`);
+	if (!headSha || mr.head_sha !== headSha) throw new Error("reported SHA is not the verified pushed head of the bound MR");
+}
+
+/** The default binder: `readBoundMr` on a GitLab-forge project, else `readBoundPr` on origin's `owner/repo`. */
+export function bindFromOrigin(originUrl: (project: string) => string | undefined, home?: string) {
 	return (input: BindPrInput): Promise<BoundPrFacts> => {
+		const forge = home ? projectForge(home, input.project) : undefined;
+		if (forge?.ok && forge.repository.kind === "gitlab") return readBoundMr({ ...input, repository: forge.repository });
 		const origin = originUrl(input.project);
 		return readBoundPr({ ...input, ownerRepo: origin ? githubRepoFromCloneUrl(origin) : undefined });
 	};

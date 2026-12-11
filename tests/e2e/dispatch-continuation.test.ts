@@ -7,11 +7,14 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { CommandPost } from "../../src/command-post.ts";
-import { DEFAULT_ORIGIN, EMPTY_USAGE, isoTimestamp, paths } from "../../src/contracts.ts";
+import { DEFAULT_ORIGIN, EMPTY_USAGE, isoTimestamp, LAYOUT, paths } from "../../src/contracts.ts";
+import type { DispatchRequest, DispatchResult } from "../../src/dispatch-types.ts";
+import { FAKE_NATIVE_MODEL, installClaudeStub } from "../harness/claude-mock-provider.ts";
 import { git, REPO_ROOT, routeNamed, type ScriptStep, waitFor } from "../harness/index.ts";
-import { json, MERGE, SKIP, startStack } from "./landing-helpers.ts";
+import { routeDriver } from "../harness/routing-names.ts";
+import { json, MERGE, SKIP, startFakeGitlab, startStack } from "./landing-helpers.ts";
 
 type Stack = Awaited<ReturnType<typeof startStack>>;
 const bash = (command: string): ScriptStep => ({ kind: "tool_calls", calls: [{ name: "bash", args: { command } }] });
@@ -117,8 +120,9 @@ test("continuation: a push after an outside push is refused because origin moved
 	assert.equal(remoteHead(s, src.id), outside);
 });
 
-// S3 on revive (prepareBoundHooks reseed=false): the bound worker pushes v2, the post restarts, an outside push lands, and the
-//   revived worker's merge-and-push is refused by the re-installed hook. bound-pushes keeps the bind head and v2 (no reseed).
+// S3 on revive (prepareBoundHooks reseed=false): the bound worker pushes v2, the post restarts, an outside push
+//   lands, and the revived worker's merge-and-push is refused by the re-installed hook. bound-pushes keeps the
+//   bind head and v2 (no reseed).
 test("continuation: a revived bound worker's push after an outside push is refused", { skip: SKIP, timeout: 240_000 }, async (t) => {
 	const s = await startStack(t, { github: true });
 	const src = await source(s);
@@ -195,6 +199,72 @@ test("continuation: protected, main and non-ledger heads are refused before any 
 	await assert.rejects(dispatch("303"), /branch outside-branch: no demo ledger job created it/);
 	assert.equal(s.post.fleet.get(job.id), undefined);
 	assert.equal(s.provider.requests("refused").length, 0);
+});
+
+/** A `lab` project on a fake GitLab, a ledger job's branch pushed there, and its open MR !7. */
+async function gitlabSource(t: TestContext) {
+	const s = await startStack(t, { env: { NODE_TLS_REJECT_UNAUTHORIZED: "0", GIT_SSL_NO_VERIFY: "1" } });
+	const lab = await startFakeGitlab(t, s.remote);
+	await s.project("lab", { cloneUrl: `${lab.web}/o/lab.git`, forge: { kind: "gitlab", web_base_url: lab.web } });
+	const id = (await s.post.ledger().create({ title: "gitlab source", project: "lab", kind: "ship", delivery: "pr" })).id;
+	s.repo.git("switch", "-q", "-c", id, "main");
+	s.repo.write("source.txt", `${id}\n`);
+	const head = s.repo.commitAll("source work");
+	s.repo.git("push", "-q", "origin", id);
+	s.repo.git("switch", "-q", "main");
+	const url = `${lab.web}/o/lab/-/merge_requests/7`;
+	const mr = { id: 7, iid: 7, project_id: 42, source_project_id: 42, target_project_id: 42, state: "opened", source_branch: id, target_branch: "main", sha: head, web_url: url };
+	lab.mrs[7] = { body: mr };
+	return { s, lab, mr, src: { id, head, url } };
+}
+
+// S10: a ledger job's GitLab MR is bound by url; the pi worker pushes over https through the same pre-push guard, and
+//   intake verifies the MR head through the GitLab observer. No gh call names the MR.
+test("continuation (GitLab): a ledger job's MR branch is continued fast-forward and verified on the MR", { skip: SKIP, timeout: 180_000 }, async (t) => {
+	const { s, lab, mr, src } = await gitlabSource(t);
+	const gate = join(s.home, "gitlab-gate");
+	const b = await s.post.ledger().create({ title: "continue the MR", project: "lab", kind: "ship", delivery: "pr" });
+	const model = s.provider.addScript("continuation-gitlab", [
+		bash(`printf 'v2\\n' > v2.txt && git add v2.txt && git commit -qm v2 && git push -q origin ${src.id}`),
+		waitGate(gate), report(s, b.id, src.id, src.url), { kind: "text", text: "standing by" }], { onExhausted: "repeat" });
+	s.agentDir.writeModels(s.provider);
+	routeNamed(s.home, [model]);
+	const dispatched = await s.post.dispatch({ jobId: b.id, task: "Continue MR 7.", model, pr: src.url }) as DispatchResult;
+	assert.deepEqual([dispatched.receipt, dispatched.continues], ["accepted", src.id]);
+	assert.deepEqual(s.post.fleet.require(b.id).bound_pr, { number: 7, url: src.url, base: "main", head_sha: src.head, continues: src.id });
+	await waitFor(() => existsSync(`${gate}.entered`), Boolean, { timeoutMs: 90_000, what: "the bound worker pushed v2" });
+	const v2 = remoteHead(s, src.id);
+	assert.notEqual(v2, src.head);
+	mr.sha = v2;
+	writeFileSync(gate, "go");
+	const record = await waitFor(() => s.post.fleet.get(b.id), (row) => row?.phase === "held" || row?.envelope_correction !== undefined, { timeoutMs: 90_000, what: "the continuation is held" });
+	assert.equal(record?.phase, "held", JSON.stringify(record?.envelope_correction));
+	assert.equal(record?.receipts?.find((receipt) => receipt.kind === "pr")?.url, src.url);
+	assert.deepEqual(readFileSync(join(s.home, paths.runDir(b.id), "bound-pushes"), "utf8").trim().split("\n"), [src.head, v2]);
+	assert.ok(lab.asked.some((ask) => ask.path.endsWith(`/protected_branches/${src.id}`)), JSON.stringify(lab.asked));
+	assert.ok(s.ghCalls().every((call) => !call.includes("merge_requests")));
+});
+
+// S11/P2: a protected source branch, a closed MR and a native driver are refused before any lease.
+test("continuation (GitLab): protected heads, closed MRs and native drivers are refused before any lease", { skip: SKIP, timeout: 120_000 }, async (t) => {
+	const { s, lab, mr, src } = await gitlabSource(t);
+	const job = await s.post.ledger().create({ title: "refused MR continuation", project: "lab", kind: "ship", delivery: "pr" });
+	const model = s.provider.addScript("refused-gitlab", [{ kind: "text", text: "must not start" }]);
+	s.agentDir.writeModels(s.provider);
+	const dispatch = (over: Partial<DispatchRequest> = {}) => s.post.dispatch({ jobId: job.id, task: "x", model, pr: src.url, ...over });
+	routeNamed(s.home, [model]);
+	lab.protectedBranches.add(src.id);
+	await assert.rejects(dispatch(), new RegExp(`protected head ${src.id} \\(or protection unknown\\)`));
+	lab.protectedBranches.clear();
+	mr.state = "closed";
+	await assert.rejects(dispatch(), /merge_requests\/7 is closed/);
+	mr.state = "opened";
+	installClaudeStub(join(s.home, "bin"));
+	writeFileSync(join(s.home, LAYOUT.data, "native.json"), JSON.stringify({ claude_ship: true }));
+	routeDriver(s.home, "claude", FAKE_NATIVE_MODEL, { project: "lab" });
+	await assert.rejects(dispatch({ model: FAKE_NATIVE_MODEL }), /a GitLab-bound job runs on the pi driver only, not claude/);
+	assert.equal(s.post.fleet.get(job.id), undefined);
+	assert.equal(s.provider.requests("refused-gitlab").length, 0);
 });
 
 // S1 (parked source) and the one P1 exception: an awaiting_merge source releases its branch to a continuation. When the
