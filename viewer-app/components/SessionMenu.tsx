@@ -63,7 +63,7 @@ export function SessionMenu({sheet = false, session}: {sheet?: boolean; session?
      <p class="session-menu-status" role="status">{copied ?? push?.error ?? push?.notice ?? ""}</p>
      <div class="session-menu-group">
       <button type="button" class="session-menu-row" aria-expanded={versions} onClick={() => setVersions(!versions)}><Icon name="layers" size={15}/><span>Versions</span>
-       <span class={attention.count ? "session-menu-r session-menu-warn" : "session-menu-r"}>{attention.summary}<Icon name="chevron" size={10}/></span></button>
+       <span class={attention.count ? "session-menu-r session-menu-warn" : "session-menu-r"}>{attention.summary}<Icon name="next" size={10}/></span></button>
      </div>
     </>}
     {control && restartShown(control) && <div class="session-menu-group session-menu-restart"><RestartSession control={control} icon={<Icon name="restart" size={15}/>}/></div>}

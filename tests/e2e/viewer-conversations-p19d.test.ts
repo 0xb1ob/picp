@@ -13,7 +13,7 @@ import { operatorSessionsFile } from "../../src/viewer/operator-sessions.ts";
 import { OperatorAsks } from "../../src/operator-asks.ts";
 import { type ControlPorts, type DashboardControl, startDashboardControl } from "../../src/dashboard-control.ts";
 import { type Context, type Json, jsonl, pick, viewer, write } from "../harness/conversations.ts";
-import { activityOn, browserShims, expandAsks, openTab, type Tab, until } from "../harness/dashboard.ts";
+import { activityOn, browserShims, openTab, type Tab, until } from "../harness/dashboard.ts";
 
 const OPERATOR = "#sessions?view=you&transcript=1";
 const PENDING = "cp-operator-pending-sends";
@@ -609,11 +609,11 @@ test("P19-chat-chats: the Operator preview is the newest loaded message of the l
 	}
 });
 
-// Scenario: the context card's answer goes once and holds until the ask closes
-//   Given an open ask carded in the operator chat, its context card beside it   When an option's answer is refused
+// Scenario: the question dock's answer goes once and holds until the ask closes
+//   Given an open ask carded in the operator chat, the question dock above the composer   When an answer is refused
 //   Then it reads Failed: and re-enables; a retry is one click, held through a composer send, a reload and a queued
-//   reply to the card, until the journal closes the ask; control off disables with its reason
-test("P19-chat-replies-send: the context card sends the exact answer once and holds through a composer send, a reload and a queued card reply until the ask closes; a failure re-enables; control off disables", { timeout: 180_000 }, async (t) => {
+//   reply to the ask, until the journal closes the ask; control off disables with its reason
+test("P19-chat-replies-send: the question dock sends the exact answer once and holds through a composer send, a reload and a queued card reply until the ask closes; a failure re-enables; control off disables", { timeout: 180_000 }, async (t) => {
 	let asks!: OperatorAsks, id = "";
 	const d = await home(t, [], (stateDir) => {
 		asks = new OperatorAsks(join(stateDir, "operator", "asks.jsonl"));
@@ -622,21 +622,22 @@ test("P19-chat-replies-send: the context card sends the exact answer once and ho
 	d.append(stamped(local(15, 8), { role: "assistant", content: [{ type: "toolCall", id: "call-1", name: "cp_parent", arguments: { action: "ask" } }] }),
 		stamped(local(15, 8), { role: "toolResult", toolCallId: "call-1", toolName: "cp_parent", content: [{ type: "text", text: JSON.stringify({ id }) }] }));
 	const first = await session(t, d, () => false, DELIVERED_WAIT_MS);
-	const wide = async (opened: Promise<Tab>) => { const tab = await opened; browserShims(t, tab); await expandAsks(tab); return tab; };
+	const wide = async (opened: Promise<Tab>) => { const tab = await opened; browserShims(t, tab); return tab; };
 	let tab = await wide(openTab(t, d.port, OPERATOR, new Map(), undefined, {}, true));
-	const OPTION = ".workspace-context-option", held = (view: Tab) => view.$$(OPTION).length > 0 && view.$$(OPTION).every((b) => b.hasAttribute("disabled"));
+	const OPTION = ".question-dock-card .question-dock-option", held = (view: Tab) => view.$$(OPTION).length > 0 && view.$$(OPTION).every((b) => b.hasAttribute("disabled"));
 	await tab.find(OPTION, (b) => !b.hasAttribute("disabled"));
 	first.control.stop(); // the next session's new token refuses this tab's answer
 	const live = await session(t, d, () => false, DELIVERED_WAIT_MS);
-	tab.click(tab.$(OPTION)!);
+	tab.click(tab.$(".question-dock-send")!);
 	assert.deepEqual(pick(await posted(tab, 1), ["kind", "ask_id", "label"]), { kind: "answer", ask_id: id, label: "Keep" });
-	assert.match((await tab.find(".workspace-context-ask [role=alert]")).textContent!, /^Failed: /);
+	assert.match((await tab.find(".question-dock-card [role=alert]")).textContent!, /^Failed: /);
 	assert.equal(held(tab), false, "a failure re-enables the options");
 	tab = await wide(tab.reopen());
 	tab.click(await tab.find(OPTION, (b) => b.textContent!.startsWith("Raise") && !b.hasAttribute("disabled")));
+	tab.click(await tab.find(".question-dock-send", (b) => b.textContent === "Answer “Raise”"));
 	assert.deepEqual(pick(await posted(tab, 1), ["kind", "ask_id", "label"]), { kind: "answer", ask_id: id, label: "Raise" }, "retry is one click");
 	assert.ok(await until(() => held(tab), Boolean, "held after the answer"), "no second answer while the first is on its way");
-	assert.match(tab.$(".workspace-context-ask [role=status]")?.textContent ?? "", /the options close when the session records the answer$/);
+	assert.match(tab.$(".question-dock-card [role=status]")?.textContent ?? "", /the options close when the session records the answer$/);
 	await compose(tab, "other");
 	await posted(tab, 2);
 	await settle();
@@ -644,17 +645,17 @@ test("P19-chat-replies-send: the context card sends the exact answer once and ho
 	assert.equal(live.injected.filter((text) => text.includes("Raise")).length, 1, "the answer was sent once");
 	tab = await wide(tab.reopen());
 	await tab.find(OPTION);
-	assert.match(await until(() => tab.$(".workspace-context-ask [role=status]")?.textContent ?? "", (s) => /^An answer/.test(s), "the recorded answer"), /^An answer is on its way/);
+	assert.match(await until(() => tab.$(".question-dock-card [role=status]")?.textContent ?? "", (s) => /^An answer/.test(s), "the recorded answer"), /^An answer is on its way/);
 	assert.ok(held(tab), "after a reload, the recorded answer holds them");
 	asks.answer(id, "Raise");
 	tab.refresh();
-	assert.equal(await until(() => tab.$(".workspace-context-ask") === null, Boolean, "the closed ask"), true, "the journal closing the ask removes the card");
+	assert.equal(await until(() => tab.$(".question-dock") === null, Boolean, "the closed ask"), true, "the journal closing the ask removes the dock");
 
 	const other = asks.open({ project: "picp", question: "Again?", recommendation: "Keep", options: [{ label: "Keep", consequence: "x" }] }).id;
 	d.append(stamped(local(15, 9), { role: "assistant", content: [{ type: "toolCall", id: "call-2", name: "cp_parent", arguments: { action: "ask" } }] }),
 		stamped(local(15, 9), { role: "toolResult", toolCallId: "call-2", toolName: "cp_parent", content: [{ type: "text", text: JSON.stringify({ id: other }) }] }));
 	const queued = pending(dc("f"), "free text", { ask_id: other, at: ago(1_000) });
-	const ready = (view: Tab) => until(() => texts(view, ".workspace-context-ask .session-replies-state").join("|"), (s) => !/Checking/.test(s), "the control status");
+	const ready = (view: Tab) => until(() => texts(view, ".question-dock-card .session-replies-state").join("|"), (s) => !/Checking/.test(s), "the control status");
 	let reader = await wide(openTab(t, d.port, OPERATOR, new Map([[PENDING, JSON.stringify({ items: [queued], dismissed: [] })]]), undefined, {}, true));
 	await reader.find(OPTION);
 	assert.equal(await ready(reader), `Queued · ${dc("f")} — the options close when the session records the answer`, "deliveryLine: Queued · <its id>");
@@ -665,7 +666,7 @@ test("P19-chat-replies-send: the context card sends the exact answer once and ho
 	assert.equal(held(reader), false, "a failed one does not");
 	write(controlConfigFile(d.stateDir), '{"enabled": false}');
 	reader = await wide(reader.reopen());
-	await reader.find(".workspace-context-ask .session-replies-state");
+	await reader.find(".question-dock-card .session-replies-state");
 	assert.match(await ready(reader), /^Dashboard control is off/);
 	assert.ok(held(reader));
 });

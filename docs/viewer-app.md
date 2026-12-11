@@ -458,9 +458,9 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
   Versions as its second page. Versions shows a card per outdated page or stale process, Running now, and
   Deployed/Upstream/Updater. Orange (attention, Stale/Outdated, the dot) and red (Restart clean) follow the design.
   `--stage apple-v2-menu` captures all four screens.
-- **No inline decisions panel** (cp-dashboard-no-inline-decisions-58on): the chat renders no
-  pinned decisions bar or sheet and no option chips (cp-dashboard-no-ask-chips-lkq9); open asks are answered from the
-  Context card ("Asked you", below).
+- **Question dock** (Apple v2, cp-design-pr4-dock-nkl2; reverses "No inline decisions panel",
+  cp-dashboard-no-inline-decisions-58on): the open asks sit in one dock above the composer (`QuestionDock.tsx`, below);
+  the transcript still carries no option chips (cp-dashboard-no-ask-chips-lkq9) and Context no longer lists asks.
 - **Ask rows** (Apple v2 `.qm`, Full transcript): each ask is one bordered row, the question on one line (its title the
   full text) and its state at the end — `Waiting for you` in amber while open, the answered label (its time in the
   title) or `Withdrawn: <reason>`; adjacent rows join into one group. Below the newest messages, `Nothing needs you ✓`
@@ -751,9 +751,8 @@ drawer and Context still open it on Details. Only an unmodified primary click is
 click, and a fresh `#job/<id>?tab=transcript` URL, keep the full job route, and outside the operator chat the link is
 an ordinary link. An unreadable job shows the pane's existing alert; a new session file drops the pane.
 
-**Chat context and Conversations (M3 slice 3, cp-zm9f).** The same Full transcript gains `Context` in its heading
-(an amber badge counts the open asks). `ConversationContext.tsx` shows "This conversation": Asked you (the transcript's
-open asks, answered only here) and In flight (the live workers in the M1 selection, each with
+**Chat context and Conversations (M3 slice 3, cp-zm9f).** The same Full transcript gains `Context` in its heading.
+`ConversationContext.tsx` shows "This conversation": In flight (the live workers in the M1 selection, each with
 project, model, context, cost and last activity, "not recorded" when absent, Open job into the slice 2 pane and its
 Session link), then All jobs (the drawer). It is a 340 px inspector beside the chat from 1280 px, over the chat's right
 edge from 900 px, and a modal bottom sheet below. The phone's session bar adds a Conversations button: a 317 px modal
@@ -762,6 +761,19 @@ top surface and focus returns to its button; every surface closes on leaving the
 Crossing 900 px while the context is open closes it (the sheet hands focus back to Context), so no hidden inspector stays
 expanded or keeps Escape and no bottom sheet remains on a desktop. Per-conversation job lists and totals are not
 recorded. `m3-context` captures both surfaces at 1440, 900, 899 and 390 px.
+
+**Question dock (Apple v2 screens 00, 08, 09, 14, 19; cp-design-pr4-dock-nkl2).** The operator chat's open asks sit
+in `QuestionDock.tsx` between the transcript and the composer, one at a time: "Question i of N" in amber with the
+project and time, ‹ › to page and a minimize to the one-line strip ("N questions", the question, Answer). The question
+clamps to three lines past 180 characters behind Show more; Show context lists the recorded context one bullet a line
+("Context not recorded" otherwise). Options are radios in two columns, the recommendation picked and marked Suggested;
+1–9 pick and Enter on an option answers, but only for keys inside the dock (the composer and the modal never pick).
+`Answer "<label>"` sends `{kind:"answer", ask_id, label}` through `useAnswering`, so one answer is in flight and a
+failure re-enables; "Or type your own answer" opens `OtherAnswer.tsx`. A new ask moves the count, never the question
+shown; an older session file shows the asks read-only. Below 900 px the dock is the strip and Answer opens a modal
+bottom sheet 58 px from the top (Close, "Question i of N", Next; stacked options, the field and a 50 px Answer, "Up
+next" under it); Escape and the backdrop close it and focus returns to the strip. `--stage apple-v2-dock` fails unless
+the 1440×900 and 390×844 captures keep the design's boxes with a long question and option, nothing off screen.
 
 **Project rows (cp-2tf2, `screens/Sessions.tsx`).** The project filter is the sidebar: in the operator's Full transcript
 the Operator row is followed by "All projects" then one row per registered project that a loaded entry of the selected
@@ -846,21 +858,18 @@ their colours, the query narrowing to one row, Show more keeping focus, 44 px ph
 viewport; the committed captures are `desktop`, `desktop-query`, `phone`, `phone-more` and `pr-chip` `.png` under
 `docs/tui-verification/full-match-jobs/`.
 
-**Full match S2 (transcript and context).** An Asked you card states who asked, when and the project, opens its
-recorded Context (or "Context not recorded") and lists each option as a card with its consequence, the recommendation
-marked suggested; a click sends through the same `useAnswering` path as the inline chips, so one pending answer holds
-both surfaces and a failure re-enables both. While that chat is on screen the context reads `/api/jobs` once and joins
+**Full match S2 (transcript and context).** The ask itself is the question dock's (above). While that chat is on screen the context reads `/api/jobs` once and joins
 each live worker by exact id for its title and wall clock (elapsed / limit, a bar when both are recorded); a missing fact
 is "not recorded", never 0. Labels show the id's last segment (`jobSuffix`) with the full id in `title` and links. The
 PR chip orders its slots review → CI → merge and names an unrecorded slot ("review unknown"); steps rows put the time
 first and show the last three behind an "N earlier" toggle; the bridge chip is a plain dim line.
-`--stage full-match-transcript` fails unless the 1440 and 390 px captures show the joined clock, three option cards,
-"2 earlier" and time-first rows with nothing outside the viewport.
-Below the options, "Other answer…" opens `OtherAnswer.tsx`: a centered modal (`min(720px, 92vw)`, full width under
-600 px) over the inspector or the phone sheet, headed by the question, with an auto-growing textarea. Ctrl/⌘ Enter
-sends, Enter adds a line; Escape, the backdrop and Cancel confirm before dropping typed text. Send posts the Awaiting
-card's "Other answer" message, `<ask-id>: <text>`, tied to the card by `send`'s `ask_id`, through the same
-`useAnswering` hold as an option click; a failure re-enables the card and the modal reopens with the text. The stage's
+`--stage full-match-transcript` fails unless the 1440 and 390 px captures show the joined clock, the dock's three
+options, "2 earlier" and time-first rows with nothing outside the viewport.
+The dock's "Or type your own answer" opens `OtherAnswer.tsx`: a centered modal (`min(720px, 92vw)`, full width under
+600 px) over the dock or the phone's question sheet, headed by the question, with an auto-growing textarea. Ctrl/⌘ Enter
+sends, Enter adds a line; Escape, the backdrop and Cancel confirm before dropping typed text. Send posts
+`<ask-id>: <text>`, tied to the ask by `send`'s `ask_id`, through the same `useAnswering` hold as Answer; a failure
+re-enables the dock and the modal reopens with the text. The stage's
 `other-answer` captures (1440 and 390 px) fail unless the modal is centered at 720 and 390 px.
 
 **Full match shell (Design full match S1).** Every desktop page shares one sidebar head (`ShellContext.rail`: `head`,
@@ -995,7 +1004,7 @@ picker and *Tool calls N* sit in the ⊙ Session menu. The composer is
 one rounded box at 900 px and up: the field over the paperclip (disabled, its title saying why, while the session
 takes no attachments), `Options ▾` (the session file) and the round send; below 900 px one row. The chat offers no
 quick-reply chips for an open ask (cp-dashboard-no-ask-chips-lkq9): its row reads "Waiting for you" and
-its options answer only on the Context card, which sends `{kind:"answer", ask_id, label}`, holds until the journal
+its options answer only on the question dock, which sends `{kind:"answer", ask_id, label}`, holds until the journal
 closes the ask, and re-enables on a failure (`components/Answering.tsx`). The client never generates a suggestion.
 
 Type uses the system font stacks from doc 00 (`--font-sans`, `--font-mono` in `tokens.css`); no font files ship.
