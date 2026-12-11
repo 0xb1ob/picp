@@ -22,7 +22,7 @@ import { overview } from "../../src/viewer/overview-view.ts";
 const STAGES = ["pr1", "pr2", "pr3", "pr4", "pr5", "chips", "rollup", "notice", "m3-transcript", "m3-jobs", "m3-context", "m3-composer", "nav-simplify", "p3-quota", "m3-shell",
 	"m3-fidelity-transcript", "m3-fidelity-surfaces", "m3-fidelity-composer", "full-match-shell", "full-match-transcript", "full-match-jobs", "full-match-log", "full-match-status",
 	"full-match-diff", "full-match-commands", "project-sidebar", "reports-cards", "settings-cli", "settings-models", "working-line",
-	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock"];
+	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-worker"];
 const { values: args } = parseArgs({ options: { stage: { type: "string" }, chrome: { type: "string", default: "/usr/bin/google-chrome" }, out: { type: "string" } } });
 if (!args.stage || !STAGES.includes(args.stage)) throw new Error(`--stage must be one of ${STAGES.join(", ")} (later stages land with their PRs)`);
 if (!args.out) throw new Error("--out <dir> is required");
@@ -45,6 +45,8 @@ const AV = args.stage === "apple-v2-tokens";
 const AC = args.stage === "apple-v2-chat";
 /** Apple v2 question dock (screens 00, 08, 09, 14, 19): two open asks, one long, at 1440×900 and 390×844. */
 const DOCK = args.stage === "apple-v2-dock";
+/** Apple v2 worker session (screens 04, 16): a running worker's brief, steps and About at 1440×900 and 390×844. */
+const WK = args.stage === "apple-v2-worker", WID = "cp-fleet-worker-role-ku4s";
 /** `--background` as the shell computes it per scheme preference (Apple v2 light theme). */
 const WIN = { dark: "#1c1c1e", light: "#ffffff" } as const;
 /** Settings models: the pickers' own list read, loading then filled, beside a long saved model pi does not list. */
@@ -149,6 +151,31 @@ if (DOCK) sessions.open_asks = [{ ...sessions.open_asks![0]!, context: "- CI is 
 	asked("ask-pr4b", "The nightly import job has failed three nights running on the same malformed row in the billing export. Re-run it with the bad row skipped and file the row for a human, "
 		+ "or keep it paused until the export is fixed upstream, which may take until next week and leaves the dashboards stale meanwhile?")];
 if (picpOnly) sessions.entries = sessions.entries.map(e => ({ ...e, text: e.text.replaceAll("demo-app", "picp") }));
+/** Apple v2 worker: screen 04's job; `long` swaps in a 200-character title and description to hold the layout. */
+const workerJob = (long: boolean) => ({ ...job, description: long ? `${"Adds a small role badge to each worker in the sidebar Fleet list and on the Jobs list. ".repeat(6)}${"unbroken-".repeat(12)}`
+	: "Adds a small role badge (planner, implementer or gate-reviewer) to each worker in the sidebar’s Fleet list and on the Jobs list.",
+	ask_reference: { kind: "job", project: "picp", job_id: WID }, evidence_lookup: { supported: true, why: "fixture" },
+	job: { ...job.job, id: WID, title: long ? `Show worker role on fleet rows, ${"and keep every long title inside the About inspector and the phone bar ".repeat(2)}`.slice(0, 200) : "Show worker role on fleet rows",
+		phase: "waiting", elapsed_seconds: 14 * 60 + 20, limit_seconds: 180 * 60, model: "anthropic/claude-opus-5-5", worker_role: { label: "Implementer", short: "Impl" }, finished_at: null, ledger_status: "in_progress",
+		todos: [{ content: "Trace where worker.role comes from", status: "completed", active_form: "Tracing worker.role" },
+			{ content: "Read how the contract defines roles and profiles", status: "completed", active_form: "Reading the contract" },
+			{ content: "Decide the design", status: "completed", active_form: "Deciding the design" },
+			{ content: "Update the grids and column tests", status: "in_progress", active_form: "Checking which tests pin the column lists" },
+			{ content: "Open the PR, review and CI", status: "pending", active_form: "Opening the PR" }] } }) as unknown as JobResponse;
+if (WK) {
+	const at = (hm: string) => `2026-10-15T${hm}:00Z`, w = (id: string, hm: string, text: string) => say(id, at(hm), "Worker", text);
+	const ctx = { tokens: 180_000, window: 1_000_000, percent: 18, level: "ok", reason: null, model: "anthropic/claude-opus-5-5", last_compact_at: null, thinking: "high" } as Worker["context"];
+	Object.assign(sessions, { selected: "workers", session_id: WID, title: WID, subtitle: "", transcript: undefined, operator_sessions: undefined, operator_session: undefined, open_asks: undefined,
+		workers: [{ id: WID, kind: "worker", job_id: WID, project: "picp", phase: "waiting", run_phase: "working", model: "anthropic/claude-opus-5-5", thinking: "high", driver: "claude",
+			worker_role: { label: "Implementer", short: "Impl" }, live: true, last_activity: at("14:12"), context: ctx }, ...workers],
+		entries: [say("b1", at("13:58"), "Parent", "Show each worker’s role on fleet rows. Read `worker.role` (planner, implementer or gate-reviewer) from the fleet contract and show it as a small badge in the sidebar’s Fleet list and on the Jobs list. "
+			+ "Label repair and reviewer processes too. Update the tests that pin the column lists rather than break them.\n\nRules: keep the change small, run only the touched test files, and report with the PR url."),
+		w("r1", "14:07", "Reading the existing projections: the fleet `JobRow` already carries a raw `worker.role` field, so I’m checking where it comes from and who uses it."),
+		tool("s1", at("14:07"), "read", "Arguments\n{}\n\nResult\nok", "src/contracts/runs.ts:340"),
+		w("r2", "14:08", "The contract has three roles (`planner`, `implementer`, `gate-reviewer`) on `worker.role`, with the profile name on `worker.profile`."),
+		tool("s2", at("14:09"), "bash", "Arguments\n{}\n\nResult\nok", "tests/viewer-serving-retained.test.ts:437"),
+		w("r3", "14:12", "Design decided. Before touching the grids I’m checking which tests pin the current column lists and CSS tracks, so I update them rather than break them.")] });
+}
 /** M3 fidelity B: an own message before the ask, so one capture holds a bubble, a reply, the ask and both sends. */
 if (args.stage === "m3-fidelity-transcript") sessions.entries.splice(-1, 0, say("e7", "2026-10-15T08:04:30Z", "Operator", "Hold the merge until I have read the review."));
 /** Full match S2: four-character suffixes, a recorded multi-line context, and a PR chip whose CI slot is unrecorded. */
@@ -386,6 +413,7 @@ try {
 		if (!SM) routes["/api/settings/models"] = modelsBody(MODEL_IDS);
 	}
 	// M3 slice 4: the composer menu attaches the done job's own P1 reference, as its job page's Ask would.
+	if (WK) routes[`/api/job/${WID}`] = workerJob(false);
 	if (args.stage === "m3-composer") routes[`/api/job/${JOB}`] = { ...job, ask_reference: { kind: "job", project: "picp", job_id: JOB }, evidence_lookup: { supported: true, why: "fixture" } };
 	if (PS) sessions.projects = ["atlas", LONG_PROJECT, "picp"];
 	server.on("request", (req, res) => {
@@ -563,7 +591,7 @@ try {
 	const loaded = ".session-entries .session-pending";
 	const stage = args.stage!;
 	const SC = stage === "settings-cli";
-	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
+	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || WK ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 		for (const theme of ["dark", "light"] as const) {
 			// Scroll only the transcript to the rollup: the card's head sits above the bottom-pinned view.
 			const toRollup: Step = [`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-rollup").getBoundingClientRect().top - t.getBoundingClientRect().top - 48; })()`, "true"];
@@ -579,7 +607,7 @@ try {
 		await capture("pr1-overview-light-control-1440x1000", "#overview", 1440, 1000, "light", ".shell");
 		const leak = shots.at(-1) as { background: string };
 		if (leak.background !== WIN.light) throw new Error(`Overview ignored the light scheme (${leak.background})`);
-	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK) {
+	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !WK) {
 		const wakeRun = ".session-steps:has(.session-bridge)";
 		const notice = `document.querySelector("${wakeRun} .session-notice-line").click()`, pill = `document.querySelector("${wakeRun} > .session-tools").click()`;
 		// Scroll only the transcript: scrollIntoView would also pan the phone's visual viewport.
@@ -1381,6 +1409,52 @@ try {
 			if (off.length) throw new Error(`apple-v2-dock-${name}: ${off.join("; ")}`);
 		}
 		if (posts.length) throw new Error(`apple-v2-dock sent ${posts.join(", ")}: paging, context, the sheet and a typed draft only read`);
+	}
+	if (WK) {
+		// Design `.insp`/`.ih`/`.stpill`/`.ab h2`/`.plan`/`.kv`/`.brief`/`.rob`/`.pabout`/`.prob`/`.sheet` (picp-new-design-2026-12-11.html).
+		// Negative controls: a closed inspector fails `aside`, an unclamped brief `clamped`, a box past its column `inside`.
+		const look = `(() => { const q = s => [...document.querySelectorAll(s)].find(e => e.getClientRects().length) ?? null, cs = s => q(s) && getComputedStyle(q(s));
+			const h = s => q(s) ? Math.round(q(s).getBoundingClientRect().height) : null, txt = s => q(s)?.textContent ?? null, box = q("aside.about-job, dialog.about-job-sheet[open]");
+			const brief = q(".session-brief"), b = cs(".session-brief"), title = cs(".about-job-title"), sheet = q("dialog.about-job-sheet[open]"), right = box && box.getBoundingClientRect().right;
+			return { aside: q("aside.about-job") ? Math.round(q("aside.about-job").getBoundingClientRect().width) : null, head: h(".about-job-head"), toggle: q(".session-about-open")?.getAttribute("aria-expanded") ?? null,
+				pill: q(".about-job-pill") ? txt(".about-job-pill") + " " + h(".about-job-pill") + " " + cs(".about-job-pill").color : null, title: title && title.fontSize + "/" + title.lineHeight + " " + title.fontWeight,
+				progress: txt(".about-job-group > h3"), now: txt(".about-job-plan > li[aria-current=step]"),
+				facts: box ? [...box.querySelectorAll(".about-job-facts > div")].map(d => d.querySelector("dt").textContent + "=" + d.querySelector("dd").textContent).join(" | ") : null,
+				brief: b && [b.borderRadius, b.padding].join(" "), clamped: brief ? brief.querySelector(".session-brief-body").scrollHeight > brief.querySelector(".session-brief-body").clientHeight + 1 : null,
+				more: txt(".session-brief-more"), avatar: /linear-gradient/.test(cs(".session-heading > .session-avatar-worker, .session-other .session-avatar-worker")?.backgroundImage ?? ""),
+				heading: q(".session-heading-id") ? txt(".session-heading-id strong") + " | " + txt(".session-heading-state > span:nth-child(2)") : txt(".session-bar-id strong") + " | " + txt(".session-bar-sub > span:last-child"),
+				watch: h(".session-watch > a, .session-watch > span") + " " + cs(".session-watch > a, .session-watch > span")?.borderRadius + (q(".session-watch > p") ? " bar " + h(".session-watch") : ""),
+				card: q(".about-card") ? txt(".about-card-now") : null, sheet: sheet ? Math.round(sheet.getBoundingClientRect().top) + " | " + h("dialog.about-job-sheet .about-job-head") : null,
+				inside: box ? [...box.querySelectorAll("*")].filter(e => e.getClientRects().length && e.getBoundingClientRect().right > right + 0.5).map(e => e.className || e.tagName).join() : "" }; })()`;
+		const hash = `#sessions?view=workers&id=${WID}`, ready = ".session-brief .session-brief-k";
+		const facts = `Project=picp | Role=Implementer | Model=claude-opus-5-5 · high | Time=14 of 180 min | Context=18% of 1M | Pull request=None yet | Job ID=${WID}`;
+		const GREEN = { dark: "rgb(48, 209, 88)", light: "rgb(26, 127, 55)" }, heading = "Show worker role on fleet rows | Running · 14 min · picp";
+		const desk = (theme: "dark" | "light") => ({ aside: 320, head: 54, toggle: "true", pill: `Running · 14 min 22 ${GREEN[theme]}`, title: "16px/21px 600", progress: "Progress · step 4 of 5",
+			now: "Update the grids and column testsChecking which tests pin the column lists", facts, brief: "14px 14px 16px", clamped: true, more: "Show the full brief", avatar: true, heading, watch: "30 15px bar 46", card: null, sheet: null, inside: "" });
+		const phone = { aside: null, toggle: null, card: "Step 4 of 5 · Checking which tests pin the column lists", heading, watch: "44 22px", sheet: null, clamped: true, avatar: false, inside: "" };
+		const close: Step = [`document.querySelector(".session-about-open").click()`, `!document.querySelector("aside.about-job")`];
+		const open: Step = [`document.querySelector(".session-brief-more").click()`, `document.querySelector(".session-brief-more").textContent === "Show less"`];
+		const info: Step = [`document.querySelector(".session-about-info").click()`, `!!document.querySelector("dialog.about-job-sheet[open] .about-job-facts")`];
+		const card: Step = [`document.querySelector(".about-card").click()`, `!!document.querySelector("dialog.about-job-sheet[open] .about-job-facts")`];
+		const sheet = { sheet: "64 | 52", head: 52, facts, pill: `Running · 14 min 22 ${GREEN.dark}`, inside: "" };
+		const shotsW: [string, number, number, "dark" | "light", Step[], boolean, object][] = [
+			["04-desktop-dark", 1440, 900, "dark", [], false, desk("dark")], ["04-desktop-light", 1440, 900, "light", [], false, desk("light")],
+			["04-closed-desktop-dark", 1440, 900, "dark", [close], false, { aside: null, toggle: "false", heading, watch: "30 15px bar 46" }],
+			["04-brief-open-desktop-dark", 1440, 900, "dark", [open], false, { clamped: false, more: "Show less", aside: 320 }],
+			["16-phone-dark", 390, 844, "dark", [], false, phone], ["16-phone-light", 390, 844, "light", [], false, phone],
+			["16-sheet-phone-dark", 390, 844, "dark", [info], false, sheet], ["16-sheet-card-phone-light", 390, 844, "light", [card], false, { ...sheet, pill: `Running · 14 min 22 ${GREEN.light}` }],
+			["long-desktop-dark", 1440, 900, "dark", [], true, { aside: 320, inside: "" }], ["long-phone-dark", 390, 844, "dark", [], true, { aside: null, inside: "" }],
+			["long-sheet-phone-dark", 390, 844, "dark", [info], true, { sheet: "64 | 52", inside: "" }],
+		];
+		for (const [name, width, height, theme, steps, long, want] of shotsW) {
+			routes[`/api/job/${WID}`] = workerJob(long);
+			await capture(`apple-v2-worker-${name}-${width}x${height}`, hash, width, height, theme, ready, "top", [...(width > 900 ? [["true", "!!document.querySelector('aside.about-job .about-job-facts')"] as Step] : [["true", "!!document.querySelector('.about-card-text')"] as Step]), ...steps]);
+			const got = await evaluate(look);
+			Object.assign(shots.at(-1)!, { worker: got });
+			const off = Object.entries(want).filter(([k, v]) => got[k] !== v).map(([k, v]) => `${k} ${JSON.stringify(got[k])} (want ${JSON.stringify(v)})`);
+			if (off.length) throw new Error(`apple-v2-worker-${name}: ${off.join("; ")}`);
+		}
+		if (posts.length) throw new Error(`apple-v2-worker sent ${posts.join(", ")}: About, the brief and the sheet only read`);
 	}
 	if (unexpected.length) throw new Error(`unexpected routes: ${[...new Set(unexpected)].join(", ")}`);
 	writeFileSync(join(out, "manifest.json"), `${JSON.stringify({ stage: args.stage, chrome: version.product, posts, shots }, null, 2)}\n`);

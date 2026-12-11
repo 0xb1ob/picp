@@ -76,6 +76,9 @@
  --avatar-bot-to: #ff6a3d;
  --avatar-bot-text: #ffffff;
  --avatar-cp: #636366;
+ /* The worker avatar `.av.wo` (screens 04, 16): one blue gradient in both themes. */
+ --avatar-worker-from: #64d2ff;
+ --avatar-worker-to: #0a84ff;
  --session-code-ink: #ffffff;
  --session-code-mix: 7%;
  --session-own-code-ink: #ffffff;

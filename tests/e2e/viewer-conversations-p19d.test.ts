@@ -527,6 +527,7 @@ test("P19-chat-worker-names: grouped own bubbles in a worker view name the autho
 	const d = await home(t, [said("13:59", "operator")], (stateDir, file) => {
 		const worker = join(stateDir, "sessions", "worker.jsonl");
 		write(worker, jsonl([stamped(local(15, 9), { role: "user", content: [{ type: "text", text: "brief one" }] }), stamped(local(15, 9, 1), { role: "user", content: [{ type: "text", text: "brief two" }] }),
+			stamped(local(15, 9, 1), { role: "user", content: [{ type: "text", text: "brief three" }] }),
 			reply(local(15, 9, 2), "on it"), reply(local(15, 9, 3), "done")]));
 		write(join(stateDir, "fleet.json"), { jobs: [{ job_id: "cp-w", project: "demo", phase: "held", worker: { session_file: worker } }] });
 		void file;
@@ -535,6 +536,7 @@ test("P19-chat-worker-names: grouped own bubbles in a worker view name the autho
 	await tab.waitText(/done/);
 	assert.deepEqual(tab.$$(".session-bubble").map((b) => [...b.querySelectorAll(".session-who > span:not(.session-avatar)")].map((s) => s.textContent).join(",")), ["Parent", "", "Worker", ""]);
 	assert.equal(tab.$$(".session-own .session-who time").length, 2, "each own bubble keeps its time");
+	assert.match(tab.$(".session-brief")?.textContent ?? "", /Brief from CP parent.*brief one/, "the first Parent message is the brief card");
 });
 
 test("P19-chat-theme: only the Sessions route's shell carries shell-sessions, so the light palette never reaches another screen", { timeout: 120_000 }, async (t) => {
