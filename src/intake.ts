@@ -63,7 +63,7 @@ import type { WorkerEvent, WorkerProcess } from "./worker-process.ts";
 import { githubRepoFromCloneUrl } from "./mandate.ts";
 import type { CommandRunner } from "./merge-ask.ts";
 import { type PrResolution, resolvePr } from "./pr-resolve.ts";
-import { readBoundPr } from "./pr-bind.ts";
+import { assertFastForward, readBoundPr } from "./pr-bind.ts";
 import { repairBinding } from "./repair-binding.ts";
 import { projectGitlabObserver } from "./forge-runtime.ts";
 import type { ForgeObserver } from "./forges/adapter.ts";
@@ -481,6 +481,7 @@ export class EnvelopeIntake {
 				if (pr.url !== url || pr.headSha !== envelope.head_sha || (record.worker?.driver === "codex" && binding?.pushed !== pr.headSha)) {
 					throw new Error("reported SHA is not the verified pushed head of the bound PR");
 				}
+				if (record.bound_pr.head_sha && envelope.head_sha) await assertFastForward(record.worktree, record.bound_pr.head_sha, envelope.head_sha);
 				return { status: "verified", url, number };
 			} catch (error) {
 				return { status: "refused", reason: `${(error as Error).message}; hand off to the operator` };

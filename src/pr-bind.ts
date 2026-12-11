@@ -7,12 +7,16 @@
  * except `checkoutBoundBranch`, which runs in the leased worktree and never deletes a ref:
  * a diverged local branch is kept on a `refs/cp-salvage/` ref before it is reset.
  */
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type FleetRecord, isoTimestamp, paths, SALVAGE_REF_PREFIX } from "./contracts.ts";
 import { parsePrUrl } from "./ci-watch.ts";
 import { DispatchError, type GitRunner } from "./dispatch.ts";
 import { recordedPr } from "./drivers/native-gh-read.ts";
 import { lastLine } from "./job-branch-cleanup.ts";
+import { type Job, parseJobLabels } from "./ledger.ts";
 import { githubRepoFromCloneUrl } from "./mandate.ts";
 import { type CommandRunner, MERGE_ASK_QUERY_TIMEOUT_MS, runCommand } from "./merge-ask.ts";
 import { readFiledEnvelope } from "./teardown-head.ts";
@@ -94,6 +98,12 @@ export async function readBoundPr(input: BindPrInput & { ownerRepo: string | und
 	}
 	if (base !== input.base) return refuse(`${url} targets ${base}, not the project's default base ${input.base}`, "stacked PRs are not bound; retarget it to the default base or have a human finish it");
 	if (["main", input.base].includes(head)) return refuse(`protected head ${head}`, "hand off to the operator");
+	// The same protection read native verifyRepair uses; anything but `false` refuses.
+	const isProtected = await (input.exec ?? runCommand)("gh", ["api", `repos/${input.ownerRepo}/branches/${encodeURIComponent(head)}`, "--jq", ".protected"], {
+		cwd: input.clone,
+		timeoutMs: input.timeoutMs ?? MERGE_ASK_QUERY_TIMEOUT_MS,
+	}).then((out) => out.trim() !== "false", () => true);
+	if (isProtected) return refuse(`protected head ${head} (or protection unknown)`, "hand off to the operator");
 	return { repo: input.ownerRepo, number: parsed.number, url, draft: row.isDraft === true, head, headSha, base };
 }
 
@@ -105,14 +115,69 @@ export function bindFromOrigin(originUrl: (project: string) => string | undefine
 	};
 }
 
-/** Only one non-done job may hold a branch: a held, waiting or failed holder still owns it. */
+/** A live job on `branch`: a launching, waiting, held or failed one; a done or handed-off (awaiting_merge) job released it. */
+export function branchHolder(jobs: readonly FleetRecord[], jobId: string, branch: string): FleetRecord | undefined {
+	return jobs.find((job) => job.job_id !== jobId && job.phase !== "done" && job.phase !== "awaiting_merge" && job.branch === branch);
+}
+
+/** Only one live job may hold a branch. */
 export function assertBranchFree(jobs: readonly FleetRecord[], jobId: string, head: string): void {
-	const holder = jobs.find((job) => job.job_id !== jobId && job.phase !== "done" && job.branch === head);
+	const holder = branchHolder(jobs, jobId, head);
 	if (holder) {
 		throw new DispatchError(
 			`cannot bind ${jobId} to branch ${head}: job ${holder.job_id} (${holder.phase}) holds it — promote that job (cp_send ${holder.job_id}) or cp_teardown it first`,
 		);
 	}
+}
+
+/** Only a branch a same-project ledger ship job created (its id) binds; returns that job when it is another one (`continues`). */
+export function boundSource(jobs: readonly Job[], project: string, head: string, jobId: string): string | undefined {
+	const creator = jobs.find((job) => job.id === head && parseJobLabels(job.labels).project === project && (parseJobLabels(job.labels).kind ?? "ship") === "ship");
+	if (!creator) {
+		throw new DispatchError(`cannot bind ${jobId} to branch ${head}: no ${project} ledger job created it (a job's branch is its id) — only a ledger job's branch is continued; dispatch without pr`);
+	}
+	return creator.id === jobId ? undefined : creator.id;
+}
+
+/** Intake backstop: a bound job's reported head must descend from its bind-time head. */
+export async function assertFastForward(cwd: string, from: string, to: string, exec: CommandRunner = runCommand): Promise<void> {
+	if (from === to) return;
+	await exec("git", ["merge-base", "--is-ancestor", from, to], { cwd, timeoutMs: MERGE_ASK_QUERY_TIMEOUT_MS }).catch(() => {
+		throw new Error(`reported head ${to.slice(0, 12)} does not descend from the bound head ${from.slice(0, 12)}: the bound branch was rewritten, never fast-forwarded`);
+	});
+}
+
+/**
+ * The pi push guard: `<runDir>/bound-hooks` (the project's own hooks symlinked, plus src/bound-hooks/pre-push) set as
+ * core.hooksPath through GIT_CONFIG_* env for this worker only. A dispatch reseeds `bound-pushes`; a revive keeps what it pushed.
+ * Fails closed when git ignores the env.
+ */
+export async function prepareBoundHooks(git: GitRunner, worktree: string, runDir: string, head: string, headSha: string, reseed: boolean): Promise<Record<string, string>> {
+	const read = async (args: string[]) => {
+		const result = await git(worktree, args);
+		return result.status === 0 ? result.stdout.trim() : "";
+	};
+	const configured = await read(["config", "--get", "core.hooksPath"]);
+	const orig = configured ? resolve(await read(["rev-parse", "--show-toplevel"]), configured) : resolve(worktree, await read(["rev-parse", "--git-common-dir"]), "hooks");
+	const dir = join(runDir, "bound-hooks"), state = join(runDir, "bound-pushes");
+	rmSync(dir, { recursive: true, force: true });
+	mkdirSync(dir, { recursive: true });
+	for (const name of existsSync(orig) ? readdirSync(orig) : []) {
+		if (name === "pre-push" || name.endsWith(".sample")) continue;
+		const file = join(orig, name);
+		try {
+			if (!statSync(file).isFile()) continue;
+			accessSync(file, constants.X_OK);
+			symlinkSync(file, join(dir, name));
+		} catch {} // git skips a missing or non-executable hook too
+	}
+	symlinkSync(fileURLToPath(new URL("./bound-hooks/pre-push", import.meta.url)), join(dir, "pre-push"));
+	if (reseed || !existsSync(state)) writeFileSync(state, `${headSha}\n`);
+	const n = Number(process.env.GIT_CONFIG_COUNT ?? 0) || 0;
+	const env = { GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: "core.hooksPath", [`GIT_CONFIG_VALUE_${n}`]: dir, CP_BOUND_REF: `refs/heads/${head}`, CP_BOUND_STATE: state, CP_BOUND_ORIG_HOOKS: orig };
+	const seen = spawnSync("git", ["config", "--get", "core.hooksPath"], { cwd: worktree, env: { ...process.env, ...env }, encoding: "utf8" });
+	if (seen.stdout?.trim() !== dir) throw new DispatchError(`git does not honour GIT_CONFIG_COUNT (needs git >= 2.31): bound branch ${head} cannot be push-guarded`);
+	return env;
 }
 
 /**
@@ -179,6 +244,7 @@ export function boundPrNote(facts: BoundPrFacts): string {
 		`push to ${facts.head}, do not open a PR, report ${facts.url} as pr_url; the reviewed diff is this whole PR vs ${facts.base}, commits made before this job included. ` +
 		`This branch is not yours (it may be an outside contributor's), so this overrides the checklist's rebase and --force-with-lease steps: ` +
 		`update the branch by merging origin/${facts.base} into it, never by rebase; push fast-forward only (plain git push, never --force or --force-with-lease); ` +
-		`never rewrite or drop existing commits.`
+		`never rewrite or drop existing commits. Any push that is not a fast-forward of the head this job last saw on origin is refused; ` +
+		`if it says origin moved, report blocked rather than merging the outside push.`
 	);
 }
