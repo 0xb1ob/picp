@@ -648,7 +648,7 @@ export class Reviver {
 			const unreviewedFile = record.worker.driver ? writeNativeUnreviewed(this.#options.runs.open(jobId).runDir, plan.unreviewedChanges) : undefined;
 			// A bound pi worker keeps its push guard; `bound-pushes` already holds what it pushed.
 			const bound = record.bound_pr?.head_sha && !record.worker.driver
-				? await prepareBoundHooks(this.#options.git ?? defaultGit, record.worktree, this.#options.runs.open(jobId).runDir, record.branch, record.bound_pr.head_sha) : {};
+				? await prepareBoundHooks(this.#options.git ?? defaultGit, record.worktree, this.#options.runs.open(jobId).runDir, record.branch, record.bound_pr.head_sha, false) : {};
 			const piEnv = { ...siblings.env, ...bound };
 			await this.#options.manager.ready();
 			managed = observeNative(this.#options.home, this.#options.manager.spawn({

@@ -483,7 +483,7 @@ export class Dispatcher {
 			const runDir = join(options.home, paths.runDir(issue.id));
 			mkdirSync(runDir, { recursive: true });
 			// Native drivers guard their own pushes (verifyRepair); a pi worker's git gets the bound pre-push hook.
-			const boundEnv = bound && (!routing.driver || routing.driver === "pi") ? await prepareBoundHooks(options.git ?? defaultGit, lease.path, runDir, bound.head, bound.headSha) : {};
+			const boundEnv = bound && (!routing.driver || routing.driver === "pi") ? await prepareBoundHooks(options.git ?? defaultGit, lease.path, runDir, bound.head, bound.headSha, true) : {};
 			if (!bound) {
 				await this.#createJobBranch(lease.path, issue.id, base);
 				branchCreatedHere = true;

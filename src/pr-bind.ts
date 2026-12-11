@@ -149,9 +149,10 @@ export async function assertFastForward(cwd: string, from: string, to: string, e
 
 /**
  * The pi push guard: `<runDir>/bound-hooks` (the project's own hooks symlinked, plus src/bound-hooks/pre-push) set as
- * core.hooksPath through GIT_CONFIG_* env for this worker only. Seeds `bound-pushes` once; fails closed when git ignores the env.
+ * core.hooksPath through GIT_CONFIG_* env for this worker only. A dispatch reseeds `bound-pushes`; a revive keeps what it pushed.
+ * Fails closed when git ignores the env.
  */
-export async function prepareBoundHooks(git: GitRunner, worktree: string, runDir: string, head: string, headSha: string): Promise<Record<string, string>> {
+export async function prepareBoundHooks(git: GitRunner, worktree: string, runDir: string, head: string, headSha: string, reseed: boolean): Promise<Record<string, string>> {
 	const read = async (args: string[]) => {
 		const result = await git(worktree, args);
 		return result.status === 0 ? result.stdout.trim() : "";
@@ -171,7 +172,7 @@ export async function prepareBoundHooks(git: GitRunner, worktree: string, runDir
 		} catch {} // git skips a missing or non-executable hook too
 	}
 	symlinkSync(fileURLToPath(new URL("./bound-hooks/pre-push", import.meta.url)), join(dir, "pre-push"));
-	if (!existsSync(state)) writeFileSync(state, `${headSha}\n`);
+	if (reseed || !existsSync(state)) writeFileSync(state, `${headSha}\n`);
 	const n = Number(process.env.GIT_CONFIG_COUNT ?? 0) || 0;
 	const env = { GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: "core.hooksPath", [`GIT_CONFIG_VALUE_${n}`]: dir, CP_BOUND_REF: `refs/heads/${head}`, CP_BOUND_STATE: state, CP_BOUND_ORIG_HOOKS: orig };
 	const seen = spawnSync("git", ["config", "--get", "core.hooksPath"], { cwd: worktree, env: { ...process.env, ...env }, encoding: "utf8" });
