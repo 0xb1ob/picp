@@ -969,10 +969,10 @@ test("P17-composer: open asks render no decisions panel in the chat; it sends, s
 	const d = await dashboard(t);
 	const asks = new OperatorAsks(join(d.stateDir, "operator", "asks.jsonl"));
 	const first = asks.open(choice("Keep paused?", ["Keep", "Raise"]));
-	asks.open(choice("Merge now?", ["Yes", "No"]));
 	const gone = asks.open(choice("Old?", ["Drop"]));
 	asks.withdraw(gone.id, "No longer needed");
-	// The transcript's cp_parent ask calls place the first ask's card and the withdrawn one inline, as history.
+	asks.open(choice("Merge now?", ["Yes", "No"]));
+	// cp_parent ask calls card the first and withdrawn asks inline; Merge has no call and, raised last, follows them.
 	const transcript = join(d.home, "operator-transcript.jsonl"), line = (m: unknown) => JSON.stringify({ type: "message", timestamp: AT, message: m });
 	write(transcript, [first.id, gone.id].flatMap((id) => [line({ role: "assistant", content: [{ type: "toolCall", id: `call-${id}`, name: "cp_parent", arguments: { action: "ask" } }] }), line({ role: "toolResult", toolCallId: `call-${id}`, toolName: "cp_parent", content: [{ type: "text", text: JSON.stringify({ id }) }] })]).join("\n") + "\n");
 	write(operatorSessionsFile(join(d.stateDir, "sessions")), `${JSON.stringify({ at: AT, session_file: transcript })}\n`);
