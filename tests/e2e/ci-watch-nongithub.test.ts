@@ -1,4 +1,4 @@
-/** gh CI readers skip a non-GitHub project with no forge declared; GitHub projects keep every wake. */
+/** gh CI readers skip a GitLab-forge or forge-less non-GitHub project; GitHub projects keep every wake. */
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,11 +13,13 @@ test("main CI watch: a non-GitHub project is skipped once, a GitHub project stil
 	const s = await startStack(t, { github: true });
 	// The reported case: origin on a self-hosted GitLab, no `cp_project forge`; every tick used to wake on its gh failure.
 	await s.project("lab", { cloneUrl: "https://gitlab.invalid/stakefish/lab.git" });
+	// S12: a declared GitLab forge is skipped too; GitLab pipelines are not read, and gh never was the reader.
+	await s.project("labf", { cloneUrl: "https://gitlab.invalid/stakefish/labf.git", forge: { kind: "gitlab", web_base_url: "https://gitlab.invalid" } });
 	const tip = git(s.remote, "rev-parse", "main");
 	const routes: Route[] = [{ match: "api user --jq .login", replies: [{ stdout: "e2e" }] }];
 	const reads = () => s.ghCalls().filter((call) => call.includes(`head_sha=${tip}`)).length;
 	const journal = () => (existsSync(join(s.home, LAYOUT.state, "wakeups.json")) ? readFileSync(join(s.home, LAYOUT.state, "wakeups.json"), "utf8") : "");
-	s.post.mandates.issue({ projects: ["demo", "lab"], objective: "non-GitHub CI watch e2e", expiry: "2099-01-01T00:00:00Z", spend_cap: { usd: 10, tokens: 1_000_000 }, job_cap: 10 });
+	s.post.mandates.issue({ projects: ["demo", "lab", "labf"], objective: "non-GitHub CI watch e2e", expiry: "2099-01-01T00:00:00Z", spend_cap: { usd: 10, tokens: 1_000_000 }, job_cap: 10 });
 	s.setGh({ routes, runs: [] });
 	await s.parent("Observe the CI timer.", [{ kind: "text", text: "Observing." }], async (_events, stderr) => {
 		const ticks = async (count: number) => {
@@ -39,6 +41,8 @@ test("main CI watch: a non-GitHub project is skipped once, a GitHub project stil
 		assert.ok(!s.parentMessages().includes("main CI (lab)"), "the non-GitHub project never wakes the parent");
 		assert.equal(stderr().split(DISABLED).length - 1, 1, "one disabled line per project per process");
 		assert.ok(stderr().includes(`lab: ${DISABLED}`), "the line names the project");
+		assert.ok(!journal().includes("main CI (labf)") && !s.parentMessages().includes("main CI (labf)"), "the GitLab-forge project never wakes");
+		assert.ok(stderr().includes("labf: CI watch disabled: GitLab forge declared"), "the GitLab-forge skip is named");
 	});
 });
 

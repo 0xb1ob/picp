@@ -455,8 +455,10 @@ export class Dispatcher {
 		// picp-d0p: read and gate the bound PR before any lease; a bound job's re-dispatch names the same PR.
 		const before = options.fleet.get(issue.id)?.bound_pr;
 		if (before && !request.pr) throw new DispatchError(`${issue.id} was bound to ${before.url}; re-dispatch it with pr ${before.number}`);
-		const bound = request.pr ? await (options.bindPr ?? bindFromOrigin((p) => options.registry.originUrl(p)))({ ref: request.pr, project: labels.project, clone, base }) : undefined;
+		const bound = request.pr ? await (options.bindPr ?? bindFromOrigin((p) => options.registry.originUrl(p), options.home))({ ref: request.pr, project: labels.project, clone, base }) : undefined;
 		if (bound && before && bound.number !== before.number) throw new DispatchError(`${issue.id} was bound to ${before.url}, not ${bound.url}; re-dispatch it with pr ${before.number}`);
+		// The native push guard (verifyRepair) reads GitHub only; the pi pre-push hook is git-level.
+		if (bound?.forge === "gitlab" && routing.driver && routing.driver !== "pi") throw new DispatchError(`${issue.id}: a GitLab-bound job runs on the pi driver only, not ${routing.driver}`);
 		if (bound) assertBranchFree(options.fleet.read().jobs, issue.id, bound.head);
 		const continues = bound ? boundSource(options.ledger.read().jobs, labels.project, bound.head, issue.id) : undefined;
 		assertResourcesFree(issue, options.fleet.read().jobs, options.ledger.read().jobs);
@@ -522,7 +524,7 @@ export class Dispatcher {
 				...(request.foreignCi ? { foreignCi: request.foreignCi } : {}) });
 			const boundNote = bound ? `\n\n> ${boundPrNote(bound)}\n` : "";
 			const originalTask = task.forInference + references + boundNote + continuityNote;
-			if (kind === "ship" && delivery === "pr") saveRepairBinding(runDir, bound ?? null);
+			if (kind === "ship" && delivery === "pr") saveRepairBinding(runDir, bound?.forge === "gitlab" ? null : (bound ?? null));
 			if (kind === "ship") atomicWriteJson(join(options.home, paths.requiredCommandsFile(issue.id)), required);
 			const artifactPath = join(options.home, paths.artifactDir(issue.id), delivery === "board" ? "board.json" : "report.md");
 			const brief = assembleBrief({

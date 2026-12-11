@@ -63,6 +63,22 @@ export function detectWorkerHistoryRewrite(command: string): WorkerHistoryFindin
 
 const HOOK_ENV_RE = /^(?:GIT_CONFIG_(?:COUNT|KEY_\w+|VALUE_\w+|PARAMETERS)|CP_BOUND_\w+)(?:=|$)/;
 
+/** `env -i`/`env -u NAME` running `git push`: it drops the CP_BOUND_ and GIT_CONFIG_ env the push guard needs. */
+function envStrippedPush(argv: readonly string[]): boolean {
+	if (basename(argv[0] ?? "") !== "env") return false;
+	let strips = false, i = 1;
+	for (; i < argv.length; i++) {
+		const arg = argv[i] ?? "";
+		if (arg === "--") { i++; break; }
+		if (/^[A-Za-z_]\w*=/.test(arg)) continue;
+		if (!arg.startsWith("-")) break;
+		if (arg === "-" || /^--(?:ignore-environment|unset)/.test(arg) || /^-[^-]*[iu]/.test(arg)) strips = true;
+		if (/^(?:-[^-]*[uCS]|--(?:unset|chdir|split-string))$/.test(arg)) i++; // the option's value is the next word
+	}
+	const rest = argv.slice(i);
+	return strips && basename(rest[0] ?? "") === "git" && parseGit(rest).subcommand === "push";
+}
+
 /** Only for a worker bound to a continued branch (CP_BOUND_REF): a push that skips or replaces its pre-push guard. */
 export function detectHookBypass(command: string): WorkerHistoryFinding | undefined {
 	for (const stage of splitStatements(command.replace(HEREDOC_BODY_RE, "$1")).flatMap(splitStages)) {
@@ -72,7 +88,7 @@ export function detectHookBypass(command: string): WorkerHistoryFinding | undefi
 		const argv = stripEnvAssignments(tokens);
 		const { subcommand, args } = basename(argv[0] ?? "") === "git" ? parseGit(argv) : { subcommand: undefined, args: [] };
 		const hooksConfig = subcommand !== undefined && argv.slice(1, argv.indexOf(subcommand)).some((arg) => /^core\.hookspath(?:=|$)|^--config-env=core\.hookspath=/i.test(arg));
-		if (envChange || hooksConfig || (subcommand === "push" && args.includes("--no-verify"))) {
+		if (envChange || hooksConfig || envStrippedPush(argv) || (subcommand === "push" && args.includes("--no-verify"))) {
 			return { action: "hook-bypass", matched: stage.length > 120 ? `${stage.slice(0, 119)}…` : stage };
 		}
 	}

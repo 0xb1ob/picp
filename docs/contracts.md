@@ -1047,7 +1047,11 @@ withholds the wake.
   as GitHub's. Its run read returns nothing: GitLab CI is not read in v1. That
   is unknown, never green and never "no CI configured", so a GitLab job never
   gets `ci_green` or `ci_failed`. A failed MR read is that job's own error and
-  backoff, and one provider failing never stops the other's jobs.
+  backoff, and one provider failing never stops the other's jobs. A project with
+  a declared GitLab forge is never read by a gh CI reader (main CI, held PRs
+  without an MR receipt, foreign PRs, merge asks): it logs
+  `cp: <project>: CI watch disabled: GitLab forge declared; GitLab pipelines are not read`
+  once and journals no `main CI (<project>)` failure.
 - **A tick never overlaps itself** (the `EnvelopeIntake.#inFlight` shape).
 
 **Delivery is at-least-once, keyed on `(job_id, head_sha, event)`.** cp-nx7's
@@ -11180,8 +11184,8 @@ remote head not recorded in `<run dir>/bound-pushes` (seeded with the bind head,
 on each accepted push — a compare-and-swap with the server's advertised head, so an
 outside push makes the next push fail: report blocked), and a non-fast-forward; then it
 runs the project's own `pre-push`. Revive re-applies it. The bash guard refuses that
-worker `git push --no-verify`, `git -c core.hooksPath=…` and assigning or unsetting
-`GIT_CONFIG_*`/`CP_BOUND_*`; unbound workers are unchanged. Native drivers keep
+worker `git push --no-verify`, `git -c core.hooksPath=…`, assigning or unsetting
+`GIT_CONFIG_*`/`CP_BOUND_*`, and `env -i`/`env -u` running `git push`; unbound workers are unchanged. Native drivers keep
 `verifyRepair`. Intake also refuses a bound report whose head does not descend from
 `head_sha`.
 
@@ -11202,6 +11206,16 @@ whose `headRefName` must equal the job's branch), never by `gh pr list --head`, 
 refuses a `pr_url` naming another PR. Every gate is unchanged: exact reviewed head,
 green CI, review pass, merge policy; teardown and the merge receipt (`bound: true`)
 key on the job id. `dry_run` ignores `pr`.
+
+**GitLab MRs (cp-vsk3 slice 2).** On a project with `cp_project forge {kind: gitlab}`, `pr`
+is an MR IID or url, read through the project's GitLab observer (no `gh`). The bind is
+refused when the read fails, the MR is not open, it is a fork MR, it names no head sha or
+source branch, it targets another base, its source branch is `main` or the base, or
+`GET /projects/:id/protected_branches/:name` answers anything but 404 (200 is protected;
+any other answer is protection unknown). The job must run on the pi driver (the native
+`verifyRepair` reads GitHub only); the pi push guard above applies unchanged. Intake
+re-reads the MR: it must be open, on the job's branch, at exactly the reported head,
+which must also descend from `head_sha`. No `repair-binding.json` is written.
 
 ### Job id (renamed from the legacy id)
 
