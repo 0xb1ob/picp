@@ -5,6 +5,7 @@
  --side: #232325;
  --grp: #28282b;
  --grp2: #313135;
+ --fill: #ffffff12;
  --fill2: #ffffff1c;
  --l1: #f5f5f7;
  --l2: #ebebf5a8;
@@ -80,6 +81,18 @@
  --session-code-mix: 7%;
  --session-own-code-ink: #ffffff;
  --session-own-code-mix: 7%;
+ /* More's icon tiles, switch knob and phone grouped canvas (screens 06/18 `.tile`, `.sw:after`, `.ph.grpd`). */
+ --tile-indigo: #5e5ce6;
+ --tile-blue: #0a84ff;
+ --tile-grey: #8e8e93;
+ --tile-cyan: #64d2ff;
+ --tile-graphite: #636366;
+ --tile-orange: #ff9f0a;
+ --tile-red: #ff453a;
+ --tile-ink: #ffffff;
+ --knob: #ffffff;
+ --knob-shadow: #00000033;
+ --grouped: #000000;
  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
 }
@@ -89,6 +102,7 @@
   --side: #f5f5f7;
   --grp: #f5f5f7;
   --grp2: #ffffff;
+  --fill: #0000000b;
   --fill2: #00000014;
   --l1: #1d1d1f;
   --l2: #3c3c43db;
@@ -105,5 +119,6 @@
   --map-stranded-border: #a85600;
   --avatar-cp: #8e8e93;
   --session-code-ink: #000000;
+  --grouped: #f2f2f7;
  }
 }

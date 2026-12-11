@@ -101,7 +101,7 @@ test("P19-ctx-views: Sessions carries operator, parent and worker context; Jobs 
 	await tab.find(".session-ctx.ctx-warn");
 	const titles = tab.$$(".session-ctx").map((s) => s.getAttribute("title"));
 	assert.ok(titles.includes("204,200 tokens used · model max 272,000 (75%)") && titles.some((title) => /^136,000 tokens used · .*model max 272,000 \(50%\)$/.test(title ?? "")), `worker and parent figures: ${titles}`);
-	assert.ok(titles.includes("context n/a"), "the operator's unknown context reads n/a");
+	// Apple v2: the sidebar's Operator row carries no ctx; the operator's n/a is pinned on its heading (`you`, below).
 	assert.doesNotMatch(tab.root.innerHTML, /style=/);
 	const you = await d.open("#sessions?view=you");
 	const heading = await you.find(".session-heading .session-ctx");
@@ -147,7 +147,8 @@ test("P19-ctx-model: the latest model_change and thinking_level_change, else the
 	assert.deepEqual([(you.operator_context as Json).model, (you.operator_context as Json).thinking], ["anthropic/claude-x", "high"], "the latest of each");
 	const parent = (you.parent as Json).context as Json;
 	assert.deepEqual([parent.model, parent.thinking], ["openai/gpt-x", null], "the parent falls back to the bridge's model");
-	const models = async (hash: string) => { const tab = await d.open(hash); await tab.find(".session-model"); return tab.$$(".session-model").map((s) => s.textContent ?? ""); };
+	// Apple v2: the Operator row is the sidebar's nav row; its sub-line is the operator's model.
+	const models = async (hash: string) => { const tab = await d.open(hash); await tab.find(".session-model"); return tab.$$(".session-model, .shell-nav-operator small").map((s) => s.textContent ?? ""); };
 	const first = await models("#sessions?view=you");
 	assert.ok(first.includes("claude-x · high"), `operator model · thinking: ${first}`);
 	assert.ok(first.some((m) => /^gpt-x · (?:no )?recent activity$/.test(m)), `no thinking, no separator: ${first}`);

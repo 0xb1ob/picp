@@ -444,9 +444,9 @@ async function plantAndSend(t: TestContext, title: string, plant: (note: string)
 		calls({ id: "send", name: "cp_send", args: { job_id: job.id, message: "continue-after-plant" } }),
 	]);
 	for (const end of ends) assert.notEqual(end.isError, true, JSON.stringify(end));
-	await waitFor(() => b.provider.requests(script).length, (count) => count >= 2, { timeoutMs: 60_000, what: "the request after cp_send" });
-	const bodies = b.provider.requests(script).map((request) => JSON.stringify(request.body));
-	assert.ok(bodies.some((body) => body.includes("continue-after-plant")), "the send was delivered");
+	// Wait on the sent text, not a request count: an extra request under load (a retried first turn) met `>= 2` early.
+	const bodies = await waitFor(() => b.provider.requests(script).map((request) => JSON.stringify(request.body)),
+		(all) => all.some((body) => body.includes("continue-after-plant")), { timeoutMs: 60_000, what: "the send was delivered" });
 	assert.ok(gone(note) && gone(`${note}.claimed`), "the claimed entry was released");
 	const logged = readFileSync(logOf(b, job.id), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Payload).filter((line) => line.step === "note");
 	return { bodies, logged };
