@@ -122,7 +122,8 @@ test("M3-context-inspector: Context opens the desktop inspector with the selecti
 	writeFileSync(next, `${JSON.stringify({ type: "message", timestamp: iso(1), message: { role: "assistant", content: [{ type: "text", text: "NEXT-FILE" }] } })}\n`);
 	appendFileSync(operatorSessionsFile(join(d.stateDir, "sessions")), `${JSON.stringify({ at: iso(1), session_file: next })}\n`);
 	tab.refresh();
-	await tab.waitText(/NEXT-FILE/);
+	// With an ask open the Operator row reads the count, not the newest message: wait on the picker naming the new file.
+	await tab.waitText(/11:59 AM · current/);
 	await new Promise((done) => setTimeout(done, 50));
 	// Booleans, not Elements: a failing deepEqual on a linkedom node inspects the whole DOM and runs out of memory.
 	assert.deepEqual([!!tab.$(".workspace-context"), toggle.getAttribute("aria-expanded")], [false, "false"], "a new session file keeps the user's close");
@@ -462,5 +463,5 @@ test("M3-context-css: phone sheet and 317 px drawer; inspector over the chat fro
 	const row = css.indexOf(".session-choice{display:grid"), depth = (at: number) => css.slice(0, at).split("{").length - css.slice(0, at).split("}").length;
 	assert.deepEqual([row > 0, depth(row)], [true, 0], "chat rows styled outside the desktop sidebar's media query");
 	assert.match(rule(desktop, "aside.workspace-context"), /position:absolute;.*width:min\(340px,100%\)/, "under 1280 px the inspector covers the chat's edge");
-	assert.match(rule(beside, ".sessions:has(>aside.workspace-context)"), /grid-template-columns:var\(--sidebar-width,261px\) minmax\(0,1fr\) 340px/, "from 1280 px a 340 px column");
+	assert.match(rule(beside, ".sessions:has(>aside.workspace-context)"), /grid-template-columns:var\(--sidebar-width,248px\) minmax\(0,1fr\) 340px/, "from 1280 px a 340 px column");
 });

@@ -55,8 +55,11 @@ const start = async (t: Context, observed = true) => {
 	return d;
 };
 const day = (from: string, to: string, tz: string) => `/api/workspace/status?${new URLSearchParams({ from, to, tz })}`;
-/** The footer as a reader scans it: each meter as one phrase, then every other segment's text. */
-const footer = (tab: Tab) => tab.$$(".workspace-status > *").map((c) => c.matches(".workspace-status-meter") ? [...c.children].map((x) => x.textContent).filter(Boolean).join(" ") : c.textContent).join(" | ");
+/** The sidebar foot as a reader scans it: its lines, each quota meter as one phrase (Apple v2 `.sfoot`). */
+const phrase = (c: Element): string => c.matches(".workspace-status-meter") ? [...c.children].map((x) => x.textContent).filter(Boolean).join(" ")
+	: c.matches(".workspace-status-quota") ? [...c.children].map(phrase).join(" | ") : c.textContent!;
+const footer = (tab: Tab) => tab.$$(".workspace-status > *").map(phrase).join(" | ");
+const running = (tab: Tab) => tab.$('nav[aria-label="Desktop primary"] a[href="#jobs"] .shell-nav-count')?.textContent ?? null;
 const bars = (tab: Tab) => tab.$$(".workspace-status progress").map((p) => `${p.getAttribute("aria-label")}=${(p as unknown as { value?: number }).value ?? p.getAttribute("value")}`);
 const snapshot = (dir: string): unknown => readdirSync(dir, { withFileTypes: true }).filter((e) => e.name !== "clock-offset-ms" && (e.isFile() || e.isDirectory()))
 	.map((e) => [e.name, e.isDirectory() ? snapshot(join(dir, e.name)) : readFileSync(join(dir, e.name)).toString("base64")]);
@@ -98,22 +101,22 @@ test("S5-status-footer: the desktop footer shows recorded quota with its age, th
 	tab.shift(NOON - Date.now());
 	await tab.waitText(/REPLY-CARD/);
 	tab.signal("open");
-	const live = "today | $7.00 | · | 1 working | · | 3 done | viewer connected";
-	await until(() => footer(tab), (text) => text === `anthropic 58% 5h · 41% wk | openai-codex — 5h · 37% wk | observed 12m ago | ${live}`, "the current footer");
+	await until(() => footer(tab), (text) => text === "viewer connected | $7.00 today · 3 done | anthropic 58% 5h · 41% wk | openai-codex — 5h · 37% wk | observed 12m ago", "the current footer");
+	assert.equal(running(tab), "1 running", "the working count rides on the sidebar's Jobs item");
 	assert.deepEqual(bars(tab), ["anthropic 5-hour utilization=58"], "an unrecorded 5h window draws no bar, not an empty one");
 	assert.equal(tab.$(".workspace-status time")!.getAttribute("title"), "Recorded at routing by cp-work; not a live feed");
 	assert.deepEqual([tab.$(".workspace-status")!.getAttribute("aria-label"), /daemon/i.test(footer(tab))], ["Status", false], "SSE proves this viewer's link, never cp-daemon's");
 	tab.signal("error");
-	await until(() => footer(tab), (text) => text.endsWith("viewer reconnecting"), "a lost stream");
+	await until(() => footer(tab), (text) => text.startsWith("viewer reconnecting |"), "a lost stream");
 	tab.signal("open");
 
 	// Local midnight: the next day asks for its own range, so only cp-next (00:01) counts. A new URL opens a new stream.
 	d.pin(new Date(NOON + 722 * MIN).toISOString());
 	tab.shift(722 * MIN);
 	tab.refresh();
-	await until(() => footer(tab), (text) => text.endsWith("today | $0.25 | · | 1 working | · | 1 done | viewer reconnecting"), "the next local day");
+	await until(() => footer(tab), (text) => text.startsWith("viewer reconnecting | $0.25 today · 1 done |"), "the next local day");
 	tab.signal("open");
-	await until(() => footer(tab), (text) => text.endsWith("today | $0.25 | · | 1 working | · | 1 done | viewer connected"), "the next local day");
+	await until(() => footer(tab), (text) => text.startsWith("viewer connected | $0.25 today · 1 done |"), "the next local day");
 	const asked = tab.requests.filter((r) => r.path.startsWith("/api/workspace/status")).at(-1)!.path;
 	assert.deepEqual(Object.fromEntries(new URL(asked, "http://x").searchParams), { from: new Date(NOON + 12 * 60 * MIN).toISOString(), to: new Date(NOON + 36 * 60 * MIN).toISOString(), tz: "UTC" });
 	assert.match(footer(tab), /observed 12h 14m ago/);
@@ -122,13 +125,13 @@ test("S5-status-footer: the desktop footer shows recorded quota with its age, th
 	d.pin(new Date(NOON + 3 * 1440 * MIN).toISOString());
 	tab.shift((3 * 1440 - 722) * MIN);
 	tab.refresh();
-	await until(() => footer(tab), (text) => text.endsWith("| 0 done | viewer reconnecting"), "the third day");
+	await until(() => footer(tab), (text) => text.startsWith("viewer reconnecting | spend not recorded today · 0 done |"), "the third day");
 	tab.signal("open");
-	await until(() => footer(tab), (text) => text === "anthropic 58% 5h · 41% wk | openai-codex — 5h · 37% wk | observed 3d ago | today | not recorded | · | 1 working | · | 0 done | viewer connected", "the stale footer");
+	await until(() => footer(tab), (text) => text === "viewer connected | spend not recorded today · 0 done | anthropic 58% 5h · 41% wk | openai-codex — 5h · 37% wk | observed 3d ago", "the stale footer");
 	assert.equal(tab.requests.filter((r) => r.method !== "GET" && r.method !== "HEAD").length, 0, "the footer only reads");
 });
 
-test("S5-status-css: from 900 px the footer is the chat's 37 px second row; the drawer, pane and Context end above it; bars stay neutral", { timeout: 120_000 }, async (t) => {
+test("S5-status-css: from 900 px the footer is the sidebar's 11 px foot; the drawer and Context run full height; bars stay neutral", { timeout: 120_000 }, async (t) => {
 	const d = await start(t);
 	const css = (await d.get(String(/<link rel="stylesheet" href="([^"]+)"/.exec((await d.get("/")).text)?.[1]))).text;
 	const rule = (sheet: string, selector: string) => [...sheet.matchAll(/(?<=^|[{}])([^{}@]+)\{([^{}]*)\}/g)].filter((m) => m[1] === selector).map((m) => m[2]).join(";");
@@ -136,11 +139,11 @@ test("S5-status-css: from 900 px the footer is the chat's 37 px second row; the 
 	assert.ok(split > 0 && wide > split, "the 900 px switch, then 1280 px");
 	const [phone, desktop] = [css.slice(0, split), css.slice(split, wide)];
 	assert.equal(rule(phone, ".workspace-status"), "", "phones have no footer rule");
-	assert.match(rule(desktop, ".sessions"), /--workspace-status: ?37px/);
-	assert.match(rule(desktop, ".workspace-status"), /grid-column:1 ?\/ ?-1;grid-row:2;.*height:var\(--workspace-status\)/, "a full-width second row");
-	assert.match(rule(desktop, ".workspace-job"), /grid-row:1 ?\/ ?-1/, "the pane spans the first row only");
-	assert.match(rule(desktop, "aside.workspace-context"), /bottom:var\(--workspace-status, ?0px\)/, "Context stops at the footer");
-	assert.match(rule(desktop, ".workspace-jobs"), /height:calc\(100% - var\(--workspace-status, ?0px\)\)/, "so does the drawer");
+	// Apple v2 (decision 5 reversed): the foot sits at the sidebar's bottom; negative control: the old 37 px chat row.
+	assert.doesNotMatch(desktop, /--workspace-status/);
+	assert.match(rule(desktop, ".workspace-status"), /margin-top:auto;.*font-size:11px;line-height:16px/, "the sidebar's 11 px foot");
+	assert.match(rule(desktop, "aside.workspace-context"), /bottom:0/, "Context runs to the bottom");
+	assert.match(rule(desktop, ".workspace-jobs"), /height:100%/, "so does the drawer");
 	assert.match(rule(desktop, ".workspace-status-meter>progress::-webkit-progress-value"), /background:var\(--muted\)/, "a neutral fill at any utilization");
 });
 
@@ -166,7 +169,7 @@ test("S3-claude-line: a separate Claude item only with the switch on — no snap
 	assert.deepEqual((status.body as any).quota.observation.providers.map((p: any) => p.provider), ["anthropic", "openai-codex"], "never merged into gateway quota");
 	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
 	tab.shift(NOON - Date.now());
-	await until(() => footer(tab), (text) => text.includes("observed 12m ago | Claude limited until 14:00Z | today"), "the Claude item after the gateway quota");
+	await until(() => footer(tab), (text) => text.startsWith("Claude limited until 14:00Z · viewer "), "the Claude item before the viewer link");
 	write({ auth: { code: "authentication_failed", observed_at: NOON - 60 * MIN } });
 	assert.equal(await label(), "Claude blocked (sign-in)");
 	write({});
@@ -266,15 +269,15 @@ test("S3-codex-line: a separate Codex item only with a codex switch on — no sn
 	assert.equal(both.claude?.label, "Claude unknown", "the Claude item still reads its own snapshot");
 	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
 	tab.shift(NOON - Date.now());
-	await until(() => footer(tab), (text) => text.includes("Claude unknown | Codex limited until 14:00Z | today"), "the Codex item after the Claude item");
+	await until(() => footer(tab), (text) => text.startsWith("Claude unknown · Codex limited until 14:00Z · viewer "), "the Codex item after the Claude item");
 });
 
-test("S5-status-missing-phone: no observation reads as not recorded; a phone has no footer and asks for none", { timeout: 120_000 }, async (t) => {
+test("S5-status-missing-phone: no observation draws no quota line; a phone has no footer and asks for none", { timeout: 120_000 }, async (t) => {
 	const d = await start(t, false);
 	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
 	tab.shift(NOON - Date.now());
 	await tab.waitText(/REPLY-CARD/);
-	await until(() => footer(tab), (text) => text.startsWith("quota not recorded | today | $7.00"), "the unobserved footer");
+	await until(() => footer(tab), (text) => /^viewer \w+ \| \$7\.00 today · \d+ done$/.test(text), "the unobserved footer: two lines, no quota");
 	assert.deepEqual(bars(tab), []);
 	const phone = await openTab(t, d.port, CHAT, new Map(), undefined, {}, false);
 	await phone.waitText(/REPLY-CARD/);

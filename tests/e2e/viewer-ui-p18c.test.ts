@@ -596,10 +596,10 @@ test("P18-map-render: Map renders lanes, history, legend, selection, done folds,
 	for (const phase of ["working", "not dispatched", "held", "done"]) assert.ok(map.$$(".map-graph small").some((s) => s.textContent === phase), phase);
 	assert.ok(map.$(".map-selection-empty svg"));
 
-	// Map is a Jobs view: List | Board | Map, Map current; the sidebar and the tab bar have Chat, Jobs, More, Jobs lit in both.
+	// Map is a Jobs view: List | Board | Map, Map current; the sidebar (Apple v2, five items) and tabs light Jobs.
 	assert.deepEqual(map.$$('nav[aria-label="Jobs view"] a').map((a) => [a.getAttribute("href"), a.textContent, a.getAttribute("aria-current")]), [["#jobs", "List", null], ["#board", "Board", null], ["#map", "Map", "page"]]);
 	const nav = (label: string) => map.document.querySelectorAll(`nav[aria-label="${label}"] a`) as unknown as Element[];
-	assert.deepEqual([...nav("Desktop primary")].map((a) => a.getAttribute("href")), ["#sessions", "#jobs", "#more"]);
+	assert.deepEqual([...nav("Desktop primary")].map((a) => a.getAttribute("href")), ["#sessions", "#overview", "#decisions", "#jobs", "#more"]);
 	assert.deepEqual([...nav("Primary")].map((a) => a.getAttribute("href")), ["#sessions", "#jobs", "#more"]);
 	for (const label of ["Desktop primary", "Primary"]) assert.deepEqual([...nav(label)].filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.getAttribute("href")), ["#jobs"], label);
 	assert.equal(map.root.querySelectorAll("script, [style], [onclick]").length, 0);
@@ -843,7 +843,7 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 	assert.match(v.rule(".shell", WIDE), /--page-header-gap: 24px/);
 	assert.equal(v.rule(".page-header-fallback", WIDE), "margin-bottom:var(--page-header-gap)");
 	assert.equal(v.css.filter((r) => /margin-right:248px|z-index:4$/.test(r.body) || /shell-page-bar|session-title|job-crumb|not-found-crumb/.test(r.selector)).length, 0, "no overlay hacks left");
-	assert.match(v.rule(".shell-sidebar", WIDE), /width:var\(--sidebar-width,208px\);/);
+	assert.match(v.rule(".shell-sidebar", WIDE), /width:var\(--sidebar-width,248px\);/);
 	assert.match(v.rule(".page-header-context"), /height:24px;.*border-radius:999px/);
 });
 
