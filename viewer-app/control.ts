@@ -1,4 +1,4 @@
-import type { ControlCommandBody, ControlMessageBody, ControlSendResponse, ControlStatusResponse, OperatorStartResponse, OperatorUploadResponse, SkillsResponse } from "../src/viewer/api-types.ts";
+import type { ControlCommandBody, ControlMessageBody, ControlSendResponse, ControlStatusResponse, OperatorStartResponse, OperatorUploadResponse, SessionEntry, SkillsResponse } from "../src/viewer/api-types.ts";
 import type { Restarting } from "./restart-control.ts";
 import { type Held, readDelta } from "./resource.ts";
 
@@ -158,6 +158,16 @@ export function workingLine(status: ControlStatus | null | undefined, now = Date
  if (!a) return "Working";
  const s = Math.max(0, Math.floor((now - Date.parse(a.since)) / 1000));
  return ["Working", a.action ? `${a.tool} ${a.action}` : a.tool, ...(Number.isNaN(s) ? [] : [`${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`])].join(" · ");
+}
+
+/** How often a busy Operator transcript re-reads the status for the streaming reply. */
+export const LIVE_REPLY_POLL_MS = 1_000;
+
+/** The busy session's streaming reply, or null when idle, absent, or already the newest recorded assistant entry. */
+export function liveReply(status: ControlStatus | null | undefined, entries: readonly SessionEntry[]): string | null {
+ if (!status || "error" in status || !status.running || status.busy !== true || !status.reply?.text.trim()) return null;
+ const text = status.reply.text;
+ return entries.findLast(e => e.who === "Assistant")?.text.trim() === text.trim() ? null : text;
 }
 
 

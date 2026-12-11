@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { SessionEntry } from "../src/viewer/api-types.ts";
-import { ALREADY_SENT, canStart, type ControlBody, controlFiles, controlImages, type ControlStatus, type ControlView, controlReady, controlToken, type Delivery, type Launcher, newClientId, queueControl, type QueueOutcome, readControl, sendControl, START_HINTS, START_WAIT_MS, type Starting, startOperator, uploadImage } from "./control.ts";
+import { ALREADY_SENT, canStart, type ControlBody, controlFiles, controlImages, type ControlStatus, type ControlView, controlReady, controlToken, type Delivery, type Launcher, LIVE_REPLY_POLL_MS, newClientId, queueControl, type QueueOutcome, readControl, sendControl, START_HINTS, START_WAIT_MS, type Starting, startOperator, uploadImage } from "./control.ts";
 import type { ControlCommandBody } from "../src/viewer/api-types.ts";
 import { restartInFlight } from "./restart-control.ts";
 import { useRestart } from "./use-restart.ts";
@@ -32,6 +32,12 @@ export function useControl(active: boolean, refreshKey: string | null, entries: 
   void readControl(fetcher, controller.signal, composer).then(value => { if (!controller.signal.aborted) setStatus(value); });
   return () => controller.abort();
  }, [active, refreshKey, generation]);
+ // A streaming reply moves no watched file, so only a re-read of the status shows it.
+ useEffect(() => {
+  if (!active || !composer || !status || "error" in status || !status.running || status.busy !== true) return;
+  const timer = setTimeout(() => setGeneration(value => value + 1), LIVE_REPLY_POLL_MS);
+  return () => clearTimeout(timer);
+ }, [active, composer, status]);
  useEffect(() => {
   if (!active || starting?.state !== "starting") return;
   const via = starting.via ?? "tmux";

@@ -678,6 +678,38 @@ test("P9e-control-busy: status names the running tool; a plain busy message stee
 	await waitFor(settled, (n) => n >= 4, { timeoutMs: 30_000, what: "the held message's own turn" });
 });
 
+// P9e-live-reply: the operator's reply text reaches the status (bridge op and viewer route) while the model still
+// streams it, before its message ends; `?sends=0` never carries it, and settle drops it. Base had no `reply` at all.
+test("P9e-live-reply: status reports the streaming reply before the message ends, not on ?sends=0, and drops it at settle", { timeout: 120_000 }, async (t) => {
+	const s = await scratch(t);
+	let open!: () => void;
+	const until = new Promise<void>((done) => { open = done; });
+	t.after(() => open());
+	const op = await operator(t, s.home, "p9e-live-reply", [{ kind: "partial", text: "LIVE-HEAD so far", until, rest: " LIVE-TAIL" }]);
+	const status = async () => ((await op.send("status", {})) as { result: Json }).result;
+	/** `waitFor` is synchronous: polls the status op until `predicate` holds. */
+	const statusWhere = async (predicate: (row: Json) => boolean, what: string): Promise<Json> => {
+		let last: Json | undefined;
+		for (const deadline = Date.now() + 30_000; Date.now() < deadline; await new Promise((done) => setTimeout(done, 50))) {
+			last = await status();
+			if (predicate(last)) return last;
+		}
+		throw new Error(`timed out waiting for ${what}; last status: ${JSON.stringify(last)}`);
+	};
+	await op.child.prompt("Say it slowly.");
+	const live = await statusWhere((row) => row.reply?.text === "LIVE-HEAD so far", "the streaming reply");
+	assert.equal(live.busy, true);
+	assert.ok(!Number.isNaN(Date.parse(live.reply.since)), "since parses");
+	assert.ok(live.reply.text.length <= 16_000);
+	assert.deepEqual((await s.get("/api/operator/control")).reply, live.reply, "the viewer route passes it through");
+	assert.equal("reply" in await s.get("/api/operator/control?sends=0"), false, "a status-only read never carries it");
+	const ended = op.child.eventsOfType("message_end").filter((row) => JSON.stringify(row.message ?? {}).includes("LIVE-HEAD"));
+	assert.equal(ended.length, 0, "visible before the assistant message ended");
+	open();
+	await op.child.waitFor(() => op.child.eventsOfType("agent_settled").length >= 1, 30_000);
+	await statusWhere((row) => !("reply" in row) && row.busy === false, "the reply dropped at settle");
+});
+
 // P9e-control-target: a PI_HOME selected.json naming a home whose per-home target file is gone must not keep the
 // operator session off the dashboard: control falls back to the CP_HOME runtime and the viewer sees it running.
 test("P9e-control-target: a selected.json naming a missing per-home target still starts dashboard control on the CP_HOME home", { timeout: 90_000 }, async (t) => {

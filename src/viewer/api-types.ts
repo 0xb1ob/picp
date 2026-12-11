@@ -100,6 +100,8 @@ export interface ControlStatusResponse {
  commands?: boolean;
  /** Running only: the tool call the busy session runs now and since when; absent while idle or from an older bridge. */
  activity?: {tool: string; action?: string; since: string};
+ /** Running, non-`?sends=0` reads only: the busy operator's assistant text so far (last 16,000 chars) and since when. */
+ reply?: {text: string; since: string};
  /** Running only: how a busy-time Enter goes (data/operator.json `busy_delivery`); an older bridge omits it (queue). */
  busy_delivery?: "steer" | "queue";
 }

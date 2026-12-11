@@ -367,7 +367,7 @@ export default function (pi: ExtensionAPI): void {
 		// behind its own settle-time turns and refuses it if one of them compacts (never seen, never failed).
 		setImmediate(() => compaction.whenIdle(() => control?.settled()));
 	});
-
+	pi.on("message_update", async (event) => { control?.replyUpdated(lastAssistantText([(event as { message?: unknown }).message])); });
 	pi.on("message_start", async (event) => {
 		const message = (event as { message?: unknown }).message;
 		consumer.ack(message); // cp-6fyl I3: the relay is in context now

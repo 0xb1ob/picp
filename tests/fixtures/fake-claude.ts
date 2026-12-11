@@ -1,6 +1,7 @@
 /**
  * A stand-in `claude` CLI (stream-json, control protocol) calling tests/harness/claude-mock-provider.ts, for the native
  * parent, operator and workers: hooks, MCP, file/Bash/web built-ins; logs each spawn's argv and env key names.
+ * With `--include-partial-messages` it emits each reply's text as partial `stream_event`s first.
  */
 import { type ChildProcessWithoutNullStreams, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -41,6 +42,7 @@ const model = flag("--model") ?? "claude-picp-fake";
 /** claude 2.1.318 sends `--effort` as the request's `output_config.effort`. */
 const effort = flag("--effort");
 const replay = args.includes("--replay-user-messages");
+const partials = args.includes("--include-partial-messages");
 const builtins = flag("--tools")?.split(",").filter(Boolean) ?? [];
 /** The built-ins offered to the model beside the MCP tools, as claude lists them in each request. */
 const builtinDefs = builtins.map((name) => ({ name, input_schema: { type: "object" } }));
@@ -273,6 +275,24 @@ async function stopBlock(active: boolean): Promise<string | undefined> {
 	return undefined;
 }
 
+/**
+ * `--include-partial-messages`: the reply's text blocks as `stream_event`s before its `assistant` line; the settings-env
+ * knob FAKE_CLAUDE_PARTIAL_HOLD=<path> holds them, after the deltas, until that path exists or the turn is interrupted.
+ */
+async function streamPartial(body: Record<string, unknown>): Promise<void> {
+	const event = (fields: Record<string, unknown>): void => send({ type: "stream_event", event: fields, parent_tool_use_id: null, session_id: sessionId, uuid: randomUUID() });
+	const texts = ((body.content as Block[] | undefined) ?? []).flatMap((block, index) => (block.type === "text" ? [{ index, text: String(block.text) }] : []));
+	event({ type: "message_start", message: { ...body, content: [] } });
+	for (const { index, text } of texts) {
+		event({ type: "content_block_start", index, content_block: { type: "text", text: "" } });
+		event({ type: "content_block_delta", index, delta: { type: "text_delta", text } });
+	}
+	const hold = env.FAKE_CLAUDE_PARTIAL_HOLD;
+	while (hold && !existsSync(hold) && !turnAbort?.signal.aborted) await new Promise((done) => setTimeout(done, 50));
+	for (const { index } of texts) event({ type: "content_block_stop", index });
+	event({ type: "message_stop" });
+}
+
 async function turn(item: Queued): Promise<void> {
 	await listTools();
 	init();
@@ -306,6 +326,7 @@ async function turn(item: Queued): Promise<void> {
 			save();
 			return result({ is_error: true, result: failed(status, body), num_turns: rounds });
 		}
+		if (partials) await streamPartial(body);
 		send({ type: "assistant", message: body, parent_tool_use_id: null, session_id: sessionId, uuid: randomUUID() });
 		const blocks = (body.content as Block[] | undefined) ?? [];
 		history.push({ role: "assistant", content: blocks });

@@ -1077,6 +1077,33 @@ test("P17-composer-busy: the header names the running tool, Enter steers by defa
 	assert.deepEqual(posts(tab, MESSAGE).map((r) => JSON.parse(r.body!).deliver), ["steer", "followUp"]);
 });
 
+// Scenario: the operator's reply as it is written
+//   Given a busy session whose status carries a streaming `reply`   When the operator chat opens
+//   Then a provisional Operator bubble shows it, the 1 s busy poll alone (no stream refresh) brings its growth, it goes
+//   once the transcript records the same text, and an idle session's leftover reply never shows
+test("P17-live-reply: a busy session's streaming reply shows as a provisional bubble, grows by the busy poll, and goes when recorded or idle", { timeout: 120_000 }, async (t) => {
+	const d = await dashboard(t);
+	const transcript = join(d.home, "operator-transcript.jsonl");
+	write(transcript, "");
+	write(operatorSessionsFile(join(d.stateDir, "sessions")), `${JSON.stringify({ at: AT, session_file: transcript })}\n`);
+	let busy = true;
+	const session = await operatorSession(t, d.stateDir, () => !busy);
+	session.control.replyUpdated("Checking **three** jobs");
+	const tab = await d.open(OPERATOR);
+	await tab.find(".session-live-reply", (el) => el.textContent === "Checking three jobs");
+	session.control.replyUpdated("Checking **three** jobs and one PR");
+	await tab.find(".session-live-reply", (el) => el.textContent === "Checking three jobs and one PR", 10_000);
+	appendFileSync(transcript, `${JSON.stringify({ type: "message", timestamp: new Date().toISOString(), message: { role: "assistant", content: [{ type: "text", text: "Checking **three** jobs and one PR" }] } })}\n`);
+	tab.refresh();
+	await until(() => tab.$(".session-live-reply"), (el) => el === null, "the bubble gone once recorded");
+	assert.match(tab.text(), /Checking three jobs and one PR/, "the recorded reply, once");
+	busy = false;
+	session.control.replyUpdated("NOT-SHOWN idle leftover");
+	await tab.waitText(/Ready/, 10_000);
+	assert.equal(tab.$(".session-live-reply"), null, "idle: no live bubble");
+	assert.doesNotMatch(tab.text(), /NOT-SHOWN/);
+});
+
 test("P17-composer-start: offline the composer holds a message and offers each launcher; Start in tmux opens the composer once a session serves", { timeout: 180_000 }, async (t) => {
 	const box = toolbox(t, ["tmux", "herdr"]);
 	box.reply({ "herdr status server": { stdout: JSON.stringify({ status: "running", running: true }) } });

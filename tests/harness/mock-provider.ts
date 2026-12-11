@@ -50,7 +50,9 @@ export type ScriptStep =
 	/** HTTP error injection (429/500/...); `repeat` consumes N requests; `fields` extend the error body object. */
 	| { kind: "error"; status: number; message?: string; type?: string; repeat?: number; fields?: Record<string, unknown> }
 	/** Never answers, or completes after `ms` or an explicit `until` release. */
-	| { kind: "hang"; ms?: number; until?: Promise<void> };
+	| { kind: "hang"; ms?: number; until?: Promise<void> }
+	/** Streams `text`, holds the response open until `until`, then streams `rest` and finishes. */
+	| { kind: "partial"; text: string; until: Promise<void>; rest: string };
 
 export interface ScriptOptions {
 	/**
@@ -307,6 +309,8 @@ export class MockProvider {
 		let finish: string = step.kind === "text" ? (step.finishReason ?? "stop") : "stop";
 		if (step.kind === "text") {
 			message.content = step.text;
+		} else if (step.kind === "partial") {
+			message.content = step.text + step.rest;
 		} else if (step.kind === "tool_calls") {
 			if (step.text) message.content = step.text;
 			message.tool_calls = step.calls.map((call, index) => ({
@@ -389,17 +393,26 @@ export class MockProvider {
 			finish = "tool_calls";
 		}
 
-		send(frame({ delta: {}, finish_reason: finish }));
-		send({
-			id,
-			object: "chat.completion.chunk",
-			created: Math.floor(Date.now() / 1000),
-			model: modelId,
-			choices: [],
-			usage: usageBody(step),
+		const end = (): void => {
+			send(frame({ delta: {}, finish_reason: finish }));
+			send({
+				id,
+				object: "chat.completion.chunk",
+				created: Math.floor(Date.now() / 1000),
+				model: modelId,
+				choices: [],
+				usage: usageBody(step),
+			});
+			res.write("data: [DONE]\n\n");
+			res.end();
+		};
+		if (step.kind !== "partial") return end();
+		send(frame({ delta: { content: step.text }, finish_reason: null }));
+		void step.until.then(() => {
+			if (res.destroyed || res.writableEnded) return;
+			send(frame({ delta: { content: step.rest }, finish_reason: null }));
+			end();
 		});
-		res.write("data: [DONE]\n\n");
-		res.end();
 	}
 
 	private json(res: ServerResponse, status: number, body: unknown): void {
