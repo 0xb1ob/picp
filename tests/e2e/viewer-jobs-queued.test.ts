@@ -114,6 +114,10 @@ test("jobs-queued-time: a waiting job shows its reason, queued-at and live wait;
 	assert.equal(note.textContent, slot, "the row shows the reason; its title adds when and how it was queued");
 	assert.match(row.querySelector(".job-wait-time")?.textContent ?? "", /^4[2-6] min$/, row.textContent ?? "");
 	assert.match(row.querySelector(".job-wait-time")?.getAttribute("title") ?? "", /^queued .*\(entered the dispatch queue\)$/);
+	// A held job whose review waits on a CLI slot shows the same live wait, its stamp the native wait file's.
+	const held = tab.$('a.jobs-li[data-job="cp-run2"] .job-wait-time');
+	assert.deepEqual([/^1[5-9] min$/.test(held?.textContent ?? ""), /^queued .*\(entered the native wait queue\)$/.test(held?.getAttribute("title") ?? "")],
+		[true, true], `${held?.textContent} / ${held?.getAttribute("title")}`);
 	tab.shift(15 * 60_000);
 	tab.refresh();
 	const ticked = (el: Element) => /^(5[7-9]|6[01]) min$/.test(el.textContent ?? "") && el.closest("a.jobs-li")?.getAttribute("data-job") === "cp-cli";

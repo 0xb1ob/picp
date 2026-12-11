@@ -43,7 +43,10 @@ function detail(job: ViewerJob): ComponentChildren {
 function Glyph({tone}: {tone: Tone}) {
  return <span class="jobs-st">{tone === "merged" || tone === "closed" ? <Icon name="check" size={16}/> : tone === "failed" ? <Icon name="close" size={14}/> : <span class={`jobs-glyph jobs-glyph-${tone}`}/>}</span>;
 }
-/** A waiting job's wait (queued, or a running job's parked review), ticking on the tab's own clock; its title says when and how it was queued. */
+/**
+ * A waiting job's wait (queued, or a running job's parked review), ticking on the tab's own clock;
+ * its title says when and how it was queued.
+ */
 function Waited({wait}: {wait: QueueWait}) {
  return <small class="job-wait-time" title={queuedText(wait.queued_at, wait.queued_at_source)}>{minutes(useLive(wait.waiting_seconds, `${wait.queued_at}|${wait.waiting_seconds}`))}</small>;
 }
