@@ -423,6 +423,23 @@ test("NO-14: a Settings change made mid-turn applies at that turn's settle, with
 	assert.equal(op.calls().length, 1, "applied at the settle, not by a later turn");
 });
 
+// Scenario: Given a Claude CLI operator running a built-in Bash mid-turn, When the dashboard reads its status, Then the
+// bridge op and the viewer route name Bash as the running tool; its result clears it while the turn is still open.
+// Regression: the engine fired tool_execution_* for cp tools only, so the header showed a bare "Working".
+test("NO-16: the Claude CLI operator's status names a running built-in tool and drops it at the tool's end", { timeout: 180_000 }, async (t) => {
+	let op: NativeOperator | undefined;
+	const route = "/api/operator/control?sends=0";
+	const ended = async () => { await op!.view(route, (v) => v.busy === true && v.activity === undefined, "tool ended, turn open"); };
+	op = await nativeOperator(t, [{ kind: "tool_use", calls: [{ name: "Bash", input: { command: "sleep 6" } }] }, { kind: "text", text: "NO16 done", beforeAnswer: ended }]);
+	assert.equal((await op.send("send", { kind: "message", text: "NO16-GO" })).ok, true);
+	const running = await op.view(route, (v) => v.activity?.tool === "Bash", "Bash as the running tool");
+	assert.equal(running.busy, true);
+	assert.ok(Date.now() - Date.parse(running.activity.since) < 30_000, running.activity.since);
+	const status = (await op.send("status", {})).result as { activity?: { tool?: string } } | undefined;
+	assert.equal(status?.activity?.tool, "Bash", "the bridge op and the route agree");
+	await op.view(route, (v) => v.busy === false && v.activity === undefined, "settled");
+});
+
 // Scenario: Given an operator skill under <home>/skills, When the Claude CLI operator's model is called, Then the system
 // prompt carries the skills index naming Read, the CLI is spawned with WebSearch and WebFetch, and a WebFetch call passes
 // the operator's guard. Fails too if pi's "the read tool" wording drifts and the Read rewrite silently no-ops.

@@ -6764,7 +6764,8 @@ busy is the dashboard queue below (Send after this turn) or `deliverAs: "steer"`
 steer unless `data/operator.json` `busy_delivery` (Settings → Operator messages) is `"queue"` (any other value, or no file, is `steer`, read per
 request); the `status` op reports it as `busy_delivery`, and the composer's Enter follows it (the ⋯ menu offers the
 other way). The `status` op also reports `activity` `{tool, action?, since}` while a tool call the bridge saw start is
-running (cleared at its end and at settle; the Claude CLI operator fires it for the `cp` tools only). A click on option *Keep* of open ask `ask-abcd` sends `ask-abcd: Keep` (the reply the Awaiting
+running (cleared at its end and at settle; the Claude CLI operator fires it for every allowed tool, its built-ins and
+MCP tools included, and ends it when the tool's result reaches the session). A click on option *Keep* of open ask `ask-abcd` sends `ask-abcd: Keep` (the reply the Awaiting
 screen copies). Every injected message ends with one marker line, `[cp-dashboard dc-… — from the dashboard]`
 (a click adds `; ask=<id>`), so the transcript shows it tagged `dashboard`. **A click is the human's answer, never
 an authorization**: it never calls `cp_decide`, a `cp_parent` action or the parent host, and never writes
