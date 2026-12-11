@@ -5,11 +5,12 @@
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
+import { dashboard, openTab, until } from "../harness/dashboard.ts";
 import { REPO_ROOT } from "../harness/index.ts";
 
 const CHROME = "/usr/bin/google-chrome";
@@ -42,4 +43,22 @@ test("apple-v2-shell: a 248 px sidebar without the brand, 28 px rows, the badge 
 	assert.equal(shots[1]!.shell.fleet.length, 2, "Fleet expands to the in-flight jobs");
 	// Phone: Chat, Jobs, More with the awaiting badge on Chat. Negative control: the badge on More.
 	for (const shot of shots.slice(3)) assert.deepEqual(shot.shell.tabs, [["Chat", !name(shot).includes("-jobs-")], ["Jobs", false], ["More", false]], `${name(shot)}: the tab bar`);
+});
+
+// Scenario: Fleet off Chat names its empty and unreadable states; an unknown awaiting count draws no Operator subline
+//   Given the served app on Jobs at 1440 px with no job in flight   When Fleet expands, then the fleet file breaks
+//   Then it reads "No jobs in flight", then after a re-expand "In-flight jobs unavailable"
+test("apple-v2-shell-fleet: Fleet's empty and unavailable notes; Jobs' Operator row has no subline without a count", { timeout: 120_000 }, async (t) => {
+	const d = await dashboard(t);
+	const tab = await openTab(t, d.port, "#jobs", new Map(), undefined, {}, true);
+	const fleet = await tab.find(".shell-sidebar button.shell-group");
+	assert.equal(tab.$(".shell-nav-operator small"), null, "no awaiting count on Jobs: no subline, never a bare \"Chat\"");
+	const note = () => tab.$(".shell-fleet-note")?.textContent ?? null;
+	tab.click(fleet);
+	assert.equal(await until(note, (text) => text !== null && text !== "Loading", "the empty fleet"), "No jobs in flight");
+	writeFileSync(join(d.stateDir, "fleet.json"), "{nope");
+	tab.click(fleet);
+	await until(() => tab.$(".shell-fleet"), (list) => list === null, "Fleet collapsed");
+	tab.click(fleet);
+	assert.equal(await until(note, (text) => text === "In-flight jobs unavailable", "the unreadable fleet"), "In-flight jobs unavailable");
 });
