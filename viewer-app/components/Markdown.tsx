@@ -97,14 +97,21 @@ function MdList({list,links}: {list:Extract<Block,{kind:"list"}>;links?:Links}) 
  const items = list.items.map((item,j)=><li key={j}><InlineText text={item} links={links}/>{list.sub?.[j] && <MdList list={list.sub[j]!} links={links}/>}</li>);
  return list.ordered ? <ol>{items}</ol> : <ul>{items}</ul>;
 }
-/** A message body: code blocks and tables scroll sideways inside their own box, never the bubble. */
-export function Markdown({text,links}: {text:string;links?:Links}) {
- return <div class="md">{blocks(text).map((b,i)=>{
+/** A line reading exactly `Details:`: with `fold`, what follows it renders in a closed native <details>. */
+export const DETAILS = /^Details:[ \t]*$/m;
+function render(text: string, links?: Links) {
+ return blocks(text).map((b,i)=>{
   if (b.kind === "code") return <pre key={i} class="md-code"><code>{b.text}</code></pre>;
   if (b.kind === "table") return <div key={i} class="md-table"><table><thead><tr>{b.head.map((c,j)=><th key={j}><InlineText text={c} links={links}/></th>)}</tr></thead><tbody>{b.rows.map((row,k)=><tr key={k}>{row.map((c,j)=><td key={j}><InlineText text={c} links={links}/></td>)}</tr>)}</tbody></table></div>;
   if (b.kind === "list") return <MdList key={i} list={b} links={links}/>;
   if (b.kind === "quote") return <blockquote key={i}><p><InlineText text={b.text} links={links}/></p></blockquote>;
   if (b.kind === "heading") return <p key={i} class="md-heading"><strong><InlineText text={b.text} links={links}/></strong></p>;
   return <p key={i}><InlineText text={b.text} links={links}/></p>;
- })}</div>;
+ });
+}
+/** A message body: code blocks and tables scroll sideways inside their own box, never the bubble. */
+export function Markdown({text,links,fold = false}: {text:string;links?:Links;fold?:boolean}) {
+ // shortcut: a `Details:` line inside a code fence also folds; split on blocks if replies ever fence one.
+ const at = fold ? text.search(DETAILS) : -1, rest = at < 0 ? "" : text.slice(at).replace(DETAILS,"").trim();
+ return <div class="md">{render(at < 0 ? text : text.slice(0,at), links)}{rest && <details class="md-details"><summary>Details</summary><div class="md">{render(rest, links)}</div></details>}</div>;
 }

@@ -308,7 +308,7 @@ test("P20-settings-relay: the session's outcomes pass through with no viewer lin
 	const status = await view.get("/api/settings");
 	assert.equal(status.status, 200);
 	assert.deepEqual([status.body.enabled, status.body.running, status.body.supported, status.body.writable], [true, true, true, true]);
-	assert.equal((status.body.catalog as unknown[]).length, 47);
+	assert.equal((status.body.catalog as unknown[]).length, 48);
 	const native = (status.body.catalog as { key: string; help: string }[]).find((field) => field.key === "workers.native_claude_research")?.help ?? "";
 	for (const said of [/only when a routing rule .*driver "claude" and this switch is on/, /Off stops new native jobs and refuses resumes and revives .*never move to pi/, /off then on clears a remembered sign-in, lockdown or no-reset limit block/]) assert.match(native, said);
 	assert.ok(!("available_models" in status.body), "the model list has its own read, /api/settings/models");
@@ -564,7 +564,8 @@ test("P20-settings-compaction: both keys with what is in force; a bad threshold 
 	const compaction = ui.section("Auto-compaction");
 	const effective = () => [...compaction.querySelectorAll(".settings-effective")].map((p) => p.textContent);
 	assert.match(compaction.querySelector(".settings-help")?.textContent ?? "", /tokens.*next compaction check/);
-	assert.deepEqual(effective(), ["In force: 150000 tokens, from code", "In force: 200000 tokens, from code"]);
+	assert.match(compaction.querySelector(".settings-help")?.textContent ?? "", /Claude CLI workers: from the next worker start, no restart needed; running workers keep theirs/);
+	assert.deepEqual(effective(), ["In force: 150000 tokens, from code", "In force: 200000 tokens, from code", "In force: 250000 tokens, from code"]);
 	const parent = compaction.querySelector("#setting-sessions-parent_compact_at_tokens")!;
 	assert.ok(compaction.querySelector("#setting-sessions-operator_compact_at_tokens"));
 	const save = () => [...compaction.querySelectorAll("button")].find((b) => b.textContent === "Save")!;
@@ -580,10 +581,23 @@ test("P20-settings-compaction: both keys with what is in force; a bad threshold 
 	assert.match((await ui.tab.find(".settings-ok")).textContent ?? "", /^Saved/);
 	assert.equal(ui.posts()[0]!.status, 200, "the real server parses and applies the body"); assert.deepEqual(ui.posts()[0]!.json.changes, { "sessions.parent_compact_at_tokens": 175000 });
 	await until(effective, (now) => now[0] === "In force: 175000 tokens, from file", "the re-read snapshot");
-	assert.deepEqual(effective(), ["In force: 175000 tokens, from file", "In force: 200000 tokens, from code"], "the re-read snapshot shows the written file");
+	assert.deepEqual(effective(), ["In force: 175000 tokens, from file", "In force: 200000 tokens, from code", "In force: 250000 tokens, from code"], "the re-read snapshot shows the written file");
+	// cp-t756: the Claude CLI worker threshold keeps its window inside claude's 100K-1M and saves to data/native.json.
+	const worker = compaction.querySelector("#setting-sessions-native_compact_at_tokens")!;
+	for (const [typed, error] of [["66999", "Must be at least 67000"], ["967001", "Must be at most 967000"]] as const) {
+		await ui.enter(worker, typed);
+		assert.equal(compaction.querySelector("[role=alert]")?.textContent, error);
+		assert.ok(save().hasAttribute("disabled"), `Save is blocked on ${typed}`);
+	}
+	await ui.enter(worker, "300000");
+	await ui.press(compaction, "Save");
+	await until(() => ui.posts()[1], Boolean, "the worker threshold post");
+	assert.deepEqual([ui.posts()[1]!.status, ui.posts()[1]!.json.changes], [200, { "sessions.native_compact_at_tokens": 300000 }]);
+	await until(effective, (now) => now[2] === "In force: 300000 tokens, from file", "the re-read worker threshold");
+	assert.deepEqual(JSON.parse(readFileSync(join(ui.view.home, LAYOUT.data, "native.json"), "utf8")), { compact_at_tokens: 300000 });
 	await ui.press(compaction, "Restore defaults");
-	await until(() => ui.posts()[1], Boolean, "the restore post");
-	assert.deepEqual(ui.posts()[1]!.json.keys, ["sessions.parent_compact_at_tokens", "sessions.operator_compact_at_tokens"]);
+	await until(() => ui.posts()[2], Boolean, "the restore post");
+	assert.deepEqual(ui.posts()[2]!.json.keys, ["sessions.parent_compact_at_tokens", "sessions.operator_compact_at_tokens", "sessions.native_compact_at_tokens"]);
 	assert.equal(await until(async () => (await ui.snapshot()).fields.find((f) => f.key === "sessions.parent_compact_at_tokens")!.value, (value) => typeof value === "number" && value !== 175000, "the restore"), 150000, "the restored default");
 });
 

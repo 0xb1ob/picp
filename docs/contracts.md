@@ -1429,7 +1429,7 @@ else `general`. A reply that is exactly `NO-NEWS` once trimmed (case-sensitive; 
 viewer, which shows it only in Activity) is the routine reply and is never nudged; any other reply is checked as usual.
 Records are keyed by `session_file`, the assistant `message.timestamp` and the text block's index;
 the operator Full transcript applies `split` and folds `superseded`/`hidden` behind a toggle. The transcript is never
-edited. A guard failure sets the `header-guard` status line and never fails the turn.
+edited. A guard failure sets the `header-guard` status line and never fails the turn. A line reading exactly `Details:` in an operator reply is a display convention only: the Sessions transcript renders what follows it in each `[project]` section inside a closed `<details>` (own messages, the live reply and job transcripts never fold), and no guard reads it.
 
 **Operator turn binding** (`src/operator-turn-binding.ts`, channel gateway phase 1). The bridge feeds one accumulator
 from its own turn events — `message_start` (the end-anchored dashboard marker it appended, or every `(dc-…)` line of
@@ -10198,7 +10198,7 @@ reports `config.budget.<profile>`.
 ## Settings catalog
 
 `src/contracts/settings.ts` is the single list of the home's per-machine settings:
-`SETTING_KEYS` and `SETTING_FIELDS` (47 fields, frozen). Each field names its section,
+`SETTING_KEYS` and `SETTING_FIELDS` (48 fields, frozen). Each field names its section,
 its owner file (or env var), its type and range, its code default, when it applies,
 what the consumer does with an invalid value (`on_invalid`), whether a later writer may
 edit it, and a label and help line. `validateSettingValue(key, value)` checks one value
@@ -10279,6 +10279,11 @@ integer 1-4, default 1; a restore deletes it). The Settings page shows it under 
 the spawn cap counts every live worker on any CLI, this counts those on the Claude CLI. `nativeSelectionRefusal`,
 dispatch admission and `WorkerManager.spawn` read the same key per call through `loadNativeConfig`.
 
+**Claude CLI worker compaction (cp-t756).** `sessions.native_compact_at_tokens` is `data/native.json`
+`compact_at_tokens` (owner `native`, integer 67000-967000 so the CLI's window, this + 33000, stays in 100K-1M; default
+250000; a restore deletes it). It applies at the next worker spawn: each Claude CLI worker process reads it once at
+start, ahead of `CP_NATIVE_COMPACT_AT_TOKENS`; running workers keep theirs.
+
 **Boards keys (cp-7c4n).** `boards.port`, `boards.host` and `boards.index` are `data/daemon.json` `boards_port` (type
 `port`: an integer 1-65535, or null), `boards_host` (type `ip`, default `127.0.0.1`; `ipAddressError` agrees with
 `isIP` and refuses a zone id) and `boards_index` (default `false`), owner `daemon`, applies `boards_listener`;
@@ -10351,7 +10356,7 @@ re-reads `data/daemon.json` and starts, stops or moves its boards listener in pl
 absent is 1), `sessions.wall_clock_seconds`, `sessions.tool_call_cap`
 and `sessions.parent_compact_at_tokens` write the catalog default, because their owners
 refuse or disable on a present file without the key. `sessions.operator_compact_at_tokens`,
-`review.*` and `capacity.*` (`quota.*`) delete the key, since absent means default. An emptied
+`sessions.native_compact_at_tokens`, `review.*` and `capacity.*` (`quota.*`) delete the key, since absent means default. An emptied
 `quota` object goes too. For `maintenance.update_enabled` and
 `maintenance.update_interval_min`, an installed home (`data/daemon.json` `generated_by:
 "cp-install"`) gets the installer seed (`enabled: true`, `interval_min: 15`). Any other home

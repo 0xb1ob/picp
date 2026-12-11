@@ -11,7 +11,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { paths } from "../../src/contracts.ts";
+import { LAYOUT, paths } from "../../src/contracts.ts";
 import { REPORT_TOOL } from "../../src/drivers/claude-spike.ts";
 import { MandateStore } from "../../src/mandate.ts";
 import { type ClaudeStep, type ClaudeToolUse, FAKE_CLAUDE_AUTH_TOKEN, toolResults } from "../harness/claude-mock-provider.ts";
@@ -614,17 +614,19 @@ test("NP-3a: the CLI child gets pi's non-interactive env, the job identity and n
 
 // Scenario: Given a native planner and an out-of-range CP_NATIVE_COMPACT_AT_TOKENS, When it starts, Then its CLI child
 //   gets CLAUDE_CODE_AUTO_COMPACT_WINDOW 283000 (250K + the CLI's 33K buffer); given an implementer with the
-//   override at 150000, Then 183000. Negative control: without the worker's COMPACT_ENV, fake-claude records null.
-test("NP-3b: every native worker's CLI child carries the 250K auto-compact window; CP_NATIVE_COMPACT_AT_TOKENS moves it", {
+//   override at 150000, Then 183000; with data/native.json compact_at_tokens 400000 too, Then 433000 (the file beats the
+//   env). Negative controls: without the worker's COMPACT_ENV fake-claude records null; without its file read, 183000.
+test("NP-3b: every native worker's CLI child carries the 250K auto-compact window; native.json, then CP_NATIVE_COMPACT_AT_TOKENS, moves it", {
 	skip: NATIVE, timeout: 300_000,
 }, async (t) => {
-	for (const [kind, override, window] of [["research", "50000", "283000"], ["ship", "150000", "183000"]] as const) {
+	for (const [kind, override, window, filed] of [["research", "50000", "283000"], ["ship", "150000", "183000"], ["ship", "150000", "433000", 400000]] as const) {
 		let id = "";
 		const h = await nativeWorkerHome(t, [
 			...(kind === "research" ? [calls({ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(id)), content: "# native\n" }) })] : []),
 			calls({ name: REPORT_TOOL, input: () => (kind === "research" ? researchReport(id, h.b.home) : blocked(id)) }),
 			done,
 		]);
+		if (filed) writeFileSync(join(h.b.home, LAYOUT.data, "native.json"), JSON.stringify({ claude_research: true, claude_ship: true, compact_at_tokens: filed }));
 		const job = await h.job(kind);
 		id = job.id;
 		const ends = await h.run([job.dispatch("Report the repo's package name."), h.awaitEnvelope(id)], { CP_NATIVE_COMPACT_AT_TOKENS: override });

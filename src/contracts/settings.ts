@@ -101,6 +101,7 @@ export const SETTING_KEYS = [
 	"sessions.tool_call_cap",
 	"sessions.parent_compact_at_tokens",
 	"sessions.operator_compact_at_tokens",
+	"sessions.native_compact_at_tokens",
 	"sessions.operator_busy_delivery",
 	"models.rubric",
 	"models.parent",
@@ -185,7 +186,7 @@ const CODEX_HELP =
 	" An Auto rule (no driver) on such a model runs there too, and on pi when the Codex CLI refuses it." +
 	" Tokens only: cost reads unknown, so token caps are the bound. Off stops new jobs and refuses resumes and revives; they never move to pi.";
 
-/** The 47 fields, in `SETTING_KEYS` order. */
+/** The 48 fields, in `SETTING_KEYS` order. */
 export const SETTING_FIELDS: readonly SettingField[] = deepFreeze([
 	...group("grants", "mandate-defaults", { applies: "next_grant", on_invalid: "refuse" }, {
 		expiry_hours: { file_key: "expiry_hours", type: "number", minimum: 0.1, maximum: 720, default: 8, label: "Grant expiry (hours)", help: "How long a new grant stands before it must be re-issued." },
@@ -216,6 +217,9 @@ export const SETTING_FIELDS: readonly SettingField[] = deepFreeze([
 	}),
 	...group("sessions", "operator", { applies: "next_compaction_check", on_invalid: "default" }, {
 		operator_compact_at_tokens: { file_key: "compact_at_tokens", type: "integer", minimum: 1, maximum: SAFE_MAX, default: 200000, label: "Operator compaction threshold (tokens)", help: "Context size at which the operator session compacts; an invalid value keeps the default, 150000 when the Operator CLI is the Claude CLI." },
+	}),
+	...group("sessions", "native", { applies: "next_spawn", on_invalid: "refuse" }, {
+		native_compact_at_tokens: { file_key: "compact_at_tokens", type: "integer", minimum: 67_000, maximum: 967_000, default: 250_000, label: "Claude CLI worker compaction threshold (tokens)", help: "Context size at which each Claude CLI worker compacts: 67000-967000, so the CLI's window (this + 33000) stays within its 100K-1M. Read when a worker starts; running workers keep theirs. Beats CP_NATIVE_COMPACT_AT_TOKENS in the parent's env." },
 	}),
 	...group("sessions", "operator", { applies: "next_viewer_request", on_invalid: "default" }, {
 		operator_busy_delivery: { file_key: "busy_delivery", type: "enum", enum: ["steer", "queue"], default: "steer", label: "While the operator is busy", help: "steer: a message sent mid-turn joins the running turn at its next tool boundary. queue: it waits until the turn ends, editable until then. Applies to the next message; any other value is steer." },

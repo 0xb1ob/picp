@@ -336,8 +336,11 @@ not `crash`; the worktree and session are kept, and like every named stop it is 
 
 **Compaction threshold.** Each Claude CLI worker process (planner, gate-reviewer, implementer) auto-compacts at 250000
 context tokens, pi's point with `reserveTokens` 750000 on 1M models (`NATIVE_COMPACT_AT_TOKENS` in
-`src/drivers/claude-worker.ts`). `CP_NATIVE_COMPACT_AT_TOKENS` in the parent's env overrides it with an integer from
-67000 to 967000; any other value keeps 250000. The worker passes threshold + 33000 as `CLAUDE_CODE_AUTO_COMPACT_WINDOW`,
+`src/worker-driver.ts`). The order is `data/native.json` `compact_at_tokens` (Settings → Auto-compaction,
+`sessions.native_compact_at_tokens`, since cp-t756), then `CP_NATIVE_COMPACT_AT_TOKENS` in the parent's own env (a
+parent the operator launches never carries `CP_*`), then 250000; each must be an integer from 67000 to 967000, and an
+invalid env value is skipped. Each worker process reads it once at start, so a save applies to the next worker with no
+restart and running workers keep theirs. The worker passes threshold + 33000 as `CLAUDE_CODE_AUTO_COMPACT_WINDOW`,
 because claude 2.1.322 compacts 33000 under that window (measured with `getContextUsage()`). The CLI clamps the window
 to the model's, so a 200K model keeps its own 167000. The parent and operator keep `compact_at_tokens`. Test: NP-3b.
 
@@ -637,7 +640,8 @@ name (`the switch workers.native_claude_ship is off …`, never pi); an explicit
 with no lease. The other keys: `claude_research` (unchanged), `claude_review` (the native reviewer, N4h, below) and
 `max_concurrent` (integer 1–4, default 1; applied since
 [N4i](#native-concurrency-and-the-flip-n4i); Settings → Job limits → Claude CLI workers at once,
-`budgets.claude_max_concurrent`, since cp-2p0t). Any other key, a non-boolean switch or an out-of-range count is refused by name, by every reader.
+`budgets.claude_max_concurrent`, since cp-2p0t) and `compact_at_tokens` (integer 67000–967000, the worker compaction
+threshold above). Any other key, a non-boolean switch or an out-of-range count is refused by name, by every reader.
 
 **What runs.** The native implementer gets the profile body plus a ship addendum (forge tools, commit in Bash, push only
 with `git_push`, `pr_create` for the draft, then `report_result` with `head_sha`); a delivery `local` job's addendum

@@ -23,8 +23,14 @@ export type NativeClass = (typeof NATIVE_CLASSES)[number];
 export const CODEX_CLASSES = ["codex_research", "codex_ship", "codex_review"] as const;
 export type CodexClass = (typeof CODEX_CLASSES)[number];
 /** `pi_workers`: false unchecks pi as a worker CLI; absent is on, so only `false` is ever stored. */
-export type NativeConfig = Record<NativeClass | CodexClass | "pi_workers", boolean> & { max_concurrent: number; codex_max_concurrent: number };
-const NATIVE_KEYS: readonly string[] = [...NATIVE_CLASSES, "max_concurrent", ...CODEX_CLASSES, "codex_max_concurrent", "pi_workers"];
+export type NativeConfig = Record<NativeClass | CodexClass | "pi_workers", boolean> & { max_concurrent: number; codex_max_concurrent: number; compact_at_tokens?: number };
+const NATIVE_KEYS: readonly string[] = [...NATIVE_CLASSES, "max_concurrent", ...CODEX_CLASSES, "codex_max_concurrent", "pi_workers", "compact_at_tokens"];
+/** Each claude process auto-compacts here (pi: reserveTokens 750000 on 1M) unless native.json or the env names another. */
+export const NATIVE_COMPACT_AT_TOKENS = 250_000;
+// claude 2.1.322 compacts 33000 under CLAUDE_CODE_AUTO_COMPACT_WINDOW (getContextUsage); its window range is 100K–1M.
+export const NATIVE_COMPACT_BUFFER = 33_000;
+export const nativeCompactAtValid = (value: unknown): value is number =>
+	Number.isInteger(value) && (value as number) >= 100_000 - NATIVE_COMPACT_BUFFER && (value as number) <= 1_000_000 - NATIVE_COMPACT_BUFFER;
 const MAX_CONCURRENT = 4;
 const OFF: NativeConfig = {
 	claude_research: false, claude_ship: false, claude_review: false, max_concurrent: 1,
@@ -57,8 +63,10 @@ export function parseNativeConfig(raw: unknown, file: string): NativeConfig {
 		if (!Number.isInteger(count) || (count as number) < 1 || (count as number) > MAX_CONCURRENT) throw new Error(`${file}: ${key} must be an integer from 1 to ${MAX_CONCURRENT}`);
 		return [key, count as number];
 	})) as Pick<NativeConfig, "max_concurrent" | "codex_max_concurrent">;
+	const compactAt = values.compact_at_tokens;
+	if (compactAt !== undefined && !nativeCompactAtValid(compactAt)) throw new Error(`${file}: compact_at_tokens must be an integer from 67000 to 967000`);
 	const on = Object.fromEntries([...NATIVE_CLASSES, ...CODEX_CLASSES].map((key) => [key, values[key] === true])) as Record<NativeClass | CodexClass, boolean>;
-	return { ...on, ...counts, pi_workers: values.pi_workers !== false };
+	return { ...on, ...counts, pi_workers: values.pi_workers !== false, ...(compactAt !== undefined ? { compact_at_tokens: compactAt } : {}) };
 }
 
 /** The checked worker CLIs: pi unless `pi_workers` is false, a native CLI when any of its class switches is on. */
