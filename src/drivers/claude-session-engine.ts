@@ -353,6 +353,7 @@ export async function startClaudeSession(config: ClaudeSessionConfig): Promise<v
 					if (steer && steers.delete(message.uuid)) await land(steer);
 				} else if (message.type === "user" && message.parent_tool_use_id === null && Array.isArray(message.message.content)) {
 					const results = (message.message.content as unknown as Array<Record<string, unknown>>).filter((block) => block.type === "tool_result");
+					for (const block of results) await host.fire("tool_execution_end", { toolCallId: block.tool_use_id, isError: block.is_error === true });
 					if (results.length > 0) await turnEnd(results.map((block) => ({ toolCallId: block.tool_use_id, isError: block.is_error === true })));
 				} else if (message.type === "result") {
 					result = message;
@@ -444,6 +445,8 @@ export async function startClaudeSession(config: ClaudeSessionConfig): Promise<v
 		}
 		if (reason === undefined) {
 			toolCallIds.set(name, [...(toolCallIds.get(name) ?? []), input.tool_use_id]);
+			// Built-ins and user MCP tools run in the CLI; cp tools fire their start from `mcpTool`.
+			if (!input.tool_name.startsWith(MCP_PREFIX)) await host.fire("tool_execution_start", { toolCallId: input.tool_use_id, toolName: name, args: input.tool_input });
 			return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } };
 		}
 		write({ type: "tool_execution_start", toolCallId: input.tool_use_id, toolName: name, args: input.tool_input });

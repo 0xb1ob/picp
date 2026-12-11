@@ -1,0 +1,1 @@
+- The operator chat header's `Working · <tool> · m:ss` now names the Claude CLI operator's built-in and MCP tools (Bash, Read, WebFetch, …), not only cp tools; a running operator needs Restart session to pick it up.
