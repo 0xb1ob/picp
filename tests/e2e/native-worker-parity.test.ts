@@ -613,8 +613,8 @@ test("NP-3a: the CLI child gets pi's non-interactive env, the job identity and n
 });
 
 // Scenario: Given a native planner and an out-of-range CP_NATIVE_COMPACT_AT_TOKENS, When it starts, Then its CLI child
-//   gets CLAUDE_CODE_AUTO_COMPACT_WINDOW 283000 (250K + the CLI's 33K buffer); given an implementer with the override at
-//   150000, Then 183000. Negative control: without the worker's COMPACT_ENV, fake-claude records null.
+//   gets CLAUDE_CODE_AUTO_COMPACT_WINDOW 283000 (250K + the CLI's 33K buffer); given an implementer with the
+//   override at 150000, Then 183000. Negative control: without the worker's COMPACT_ENV, fake-claude records null.
 test("NP-3b: every native worker's CLI child carries the 250K auto-compact window; CP_NATIVE_COMPACT_AT_TOKENS moves it", {
 	skip: NATIVE, timeout: 300_000,
 }, async (t) => {
