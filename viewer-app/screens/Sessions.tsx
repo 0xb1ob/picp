@@ -6,7 +6,8 @@ import type { ContextUsage, SessionEntry, SessionsResponse } from "../../src/vie
 import { contextText } from "../components/ContextChip.tsx";
 import { modelText } from "../../src/viewer/model-text.ts";
 import { elapsed, jobSuffix, stamp, time } from "../format.ts";
-import { jobHref, jobTranscriptHref, newTab, sessionHref } from "../routes.ts";
+import { jobHref, jobTranscriptHref, newTab, SESSIONS_LIST, sessionHref } from "../routes.ts";
+import { SessionsList } from "../components/SessionsList.tsx";
 import { InlineText, Linked, Markdown } from "../components/Markdown.tsx";
 import { PrChips } from "../components/PrChip.tsx";
 import { Icon } from "../components/icons.tsx";
@@ -319,14 +320,14 @@ function openFile(id: string) {
  query.set("view","you"); query.set("transcript","1"); query.set("session",id);
  window.location.hash=`#sessions?${query}`;
 }
-function SessionBar({data,control,context,toolCalls,showTools,hiddenTools,onTools,activity,showActivity,onActivity,state,conversations}: {data:SessionsResponse;control:ControlView | undefined;context:ContextUsage | null | undefined;toolCalls:number;showTools:boolean;hiddenTools:number;onTools:()=>void;activity:number;showActivity:boolean;onActivity:()=>void;state:{text:string;dot:string};conversations:ComponentChild}) {
+function SessionBar({data,control,context,toolCalls,showTools,hiddenTools,onTools,activity,showActivity,onActivity,state,conversations,back}: {data:SessionsResponse;control:ControlView | undefined;context:ContextUsage | null | undefined;toolCalls:number;showTools:boolean;hiddenTools:number;onTools:()=>void;activity:number;showActivity:boolean;onActivity:()=>void;state:{text:string;dot:string};conversations:ComponentChild;back:string}) {
  const shell = useContext(ShellContext);
  const composer = data.transcript === true && control;
  const files = data.operator_sessions ?? [];
  const views = [["you","Operator ↔ you"],["parent","CP parent"],["workers","Workers"]] as const;
  const alert = !!shell.version && badgeView(shell.version, null).level === "alert";
  return <header class="session-bar">
-  <a class="session-bar-icon" href="#overview" aria-label="Back to Overview"><Icon name="back"/></a>
+  <a class="session-bar-icon" href={back} aria-label="Back to Sessions"><Icon name="back"/></a>
   {conversations}
   {data.selected !== "workers" && <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>}
   <div class="session-bar-id">
@@ -358,7 +359,7 @@ function SessionBar({data,control,context,toolCalls,showTools,hiddenTools,onTool
   </details>
  </header>;
 }
-export function Sessions({data,control,draft,reference,selection:asked=null}: {data:SessionsResponse;control?:ControlView;draft?:string;reference?:string;selection?:ProjectSelection}) {
+export function Sessions({data,control,draft,reference,selection:asked=null,list=false}: {data:SessionsResponse;control?:ControlView;draft?:string;reference?:string;selection?:ProjectSelection;list?:boolean}) {
  const scroller=useRef<HTMLDivElement>(null);
  const [atBottom,setAtBottom]=useState(true);
  const [showTools,setShowTools]=useState(readToolCalls);
@@ -448,7 +449,9 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const stripClock=working[0] ? workspace.flight?.get(working[0].id)?.elapsed_seconds ?? null : null;
  // A reply's job link opens Transcript beside the chat; renderRows reads it at render time, below this hook.
  const openJob=workspace.openJob, toTranscript:OpenTranscript | undefined=openJob ? (id,el)=>openJob(id,"transcript",el) : undefined;
- return <div class="sessions">
+ return <div class={list ? "sessions sessions-listing" : "sessions"}>
+  {list && <SessionsList data={data} selection={asked} running={working.length} preview={history ? "Historical transcript" : preview || modelText(data.operator_context ?? {})}
+   flight={workspace.flight} dot={workerDot} phase={workerPhase}/>}
   {/* The ⋮ menu carries the transcript file and the tool-call toggle; the phone's ⋯ sheet keeps its own. */}
   <PageHeader title="Chats" menu={(files.length > 0 && data.transcript === true) || toolCalls > 0 || activity > 0 || data.selected === "parent" ? <div class="session-menu">
    {data.selected === "parent" && <ParentRestart status={shell.control?.status}/>}
@@ -465,7 +468,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   </aside>
   {shell.resizer?.(261)}
   <div class="session-panel">
-   <SessionBar data={data} control={control} context={context} toolCalls={toolCalls} showTools={showTools} hiddenTools={hiddenTools} onTools={toggleTools} activity={activity} showActivity={showActivity} onActivity={toggleActivity} state={state} conversations={workspace.conversations}/>
+   <SessionBar data={data} control={control} context={context} toolCalls={toolCalls} showTools={showTools} hiddenTools={hiddenTools} onTools={toggleTools} activity={activity} showActivity={showActivity} onActivity={toggleActivity} state={state} conversations={workspace.conversations} back={selectionHash(SESSIONS_LIST,selectionValue(asked))}/>
    {/* One compact row: identity and actions from 900 px; on a phone the live/ask strip and the same actions. */}
    <header class="session-heading">{data.selected !== "workers" && <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>}
     <div class="session-heading-id"><strong>{data.selected === "you" && data.transcript === true ? "Operator" : data.title}</strong><span class="session-heading-state"><span class={`session-dot session-dot-${state.dot}`}/><span>{state.text}</span><DriverBadge driver={selectedDriver(data)}/></span></div>

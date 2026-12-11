@@ -12,6 +12,8 @@
  --sep: #ffffff14;
  --acc: #0a84ff;
  --grn: #30d158;
+ /* The phone's grouped pages (`.ph.grpd`): black in dark, iOS grouped grey in light. */
+ --grouped: #000000;
  --page: var(--win);
  --background: var(--win);
  --nav: var(--side);
@@ -96,6 +98,7 @@
   --sep: #00000014;
   --acc: #0068d9;
   --grn: #1a7f37;
+  --grouped: #f2f2f7;
   --faint: #8e8e93;
   --amber: #a85600;
   --ask-background: #a856001a;

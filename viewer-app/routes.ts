@@ -84,10 +84,14 @@ export function screenDataUrl(current: Route): string {
  query.delete("draft");
  query.delete("ref");
  query.delete("append");
+ query.delete("list");
  if (current.screen !== "sessions") query.set("view","screen");
  return `/api/${current.screen}?${query}`;
 }
 export const sessionHref = (tier:"you" | "parent" | "workers", id?:string): string => `#sessions?${new URLSearchParams({view:tier,...(id ? {id} : {})})}`;
+/** The phone Sessions list (`list=1`, design screen 15) is view-only: dropped before the API and the screen's key. */
+export const SESSIONS_LIST = "#sessions?list=1";
+export const withoutList = (query: string): string => { const q=new URLSearchParams(query); q.delete("list"); return q.toString(); };
 /** The Full transcript with its composer prefilled; with `reference` the draft only fills an empty composer, unless
  * `append` (typed text, not a suggestion) joins it to a kept draft on a new line. */
 export const composerHref = (draft: string, reference?: EvidenceReference, append = false): string =>
