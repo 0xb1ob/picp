@@ -118,8 +118,8 @@ test("implementer exclusions come from the job: unlisted, a workflow write is al
 		assert.equal((await decide(open, "Write", { file_path: ".github/workflows/x.yml" }))?.permissionDecision, "allow");
 		assert.throws(() => spikeGuards(job(), SECRETS), /implementer cp-ship-unit has no exclude_paths/);
 		assert.throws(() => spikeGuards(job([]), SECRETS, "ops" as never), /no tool set for role ops/);
-		assert.deepEqual(roleTools("implementer"), ["Read", "Grep", "Glob", "Edit", "Write", "Bash"]);
-		assert.deepEqual(roleTools("planner"), ["Read", "Grep", "Glob", "Bash", "Write"]);
+		assert.deepEqual(roleTools("implementer"), ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "TodoWrite"]);
+		assert.deepEqual(roleTools("planner"), ["Read", "Grep", "Glob", "Bash", "Write", "TodoWrite"]);
 		// Research keeps its own Bash and write scope under the same job: Edit is still outside its tool set.
 		const research = preToolUseHook(spikeGuards({ ...job([]), kind: "research", role: "planner" }, SECRETS));
 		assert.equal((await decide(research, "Edit", { file_path: "src/x.ts" }))?.permissionDecisionReason, "Refused: Edit is not in the spike's tool set.");

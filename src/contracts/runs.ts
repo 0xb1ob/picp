@@ -343,6 +343,20 @@ export const RunStatusSchema = Type.Object(
 		model: Type.Optional(Type.String({ minLength: 1 })),
 		profile: Type.Optional(Type.String({ minLength: 1 })),
 		current_tool: Type.Optional(Type.Union([CurrentToolSchema, Type.Null()])),
+		/** The Claude CLI worker's last TodoWrite list (from `tool_execution_start`); absent when it kept none. */
+		todos: Type.Optional(
+			Type.Array(
+				Type.Object(
+					{
+						content: Type.String({ minLength: 1, maxLength: 200 }),
+						status: StringEnum(["pending", "in_progress", "completed"]),
+						active_form: Type.String({ maxLength: 200 }),
+					},
+					{ additionalProperties: false },
+				),
+				{ minItems: 1, maxItems: 50 },
+			),
+		),
 		/**
 		 * True between an observed `auto_retry_start` and its `auto_retry_end`:
 		 * pi is retrying after a transient model/API failure. The agent loop

@@ -2003,7 +2003,9 @@ Other projected fields: `turns` (`turn_end` count), `tool_calls`
 (`tool_execution_start` count), `current_tool` (set on start, cleared on end),
 `last_activity_at`, `reported` (`cp:envelope_received`, cleared again by
 `cp:envelope_superseded` — a re-briefed run owes a report again), `failure`
-(`cp:failure`).
+(`cp:failure`), `todos` (the last Claude CLI `TodoWrite` list from
+`tool_execution_start`: ≤50 items, `content`/`active_form` ≤200 chars; an empty
+list removes it).
 
 **`cp:wakeup_suppressed` is the one event that never advances
 `last_activity_at` (pi-command-post-long-idle-sessions-8sz).** It is not this

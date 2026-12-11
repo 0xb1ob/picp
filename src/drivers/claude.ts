@@ -187,15 +187,23 @@ export const NATIVE_REVIEW_ADDENDUM = [
 	"other tool names above. Read only the review packet in your working directory, then call report_verdict once.",
 ].join("\n");
 
+/** Every non-reviewer role: the TodoWrite task list the job page shows as Progress. */
+export const NATIVE_TODO_LINES = [
+	"Keep your task list with TodoWrite; the operator sees it as Progress on the job page. When your brief carries a",
+	"gated plan, seed the list from its Implementation order steps, mark one step in_progress with its activeForm, then",
+	"completed, as you go; update it only when a step changes. On a small job (one or two steps) the list is optional.",
+].join("\n");
+
 /** The addendum for a job's kind, delivery and role: research, a board, a PR or local ship job, or a reviewer.
  * `web`: a planner-role worker also names WebSearch and WebFetch (WP4). */
 export function nativeAddendum(kind: string | undefined, delivery: string | undefined, role?: string, web = false): string {
 	if (role === "gate-reviewer") return NATIVE_REVIEW_ADDENDUM;
 	if (kind !== "ship") {
 		const addendum = delivery === "board" ? NATIVE_BOARD_ADDENDUM : NATIVE_ADDENDUM;
-		return web ? addendum.replace("(Read, Grep, Glob, Bash, Write)", "(Read, Grep, Glob, Bash, Write, WebSearch, WebFetch)") : addendum;
+		const named = web ? addendum.replace("(Read, Grep, Glob, Bash, Write)", "(Read, Grep, Glob, Bash, Write, WebSearch, WebFetch)") : addendum;
+		return `${named}\n${NATIVE_TODO_LINES}`;
 	}
-	return delivery === "local" ? NATIVE_LOCAL_SHIP_ADDENDUM : NATIVE_SHIP_ADDENDUM;
+	return `${delivery === "local" ? NATIVE_LOCAL_SHIP_ADDENDUM : NATIVE_SHIP_ADDENDUM}\n${NATIVE_TODO_LINES}`;
 }
 
 /**

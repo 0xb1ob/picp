@@ -43,7 +43,7 @@ import { assertBriefIsSafe } from "../worker-manager.ts";
 import { CLAUDE_MCP_HELPER_TOOLS, type ClaudeMcpServers } from "../worker-mcp.ts";
 import { secretPaths } from "./claude-bash-policy.ts";
 import { forgeTools } from "./claude-forge-tools.ts";
-import { FORGE_TOOL_NAMES, NATIVE_WEB_TOOLS, nativeRole, RESEARCH_TOOLS, roleForgeTools, roleMcpTools, roleTools } from "./claude-roles.ts";
+import { FORGE_TOOL_NAMES, NATIVE_WEB_TOOLS, nativeRole, RESEARCH_TOOLS, roleForgeTools, roleMcpTools, roleTools, TODO_TOOL } from "./claude-roles.ts";
 import { VERDICT_TOOL, type VerdictState, verdictServer } from "./claude-verdict.ts";
 import { checkSurface, type Lockdown, mcpToolPrefix } from "./claude-lockdown.ts";
 import { assertNativeEffort } from "./claude.ts";
@@ -121,6 +121,7 @@ export function normalizeToolCall(toolName: string, input: unknown): NormalizedC
 	// WP4: the CLI's web tools in pi-web-access's vocabulary, so webEgressRefusal checks them as it does on pi.
 	if (toolName === "WebFetch") return { name: "fetch_content", input: { url: args.url, prompt: args.prompt } };
 	if (toolName === "WebSearch") return { name: "web_search", input: { query: args.query, allowed_domains: args.allowed_domains, blocked_domains: args.blocked_domains } };
+	if (toolName === TODO_TOOL) return { name: "todo_write", input: {} };
 	if (toolName === REPORT_TOOL) return { name: "report_result", input: args };
 	if (toolName === VERDICT_TOOL) return { name: "report_verdict", input: args };
 	const forge = FORGE_TOOL_NAMES.find((name) => toolName === `mcp__picp__${name}`);
@@ -430,7 +431,8 @@ async function runInScratch(
 		cwd: options.job.worktree,
 		pathToClaudeCodeExecutable: claude.path,
 		spawnClaudeCodeProcess,
-		env: { ...buildChildEnv(dirs, hostEnv, options.providerEnv), ...options.childEnv },
+		// claude 2.1.322 enables TodoWrite only with its Task tools off.
+		env: { ...buildChildEnv(dirs, hostEnv, options.providerEnv), ...options.childEnv, ...(tools.includes(TODO_TOOL) ? { CLAUDE_CODE_ENABLE_TASKS: "false" } : {}) },
 		settingSources: [],
 		...(settingsPath === null ? {} : { settings: settingsPath }),
 		// Binds as allowManagedHooksOnly: settings-file and project hooks never run; picp's SDK callback still does.

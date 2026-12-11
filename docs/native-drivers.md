@@ -1087,6 +1087,35 @@ Recovery: delete `data/gh-read.json`, switch
   CX-1r in `tests/e2e/codex-worker.test.ts` (a pin mismatch throws).
 - **Recovery.** Revert.
 
+## Task list progress (Claude CLI)
+
+- **What.** A Claude CLI planner (native role `research`) or implementer keeps a task list with Claude Code's
+  `TodoWrite`. The Job page's facts rail (phone: Details tab) shows it as a Progress card: "Progress · step N of M",
+  where N is the completed count plus the current item. Done items are checked, the current item is shown in its
+  active form, and pending items are open. pi and Codex workers keep no list and show no card. A gate reviewer never
+  gets the tool.
+- **Which tool (measured on claude 2.1.322).** `TodoWrite` is enabled only when Claude Code's Task tools are off
+  (`CLAUDE_CODE_ENABLE_TASKS=false`), and they are on by default. Naming `TodoWrite` in `--tools` opts a current model
+  in. `runInScratch` (`src/drivers/claude-spike.ts`) sets the env key whenever the run's tools include `TODO_TOOL`
+  (`src/drivers/claude-roles.ts`). It never touches `buildChildEnv`, which the operator session shares. The newer
+  `TaskCreate`/`TaskUpdate` tools are not used: their ids exist only in tool results, and their updates are partial.
+- **Required in the lockdown.** `TodoWrite` is a role built-in like Read or Bash, so it is in the lockdown's expected
+  tools. A CLI or settings env that leaves it out refuses the run as `lockdown`: the job fails as `spawn_failed`, and
+  the S2 snapshot blocks new native selection. Recovery: re-measure, then fix the env or drop `TODO_TOOL` from `TOOLS`.
+- **Capture.** `normalizeToolCall` maps the call to `todo_write`, which no guard refuses. `relay()` already emits the
+  call as `tool_execution_start` with the full list as `args`. `applyEvent` (`src/run-artifacts.ts`) replaces
+  `status.todos` with it, beside `current_tool`. The list is bounded to 50 items, with `content` and `active_form`
+  clipped to 200 chars. An empty list removes it, and malformed args keep the last list. `jobView` passes it on as
+  `job.todos`.
+- **Prompt.** `NATIVE_TODO_LINES` (`src/drivers/claude.ts`) ends every non-reviewer addendum. It tells the worker to
+  seed the list from a gated plan's Implementation order, to update it only when a step changes (each call counts
+  toward the tool-call cap), and that the list is optional on a small job.
+- **Pinned by** `tests/e2e/native-worker-tools.test.ts` NP-9a (capture, offered tools, addendum) and NP-9b (an init
+  without `TodoWrite` is refused). The card is covered by `tests/e2e/viewer-jobs.test.ts` "Progress" and the
+  `p3-quota` `native-progress-*` captures.
+- **Recovery.** Revert. Dropping `TODO_TOOL` from `TOOLS` removes the env key, the lockdown requirement and the
+  offered tool. The addendum lines are separate and go with the revert.
+
 ## Codex CLI workers (C0–C8)
 
 ### C0 spike

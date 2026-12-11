@@ -183,6 +183,23 @@ function isParentBookkeeping(event: RunEvent): boolean {
 	return event.source === "cp" && event.type === "wakeup_suppressed";
 }
 
+const TODO_STATUSES = new Set(["pending", "in_progress", "completed"]);
+/** TodoWrite args as a bounded list: null for an empty list, undefined (keep the last list) for malformed args. */
+function todoList(args: unknown): RunStatus["todos"] | null | undefined {
+	const todos = (args as { todos?: unknown } | null | undefined)?.todos;
+	if (!Array.isArray(todos)) return undefined;
+	if (todos.length === 0) return null;
+	const list = (todos as Array<Record<string, unknown> | null>)
+		.filter((todo) => typeof todo?.content === "string" && todo.content !== "" && TODO_STATUSES.has(todo.status as string))
+		.slice(0, 50)
+		.map((todo) => ({
+			content: (todo?.content as string).slice(0, 200),
+			status: todo?.status as "pending" | "in_progress" | "completed",
+			active_form: typeof todo?.activeForm === "string" ? todo.activeForm.slice(0, 200) : "",
+		}));
+	return list.length > 0 ? list : undefined;
+}
+
 /** Pure reducer: one run event in, next projection out. */
 export function applyEvent(state: ProjectionState, event: RunEvent): ProjectionState {
 	const status: RunStatus = {
@@ -301,6 +318,12 @@ export function applyEvent(state: ProjectionState, event: RunEvent): ProjectionS
 					tool_call_id: String(payload.toolCallId ?? "unknown"),
 					started_at: event.ts,
 				};
+				// The Claude CLI's task list tool: each call carries the full list.
+				if (payload.toolName === "TodoWrite") {
+					const list = todoList(payload.args);
+					if (list === null) delete status.todos;
+					else if (list !== undefined) status.todos = list;
+				}
 				break;
 			case "tool_execution_update": {
 				// Progress, not a new call: refresh the in-flight call's progress mark

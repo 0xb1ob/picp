@@ -1,7 +1,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { scopedRealpath } from "./file-cache.ts";
 import { join, relative, basename } from "node:path";
-import type { BoardResponse, JobResponse, JobsResponse, ViewerJob, JobPhase } from "./api-types.ts";
+import type { BoardResponse, JobResponse, JobsResponse, ViewerJob, JobPhase, JobTodo } from "./api-types.ts";
 import { dashboard, readMandates } from "./fleet-view.ts";
 import { isSafeChangeRequestUrl } from "../forge-url.ts";
 import { jobRoot, listOrRead } from "./explorer.ts";
@@ -155,6 +155,13 @@ export function jobArtifact(state:ViewerState,id:string):{href:string;name:strin
  const artifact=str(env?.artifact_path); const rel=root && artifact ? relative(root.path,artifact) : null;
  return root && rel && listOrRead(state,root.id,rel)?.kind==="file" ? {href:`/#files?${new URLSearchParams({root:root.id,path:rel})}`,name:basename(artifact!)} : null;
 }
+const TODO_STATUSES=new Set(["pending","in_progress","completed"]);
+/** The run status's task list (Claude CLI TodoWrite), well-formed entries only; anything else is none. */
+function jobTodos(status:Json | undefined):JobTodo[] {
+ const todos=Array.isArray(status?.todos) ? status.todos as unknown[] : [];
+ return todos.map(obj).filter((t):t is Json=>!!t && typeof t.content==="string" && TODO_STATUSES.has(str(t.status) ?? "") && typeof t.active_form==="string")
+  .slice(0,50).map(t=>({content:t.content as string,status:t.status as JobTodo["status"],active_form:t.active_form as string}));
+}
 export function jobView(state:ViewerState,id:string,now=Date.now()):JobResponse | undefined {
  if(!isSafeId(id)) return undefined;
  const data=jobsView(state,now); const job=data.jobs.find(j=>j.id===id); if(!job) return undefined;
@@ -183,6 +190,7 @@ export function jobView(state:ViewerState,id:string,now=Date.now()):JobResponse 
  // ci-watch.json drops a row once the job leaves the watch (merged, closed), so the CI fact falls back to the last recorded CI event for this head, the same source as the timeline.
  if(!job.ci && seenCi && job.head && seenCi.head===job.head) job.ci=seenCi.ci;
  job.reviewer_driver=reviewerDriver(state,id);
+ const todos=jobTodos(readStatus(state,id)); if(todos.length) job.todos=todos;
  if(job.merge_sha && job.finished_at) timeline.push({at:job.finished_at,label:"Merge",meta:job.merge_sha,tone:"green"});
  timeline.sort((a,b)=>a.at.localeCompare(b.at));
  const root=jobRoot(state,id); const artifact=jobArtifact(state,id);
