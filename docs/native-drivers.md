@@ -334,6 +334,13 @@ no longer test-only): every N3a gate is on and not optional.
 and a stderr line. If the worker then exits without a report, the job fails as `turn_limit` ("Stopped at turn limit"),
 not `crash`; the worktree and session are kept, and like every named stop it is never auto-recovered.
 
+**Compaction threshold.** Each Claude CLI worker process (planner, gate-reviewer, implementer) auto-compacts at 250000
+context tokens, pi's point with `reserveTokens` 750000 on 1M models (`NATIVE_COMPACT_AT_TOKENS` in
+`src/drivers/claude-worker.ts`). `CP_NATIVE_COMPACT_AT_TOKENS` in the parent's env overrides it with an integer from
+67000 to 967000; any other value keeps 250000. The worker passes threshold + 33000 as `CLAUDE_CODE_AUTO_COMPACT_WINDOW`,
+because claude 2.1.322 compacts 33000 under that window (measured with `getContextUsage()`). The CLI clamps the window
+to the model's, so a 200K model keeps its own 167000. The parent and operator keep `compact_at_tokens`. Test: NP-3b.
+
 **Settle and named stops (N4e).** A native turn that ends with a clean `success` and no report no longer exits: the
 worker emits `agent_settled` and stays idle, so settle.ts's existing nudge, correction and recovery prompts (same caps)
 resume the same session. Every idle prompt passes `assertNativeResume` first (`src/drivers/claude-lifecycle.ts`), so a

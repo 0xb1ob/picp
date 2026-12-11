@@ -112,13 +112,17 @@ export async function nativeWorkerHome(
 		const all = await runs(id);
 		return { count: all.reduce((sum, run) => sum + run.denials, 0), lines: all.flatMap((run) => run.denied), runs: all };
 	};
-	/** The env key names fake-claude saw at its last spawn for `id`; undefined under the real CLI. */
-	const spawnedEnvKeys = (id: string): string[] | undefined => {
+	/** fake-claude's record of its last spawn for `id`; undefined under the real CLI. */
+	const lastSpawn = (id: string): { envKeys: string[]; autoCompactWindow: string | null } | undefined => {
 		if (REAL_CLAUDE) return undefined;
 		const scratch = readNativeSession(join(b.home, paths.runDir(id), NATIVE_SESSION_FILE)).scratch_dir;
 		const lines = readFileSync(join(scratch, "config", "fake-claude", "spawns.jsonl"), "utf8").trim().split("\n");
-		return (JSON.parse(lines.at(-1)!) as { envKeys: string[] }).envKeys;
+		return JSON.parse(lines.at(-1)!) as { envKeys: string[]; autoCompactWindow: string | null };
 	};
+	/** The env key names fake-claude saw at its last spawn for `id`; undefined under the real CLI. */
+	const spawnedEnvKeys = (id: string): string[] | undefined => lastSpawn(id)?.envKeys;
+	/** The `CLAUDE_CODE_AUTO_COMPACT_WINDOW` fake-claude saw at its last spawn for `id`; undefined under the real CLI. */
+	const spawnedCompactWindow = (id: string): string | null | undefined => lastSpawn(id)?.autoCompactWindow;
 	/** Links `fixture` into the bin dir on every worker's PATH as `name` (a boundary stand-in, e.g. chromium). */
 	const installStubBin = (name: string, fixture: string): void => symlinkSync(fixture, join(bin, name));
 	/** Every ref on the project's scratch bare origin, `ref → sha`. */
@@ -130,5 +134,5 @@ export async function nativeWorkerHome(
 		if (!found || !existsSync(found)) throw new Error(`${id} has no worktree yet`);
 		return found;
 	};
-	return { b, claude, settings, fakeHome, env, job, awaitEnvelope, runs, denials, spawnedEnvKeys, installStubBin, originRefs, run, record, worktree };
+	return { b, claude, settings, fakeHome, env, job, awaitEnvelope, runs, denials, spawnedEnvKeys, spawnedCompactWindow, installStubBin, originRefs, run, record, worktree };
 }

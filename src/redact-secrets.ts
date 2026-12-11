@@ -7,6 +7,8 @@ const SECRET_VALUE_PATTERNS: readonly RegExp[] = Object.freeze([
 	/\bAKIA[0-9A-Z]{12,}/g,
 	/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g,
 	/--?(?:password|passwd|token|secret|api[-_]?key|apikey)(?:[= ])\S+/gi,
+	// A bare value after a credential noun ("password: hunter2", "token abc"): the noun stays, the value goes.
+	/(?<=\b(?:password|passwd|token|secret|key|passphrase)(?::[ \t]*|[ \t]+))[^\s,;]+/gi,
 	/[\w-]*(?:password|passwd|token|secret|api[-_]?key|apikey|access[-_]?key)[\w-]*=[^\s&]+/gi,
 ]);
 

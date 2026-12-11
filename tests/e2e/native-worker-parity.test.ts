@@ -1,7 +1,7 @@
 /**
  * Claude/pi worker parity: native jobs through the real `cp_dispatch` of a pi parent (mock model), with fake-claude as
  * the CLI on CI. NP-0a…NP-0e pin the guards every parity PR keeps; NP-1* the forge reads; NP-2* the Bash scope;
- * NP-3a the child env.
+ * NP-3a/NP-3b the child env.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -610,4 +610,28 @@ test("NP-3a: the CLI child gets pi's non-interactive env, the job identity and n
 		assert.deepEqual(leaked, [], JSON.stringify(keys));
 	}
 	assert.equal(accepted(h.b.home, id), 1);
+});
+
+// Scenario: Given a native planner and an out-of-range CP_NATIVE_COMPACT_AT_TOKENS, When it starts, Then its CLI child
+//   gets CLAUDE_CODE_AUTO_COMPACT_WINDOW 283000 (250K + the CLI's 33K buffer); given an implementer with the
+//   override at 150000, Then 183000. Negative control: without the worker's COMPACT_ENV, fake-claude records null.
+test("NP-3b: every native worker's CLI child carries the 250K auto-compact window; CP_NATIVE_COMPACT_AT_TOKENS moves it", {
+	skip: NATIVE, timeout: 300_000,
+}, async (t) => {
+	for (const [kind, override, window] of [["research", "50000", "283000"], ["ship", "150000", "183000"]] as const) {
+		let id = "";
+		const h = await nativeWorkerHome(t, [
+			...(kind === "research" ? [calls({ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(id)), content: "# native\n" }) })] : []),
+			calls({ name: REPORT_TOOL, input: () => (kind === "research" ? researchReport(id, h.b.home) : blocked(id)) }),
+			done,
+		]);
+		const job = await h.job(kind);
+		id = job.id;
+		const ends = await h.run([job.dispatch("Report the repo's package name."), h.awaitEnvelope(id)], { CP_NATIVE_COMPACT_AT_TOKENS: override });
+		assert.notEqual(ends[0]?.isError, true, `${kind}: ${text(ends[0])}`);
+		assert.equal(accepted(h.b.home, id), 1, kind);
+		const seen = h.spawnedCompactWindow(id);
+		assert.ok(seen !== undefined || REAL_CLAUDE, "fake-claude recorded no spawn");
+		if (seen !== undefined) assert.equal(seen, window, kind);
+	}
 });
