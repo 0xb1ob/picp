@@ -399,8 +399,9 @@ for (const [mode, name] of [
 	const freeze = mode !== "repair";
 	const h = await codexWorkerHome(t, { native: { codex_ship: true }, ship: true });
 	const job = await h.job("pr", "ship");
+	const boundHead = (await h.job("pr", "ship")).id; // only a ledger job's branch binds
 	const bare = git(h.b.clone, "remote", "get-url", "origin");
-	git(h.b.clone, "push", "origin", "HEAD:refs/heads/repair");
+	git(h.b.clone, "push", "origin", `HEAD:refs/heads/${boundHead}`);
 	const url = "https://github.com/o/r/pull/7";
 	const transport = "https://github.com/o/r.git";
 	await new ProjectRegistry({ home: h.b.home }).update("demo", { clone_url: transport });
@@ -408,7 +409,7 @@ for (const [mode, name] of [
 	const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
 	const other = join(dir, "other.git");
 	git(h.b.clone, "clone", "--bare", bare, other);
-	const initial = git(other, "rev-parse", "refs/heads/repair");
+	const initial = git(other, "rev-parse", `refs/heads/${boundHead}`);
 	const pushLog = join(dir, "push-args");
 	writeFileSync(join(dir, "git"), `#!/bin/sh\ncase "$*" in
  *"core.fsmonitor=false diff --no-renames --name-only -z") test -z "$CP_SELECTION_SENTINEL" && touch '${dir}/selection-isolated' || exit 1;;
@@ -422,10 +423,10 @@ esac\nexec '${realGit}' -c 'url.${other}.insteadOf=${transport}' "$@"\n`, { mode
 		const calls = readFileSync(pushLog, "utf8").trim().split("\n");
 		assert.equal(calls.length, mode === "clean" ? 2 : 1);
 		for (const call of calls) {
-			assert.match(call, / push --recurse-submodules=no -- origin [a-f0-9]{40}:refs\/heads\/repair$/);
+			assert.match(call, new RegExp(` push --recurse-submodules=no -- origin [a-f0-9]{40}:refs\/heads\/${boundHead}$`));
 			assert.doesNotMatch(call, /(?:^|\s)(?:--force\S*|-f|\+\S+)/);
 		}
-		assert.equal(git(other, "rev-parse", "refs/heads/repair"), initial);
+		assert.equal(git(other, "rev-parse", `refs/heads/${boundHead}`), initial);
 	};
 	const originalGh = forgeGh(t, h);
 	const count = join(dir, "observations");
@@ -433,10 +434,10 @@ esac\nexec '${realGit}' -c 'url.${other}.insteadOf=${transport}' "$@"\n`, { mode
 case "$*" in
  'pr view 7 --repo o/r --json '*)
  n=$(wc -l < '${count}'); echo read >> '${count}'
- sha=$('${realGit}' --git-dir='${bare}' rev-parse repair); fork=false
+ sha=$('${realGit}' --git-dir='${bare}' rev-parse ${boundHead}); fork=false
  if [ '${freeze}' = false ]; then case "$n" in 2) sha=0000000000000000000000000000000000000000;; 3) fork=true;; esac; fi
- printf '{"number":7,"url":"${url}","state":"OPEN","isDraft":true,"isCrossRepository":%s,"headRefName":"repair","headRefOid":"%s","baseRefName":"main"}\\n' "$fork" "$sha";;
- 'api repos/o/r/branches/repair '*) if [ '${freeze}' = false ] && [ "$(wc -l < '${count}')" -eq 5 ]; then echo true; else echo false; fi;;
+ printf '{"number":7,"url":"${url}","state":"OPEN","isDraft":true,"isCrossRepository":%s,"headRefName":"${boundHead}","headRefOid":"%s","baseRefName":"main"}\\n' "$fork" "$sha";;
+ 'api repos/o/r/branches/${boundHead} '*) if [ '${freeze}' = false ] && [ "$(wc -l < '${count}')" -eq 5 ]; then echo true; else echo false; fi;;
  *) PATH='${originalGh.path}' exec gh "$@";;
 esac\n`, { mode: 0o755 });
 	writeFileSync(count, "");
@@ -468,12 +469,12 @@ esac\n`, { mode: 0o755 });
 			const payload = checkpoint?.payload as { pushed: boolean; error: string };
 			assert.equal(payload.pushed, false);
 			assert.match(payload.error, /Bound push destination changed/);
-			assert.equal(h.originRefs()["refs/heads/repair"], initial);
+			assert.equal(h.originRefs()[`refs/heads/${boundHead}`], initial);
 		} else {
 			assert.deepEqual(checkpoint?.payload, { head, pushed: true, type: "native_checkpoint", preserved: [], untracked: [], staged: mode === "clean" ? [] : ["README.md"] });
 			assert.ok(existsSync(join(dir, "selection-isolated")));
 			assert.equal(h.git(job.id, "log", "-1", "--format=%s"), mode === "clean" ? "already pushed" : "WIP: freeze checkpoint");
-			assert.equal(h.originRefs()["refs/heads/repair"], head);
+			assert.equal(h.originRefs()[`refs/heads/${boundHead}`], head);
 		}
 		assert.equal(h.originRefs()[`refs/heads/${job.id}`], undefined);
 		assertPush();
@@ -482,14 +483,14 @@ esac\n`, { mode: 0o755 });
 	h.setScript({ turns: [[
 		{ kind: "shell", command: "printf 'fixed\\n' > README.md" }, tool("git_commit", { message: "repair", paths: ["README.md"] }),
 		...Array.from({ length: 4 }, () => tool("git_push", {})), tool("pr_create", { title: "repair", body: "done" }),
-		tool("report_result", h.shipReport(job.id, "pr", { pr_url: url, branch: "repair" })), { kind: "message", text: "Reported." },
+		tool("report_result", h.shipReport(job.id, "pr", { pr_url: url, branch: boundHead })), { kind: "message", text: "Reported." },
 	]] });
 	const ends = await h.run([job.dispatch({ pr: "7" }), h.awaitEnvelope(job.id), h.pause(1)], env);
 	assert.notEqual(ends[0]?.isError, true, text(ends[0]));
 	const pushes = results(h, "git_push");
 	assert.deepEqual(pushes.map((result) => result.ok), [false, false, false, true], JSON.stringify(pushes));
 	assert.ok(pushes.slice(0, 3).every((result) => result.text.includes("hand off")));
-	assert.equal(h.originRefs()["refs/heads/repair"], h.git(job.id, "rev-parse", "HEAD"));
+	assert.equal(h.originRefs()[`refs/heads/${boundHead}`], h.git(job.id, "rev-parse", "HEAD"));
 	assert.equal(h.originRefs()[`refs/heads/${job.id}`], undefined);
 	assert.match(results(h, "pr_create")[0]!.text, /Bound to existing PR/);
 	assert.equal(originalGh.calls().some((line) => line.startsWith("pr create")), false);

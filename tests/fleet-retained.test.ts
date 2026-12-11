@@ -114,6 +114,8 @@ test("picp-d0p: bound_pr is {number,url,base} or absent, with no extra keys", ()
 	const file = (job: unknown) => ({ schema_version: SCHEMA_VERSION, updated_at: isoTimestamp(), jobs: [job] });
 	const bound = { number: 169, url: "https://github.com/o/r/pull/169", base: "main" };
 	assert.equal(validateFleetFile(file(makeRecord({ branch: "cp-b55w", bound_pr: bound }))).ok, true);
+	assert.equal(validateFleetFile(file(makeRecord({ branch: "cp-b55w", bound_pr: { ...bound, head_sha: "a".repeat(40), continues: "cp-b55w" } }))).ok, true);
+	assert.equal(validateFleetFile(file(makeRecord({ bound_pr: { ...bound, head_sha: "nope" } }))).ok, false);
 	assert.equal(validateFleetFile(file(makeRecord({ bound_pr: { ...bound, extra: 1 } as typeof bound }))).ok, false);
 	assert.equal(validateFleetFile(file(makeRecord({ bound_pr: { ...bound, number: 0 } }))).ok, false);
 });

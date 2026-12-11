@@ -12,7 +12,7 @@ const REMOTE_REF_RE = /^(?:origin|origin\/.+|refs\/remotes\/.+|FETCH_HEAD)$|@\{(
 const SHORT_FLAGS_RE = /^-[a-zA-Z]+$/;
 
 export interface WorkerHistoryFinding {
-	action: "rebase" | "pull-rebase" | "force-push" | "reset";
+	action: "rebase" | "pull-rebase" | "force-push" | "reset" | "hook-bypass";
 	/** The git stage, bounded — quoted back to the worker. */
 	matched: string;
 }
@@ -61,8 +61,30 @@ export function detectWorkerHistoryRewrite(command: string): WorkerHistoryFindin
 	return undefined;
 }
 
+const HOOK_ENV_RE = /^(?:GIT_CONFIG_(?:COUNT|KEY_\w+|VALUE_\w+|PARAMETERS)|CP_BOUND_\w+)(?:=|$)/;
+
+/** Only for a worker bound to a continued branch (CP_BOUND_REF): a push that skips or replaces its pre-push guard. */
+export function detectHookBypass(command: string): WorkerHistoryFinding | undefined {
+	for (const stage of splitStatements(command.replace(HEREDOC_BODY_RE, "$1")).flatMap(splitStages)) {
+		const tokens = tokenize(stage);
+		const envChange = tokens.some((token, i) => HOOK_ENV_RE.test(token) &&
+			(token.includes("=") || tokens[0] === "unset" || /^(?:-u|--unset)$/.test(tokens[i - 1] ?? "")));
+		const argv = stripEnvAssignments(tokens);
+		const { subcommand, args } = basename(argv[0] ?? "") === "git" ? parseGit(argv) : { subcommand: undefined, args: [] };
+		const hooksConfig = subcommand !== undefined && argv.slice(1, argv.indexOf(subcommand)).some((arg) => /^core\.hookspath(?:=|$)|^--config-env=core\.hookspath=/i.test(arg));
+		if (envChange || hooksConfig || (subcommand === "push" && args.includes("--no-verify"))) {
+			return { action: "hook-bypass", matched: stage.length > 120 ? `${stage.slice(0, 119)}…` : stage };
+		}
+	}
+	return undefined;
+}
+
 /** The refusal a worker sees; names the merge alternative. */
 export function workerHistoryRefusal(finding: WorkerHistoryFinding): string {
+	if (finding.action === "hook-bypass") {
+		return `Refused: a worker never skips or replaces git hooks (${finding.matched}) — this job's branch is bound, and its pre-push hook ` +
+			"keeps every push a fast-forward of the head it last saw on origin. Push with a plain `git push`; if the hook refuses, report blocked.";
+	}
 	const why = {
 		rebase: "a rebase rewrites commits that may already be pushed and then needs a force push",
 		"pull-rebase": "a pull with rebase rewrites your local commits onto origin and then needs a force push",

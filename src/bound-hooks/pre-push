@@ -1,0 +1,22 @@
+#!/bin/sh
+# Bound-branch push guard (src/pr-bind.ts prepareBoundHooks): git sends the remote's advertised old OID, so
+# requiring it in CP_BOUND_STATE is a compare-and-swap with the server. Then the job's original pre-push runs.
+: "${CP_BOUND_REF:?}" "${CP_BOUND_STATE:?}"
+input=$(cat)
+pushed=""
+refuse() { echo "bound push refused: $*" >&2; exit 1; }
+while read -r lref lsha rref rsha; do
+	[ -n "$lref" ] || continue
+	[ "$rref" = "$CP_BOUND_REF" ] || refuse "only $CP_BOUND_REF may be pushed, not $rref"
+	case "$lsha" in *[!0]*) ;; *) refuse "deleting $rref";; esac
+	grep -qxF -- "$rsha" "$CP_BOUND_STATE" || refuse "origin moved to $rsha since this job last saw it; do not merge it, report blocked"
+	git merge-base --is-ancestor "$rsha" "$lsha" 2>/dev/null || refuse "$lsha is not a fast-forward of $rsha"
+	pushed="$pushed$lsha
+"
+done <<EOF
+$input
+EOF
+if [ -n "${CP_BOUND_ORIG_HOOKS:-}" ] && [ -x "$CP_BOUND_ORIG_HOOKS/pre-push" ]; then
+	printf '%s\n' "$input" | "$CP_BOUND_ORIG_HOOKS/pre-push" "$@" || exit $?
+fi
+printf '%s' "$pushed" >> "$CP_BOUND_STATE"
