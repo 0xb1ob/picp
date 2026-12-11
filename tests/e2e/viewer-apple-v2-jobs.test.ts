@@ -14,11 +14,10 @@ import { REPO_ROOT } from "../harness/index.ts";
 const CHROME = "/usr/bin/google-chrome";
 type Shot = { file: string; overflow: number; small_targets: string[]; small_fields: string[] };
 
-// Scenario: the Jobs list keeps the design's grouped rows, callout and toolbar at 1440 and 390 with long text
-//   Given running, held, team, queued, done and failed jobs, two open asks and a queued job with a long title and id
-//   When #jobs opens at 1440×900 and 390×844, dark and light, and "fonts" is typed into Search jobs
-//   Then the groups, row heights, list radius, callout, segmented control and search match the design;
-//   the asked job reads "Needs answer"; the search leaves one row; no sideways scroll, nothing posts
+// Scenario: Given every job group, two open asks and a queued job with a long title and id,
+//   When #jobs opens at 1440×900 and 390×844, dark and light, and "fonts" is typed into Search jobs,
+//   Then groups, row heights, list radius, callout, segmented control and search match the design, the asked job
+//   reads "Needs answer", the search leaves one row; no sideways scroll, nothing posts
 test("apple-v2-jobs: the Jobs list keeps the design's groups, rows and toolbar at 1440 and 390, long text included",
 	{ skip: process.env.CI ? "Chrome cannot start as the CI cpci user (sandbox, crashpad); run locally: npm run test:one -- tests/e2e/viewer-apple-v2-jobs.test.ts"
 		: existsSync(CHROME) ? false : `no Chrome at ${CHROME}`, timeout: 300_000 }, async (t) => {

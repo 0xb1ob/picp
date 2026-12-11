@@ -43,13 +43,13 @@ function detail(job: ViewerJob): ComponentChildren {
 function Glyph({tone}: {tone: Tone}) {
  return <span class="jobs-st">{tone === "merged" || tone === "closed" ? <Icon name="check" size={16}/> : tone === "failed" ? <Icon name="close" size={14}/> : <span class={`jobs-glyph jobs-glyph-${tone}`}/>}</span>;
 }
-/** A queued job's wait, ticking on the tab's own clock; its title says when and how it was queued. */
+/** A waiting job's wait (queued, or a running job's parked review), ticking on the tab's own clock; its title says when and how it was queued. */
 function Waited({wait}: {wait: QueueWait}) {
  return <small class="job-wait-time" title={queuedText(wait.queued_at, wait.queued_at_source)}>{minutes(useLive(wait.waiting_seconds, `${wait.queued_at}|${wait.waiting_seconds}`))}</small>;
 }
 function Row({job, asked}: {job: ViewerJob; asked: boolean}) {
  const [tone, word, at] = status(job, asked);
- const wait = job.phase === "queued" ? job.queue_wait : null;
+ const wait = job.queue_wait;
  return <a class={`jobs-li jobs-li-${tone}`} href={jobHref(job.id)} data-job={job.id}><Glyph tone={tone}/>
   <span class="jobs-li-main"><b title={job.title ?? job.id}>{job.title ?? job.id}</b><span class="jobs-li-sub">{job.project} · {detail(job)}{job.ledger_disagrees && <span class="job-ledger">ledger {job.ledger_status}</span>}</span></span>
   <span class="jobs-li-tr"><span class="jobs-li-word">{word}</span>{wait ? <Waited wait={wait}/> : at && <small>{at}</small>}</span><span class="jobs-li-cv"><Icon name="next" size={12}/></span></a>;
