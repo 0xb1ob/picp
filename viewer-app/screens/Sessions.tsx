@@ -450,7 +450,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  // A reply's job link opens Transcript beside the chat; renderRows reads it at render time, below this hook.
  const openJob=workspace.openJob, toTranscript:OpenTranscript | undefined=openJob ? (id,el)=>openJob(id,"transcript",el) : undefined;
  return <div class={list ? "sessions sessions-listing" : "sessions"}>
-  {list && <SessionsList data={data} workers={data.workers.filter(countedLive)} selection={asked} running={working.length} preview={history ? "Historical transcript" : preview || modelText(data.operator_context ?? {})}
+  {list && <SessionsList data={data} workers={data.workers.filter(countedLive)} selection={asked} preview={history ? "Historical transcript" : preview || modelText(data.operator_context ?? {})}
    flight={workspace.flight} dot={workerDot} phase={workerPhase}/>}
   {/* The ⋮ menu carries the transcript file and the tool-call toggle; the phone's ⋯ sheet keeps its own. */}
   <PageHeader title="Chats" menu={(files.length > 0 && data.transcript === true) || toolCalls > 0 || activity > 0 || data.selected === "parent" ? <div class="session-menu">

@@ -14,8 +14,8 @@ type Worker = SessionsResponse["workers"][number];
  * The phone Sessions list (design screen 15, `#sessions?list=1`): Operator card, the project filter rows and the Fleet.
  * A project row keeps the list open; Operator opens the chat under the chosen selection. Fleet: in-flight workers only.
  */
-export function SessionsList({data,workers,selection,running,preview,flight,dot,phase}: {data:SessionsResponse;workers:Worker[];selection:ProjectSelection;
- running:number;preview:string;flight:Map<string,ViewerJob> | null;dot:(w:Worker)=>string;phase:(w:Worker)=>string}) {
+export function SessionsList({data,workers,selection,preview,flight,dot,phase}: {data:SessionsResponse;workers:Worker[];selection:ProjectSelection;
+ preview:string;flight:Map<string,ViewerJob> | null;dot:(w:Worker)=>string;phase:(w:Worker)=>string}) {
  const shell = useContext(ShellContext);
  // Back from the Operator chat reopens that same chat (no remount); from any other chat it opens Operator.
  const chat = withoutList(location.hash.split("?")[1] ?? "");
@@ -37,7 +37,7 @@ export function SessionsList({data,workers,selection,running,preview,flight,dot,
      <span class="sessions-list-mark" aria-hidden="true">#</span><span class="sessions-list-id"><b title={v || "All projects"}>{v || "All projects"}</b></span>
      <span class="sessions-list-check" aria-hidden="true">{v === current && <Icon name="check" size={18}/>}</span></a>)}
    </div></section>
-   <section class="sessions-list-section"><h2>Fleet<span>{running} running</span></h2><div class="sessions-list-group">
+   <section class="sessions-list-section"><h2>Fleet<span>{workers.length} running</span></h2><div class="sessions-list-group">
     {row(sessionHref("parent"),<span class={`session-dot session-dot-${data.parent.live ? "working" : "unknown"}`}/>,"CP parent",
      <span class="sessions-list-sub">{modelText(data.parent.context ?? {})}</span>,data.parent.live ? "active" : "idle")}
     {workers.map(w => { const job = flight?.get(w.id);

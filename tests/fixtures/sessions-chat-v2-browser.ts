@@ -1437,7 +1437,8 @@ try {
 		if (posts.length) throw new Error(`apple-v2-dock sent ${posts.join(", ")}: paging, context, the sheet and a typed draft only read`);
 	}
 	if (PL) {
-		// Design screen 15 at 390×844, dark and light; the chat's back, a project pick and the Operator card are real taps.
+		// Design screen 15 at 390×844, dark and light; the chat's back, a project pick and the
+		// Operator card are real taps.
 		const look = `(() => { const q = s => document.querySelector(s), cs = s => q(s) && getComputedStyle(q(s)), r = s => q(s)?.getBoundingClientRect(), n = Math.round, all = s => [...document.querySelectorAll(s)];
 			const seen = s => !!q(s)?.getClientRects().length, list = seen(".sessions-list"), h1 = cs(".sessions-list-head > h1"), h2 = cs(".sessions-list-section > h2"), g = cs(".sessions-list-group");
 			const fleet = all(".sessions-list-section:last-child .sessions-list-row");
