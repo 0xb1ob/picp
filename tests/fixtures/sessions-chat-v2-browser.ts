@@ -22,7 +22,7 @@ import { overview } from "../../src/viewer/overview-view.ts";
 const STAGES = ["pr1", "pr2", "pr3", "pr4", "pr5", "chips", "rollup", "notice", "m3-transcript", "m3-jobs", "m3-context", "m3-composer", "nav-simplify", "p3-quota", "m3-shell",
 	"m3-fidelity-transcript", "m3-fidelity-surfaces", "m3-fidelity-composer", "full-match-shell", "full-match-transcript", "full-match-jobs", "full-match-log", "full-match-status",
 	"full-match-diff", "full-match-commands", "project-sidebar", "reports-cards", "settings-cli", "settings-models", "working-line",
-	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock"];
+	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-more"];
 const { values: args } = parseArgs({ options: { stage: { type: "string" }, chrome: { type: "string", default: "/usr/bin/google-chrome" }, out: { type: "string" } } });
 if (!args.stage || !STAGES.includes(args.stage)) throw new Error(`--stage must be one of ${STAGES.join(", ")} (later stages land with their PRs)`);
 if (!args.out) throw new Error("--out <dir> is required");
@@ -45,6 +45,8 @@ const AV = args.stage === "apple-v2-tokens";
 const AC = args.stage === "apple-v2-chat";
 /** Apple v2 question dock (screens 00, 08, 09, 14, 19): two open asks, one long, at 1440×900 and 390×844. */
 const DOCK = args.stage === "apple-v2-dock";
+/** Apple v2 More (screens 06, 18): two open asks, 7 projects · 4 worktrees, push on for this browser. */
+const MORE = args.stage === "apple-v2-more";
 /** `--background` as the shell computes it per scheme preference (Apple v2 light theme). */
 const WIN = { dark: "#1c1c1e", light: "#ffffff" } as const;
 /** Settings models: the pickers' own list read, loading then filled, beside a long saved model pi does not list. */
@@ -388,6 +390,12 @@ try {
 	// M3 slice 4: the composer menu attaches the done job's own P1 reference, as its job page's Ask would.
 	if (args.stage === "m3-composer") routes[`/api/job/${JOB}`] = { ...job, ask_reference: { kind: "job", project: "picp", job_id: JOB }, evidence_lookup: { supported: true, why: "fixture" } };
 	if (PS) sessions.projects = ["atlas", LONG_PROJECT, "picp"];
+	const push = { generated_at: GENERATED, configured: true, origin: null, public_key: "BFixtureKey", devices: 2, last_sent_at: null, undelivered_24h: null as number | null, last_error: null as string | null };
+	if (MORE) {
+		routes["/api/overview"] = { ...empty, awaiting: { ...empty.awaiting, count: 2 }, navigation: { ...empty.navigation, project_count: 7, worktree_count: 4 },
+			availability: { ...empty.availability, fleet: "ok" } };
+		routes["/api/push"] = push;
+	}
 	server.on("request", (req, res) => {
 		const path = new URL(req.url ?? "/", "http://fixture").pathname;
 		const send = (status: number, type: string, data: string | Uint8Array) => { res.writeHead(status, { "content-type": type, "content-security-policy": APP_CSP, "cache-control": "no-store" }); res.end(data); };
@@ -563,7 +571,7 @@ try {
 	const loaded = ".session-entries .session-pending";
 	const stage = args.stage!;
 	const SC = stage === "settings-cli";
-	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
+	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || MORE ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 		for (const theme of ["dark", "light"] as const) {
 			// Scroll only the transcript to the rollup: the card's head sits above the bottom-pinned view.
 			const toRollup: Step = [`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-rollup").getBoundingClientRect().top - t.getBoundingClientRect().top - 48; })()`, "true"];
@@ -579,7 +587,7 @@ try {
 		await capture("pr1-overview-light-control-1440x1000", "#overview", 1440, 1000, "light", ".shell");
 		const leak = shots.at(-1) as { background: string };
 		if (leak.background !== WIN.light) throw new Error(`Overview ignored the light scheme (${leak.background})`);
-	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK) {
+	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !MORE) {
 		const wakeRun = ".session-steps:has(.session-bridge)";
 		const notice = `document.querySelector("${wakeRun} .session-notice-line").click()`, pill = `document.querySelector("${wakeRun} > .session-tools").click()`;
 		// Scroll only the transcript: scrollIntoView would also pan the phone's visual viewport.
@@ -1381,6 +1389,30 @@ try {
 			if (off.length) throw new Error(`apple-v2-dock-${name}: ${off.join("; ")}`);
 		}
 		if (posts.length) throw new Error(`apple-v2-dock sent ${posts.join(", ")}: paging, context, the sheet and a typed draft only read`);
+	}
+	if (MORE) {
+		// The browser's push service is the one fake: this browser already holds a subscription, so the switch reads On.
+		await cdp("Page.addScriptToEvaluateOnNewDocument", { source: `(() => { const sub = { endpoint: "https://push.invalid/fixture", toJSON: () => ({}), unsubscribe: async () => true };
+			const reg = { pushManager: { getSubscription: async () => sub, subscribe: async () => sub } };
+			if (navigator.serviceWorker) Object.defineProperty(navigator.serviceWorker, "getRegistration", { value: async () => reg }); })()` });
+		const look = `(() => { const all = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length), q = s => all(s)[0] ?? null, cs = s => q(s) && getComputedStyle(q(s));
+			const n = Math.round, box = s => q(s) && n(q(s).getBoundingClientRect().width) + "x" + n(q(s).getBoundingClientRect().height), b = cs(".more-menu b"), h = cs(".more-head"), t = cs(".more h1");
+			const tile = e => { const c = getComputedStyle(e); return n(e.getBoundingClientRect().width) + " " + c.borderRadius + " " + c.backgroundColor; };
+			return { rows: all(".more-menu > a").map(a => a.getAttribute("href")), list: n(q(".more-menu").getBoundingClientRect().width), row: n(q(".more-menu > a").getBoundingClientRect().height),
+				tiles: all(".more-tile").map(tile), chevrons: all(".more-menu > a > svg").length, rule: n(parseFloat(getComputedStyle(q(".more-menu > a + a"), "::before").left)),
+				label: b.fontSize + " " + b.fontWeight, head: h.fontSize + " " + h.fontWeight + " " + h.textTransform, title: t.fontSize + "/" + t.lineHeight + " " + t.fontWeight,
+				files: q(".more-menu > a[href='#files'] .more-trail").textContent, count: q(".more-count")?.textContent ?? null, count_fill: cs(".more-count")?.backgroundColor ?? null,
+				toggle: box(".more-switch") + " " + cs(".more-switch").backgroundColor + " " + q(".more-switch").getAttribute("aria-checked"), send: q(".more-send").textContent + " " + cs(".more-send").color,
+				meta: q(".more-push .more-meta").textContent, foot: q(".more-foot").textContent, canvas: getComputedStyle(document.querySelector(".shell")).backgroundColor }; })()`;
+		const shotsM: [string, number, number, "dark" | "light"][] = [["06-desktop-dark", 1440, 900, "dark"], ["06-desktop-light", 1440, 900, "light"], ["18-phone-dark", 390, 844, "dark"],
+			["18-phone-light", 390, 844, "light"], ["long-phone-dark", 390, 844, "dark"], ["long-desktop-dark", 1440, 900, "dark"]];
+		for (const [name, width, height, theme] of shotsM) {
+			// Long text: a failed-push error at its real length must wrap inside the row at both widths.
+			Object.assign(push, name.startsWith("long") ? { undelivered_24h: 12, last_error: `abcd1234 rejected: HTTP 403 ${"a-long-unbroken-push-service-reason-".repeat(4)}` } : { undelivered_24h: null, last_error: null });
+			await capture(`apple-v2-more-${name}-${width}x${height}`, "#more", width, height, theme, ".more-switch[aria-checked=true]");
+			Object.assign(shots.at(-1)!, { more: await evaluate(look) });
+		}
+		if (posts.length) throw new Error(`apple-v2-more sent ${posts.join(", ")}: More only reads`);
 	}
 	if (unexpected.length) throw new Error(`unexpected routes: ${[...new Set(unexpected)].join(", ")}`);
 	writeFileSync(join(out, "manifest.json"), `${JSON.stringify({ stage: args.stage, chrome: version.product, posts, shots }, null, 2)}\n`);
