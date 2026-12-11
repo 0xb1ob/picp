@@ -6,7 +6,7 @@ import type { ContextUsage, SessionEntry, SessionsResponse } from "../../src/vie
 import { contextText } from "../components/ContextChip.tsx";
 import { modelText } from "../../src/viewer/model-text.ts";
 import { elapsed, jobSuffix, stamp, time } from "../format.ts";
-import { jobHref, jobTranscriptHref, newTab, SESSIONS_LIST, sessionHref } from "../routes.ts";
+import { jobHref, jobTranscriptHref, newTab, sessionHref, withList } from "../routes.ts";
 import { SessionsList } from "../components/SessionsList.tsx";
 import { InlineText, Linked, Markdown } from "../components/Markdown.tsx";
 import { PrChips } from "../components/PrChip.tsx";
@@ -450,7 +450,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  // A reply's job link opens Transcript beside the chat; renderRows reads it at render time, below this hook.
  const openJob=workspace.openJob, toTranscript:OpenTranscript | undefined=openJob ? (id,el)=>openJob(id,"transcript",el) : undefined;
  return <div class={list ? "sessions sessions-listing" : "sessions"}>
-  {list && <SessionsList data={data} selection={asked} running={working.length} preview={history ? "Historical transcript" : preview || modelText(data.operator_context ?? {})}
+  {list && <SessionsList data={data} workers={data.workers.filter(countedLive)} selection={asked} running={working.length} preview={history ? "Historical transcript" : preview || modelText(data.operator_context ?? {})}
    flight={workspace.flight} dot={workerDot} phase={workerPhase}/>}
   {/* The ⋮ menu carries the transcript file and the tool-call toggle; the phone's ⋯ sheet keeps its own. */}
   <PageHeader title="Chats" menu={(files.length > 0 && data.transcript === true) || toolCalls > 0 || activity > 0 || data.selected === "parent" ? <div class="session-menu">
@@ -468,7 +468,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   </aside>
   {shell.resizer?.(261)}
   <div class="session-panel">
-   <SessionBar data={data} control={control} context={context} toolCalls={toolCalls} showTools={showTools} hiddenTools={hiddenTools} onTools={toggleTools} activity={activity} showActivity={showActivity} onActivity={toggleActivity} state={state} conversations={workspace.conversations} back={selectionHash(SESSIONS_LIST,selectionValue(asked))}/>
+   <SessionBar data={data} control={control} context={context} toolCalls={toolCalls} showTools={showTools} hiddenTools={hiddenTools} onTools={toggleTools} activity={activity} showActivity={showActivity} onActivity={toggleActivity} state={state} conversations={workspace.conversations} back={withList(location.hash)}/>
    {/* One compact row: identity and actions from 900 px; on a phone the live/ask strip and the same actions. */}
    <header class="session-heading">{data.selected !== "workers" && <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>}
     <div class="session-heading-id"><strong>{data.selected === "you" && data.transcript === true ? "Operator" : data.title}</strong><span class="session-heading-state"><span class={`session-dot session-dot-${state.dot}`}/><span>{state.text}</span><DriverBadge driver={selectedDriver(data)}/></span></div>

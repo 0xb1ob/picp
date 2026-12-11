@@ -47,7 +47,10 @@ const AC = args.stage === "apple-v2-chat";
 const DOCK = args.stage === "apple-v2-dock";
 /** Apple v2 working block (design screens 11, 12, 22): a busy turn after your message, three steps and a running tool. */
 const AW = args.stage === "apple-v2-working";
-/** Apple v2 phone Sessions list (design screen 15): two open asks, two projects, an idle parent, four running workers. */
+/**
+ * Apple v2 phone Sessions list (design screen 15): two open asks, two projects, an idle parent, four running
+ * workers and one exited (`failed`) worker the Fleet leaves out.
+ */
 const PL = args.stage === "apple-v2-phone-list";
 const PL_JOBS: [string, string, number][] = [["cp-qualify-pi-161-70du", "Qualify pi 1.6.1", 600], ["cp-fleet-worker-role-ku4s", "Show worker role on fleet rows", 840],
 	["cp-az05", "Show queued time on the Jobs page, with a title long enough to wrap onto a second line and then ellipsize the rest of it", 360],
@@ -154,7 +157,8 @@ if (PL) {
 	appleChat(true);
 	sessions.projects = ["picp", "snipeclub-auto-bot"];
 	sessions.parent = { ...sessions.parent, live: false, context: { tokens: null, window: null, percent: null, level: null, reason: null, model: "anthropic/claude-sonnet-5-5", last_compact_at: null, thinking: null } as SessionsResponse["operator_context"] };
-	sessions.workers = PL_JOBS.map(([id]) => ({ id, kind: "worker", job_id: id, phase: "waiting", run_phase: "working", model: "fixture-model", live: true, last_activity: "2026-10-15T08:04:30Z" }));
+	sessions.workers = [...PL_JOBS.map(([id]) => ({ id, kind: "worker" as const, job_id: id, phase: "waiting", run_phase: "working", model: "fixture-model", live: true, last_activity: "2026-10-15T08:04:30Z" })),
+		{ id: "cp-exited-q9zz", kind: "worker" as const, job_id: "cp-exited-q9zz", phase: "failed", run_phase: "exited", model: "fixture-model", live: false, last_activity: "2026-10-15T07:00:00Z" }];
 }
 /** M3 shell: committed captures name picp only, so the table's second project reads picp too. */
 const picpOnly = args.stage === "m3-shell" || args.stage === "m3-fidelity-transcript" || args.stage === "m3-fidelity-surfaces" || args.stage === "m3-fidelity-composer" || fullMatch;

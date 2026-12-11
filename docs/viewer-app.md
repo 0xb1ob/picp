@@ -453,9 +453,9 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
   44 px, a field under 16 px or a composer overlap); a physical iPhone keyboard remains a device check. The whole app
   disables zoom (viewport `maximum-scale=1, user-scalable=no, viewport-fit=cover`, `touch-action: manipulation`).
 - **Phone Sessions list** (Apple v2 screen 15, cp-design-pr10-phone-list-0ztg): below 900 px `#sessions?list=1`
-  (`SESSIONS_LIST`, the top bar's back, keeping the project selection) shows `components/SessionsList.tsx` in place of
+  (`withList`: the top bar's back over the chat's own hash, view and selection kept) shows `components/SessionsList.tsx` in place of
   the chat panel, with the tab bar back: a large "Sessions" title and search, the Operator card (open-ask count and
-  badge, else the preview), "Show messages from" (All projects and each project; a pick keeps the list and checks the
+  badge, else the preview; from the Operator chat it returns to that chat), "Show messages from" (All projects and each project; a pick keeps the list and checks the
   row), and the Fleet ("N running": the parent, then each in-flight worker by its job title, id and recorded elapsed).
   `list` is view-only: `screenDataUrl` and the screen's key drop it, so the chat never refetches or remounts. From
   900 px it is ignored; the Conversations drawer stays. `--stage apple-v2-phone-list` measures it

@@ -89,9 +89,12 @@ export function screenDataUrl(current: Route): string {
  return `/api/${current.screen}?${query}`;
 }
 export const sessionHref = (tier:"you" | "parent" | "workers", id?:string): string => `#sessions?${new URLSearchParams({view:tier,...(id ? {id} : {})})}`;
-/** The phone Sessions list (`list=1`, design screen 15) is view-only: dropped before the API and the screen's key. */
-export const SESSIONS_LIST = "#sessions?list=1";
+/**
+ * The phone Sessions list (`list=1`, design screen 15) is view-only: dropped before the API and the screen's key, so
+ * `withList` over the chat's own hash (view, id, selection kept) and `withoutList` back never remount the chat.
+ */
 export const withoutList = (query: string): string => { const q=new URLSearchParams(query); q.delete("list"); return q.toString(); };
+export const withList = (hash: string): string => { const q=new URLSearchParams(hash.split("?")[1] ?? ""); q.set("list","1"); return `#sessions?${q}`; };
 /** The Full transcript with its composer prefilled; with `reference` the draft only fills an empty composer, unless
  * `append` (typed text, not a suggestion) joins it to a kept draft on a new line. */
 export const composerHref = (draft: string, reference?: EvidenceReference, append = false): string =>

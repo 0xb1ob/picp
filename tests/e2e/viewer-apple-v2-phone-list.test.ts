@@ -1,7 +1,7 @@
 /**
- * Apple v2 phone Sessions list in real headless Chrome: `tests/fixtures/sessions-chat-v2-browser.ts --stage
- * apple-v2-phone-list` serves the built app and reads design screen 15 at 390×844 (dark and light), the chat's back, a
- * project pick and the Operator card as real taps, and the 1440×900 control where `list=1` leaves the desktop chat alone.
+ * Apple v2 phone Sessions list in real headless Chrome: `sessions-chat-v2-browser.ts --stage apple-v2-phone-list`
+ * reads design screen 15 at 390×844 (dark, light); the chat's back, a project pick and Operator as real taps; and
+ * the 1440×900 control where `list=1` leaves the desktop chat alone.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -40,11 +40,12 @@ test("apple-v2-phone-list: the phone Sessions list matches design screen 15 and 
 	for (const theme of ["dark", "light"] as const) {
 		const got = shot(`15-phone-${theme}-390x844`);
 		assert.deepEqual(pick(got, { ...LIST, ...FILL[theme] }), { ...LIST, ...FILL[theme] }, `${theme}: the design's measured values`);
+		// The Fleet is in-flight only: the fixture's exited cp-exited-q9zz has no row.
 		assert.deepEqual([got.projects, got.fleet], [["#All projects ✓ 48", "#picp 48", "#snipeclub-auto-bot 48"], FLEET], `${theme}: rows`);
 	}
 	// The chat's back lands on the list with the typed draft still in the (hidden) composer.
-	assert.deepEqual(pick(shot("back-phone-dark-390x844"), { list: true, panel: false, hash: "#sessions?list=1", draft: "KEEP-DRAFT" }),
-		{ list: true, panel: false, hash: "#sessions?list=1", draft: "KEEP-DRAFT" });
+	assert.deepEqual(pick(shot("back-phone-dark-390x844"), { list: true, panel: false, hash: "#sessions?view=you&transcript=1&list=1", draft: "KEEP-DRAFT" }),
+		{ list: true, panel: false, hash: "#sessions?view=you&transcript=1&list=1", draft: "KEEP-DRAFT" });
 	assert.deepEqual(pick(shot("pick-phone-dark-390x844"), { list: true, hash: "", projects: [] }),
 		{ list: true, hash: "#sessions?list=1&project=picp", projects: ["#All projects 48", "#picp ✓ 48", "#snipeclub-auto-bot 48"] }, "a pick keeps the list open");
 	assert.deepEqual(pick(shot("open-phone-dark-390x844"), { list: false, panel: true, tabs: false, hash: "" }),

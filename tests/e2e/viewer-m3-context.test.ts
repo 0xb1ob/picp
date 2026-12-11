@@ -423,15 +423,19 @@ test("M3-context-phone: the context sheet and the Conversations drawer are modal
 	await until(() => (tab.$(".operator-composer textarea") as unknown as { value: string } | null)?.value, (v) => v === "KEEP-DRAFT", "the draft restored");
 	assert.equal(tab.$("dialog"), null, "back in the chat no surface is left from before");
 	assert.equal((tab.$(".operator-composer textarea") as unknown as { value: string }).value, "KEEP-DRAFT", "the draft survives");
-	// Apple v2 screen 15: the bar's back opens the Sessions list under the selection; the drawer above stays.
-	// Negative control: the old back to #overview, or a `list` kept in the screen's key (a remount: a new panel node).
+	// Apple v2 screen 15: the bar's back opens the Sessions list over this chat (view and selection kept); the drawer
+	// stays. Negative control: a back without `view`, or `list` in the screen's key, remounts (a new panel node).
 	const back = tab.$(".session-bar .session-bar-icon[aria-label='Back to Sessions']")!, panel = tab.$(".session-panel");
-	assert.equal(back.getAttribute("href"), "#sessions?list=1&project=atlas");
+	assert.equal(back.getAttribute("href"), `${CHAT}&project=atlas&list=1`);
 	tab.go(back.getAttribute("href")!);
 	await tab.find(".sessions-listing .sessions-list-op");
 	assert.deepEqual([texts(tab, ".sessions-list-project"), texts(tab, ".sessions-list-project[aria-current]"), tab.$(".sessions-list-op")!.getAttribute("href"),
 		tab.$(".session-panel") === panel, (tab.$(".operator-composer textarea") as unknown as { value: string }).value],
-	[["#All projects", "#atlas"], ["#atlas"], "#sessions?view=you&project=atlas", true, "KEEP-DRAFT"], "the list's rows, the pick and Operator's href; the chat kept its mount");
+	[["#All projects", "#atlas"], ["#atlas"], `${CHAT}&project=atlas`, true, "KEEP-DRAFT"], "the list's rows, the pick and Operator's href; the chat kept its mount");
+	// The round trip: Operator on the list returns to the same mounted chat.
+	tab.go(tab.$(".sessions-list-op")!.getAttribute("href")!);
+	await until(() => tab.$(".sessions-listing"), (el) => el === null, "the list to close");
+	assert.equal(tab.$(".session-panel"), panel, "list → Operator keeps the chat's mount");
 });
 
 test("M3-context-css: phone sheet and 317 px drawer; inspector over the chat from 900 px, a 340 px column from 1280 px", { timeout: 120_000 }, async (t) => {
