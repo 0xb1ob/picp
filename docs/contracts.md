@@ -6688,12 +6688,13 @@ the origin must be `https:` with no path) and restart the parent at a quiet poin
 ### Web Push: the dashboard
 
 More → **Notifications** is the only way a device subscribes ([`viewer-app/push.ts`](../viewer-app/push.ts),
-[`viewer-app/components/PushControl.tsx`](../viewer-app/components/PushControl.tsx)). Turn on asks the browser
+[`viewer-app/components/PushControl.tsx`](../viewer-app/components/PushControl.tsx)); its switch turns push on or
+off. Turning on asks the browser
 for permission, registers `/sw.js`, subscribes with the VAPID public key from `/api/push` and stores the
-subscription; a refused store unsubscribes the browser again. Turn off deletes it on the home, then in the
+subscription; a refused store unsubscribes the browser again. Turning off deletes it on the home, then in the
 browser (a failed delete still unsubscribes; the home drops it on its next push with 410). The control
-never offers Turn on where it cannot work, and says why: no HTTPS (with a link to the configured origin),
-iPhone/iPad outside a Home Screen app (Share → Add to Home Screen; Turn on only when `navigator.standalone`
+never offers the switch where it cannot work, and says why: no HTTPS (with a link to the configured origin),
+iPhone/iPad outside a Home Screen app (Share → Add to Home Screen; the switch only when `navigator.standalone`
 or `display-mode: standalone`), no Web Push, push not set up, or notifications blocked.
 
 **Home Screen install** (iOS delivers Web Push only there): a same-origin `/manifest.webmanifest`

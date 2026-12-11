@@ -1,0 +1,1 @@
+- Viewer: More follows the Apple v2 design (screens 06, 18): inset grouped lists with icon tiles and chevrons, Overview and Decisions (with its count) on the phone only, a Push switch and a Send row for the test notification, and "Updated HH:MM".
