@@ -433,12 +433,13 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const worker=data.selected === "workers" ? [...data.workers,...data.done_workers ?? []].find(w=>w.id === data.session_id) : undefined;
  const jobId=worker ? worker.job_id ?? worker.id : null, job=useAboutJob(jobId);
  const [about,setAbout]=useState<"panel" | "sheet" | null>(()=>narrow() ? null : "panel");
+ // Like the context inspector: only an open About watches 900 px, and crossing it closes the panel or sheet.
  useEffect(()=>{
-  if(typeof matchMedia !== "function") return;
-  const query=matchMedia("(min-width: 900px)"), change=()=>setAbout(query.matches ? "panel" : null);
+  if(!about || typeof matchMedia !== "function") return;
+  const query=matchMedia("(min-width: 900px)"), change=()=>setAbout(null);
   query.addEventListener("change",change);
   return ()=>query.removeEventListener("change",change);
- },[]);
+ },[about]);
  const first=worker && !data.truncated ? data.entries.find(isBubble) : undefined, brief=first?.who === "Parent" ? first.id : undefined;
  const name=data.selected === "you" && data.transcript === true ? "Operator" : worker && job.data?.job.title || data.title;
  const state=headerState(data,control?.status,history,job.data?.job);
