@@ -224,6 +224,39 @@ test("S04: moved heads use complete deltas and patch-equivalent rebases reuse on
 	assert.ok(complete.requests.length > 0);
 });
 
+// S6 (cp-56l7): a continuation's first review is a delta from its bind head; the source's review on that head, when there is
+//   one, is its prior verdict, and the brief names the source either way. A bound_pr without `continues` gets no delta.
+test("S06 continuation: a continued branch's first review is a delta from the bind head", { timeout: 180_000 }, async (t) => {
+	for (const mode of ["reviewed source", "unreviewed source", "not continued"] as const) await t.test(mode, async (t) => {
+		const s = await stack(t);
+		const source = await s.seed({ "src/a.ts": "export const a = 1;\n" });
+		const bindHead = s.repo.head(source);
+		if (mode === "reviewed source") await s.review(source, { reasons: ["source finding"] });
+		const job = "cp-s06-continued";
+		await s.post.fleet.add({ ...s.post.fleet.require(source), job_id: job,
+			bound_pr: { number: 1, url: "https://github.com/example/demo/pull/1", base: s.repo.branch, head_sha: bindHead, ...(mode === "not continued" ? {} : { continues: source }) } });
+		s.repo.git("checkout", "--quiet", source);
+		s.repo.write("src/fix.ts", "export const fixed = true;\n");
+		s.repo.commitAll("fix");
+		s.repo.git("push", "--quiet", "origin", source);
+		s.repo.git("checkout", "--quiet", s.repo.branch);
+		const result = await s.review(job);
+		if (mode === "not continued") return assert.equal(result.verdict.delta_from, undefined);
+		assert.equal(result.verdict.delta_from, bindHead);
+		const delta = readFileSync(join(result.scratch, "diff.md"), "utf8");
+		assert.match(delta, /src\/fix\.ts/);
+		assert.doesNotMatch(delta, /src\/a\.ts/);
+		assert.match(readFileSync(join(result.scratch, "full-diff.md"), "utf8"), /src\/a\.ts/);
+		const brief = readFileSync(join(result.run, "brief.md"), "utf8");
+		assert.ok(brief.includes(`This branch continues ${source}: commits before ${bindHead} are not this job's work.`), brief);
+		if (mode === "reviewed source") assert.match(readFileSync(join(result.scratch, "prior-verdict.json"), "utf8"), /source finding/);
+		else {
+			assert.equal(existsSync(join(result.scratch, "prior-verdict.json")), false);
+			assert.ok(brief.includes(`delta review since ${bindHead}, the head this job was bound to`), brief);
+		}
+	});
+});
+
 test("S04: review flags remain reported while blocking findings surface when the implementer is gone", { timeout: 120_000 }, async (t) => {
 	const s = await stack(t);
 	const flagged = await s.seed({ "migration.sql": "DROP TABLE users;\n" });

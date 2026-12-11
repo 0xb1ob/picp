@@ -375,17 +375,19 @@ test("landing S14: unsafe existing PRs refuse before leasing or contacting a wor
 test("landing S14: binding an existing PR checks forge facts and preserves checkout history", { skip: SKIP, timeout: 240_000 }, async (t) => {
 	for (const mode of ["absent", "behind", "diverged", "other-worktree", "moved", "held-holder", "failed-holder", "done-holder", "own-failed", "wrong-url", "moved-report"]) await t.test(mode, async (t) => {
 		const s = await startStack(t, { github: true });
-		s.repo.git("switch", "-c", "feat");
+		// The bound head is a ledger job's branch (its id): only those bind.
+		const feat = (await s.post.ledger().create({ title: `bound source ${mode}`, project: "demo", kind: "ship", delivery: "pr" })).id;
+		s.repo.git("switch", "-c", feat);
 		s.repo.write("a.txt", "one\n");
 		const c1 = s.repo.commitAll("one");
 		s.repo.write("a.txt", "two\n");
 		const c2 = s.repo.commitAll("two");
-		s.repo.git("push", "origin", "feat");
+		s.repo.git("push", "origin", feat);
 		const clone = s.post.registry.pathOf("demo");
 		git(clone, "fetch", "origin");
 		let local: string | undefined;
 		if (mode !== "absent" && mode !== "moved") {
-			git(clone, "switch", "-c", "feat", c1);
+			git(clone, "switch", "-c", feat, c1);
 			if (mode === "diverged") {
 				writeFileSync(join(clone, "local.txt"), "keep this commit\n");
 				git(clone, "add", "local.txt");
@@ -394,24 +396,24 @@ test("landing S14: binding an existing PR checks forge facts and preserves check
 			}
 			git(clone, "switch", "main");
 		}
-		if (mode === "other-worktree") git(clone, "worktree", "add", join(s.home, "other"), "feat");
+		if (mode === "other-worktree") git(clone, "worktree", "add", join(s.home, "other"), feat);
 		const job = await s.post.ledger().create({ title: `bound checkout ${mode}`, project: "demo", kind: "ship", delivery: "pr" });
 		const url = "https://github.com/example/demo/pull/169";
-		const view = { number: 169, url, state: "OPEN", isDraft: mode === "absent", isCrossRepository: false, headRefName: "feat", headRefOid: mode === "moved" ? c1 : c2, baseRefName: "main" };
+		const view = { number: 169, url, state: "OPEN", isDraft: mode === "absent", isCrossRepository: false, headRefName: feat, headRefOid: mode === "moved" ? c1 : c2, baseRefName: "main" };
 		s.setGh({ routes: [{ match: "pr view 169", replies: mode === "moved-report" ? [json(view), json({ ...view, headRefName: "someone-else" })] : [json(view)] }] });
 		const script = `bound-${mode}`;
-		const model = s.provider.addScript(script, [{ kind: "tool_calls", calls: [{ name: "report_result", args: { job_id: job.id, kind: "ship", status: "done", summary: "Bound PR ready.", branch: "feat", pr_url: mode === "wrong-url" ? url.replace("169", "170") : url, head_sha: c2 } }] }, { kind: "text", text: "standing by" }], { onExhausted: "repeat" });
+		const model = s.provider.addScript(script, [{ kind: "tool_calls", calls: [{ name: "report_result", args: { job_id: job.id, kind: "ship", status: "done", summary: "Bound PR ready.", branch: feat, pr_url: mode === "wrong-url" ? url.replace("169", "170") : url, head_sha: c2 } }] }, { kind: "text", text: "standing by" }], { onExhausted: "repeat" });
 		s.agentDir.writeModels(s.provider);
 		routeNamed(s.home, [model]);
 		const dispatch = () => s.post.dispatch({ jobId: job.id, task: "Finish the bound PR.", pr: mode === "absent" ? "https://github.com/EXAMPLE/Demo/pull/169" : "#169", model, fetch: false });
 		if (mode === "own-failed") {
-			const old = await s.seed("old own branch", { branch: "feat" });
+			const old = await s.seed("old own branch", { branch: feat });
 			const record = s.post.fleet.require(old.jobId);
 			await s.post.fleet.patch(old.jobId, { phase: "done", branch: "unrelated-legacy" });
 			await s.post.fleet.add({ ...record, job_id: job.id, phase: "failed", failure: { class: "crash", message: "Legacy worker crash.", at: isoTimestamp() } });
 		}
 		if (mode.endsWith("-holder")) {
-			const holder = await s.seed("legacy branch holder", { branch: "feat" });
+			const holder = await s.seed("legacy branch holder", { branch: feat });
 			if (mode === "failed-holder") await s.post.fleet.patch(holder.jobId, { phase: "failed", failure: { class: "crash", message: "Legacy worker crash.", at: isoTimestamp() } });
 			if (mode === "done-holder") await s.post.fleet.patch(holder.jobId, { phase: "done" });
 			if (mode !== "done-holder") {
@@ -427,17 +429,17 @@ test("landing S14: binding an existing PR checks forge facts and preserves check
 		}
 		assert.equal((await dispatch()).receipt, "accepted");
 		let record = s.post.fleet.require(job.id);
-		assert.equal(record?.branch, "feat");
+		assert.equal(record?.branch, feat);
 		assert.equal(git(record!.worktree, "rev-parse", "HEAD"), c2);
-		assert.equal(git(record!.worktree, "rev-parse", "--abbrev-ref", "HEAD"), "feat");
-		if (mode === "absent") assert.equal(git(record!.worktree, "rev-parse", "--abbrev-ref", "feat@{upstream}"), "origin/feat");
+		assert.equal(git(record!.worktree, "rev-parse", "--abbrev-ref", "HEAD"), feat);
+		if (mode === "absent") assert.equal(git(record!.worktree, "rev-parse", "--abbrev-ref", `${feat}@{upstream}`), `origin/${feat}`);
 		if (local) {
 			const refs = git(record!.worktree, "for-each-ref", "--format=%(objectname)", `refs/cp-salvage/${job.id}/`);
 			assert.equal(refs, local);
 		}
 		record = (await waitFor(() => s.post.fleet.get(job.id), (row) => row?.phase === "held" || row?.envelope_correction !== undefined, { timeoutMs: 90_000, what: "bound worker report resolved" }))!;
 		if (mode === "wrong-url" || mode === "moved-report") {
-			assert.match(record.envelope_correction?.reason ?? "", mode === "wrong-url" ? /not the bound PR/ : /"someone-else", not this job's branch "feat"/);
+			assert.match(record.envelope_correction?.reason ?? "", mode === "wrong-url" ? /not the bound PR/ : new RegExp(`"someone-else", not this job's branch "${feat}"`));
 			assert.equal(record.reported_at, undefined);
 			assert.equal(record.phase, "waiting");
 			assert.ok(s.ghCalls().every((call) => !call.startsWith("pr list")));
@@ -447,7 +449,7 @@ test("landing S14: binding an existing PR checks forge facts and preserves check
 		assert.equal(readRunEvents(s.home, job.id).filter((event) => ["pr_url_corrected", "pr_url_unverified"].includes(event.type)).length, 0);
 		assert.equal(record.receipts?.find((receipt) => receipt.kind === "pr")?.url, url);
 		const prompt = JSON.stringify(s.provider.requests(script)[0]!.body);
-		assert.ok(prompt.includes(`Bound to ${url} (${mode === "absent" ? "draft" : "open"}), head feat at ${c2.slice(0, 12)}, base main`));
+		assert.ok(prompt.includes(`Bound to ${url} (${mode === "absent" ? "draft" : "open"}), head ${feat} at ${c2.slice(0, 12)}, base main`));
 		for (const text of ["Bound to", "do not open a PR", "merging origin/main into it, never by rebase", "push fast-forward only", "never rewrite or drop existing commits"]) assert.ok(prompt.includes(text), text);
 		assert.ok(s.ghCalls().filter((call) => call.startsWith("pr view")).every((call) => call.startsWith("pr view 169 --repo example/demo")));
 		assert.ok(s.ghCalls().every((call) => !call.startsWith("pr list")));

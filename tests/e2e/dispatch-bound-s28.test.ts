@@ -10,10 +10,11 @@ import { json, startStack } from "./landing-helpers.ts";
 for (const [kind, title] of [["queue", "S28: queued bound PR replays onto its existing branch"], ["armed", "S28: armed bound PR replays onto its existing branch"]] as const) {
 	test(title, { skip: !treehouseAvailable(), timeout: 120_000 }, async (t) => {
 		const f = await startStack(t, { github: true });
-		git(f.repo.path, "branch", "bound-head");
-		git(f.repo.path, "push", "origin", "bound-head");
-		const head = git(f.repo.path, "rev-parse", "bound-head");
-		f.setGh({ routes: [{ match: "pr view 169", replies: [json({ number: 169, url: "https://github.com/example/demo/pull/169", state: "OPEN", isDraft: true, isCrossRepository: false, headRefName: "bound-head", headRefOid: head, baseRefName: "main" })] }] });
+		const bound = (await f.post.ledger().create({ title: "bound source", project: "demo", kind: "ship", delivery: "pr" })).id;
+		git(f.repo.path, "branch", bound);
+		git(f.repo.path, "push", "origin", bound);
+		const head = git(f.repo.path, "rev-parse", bound);
+		f.setGh({ routes: [{ match: "pr view 169", replies: [json({ number: 169, url: "https://github.com/example/demo/pull/169", state: "OPEN", isDraft: true, isCrossRepository: false, headRefName: bound, headRefOid: head, baseRefName: "main" })] }] });
 		const job = await f.post.ledger().create({ title: "finish bound PR", project: "demo", kind: "ship", delivery: "pr" });
 		const worker = f.provider.addScript(`bound-${kind}-worker`, [{ kind: "hang" }]);
 		const parent = f.provider.addScript(`bound-${kind}-parent`, [{ kind: "text", text: "observed startup" }], { onExhausted: "repeat" });
@@ -26,13 +27,13 @@ for (const [kind, title] of [["queue", "S28: queued bound PR replays onto its ex
 		t.after(() => child.close());
 		await child.prompt("inspect the replayed bound PR");
 		const record = await waitFor(() => readFleet(f.home).jobs.find((entry) => entry.job_id === job.id), (entry) => entry?.worker !== undefined, { timeoutMs: 60_000, what: "bound replay reaches worker" });
-		assert.equal(record?.branch, "bound-head");
+		assert.equal(record?.branch, bound);
 		assert.equal(record?.bound_pr?.number, 169);
 		const binding = JSON.parse(readFileSync(join(f.home, LAYOUT.runs, job.id, "repair-binding.json"), "utf8"));
-		assert.deepEqual([binding.repo, binding.number, binding.head, binding.headSha], ["example/demo", 169, "bound-head", head]);
+		assert.deepEqual([binding.repo, binding.number, binding.head, binding.headSha], ["example/demo", 169, bound, head]);
 		const routed = readRunEvents(f.home, job.id).findLast((event) => event.type === "routing_resolved")?.payload as Record<string, unknown>;
 		assert.deepEqual([routed.source, routed.model], ["override", worker], "the replayed request's model stays the explicit override");
-		assert.equal(git(record!.worktree, "branch", "--show-current"), "bound-head");
+		assert.equal(git(record!.worktree, "branch", "--show-current"), bound);
 		await waitFor(() => JSON.parse(readFileSync(file, "utf8")).entries, (entries: unknown[]) => entries.length === 0, { timeoutMs: 30_000, what: "replayed entry removed" });
 		await child.close();
 	});
