@@ -1,0 +1,1 @@
+- Sessions: in an Operator reply, the text after a line reading exactly `Details:` folds into a closed "Details" disclosure per `[project]` section; your own messages, the live reply and job transcripts never fold.
