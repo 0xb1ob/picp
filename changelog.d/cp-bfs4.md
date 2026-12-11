@@ -1,0 +1,1 @@
+- Native Claude workers now auto-compact at 250K context tokens, as pi workers do (`CLAUDE_CODE_AUTO_COMPACT_WINDOW` = threshold + 33000); `CP_NATIVE_COMPACT_AT_TOKENS` overrides it. The parent and operator are unchanged.
