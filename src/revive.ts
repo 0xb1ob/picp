@@ -42,7 +42,7 @@ import { projectBaseBranch } from "./forge-runtime.ts";
 import type { NativeDriver } from "./worker-driver.ts";
 import { type FleetStore, isPidAlive } from "./fleet.ts";
 import { loadProfile } from "./profiles.ts";
-import { recordedPrReentry } from "./pr-bind.ts";
+import { prepareBoundHooks, recordedPrReentry } from "./pr-bind.ts";
 import { type ModelProbe, RoutingError } from "./routing.ts";
 import { relaunchRoute, type RelaunchRoute } from "./reroute.ts";
 import { readEventLog } from "./run-artifacts.ts";
@@ -646,6 +646,10 @@ export class Reviver {
 			if (!record.worker.driver && siblings.note) writeSiblingsNote(this.#options.home, jobId, siblings.note);
 			// C8 (c): the list travels by file, so a large dirty tree cannot overflow the spawn's env (E2BIG).
 			const unreviewedFile = record.worker.driver ? writeNativeUnreviewed(this.#options.runs.open(jobId).runDir, plan.unreviewedChanges) : undefined;
+			// A bound pi worker keeps its push guard; `bound-pushes` already holds what it pushed.
+			const bound = record.bound_pr?.head_sha && !record.worker.driver
+				? await prepareBoundHooks(this.#options.git ?? defaultGit, record.worktree, this.#options.runs.open(jobId).runDir, record.branch, record.bound_pr.head_sha, false) : {};
+			const piEnv = { ...siblings.env, ...bound };
 			await this.#options.manager.ready();
 			managed = observeNative(this.#options.home, this.#options.manager.spawn({
 				identity: {
@@ -663,7 +667,7 @@ export class Reviver {
 				sessionFile: plan.session_file,
 				// N3c: a native job respawns its native worker, which resumes the recorded Claude session.
 				...(record.worker.driver ? { driver: record.worker.driver as NativeDriver, extraEnv: { CP_NATIVE_RESUME: "1", ...(unreviewedFile ? { [NATIVE_UNREVIEWED_FILE_ENV]: unreviewedFile } : {}), ...nativeThinkingEnv(plan.thinking), ...nativeBaseEnv(nativeReviveBase(record.bound_pr?.base, record.worker.session_file, () => projectBaseBranch(this.#options.home, record.project))), ...siblings.env } }
-					: Object.keys(siblings.env).length ? { extraEnv: siblings.env } : {}),
+					: Object.keys(piEnv).length ? { extraEnv: piEnv } : {}),
 				// No `brief`: a revived pi worker resumes idle. `report_result` stays
 				// write-once (worker-reporter), so nothing here can double-report.
 			}));

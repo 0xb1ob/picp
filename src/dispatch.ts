@@ -79,7 +79,7 @@ import { ScriptDispatcher, type ScriptDispatchResult, type ScriptPreview } from 
 import { cleanupCreatedJobBranch, lastLine } from "./job-branch-cleanup.ts";
 import { resolveJobSkills, skillsBriefNote } from "./job-skills.ts";
 import type { ResolvedSkill } from "./viewer/skill-catalog.ts";
-import { assertBranchFree, type BindPrInput, bindFromOrigin, type BoundPrFacts, boundPrNote, checkoutBoundBranch } from "./pr-bind.ts";
+import { assertBranchFree, type BindPrInput, bindFromOrigin, type BoundPrFacts, boundPrNote, boundSource, checkoutBoundBranch, prepareBoundHooks } from "./pr-bind.ts";
 import { saveRepairBinding } from "./repair-binding.ts";
 import { atomicWriteJson } from "./json-store.ts";
 import { assertResourcesFree, OPS_PROFILE_NAME, opsRequest } from "./ops-jobs.ts";
@@ -458,6 +458,7 @@ export class Dispatcher {
 		const bound = request.pr ? await (options.bindPr ?? bindFromOrigin((p) => options.registry.originUrl(p)))({ ref: request.pr, project: labels.project, clone, base }) : undefined;
 		if (bound && before && bound.number !== before.number) throw new DispatchError(`${issue.id} was bound to ${before.url}, not ${bound.url}; re-dispatch it with pr ${before.number}`);
 		if (bound) assertBranchFree(options.fleet.read().jobs, issue.id, bound.head);
+		const continues = bound ? boundSource(options.ledger.read().jobs, labels.project, bound.head, issue.id) : undefined;
 		assertResourcesFree(issue, options.fleet.read().jobs, options.ledger.read().jobs);
 		const branch = bound?.head ?? issue.id;
 
@@ -480,6 +481,10 @@ export class Dispatcher {
 				[...(request.attachments ?? []), ...(request.taskFile ? [request.taskFile] : [])]);
 			boundCheckedOut = bound !== undefined; // set first: a half-done checkout is detached too
 			const salvaged = bound ? (await checkoutBoundBranch({ git: options.git ?? defaultGit, worktree: lease.path, jobId: issue.id, head: bound.head, headSha: bound.headSha, now: now() })).salvaged : undefined;
+			const runDir = join(options.home, paths.runDir(issue.id));
+			mkdirSync(runDir, { recursive: true });
+			// Native drivers guard their own pushes (verifyRepair); a pi worker's git gets the bound pre-push hook.
+			const boundEnv = bound && (!routing.driver || routing.driver === "pi") ? await prepareBoundHooks(options.git ?? defaultGit, lease.path, runDir, bound.head, bound.headSha, true) : {};
 			if (!bound) {
 				await this.#createJobBranch(lease.path, issue.id, base);
 				branchCreatedHere = true;
@@ -491,7 +496,7 @@ export class Dispatcher {
 				model: routing.model,
 				worktree: lease.path,
 				fetch: false,
-				base,
+				base, ...(bound ? { pr: true } : {}),
 			});
 			// The job's own worktree, on the job's own branch, is not "occupied".
 			const blocking = post.findings.filter(
@@ -517,8 +522,6 @@ export class Dispatcher {
 				...(request.foreignCi ? { foreignCi: request.foreignCi } : {}) });
 			const boundNote = bound ? `\n\n> ${boundPrNote(bound)}\n` : "";
 			const originalTask = task.forInference + references + boundNote + continuityNote;
-			const runDir = join(options.home, paths.runDir(issue.id));
-			mkdirSync(runDir, { recursive: true });
 			if (kind === "ship" && delivery === "pr") saveRepairBinding(runDir, bound ?? null);
 			if (kind === "ship") atomicWriteJson(join(options.home, paths.requiredCommandsFile(issue.id)), required);
 			const artifactPath = join(options.home, paths.artifactDir(issue.id), delivery === "board" ? "board.json" : "report.md");
@@ -568,7 +571,7 @@ export class Dispatcher {
 				sessionName: issue.id,
 				...(skills.length ? { skills: skills.map((s) => s.dir) } : {}),
 				admit: () => void (operatorPick = admitOperatorPick(options.home, request, options.fleet.get(issue.id), now())),
-				...withEnv(nativeSpawn(routing, bound?.base ?? base), siblings.env),
+				...withEnv(nativeSpawn(routing, bound?.base ?? base), { ...siblings.env, ...boundEnv }),
 			}));
 			recorder.markSpawned({
 				pid: managed.worker.pid,
@@ -586,7 +589,7 @@ export class Dispatcher {
 				});
 			}
 			recorder.cp("checkpoint_captured", checkpoint);
-			if (bound) recorder.cp("pr_bound", { number: bound.number, url: bound.url, head: bound.head, head_sha: bound.headSha, ...(salvaged ? { salvaged } : {}) });
+			if (bound) recorder.cp("pr_bound", { number: bound.number, url: bound.url, head: bound.head, head_sha: bound.headSha, ...(continues ? { continues } : {}), ...(salvaged ? { salvaged } : {}) });
 			recorder.cp("deps_prepared", { outcome: deps.outcome, detail: deps.detail });
 			recorder.cp("original_task_frozen", {
 				path: paths.originalTaskFile(issue.id),
@@ -640,7 +643,7 @@ export class Dispatcher {
 				...("ref" in checkpoint ? { checkpoint_ref: checkpoint.ref } : {}),
 				...scheduleRecord(issue.labels),
 				branch,
-				...(bound ? { bound_pr: { number: bound.number, url: bound.url, base: bound.base } } : {}),
+				...(bound ? { bound_pr: { number: bound.number, url: bound.url, base: bound.base, head_sha: bound.headSha, ...(continues ? { continues } : {}) } } : {}),
 				dispatched_at: isoTimestamp(now()), ...(request.queuedAt ? { queued_at: request.queuedAt } : {}),
 				usage: EMPTY_USAGE,
 				budget: managed.plan.budget,
@@ -672,7 +675,7 @@ export class Dispatcher {
 			await options.ledger.claim(issue.id, issue.id, { dispatch: true }).then(() => options.intake?.intake(issue.id).catch(() => undefined), async (error) => { await options.fleet.remove(issue.id); throw error; });
 			return {
 				job_id: issue.id,
-				...(mandateId ? { mandate_id: mandateId } : {}), ...(continuation ? { continuation: continuation.limits } : {}),
+				...(mandateId ? { mandate_id: mandateId } : {}), ...(continuation ? { continuation: continuation.limits } : {}), ...(continues ? { continues } : {}),
 				worker: issue.id,
 				worktree: lease.path,
 				branch,

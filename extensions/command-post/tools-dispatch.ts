@@ -112,7 +112,8 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 				Type.String({
 					description:
 						"Bind this ship/delivery:pr job to an existing open, same-repo PR (number or url): the worker pushes to that PR's head branch; " +
-						"closed/merged/fork PRs and branches another job holds are refused. Ignored by dry_run.",
+						"closed/merged/fork PRs, a head no ledger job of this project created, main/default/protected heads and branches a live job holds are refused; " +
+						"binding a finished (done or awaiting_merge) job's branch records continues:<job>; pushes stay fast-forward from the recorded head. Ignored by dry_run.",
 				}),
 			),
 			task: Type.Optional(Type.String({ description: "The task text substituted into the worker's brief" })),

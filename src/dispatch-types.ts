@@ -57,6 +57,8 @@ export interface DispatchResult {
 	mandate_id?: string;
 	/** A committed continuation's admission: successor scope, remaining original budget, deadline versus expiry. */
 	continuation?: string;
+	/** `cp_dispatch pr`: the other ledger job that created the bound branch. */
+	continues?: string;
 	worker: string;
 	worktree: string;
 	branch: string;
