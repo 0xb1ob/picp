@@ -622,7 +622,10 @@ span the whole row, with `overflow-wrap: anywhere`.
 30 s clock bucket, so server clocks move and a missed source is at most 30 s stale; an unknown top-level state entry
 changes every view. At idle only a `: hb` comment flows, every 25 s. There are no replay IDs. Backpressure merges
 changes into one frame on drain; close/error clear the timers once. Unknown views fail closed. The old `?id=`
-HTML transcript stream returns 404; Sessions refetches its JSON projection.
+HTML transcript stream returns 404; Sessions refetches its JSON projection. A stream that names `sessions`, read under
+`--require-tailnet` or by a paired device, also carries `event: reply` with `data:` the operator bridge's
+`{text, since}` or `null`. It is sent once the bridge accepts the watch and then on each change, and never written to
+disk.
 
 Overview and More own one shared resource. GETs coalesce to at most one trailing
 request; generation checks and aborts reject obsolete responses. Hidden tabs
@@ -955,9 +958,11 @@ an unreadable status says so, an older file is "Historical transcript"), then th
 While busy, one muted line directly above the composer field shows three animated dots, `Using <tool>: <action>` from
 the status `activity` (`Working` between tools) and its elapsed `9s` or `1m 5s`, ticking on its own; the header keeps
 only the Working dot and word.
-the parent and workers keep their recorded phase. While busy, the Operator transcript re-reads `/api/operator/control`
-every second and shows its `reply` as a provisional Operator bubble; it goes once the recorded reply carries the same
-text or the session is idle. The file picker and *Tools N* sit in the ⋮ menu. The composer is
+the parent and workers keep their recorded phase. The Operator transcript shows the session's `reply` as a provisional
+Operator bubble, pushed as `event: reply` on its `/api/stream`. It re-reads `/api/operator/control` every second only
+while no reply frame has arrived on an open stream (a quick tunnel, a lost stream, an older bridge), and once after
+each cleared reply. The bubble goes once the recorded reply carries the same text or the session is idle. The file
+picker and *Tools N* sit in the ⋮ menu. The composer is
 one rounded box at 900 px and up: the field over the paperclip (disabled, its title saying why, while the session
 takes no attachments), `Options ▾` (the session file) and the round send; below 900 px one row. The chat offers no
 quick-reply chips for an open ask (cp-dashboard-no-ask-chips-lkq9): its card is one bubble ("open, answer in Context") and

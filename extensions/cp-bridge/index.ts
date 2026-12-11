@@ -372,7 +372,7 @@ export default function (pi: ExtensionAPI): void {
 		const message = (event as { message?: unknown }).message;
 		consumer.ack(message); // cp-6fyl I3: the relay is in context now
 		observe([message]);
-		control?.observe(message);
+		control?.replyUpdated(""); control?.observe(message); // a new message starts a new live reply
 		guarded("answering a detected card", () => askGuard.userMessage(message, operatorAsks));
 		guarded("turn binding", () => turnBinding.userMessage(message));
 	});

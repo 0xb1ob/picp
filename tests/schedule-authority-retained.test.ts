@@ -228,11 +228,11 @@ test("#321: a legacy schedule fire grant or schedule run still gates a keyword-o
  const plain = await ledger.create({title:"plain",project:"demo",kind:"ship",delivery:"pr"});
  assert.equal(gate(plain.id).risk,"low","control: the fixture's operator-chat grant warns instead of gating");
  assert.equal(mandates.selection("dispatch",{jobId:"cp-member",project:"demo",kind:"ship"}),undefined);
- assert.deepEqual(gate("cp-member"),{risk:"high",evidence:"risk source: classify (word: delete)"},"schedule run, no selected grant");
+ assert.deepEqual(gate("cp-member"),{risk:"high",evidence:'risk source: classify (word: delete in "Delete it")'},"schedule run, no selected grant");
  const fire = mandates.issue({projects:["demo"],objective:"fired",expiry:isoTimestamp(new Date(Date.now()+3_600_000)),spend_cap:{usd:5,tokens:500},job_cap:2,ask_on:["risk:high"],schedule_grant:true,
   schedule_fire:{schedule_id:"sch-f1e000",seed_mandate_id:"md-123456",fired_at:at,approval:{operator_quote:"Run it",decided_by:"operator-quote",approved_at:at},trigger:{via:"cron",slot:at,missed:false}}});
  writeFileSync(`${home.path}/${LAYOUT.state}/schedules.json`,JSON.stringify({schema_version:1,schedules:[{id:"sch-f1e000",name:"fired",project:"demo",mandate_id:fire.id,trigger:{type:"manual"},job:{title:"fired",kind:"ship",delivery:"pr"},enabled:true,created_at:at}]}));
  const fired = await ledger.create({title:"fired",project:"demo",kind:"ship",delivery:"pr",labels:["schedule:sch-f1e000"]});
  assert.equal(mandates.selection("dispatch",{jobId:fired.id,project:"demo",kind:"ship"})?.grant.id,fire.id);
- assert.deepEqual(gate(fired.id),{risk:"high",evidence:"risk source: classify (word: delete)"},"schedule fire grant");
+ assert.deepEqual(gate(fired.id),{risk:"high",evidence:'risk source: classify (word: delete in "Delete it")'},"schedule fire grant");
 });

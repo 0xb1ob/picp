@@ -74,7 +74,9 @@ test("P8e script gates: a risk:high script is only previewed under ask_on and re
  const preview = await post.previewDispatch({ jobId: job.id });
  assert.equal(preview.mandate_gate, "would ask: risk:high");
  assert.equal(preview.mandate_id, post.mandates.list()[0]!.id);
- await assert.rejects(post.dispatch({ jobId: job.id }), /risk:high under ask_on/);
+ const source = /risk source: classify \(word: credentials, production in "rotate production credentials"\)/;
+ assert.match(preview.mandate_gate_reason ?? "", new RegExp(`^${source.source}$`));
+ await assert.rejects(post.dispatch({ jobId: job.id }), new RegExp(`risk:high under ask_on — refused before dispatch; .*; ${source.source}`));
  assert.deepEqual([post.fleet.get(job.id), branches(job.id)], [undefined, ""], "no record, no branch");
 
  // cp-7re9: the deny list is added after the grant (it would refuse the issue itself) and refuses before the risk gate.

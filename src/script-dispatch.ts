@@ -9,7 +9,7 @@ import type { LeaseManager } from "./leases.ts";
 import type { MandateStore } from "./mandate.ts";
 import { scheduleRecord } from "./mandate-accounting.ts";
 import { assertPipelineProjectionReady, resolveRoutingInputs } from "./pipeline.ts";
-import { riskField } from "./risk-warning.ts";
+import { classifyEvidence, riskField } from "./risk-warning.ts";
 import { formatPreflight, type Preflight } from "./preflight.ts";
 import type { RunRegistry } from "./runs.ts";
 import { resolveScriptFile, runScript } from "./script-runner.ts";
@@ -39,6 +39,8 @@ export interface ScriptPreview {
 	wall_clock_seconds: number;
 	blockers?: string[];
 	mandate_gate?: string;
+	/** Why the gate would ask: the risk-source evidence. */
+	mandate_gate_reason?: string;
 }
 
 export interface ScriptDispatchResult {
@@ -61,6 +63,9 @@ export function assertScriptRequest(request: DispatchRequest): void {
 		throw new DispatchError(`${request.jobId}: wall clock cap must be positive`);
 	}
 }
+
+const scriptRiskSource = (text: string, inputs: ReturnType<typeof resolveRoutingInputs>): string =>
+	inputs.provenance.risk === "inferred" ? classifyEvidence(text) : `risk source: ${inputs.provenance.risk}`;
 
 function git(cwd: string, args: readonly string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
 	return new Promise((resolve) => {
@@ -97,7 +102,7 @@ export class ScriptDispatcher {
 			script_path: issue.script.path,
 			wall_clock_seconds: this.#bounds(request).wall_clock_seconds,
 			...(blockers.length ? { blockers } : {}),
-			...(this.options.mandates?.wouldAskRiskHigh(job, inputs.risk, this.options.fleet.read().jobs) ? { mandate_gate: "would ask: risk:high" } : {}),
+			...(this.options.mandates?.wouldAskRiskHigh(job, inputs.risk, this.options.fleet.read().jobs) ? { mandate_gate: "would ask: risk:high", mandate_gate_reason: scriptRiskSource(text, inputs) } : {}),
 		};
 	}
 
@@ -129,7 +134,7 @@ export class ScriptDispatcher {
 		if (pre.status !== "ok" || !pre.clone || !pre.base) throw new DispatchError(`preflight refused ${issue.id}:\n${formatPreflight(pre)}`, pre);
 		let mandateId: string | undefined;
 		try {
-			const permission = await mandates?.assertDispatchAllowed({ jobId: issue.id, project: labels.project, kind: "ship", pathHints: [scriptPath], risk: inputs.risk, evidence: inputs.reasons, script: true }, fleet.read().jobs);
+			const permission = await mandates?.assertDispatchAllowed({ jobId: issue.id, project: labels.project, kind: "ship", pathHints: [scriptPath], risk: inputs.risk, evidence: [...inputs.reasons, scriptRiskSource(text, inputs)], script: true }, fleet.read().jobs);
 			mandateId = permission?.selected?.id;
 		} catch (error) {
 			throw new DispatchError(error instanceof Error ? error.message : String(error));

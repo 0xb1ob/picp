@@ -8,8 +8,9 @@ const frame = (views: readonly ViewName[]) => `event: refresh\ndata: ${JSON.stri
 /**
  * A read-only change stream: on open one `refresh` naming every view in `views`, then one per change naming only the
  * changed ones; a client that stops reading gets the merged set once on drain. At idle only `: hb` comments flow.
+ * With `replies`, also one `reply` frame per change of its value (the latest only, once a slow client drains).
  */
-export function refreshStream(req: IncomingMessage, res: ServerResponse, views: readonly ViewName[], feed: ChangeFeed, stillValid?: () => boolean): void {
+export function refreshStream(req: IncomingMessage, res: ServerResponse, views: readonly ViewName[], feed: ChangeFeed, stillValid?: () => boolean, replies?: (push: (reply: unknown) => void) => () => void): void {
  res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", connection: "keep-alive" });
  if (req.method === "HEAD") { res.end(); return; }
  let ready = res.write(`retry: 2000\n\n${frame(views)}`);
@@ -20,18 +21,30 @@ export function refreshStream(req: IncomingMessage, res: ServerResponse, views: 
   const changed = views.filter((view) => pending.has(view));
   pending.clear(); ready = res.write(frame(changed));
  };
- const drain = () => { ready = true; flush(); };
- let unsubscribe = () => {}, heartbeat: ReturnType<typeof setInterval> | undefined, validity: ReturnType<typeof setInterval> | undefined;
+ // shortcut: each frame carries the whole reply (≤16,000 chars); send appends if tunnel bytes matter.
+ let reply: string | undefined, replyDue = false;
+ const writeReply = () => {
+  if (closed || !ready || !replyDue) return;
+  replyDue = false; ready = res.write(`event: reply\ndata: ${reply}\n\n`);
+ };
+ const drain = () => { ready = true; flush(); writeReply(); };
+ let unsubscribe = () => {}, unwatch = () => {}, heartbeat: ReturnType<typeof setInterval> | undefined, validity: ReturnType<typeof setInterval> | undefined;
  const stop = () => {
   if (closed) return;
-  closed = true; active--; clearInterval(heartbeat); clearInterval(validity); unsubscribe();
+  closed = true; active--; clearInterval(heartbeat); clearInterval(validity); unsubscribe(); unwatch();
   res.off("drain", drain); req.off("close", stop);
   // A response can emit an error after close; stop remains an idempotent sink.
  };
  active++;
  req.on("close", stop); res.on("error", stop); res.on("drain", drain);
  // A throwing first source read ends this stream; the client's EventSource retries after `retry`.
- try { unsubscribe = feed(views, (changed) => { for (const view of changed) pending.add(view); flush(); }); } catch { stop(); res.end(); return; }
+ try { unsubscribe = feed(views, (changed) => { for (const view of changed) pending.add(view); flush(); });
+  unwatch = replies?.((value) => {
+   const json = JSON.stringify(value ?? null);
+   if (json === reply) return;
+   reply = json; replyDue = true; writeReply();
+  }) ?? unwatch;
+ } catch { stop(); res.end(); return; }
  heartbeat = setInterval(() => { if (ready) ready = res.write(": hb\n\n"); }, HEARTBEAT_MS);
  // A remote session is re-checked on its own clock whether or not the client keeps up: a revoke closes it within 2 s.
  validity = stillValid ? setInterval(() => { if (!stillValid()) { stop(); res.destroy(); } }, 2000) : undefined;

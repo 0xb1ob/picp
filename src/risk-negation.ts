@@ -1,22 +1,31 @@
+import { redactSecrets } from "./redact-secrets.ts";
+
 // Negation spans up to three words, except `not`/`without` keep the narrower
-// gerund/safety-verb rule. Negating `wait` does not negate the awaited action.
+// gerund/safety-verb rule. Negating `wait`/`hesitate`/`forget`/`fail`/`neglect`/`omit`/`skip` keeps the action.
 // "stop advising/recommending/suggesting/telling" negates what follows (riskkw-f10).
+// cp-row1: `forbidden`/`prohibited`, a clause-start `forbid`/`prohibit`, and a `Forbidden:`/`Never:` label negate too.
 // Credential nouns may share negation ("secrets or tokens"). `benignSenseAt`
 // drops LLM/design `tokens` and a delete/backfill identifier, step or quoted
 // mention (riskkw-f10), plus spend `tokens`, "Migration: none" and a read-only audit's history-rewrite fix (cp-wkv1).
 // ponytail: bounded clause patterns, not a grammar parser; see docs/contracts.md.
-const NEGATION_TAIL_RE = /\b(?:(?:do\s+not|must\s+not|don't|no|never|stop\s+(?:advising|recommending|suggesting|telling))(?!\W+wait\b)(?:\W+[\w'-]+){0,3}|(?:not|without)(?:\W+(?:[\w'-]+ing|expose|touch|change|modify|reveal|leak))?(?:\W+(?:the|a|an|any))?)\W*$/i;
+const NEGATION_TAIL_RE = /\b(?:(?:do\s+not|must\s+not|don't|no|never|stop\s+(?:advising|recommending|suggesting|telling)|forbidden|prohibited)(?!\W+(?:wait|hesitate|forget|fail|neglect|omit|skip)\b)(?:\W+[\w'-]+){0,3}|(?:not|without)(?:\W+(?:[\w'-]+ing|expose|touch|change|modify|reveal|leak))?(?:\W+(?:the|a|an|any))?)\W*$/i;
 const CLAUSE_BREAK_RE = /[.;:!?,\n]|\b(but|and|then|instead(?!\s+of\b)|however)\b/gi;
 // cp-ukqv: a risk word negated directly by a verbal cue ("never force-push") lends that negation to the risk words
 // listed right after it ("or rewrite history", ", purge"), with up to three object words before the join.
 // `avoid`, `instead of` and `rather than` negate only an immediately adjacent risk word: "avoid downtime by deleting rows" stays evidence.
 // ponytail: a bare-comma splice ("never migrate, delete X") reads as a list too; a parser would tell them apart.
 const NEGATED_HEAD_RE = /\b(?:do\s+not|must\s+not|don't|never|avoid(?:ing)?|instead\s+of|rather\s+than)[\s`*_"']*$/i;
+// A prohibitive label negates only when it is the whole clause head: "No longer forbidden: delete X" stays evidence.
+const PROHIBIT_LABEL = String.raw`[\s>#*_\x60-]*(?:forbidden|prohibited|never|do\s+not|don't|must\s+not)[\s*_\x60"']*`;
+const PROHIBIT_LABEL_RE = new RegExp(`^${PROHIBIT_LABEL}$`, "i");
+const LABEL_HEAD_RE = new RegExp(`(?:^|[.;:!?,\\n])${PROHIBIT_LABEL}:[\\s*_\\x60"']*$`, "i");
+const CLAUSE_START_CUE_RE = /^\W*(?:forbid|prohibit)(?:\W+[\w'-]+){0,3}\W*$/i;
 const LIST_JOIN_RE = /^[`*_"']*(?:\s+(?!(?:but|and|then|instead|however)\b)[^\s,.;:!?()]+){0,3}(?:\s*,\s*(?:(?:or|nor)\s+)?|\s+(?:or|nor)\s+)[`*_"']*$/i;
 
 /** A risk word with a verbal negation cue right before it: the head a following list shares. */
 export function negatedHeadAt(text: string, index: number): boolean {
-	return NEGATED_HEAD_RE.test(text.slice(0, index));
+	const before = text.slice(0, index);
+	return NEGATED_HEAD_RE.test(before) || LABEL_HEAD_RE.test(before);
 }
 
 /** The text between a previous risk word (ending at `prevEnd`) and this one is only a list join. */
@@ -30,7 +39,11 @@ export function negatedAt(text: string, index: number, word: string): boolean {
 		before = before.replace(/\b(secrets?|credentials?|tokens?|permissions?|password)\s+or\s+$/i, "");
 	}
 	let start = 0;
-	for (const brk of before.matchAll(CLAUSE_BREAK_RE)) start = (brk.index ?? 0) + brk[0].length;
+	for (const brk of before.matchAll(CLAUSE_BREAK_RE)) {
+		// A prohibitive label's colon (`Forbidden: a, b`) keeps the label in the clause.
+		if (brk[0] === ":" && PROHIBIT_LABEL_RE.test(before.slice(start, brk.index))) continue;
+		start = (brk.index ?? 0) + brk[0].length;
+	}
 	// Default to a new clause, not a verb allowlist that can hide an unknown action.
 	for (const brk of before.matchAll(/\bor\b/gi)) {
 		const end = (brk.index ?? 0) + brk[0].length;
@@ -38,7 +51,16 @@ export function negatedAt(text: string, index: number, word: string): boolean {
 		if (/^migrations?$/i.test(word) && /^\s+(schema|data|database)\s+$/i.test(before.slice(end))) continue;
 		start = Math.max(start, end);
 	}
-	return NEGATION_TAIL_RE.test(before.slice(start));
+	const clause = before.slice(start);
+	return NEGATION_TAIL_RE.test(clause) || CLAUSE_START_CUE_RE.test(clause);
+}
+
+/** The sentence around a risk match, six whole words each side, secrets redacted, no parens or double quotes. */
+export function clauseAt(text: string, at: number, word: string): string {
+	// Redact each side before windowing (a cut can drop a `Bearer` prefix), and the joined clause after (`token=…`).
+	const left = /(?:\S+\s+){0,6}\S*$/.exec(redactSecrets(text.slice(0, at).split(/[.;!?\n]/).at(-1) ?? ""))?.[0] ?? "";
+	const right = /^\S*(?:\s+\S+){0,6}/.exec(redactSecrets(text.slice(at + word.length).split(/[.;!?\n]/)[0] ?? ""))?.[0] ?? "";
+	return redactSecrets(left + word + right).replace(/[()"]/g, "").replace(/\s+/g, " ").trim();
 }
 
 // riskkw-f10: senses of a risk word that are not the risky act (bounded patterns, not a parser; docs/contracts.md).

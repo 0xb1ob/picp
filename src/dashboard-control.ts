@@ -8,6 +8,7 @@
  * Frames are NDJSON `{v, token, id, op, args}`; a wrong socket token closes the connection. Ops:
  *  - `status` → busy, pending, session file, last outcomes, running tool, busy_delivery (no side effect, no journal);
  *    also `reply`, the assistant text streaming so far (never journaled);
+ *  - `reply_watch` → keeps the connection: its `{reply}` now and again on each change (never journaled);
  *  - `send` → a composer message or a decision-card click, injected as a **user message**, exactly what the
  *    human could type: never a `cp_decide`, never a parent call, never a write to the ask journal;
  *  - `send_images` → a composer message with image attachments (src/viewer/uploads.ts ids): each upload is read,
@@ -55,6 +56,7 @@ const MAX_SOCKET_PATH = 107;
 const MAX_FRAME_CHARS = 64 * 1024;
 const RECENT_KEEP = 10;
 const OPEN_KEEP = 100;
+const WATCH_BACKLOG_MAX = 1 << 20;
 
 /** One image part as pi takes it: base64 `data` (already within the inline budget) and its mime type. */
 export interface InlineImage { data: string; mimeType: string }
@@ -107,7 +109,7 @@ export interface DashboardControl {
 	/** The running tool call `status` reports as `activity` ({tool, action, since}) until it ends or the turn settles. */
 	toolStarted(event: { toolCallId: string; toolName: string; args: unknown }): void;
 	toolEnded(toolCallId: string): void;
-	/** The streaming assistant text the status reports as `reply` until the message, a tool or the turn ends. */
+	/** Streaming assistant text: `status` `reply`, pushed to `reply_watch`, until the message, a tool or the turn ends. */
 	replyUpdated(text: string): void;
 	stop(): void;
 }
@@ -522,9 +524,20 @@ export async function startDashboardControl(options: StartOptions): Promise<{ st
 		return a.length === b.length && timingSafeEqual(a, b);
 	};
 	const connections = new Set<Socket>();
+	const watchers = new Map<Socket, unknown>();
+	const pushReply = (socket: Socket, id: unknown) => {
+		// A viewer that stopped reading reconnects and gets the current reply first.
+		if (socket.writableLength > WATCH_BACKLOG_MAX) socket.destroy();
+		else if (!socket.destroyed) socket.write(`${JSON.stringify({ v: CONTROL_PROTOCOL, id, ok: true, result: { reply } })}\n`);
+	};
+	const setReply = (next: typeof reply) => {
+		if ((next?.text ?? null) === (reply?.text ?? null)) return;
+		reply = next;
+		for (const [socket, id] of watchers) pushReply(socket, id);
+	};
 	const server = createServer((socket) => {
 		connections.add(socket);
-		socket.on("close", () => connections.delete(socket));
+		socket.on("close", () => { connections.delete(socket); watchers.delete(socket); });
 		socket.on("error", () => socket.destroy());
 		socket.setEncoding("utf8");
 		let buffer = "";
@@ -551,6 +564,7 @@ export async function startDashboardControl(options: StartOptions): Promise<{ st
 					socket.destroy();
 					return;
 				}
+				if (frame.op === "reply_watch") { watchers.set(socket, id); pushReply(socket, id); continue; }
 				handle(frame)
 					.then(({ after, ...reply }) => {
 						// Restart: pi's shutdown runs only once the 202 is on the wire (or the viewer is gone).
@@ -622,11 +636,11 @@ export async function startDashboardControl(options: StartOptions): Promise<{ st
 		},
 		settled() {
 			activity = null;
-			reply = null;
+			setReply(null);
 			settle(true);
 		},
 		toolStarted({ toolCallId, toolName, args }) {
-			reply = null;
+			setReply(null);
 			const action = (args as { action?: unknown } | null)?.action;
 			activity = { id: toolCallId, tool: toolName, ...(typeof action === "string" ? { action: action.slice(0, 40) } : {}), since: now().toISOString() };
 		},
@@ -635,7 +649,7 @@ export async function startDashboardControl(options: StartOptions): Promise<{ st
 		},
 		replyUpdated(text) {
 			const tail = text.trim() ? text.slice(-CONTROL_TEXT_MAX) : "";
-			reply = tail ? { text: tail, since: reply?.since ?? now().toISOString() } : null;
+			setReply(tail ? { text: tail, since: reply?.since ?? now().toISOString() } : null);
 		},
 		stop() {
 			if (stopped) return;

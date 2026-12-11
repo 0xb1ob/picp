@@ -4,7 +4,7 @@ import { EscalationStore, raiseRiskHigh } from "./escalation.ts";
 import { parseJobLabels, type Job } from "./ledger.ts";
 import { scheduleIdOf, reviewerUsage, type MandateUsageJob } from "./mandate-accounting.ts";
 import { inFlightRecord, type GrantUse } from "./mandate-permission.ts";
-import { riskGateExempt } from "./dispatch-authority.ts";
+import { riskGateExempt, riskSourceOf } from "./dispatch-authority.ts";
 import { actionForKind, evaluateAuthority, hitsNeedle, type AuthorityDecision, type MandateSubject } from "./mandate.ts";
 import { continuationProof } from "./mandate-continuity.ts";
 import { hardStops, preapprovalRecordCovers, quoteSha } from "./risk-preapproval.ts";
@@ -118,12 +118,12 @@ export function scheduleRunVerdict(ctx: ScheduleAuthorityContext, use: GrantUse,
 		const approved = !job.checkpoint && escalations.list({ jobId: job.jobId, kind: "risk_high_irreversible" }).some((row) => row.status === "answered" && (row.answered_by === "operator-quote" || row.answered_by === "operator-delegated") && row.basis && "operator_quote" in row.basis && /^(approve|approved|yes)$/i.test((row.answer ?? "").trim()) && row.question.includes(run.id));
 		// A verified operator start covers every use of its members (the operator triggers and runs it); hard stops never.
 		if (!approved && !(!stops.length && runRiskPreapproval(run, job, ledger?.created_at))) {
-			if (job.advice) refuse(stops.length ? "hard_stop" : "risk_high", "risk:high requires operator text");
+			if (job.advice) refuse(stops.length ? "hard_stop" : "risk_high", `risk:high requires operator text; ${riskSourceOf(job.evidence)}`);
 			const raised = raiseRiskHigh(escalations, { jobId: job.jobId, evidence: [`schedule-run ${run.id}`, ...(job.evidence ?? []), ...stops], mandateId: run.id,
 				clause: `${run.id} (schedule ${run.schedule_id}, policy rev ${run.policy_revision}): ${stops.length ? "hard stop; no standing approval covers it" : "ask_on includes risk:high"}`, startedBy: runStartedBy(run) });
 			// Synchronous checkpoint/reviewer consumers still refuse immediately; a failed escalation is named.
 			void raised.catch((error) => process.stderr.write(`schedule-run ${run.id}: risk escalation failed: ${(error as Error).message}\n`));
-			refuse(stops.length ? "hard_stop" : "risk_high", "risk:high requires operator text", raised);
+			refuse(stops.length ? "hard_stop" : "risk_high", `risk:high requires operator text; ${riskSourceOf(job.evidence)}`, raised);
 		}
 	}
 	if (run.phase === "closed") refuse("run_closed", "run is closed");

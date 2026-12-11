@@ -505,6 +505,8 @@ test("P13d legacy run authority through cp_dispatch: a draining legacy run asks 
 	const research = await legacyRun("sch-a00008", { via: "slot", at }, [{ title: "planned research", kind: "research" }, { title: "written research", kind: "research" }], { over: { allowed_actions: ["implement", "review", "repair", "plan"] } });
 	const orgClick = await legacyRun("sch-a00009", { via: "dashboard", at, request_id: "sc-org-click" }, [{ title: "org member" }], { orgReview: true });
 	const orgCalled = await legacyRun("sch-a0000a", { via: "cp_schedule", at, tool_call_id: "call-2", quote_sha: "0123456789ab" }, [{ title: "org called" }], { orgReview: true });
+	const PROD_DB = "Delete the production database.";
+	const classified = await legacyRun("sch-a0000b", { via: "slot", at, slot: at, missed: false }, [{ title: "classified member", description: PROD_DB }], { high: false });
 	const dispatch = (id: string, jobId: string, risk = "high", extra: Record<string, unknown> = {}) => ({ id, name: "cp_dispatch", args: { job_id: jobId, task: "Bump x.", model: worker, risk, queue: false, when_ready: false, ...extra } });
 	const [member, dangerous, second] = started.jobs;
 	mkdirSync(join(h.home, paths.artifactDir(member!.id)), { recursive: true });
@@ -526,6 +528,8 @@ test("P13d legacy run authority through cp_dispatch: a draining legacy run asks 
 		{ kind: "tool_calls", calls: [dispatch("written", research.jobs[1]!.id, "high", { profile: "implementer" })] },
 		{ kind: "tool_calls", calls: [dispatch("org-click", orgClick.jobs[0]!.id)] },
 		{ kind: "tool_calls", calls: [dispatch("org-called", orgCalled.jobs[0]!.id)] },
+		// No `risk` arg: the helper always sends one, and this high must be classify-inferred.
+		{ kind: "tool_calls", calls: [{ id: "classified", name: "cp_dispatch", args: { job_id: classified.jobs[0]!.id, task: PROD_DB, model: worker, queue: false, when_ready: false } }] },
 		{ kind: "tool_calls", calls: [{ id: "gate", name: "cp_gate", args: { job_id: member!.id, model: worker } }] },
 	]);
 	const escalations = (jobId: string) => new EscalationStore({ home: h.home }).list({ jobId, kind: "risk_high_irreversible" });
@@ -567,6 +571,11 @@ test("P13d legacy run authority through cp_dispatch: a draining legacy run asks 
 	assert.deepEqual(runs.run(orgClick.run.id)!.risk_preapproved.map((r) => r.evidence[0]), ["fire run_now sc-org-click"]);
 	assertCall(parent, "org-called", "refused", new RegExp(`${orgCalled.jobs[0]!.id}: schedule-run ${orgCalled.run.id}: risk:high requires operator text`));
 	assert.ok(escalations(orgCalled.jobs[0]!.id)[0]?.question.includes(`Started by the operator via cp_schedule run_now (call call-2, ${at})`));
+
+	// cp-row1: a classify-sourced run refusal names each word with its clause, and so does its ask.
+	const clause = 'delete, production in "Delete the production database"';
+	assertCall(parent, "classified", "refused", new RegExp(`${classified.jobs[0]!.id}: schedule-run ${classified.run.id}: risk:high requires operator text; risk source: classify \\(word: ${clause}\\)`));
+	assert.ok(escalations(classified.jobs[0]!.id)[0]?.question.includes(clause), escalations(classified.jobs[0]!.id)[0]?.question);
 
 	// Exclusions, the deadline, parallelism and non-members refuse with their codes in the run's audit.
 	assertCall(parent, "excluded", "refused", /ship is excluded/);

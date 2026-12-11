@@ -35,7 +35,7 @@ import { assertHandoffProjectionReady } from "./gate-handoff-store.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { binding, verifyGeneration } from "./approved-inputs.ts";
-import { benignSenseAt, listedAfter, negatedAt, negatedHeadAt } from "./risk-negation.ts";
+import { benignSenseAt, clauseAt, listedAfter, negatedAt, negatedHeadAt } from "./risk-negation.ts";
 import { recordAssessedRisk } from "./ledger-filter.ts";
 import type { ArtifactStore } from "./artifacts.ts";
 import type { AnsweredSink } from "./answered.ts";
@@ -259,7 +259,7 @@ export const RISK_SIGNALS: ReadonlyArray<{ re: RegExp; why: string }> = Object.f
 
 /** Shared inference/warning filter: omit negations and Constraints/Non-goals/Test plan/Evidence/Unknowns/Self-assessment/
  * Acceptance sections (cp-wkv1), retaining affirmative matches in signal order then text order. */
-export function acceptedRiskMatches(text: string, alsoBenign?: (text: string, index: number, word: string) => boolean): Array<{ word: string; why: string }> {
+export function acceptedRiskMatches(text: string, alsoBenign?: (text: string, index: number, word: string) => boolean): Array<{ word: string; why: string; clause: string }> {
 	let excludedLevel: number | undefined;
 	let fence: string | undefined;
 	text = text.split("\n").map((line) => {
@@ -290,7 +290,7 @@ export function acceptedRiskMatches(text: string, alsoBenign?: (text: string, in
 		if (listed || adjacent || negatedAt(text, match.at, match.word)) negated.add(match);
 		head = listed || adjacent ? match : undefined;
 	}
-	return found.filter((match) => !negated.has(match) && !benignSenseAt(text, match.at, match.word) && !alsoBenign?.(text, match.at, match.word)).map(({ word, why }) => ({ word, why }));
+	return found.filter((match) => !negated.has(match) && !benignSenseAt(text, match.at, match.word) && !alsoBenign?.(text, match.at, match.word)).map(({ at, word, why }) => ({ word, why, clause: clauseAt(text, at, word) }));
 }
 
 /** Signals that splitting would be ceremony (ported: "do not split small jobs"). */

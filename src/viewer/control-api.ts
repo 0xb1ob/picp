@@ -252,6 +252,48 @@ function replyOf(value: unknown): { reply: NonNullable<ControlStatusResponse["re
 	return { reply: { text: r.text.slice(-CONTROL_TEXT_MAX), since: r.since } };
 }
 
+const REPLY_WATCH_RETRY_MS = 2_000;
+const REPLY_WATCH_BUFFER_MAX = 1 << 20;
+/**
+ * The bridge's `reply` from its `reply_watch` op: the current value first, then each change; null when the session
+ * goes. Retries every 2 s while none answers; a record whose bridge refused or closed unanswered is not tried again.
+ */
+export function watchReply(stateDir: string, onReply: (reply: NonNullable<ControlStatusResponse["reply"]> | null) => void): () => void {
+	let stopped = false;
+	let refused: string | null = null;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let socket: ReturnType<typeof createConnection> | undefined;
+	const retry = () => { if (!stopped) timer = setTimeout(attempt, REPLY_WATCH_RETRY_MS); };
+	function attempt(): void {
+		const record = readControlConfig(stateDir).state === "on" ? readControlRecord(stateDir) : null;
+		if (record?.state !== "ok" || record.record.token === refused) return retry();
+		const { token } = record.record;
+		const conn = (socket = createConnection(record.record.socket));
+		let buffer = "";
+		let answered = false;
+		conn.setEncoding("utf8");
+		conn.once("connect", () => conn.write(`${JSON.stringify({ v: CONTROL_PROTOCOL, token, id: 1, op: "reply_watch", args: {} })}\n`));
+		conn.on("data", (chunk: string) => {
+			buffer += chunk;
+			for (let index = buffer.indexOf("\n"); index >= 0 && !conn.destroyed; index = buffer.indexOf("\n")) {
+				const line = buffer.slice(0, index);
+				buffer = buffer.slice(index + 1);
+				let frame: { ok?: unknown; result?: { reply?: unknown } | null };
+				try { frame = JSON.parse(line) as typeof frame; } catch { conn.destroy(); return; }
+				if (frame.ok !== true) { refused = token; conn.destroy(); return; }
+				answered = true;
+				onReply(replyOf(frame.result?.reply)?.reply ?? null);
+			}
+			if (buffer.length > REPLY_WATCH_BUFFER_MAX) conn.destroy();
+		});
+		conn.once("error", () => conn.destroy());
+		// Closed unanswered: that record's bridge is gone or refuses; only a new session record (token) is tried again.
+		conn.once("close", () => { if (!answered) refused = token; else if (!stopped) onReply(null); retry(); });
+	}
+	attempt();
+	return () => { stopped = true; clearTimeout(timer); socket?.destroy(); };
+}
+
 function statusBase(now: Date): ControlStatusResponse {
 	return { generated_at: now.toISOString(), enabled: false, running: false, reason: null, token: null, busy: null, pending: null, session_file: null, recent: [], offline: false, held: 0, inbox_token: null, start_unavailable: null, launchers: { tmux: false, herdr: false }, resume: { tmux: false, herdr: false } };
 }

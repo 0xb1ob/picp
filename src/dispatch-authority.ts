@@ -20,6 +20,8 @@ export interface DispatchAuthorityJob {
 /** Read-only planning never edits code, so risk:high never gates it; the ship job that implements the plan is. */
 export const riskGateExempt = (job: Pick<DispatchAuthorityJob, "kind" | "readOnly" | "promotion" | "script" | "ops">): boolean =>
 	job.kind === "research" && job.readOnly === true && !job.promotion && !job.script && !job.ops;
+/** The gate's risk-source evidence entry, which every risk:high refusal names. */
+export const riskSourceOf = (evidence?: readonly string[]): string => evidence?.find((entry) => entry.includes("risk source:")) ?? "risk source not recorded";
 export async function assertDispatchAllowed(store: MandateStore, job: DispatchAuthorityJob, jobs: readonly MandateUsageJob[] = []): Promise<GrantPermission> {
 	assertNoAuthorityHold(store, job);
 	try {
@@ -51,10 +53,11 @@ export async function assertDispatchAllowed(store: MandateStore, job: DispatchAu
 		if (pre?.covered) preapproved = asking;
 		else if (pre) {
 			const raised = await raiseRiskHigh(escalations, { jobId: job.jobId, evidence: [...(job.evidence ?? []), ...pre.stops], ...(asking[0] ? { mandateId: asking[0].id } : {}) });
-			// Canonical category labels only — never the matched task text.
+			// Hard stops name canonical category labels only; the risk source names classify words with a
+			// bounded, redacted clause (`clauseAt`).
 			const kinds = [...new Set(pre.stops.flatMap((stop) => HARD_STOP_SIGNALS.filter(({ why }) => stop.startsWith(`hard stop ${why}:`)).map(({ why }) => why)))].slice(0, 4);
 			const hard = kinds.length ? `; hard stop in the task text (${kinds.join(", ")}): no standing risk pre-approval covers a hard stop, so another preapprove_risk will not clear it` : "";
-			throw new MandateError(`${job.jobId}: risk:high under ask_on — refused before dispatch; ${raised.id} raised, cp_decide it with an operator quote to authorize it${hard}`);
+			throw new MandateError(`${job.jobId}: risk:high under ask_on — refused before dispatch; ${raised.id} raised, cp_decide it with an operator quote to authorize it; ${riskSourceOf(job.evidence)}${hard}`);
 		}
 	}
 	if (cause === "active" || selected.continuity?.phase === "committed") {

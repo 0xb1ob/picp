@@ -14,6 +14,16 @@ import type { MandateStore, MandateUsageJob } from "./mandate.ts";
 export const RISK_BATCH_MIN = 2;
 export const RISK_BATCH_MAX = 16;
 const APPROVE = /^(?:approve|approved|yes)$/i;
+// Balanced, not a flat regex: the classify evidence nests `(word: …)` inside the trailing group.
+const trailingGroup = (q: string): string | undefined => {
+	if (!q.endsWith(")")) return undefined;
+	let depth = 0;
+	for (let i = q.length - 1; i >= 0; i--) {
+		if (q[i] === ")") depth++;
+		else if (q[i] === "(" && --depth === 0) return q.slice(i + 1, -1);
+	}
+	return undefined;
+};
 
 export interface RiskBatchResult {
 	escalation: Escalation;
@@ -70,7 +80,7 @@ export async function batchRiskHigh(
 	if (input.mandateId && input.mandateId.trim() !== mandateId) refuse(`asking mandate is ${mandateId}, not ${input.mandateId}`);
 
 	const sorted = [...ids].sort();
-	const evidence = (id: string) => /\(([^()]*)\)$/.exec(rows.get(id)?.question ?? "")?.[1] ?? "risk:high label";
+	const evidence = (id: string) => trailingGroup(rows.get(id)?.question ?? "") ?? "risk:high label";
 	const escalation = await deps.escalations.raise({
 		job_ids: sorted,
 		kind: "risk_high_irreversible",
