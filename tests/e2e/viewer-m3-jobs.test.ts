@@ -138,8 +138,7 @@ test("M3-jobs-drawer: chat Cmd+J opens the Jobs drawer; segments and the M1 filt
 	assert.equal(escape(tab), true);
 	await until(() => tab.$(DRAWER), (el) => el === null, "Escape to close the drawer");
 	assert.deepEqual([focused() === field, field.value, tab.window.location.hash], [true, "KEEP-DRAFT", `${CHAT}&project=picp-lab`], "focus, draft and filter kept");
-	assert.equal(escape(tab), true, "Full match S1: Escape next closes the inspector the chat opened by default");
-	await until(() => tab.$(".workspace-context"), (el) => el === null, "Escape to close the inspector");
+	// Apple v2 X1: no inspector opens by default, so the drawer was the only surface.
 	assert.equal(escape(tab), false, "with nothing open Escape is not the chat's");
 	field.focus();
 	chord(tab, "j");
@@ -209,7 +208,8 @@ test("M3-jobs-scope: Cmd+J belongs to the operator chat only; elsewhere it is un
 	assert.equal(tab.$$(DRAWER).length, 1, "one drawer after a remount");
 	assert.equal(chord(tab, "j"), true);
 	await until(() => tab.$(DRAWER), (el) => el === null, "one listener: the second press closes it");
-	tab.click(tab.$(".workspace-context-jobs")!);
+	tab.click(await tab.find(".workspace-context-open[aria-expanded=false]"));
+	tab.click(await tab.find(".workspace-context-jobs"));
 	await tab.find(`${DRAWER}[open]`);
 	assert.equal(chord(tab, "k"), true, "K opens search over the drawer");
 	await until(() => tab.$$("dialog[open]").length, (n) => n === 2, "search on top");

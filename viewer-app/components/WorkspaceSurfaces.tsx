@@ -6,6 +6,7 @@ import { jobHref, sessionHref } from "../routes.ts";
 import { phaseText } from "../format.ts";
 import type { JobDetail } from "../screens/JobDetail.tsx";
 import { useScreenData } from "../use-screen-data.ts";
+import type { Snapshot } from "../resource.ts";
 import type { ComposerMenuContext } from "./ComposerMenu.tsx";
 import { ConversationContext } from "./ConversationContext.tsx";
 import { Icon } from "./icons.tsx";
@@ -22,8 +23,8 @@ const nowWide = () => typeof matchMedia === "function" ? matchMedia("(min-width:
 /** What the chat lends its context and Conversations surfaces; `chats` renders the Chats list with an Operator href. */
 export interface ChatContext {
  session: string | null; live: SessionsResponse["workers"]; chats: (operatorHref: string) => ComponentChild;
- /** False for a historical transcript file: only the current chat opens its inspector by default. */
- current: boolean;
+ /** The screen's one `/api/jobs` read (`flight`, the context's titles). */
+ jobs: Snapshot<JobsResponse>;
 }
 
 type JobTab = Parameters<typeof JobDetail>[0]["initial"];
@@ -59,20 +60,17 @@ function JobPane({id, tab, onClose, worker}: {id: string; tab: JobTab; onClose: 
 
 /**
  * The operator chat's Jobs drawer, the job picked from it, its context (inspector or phone sheet) and the phone's
- * Conversations drawer (M3). `active` registers Ctrl/Cmd+J and reads `/api/jobs` (`flight`, by exact id); leaving,
- * or another session file, drops every surface. From 900 px the current chat opens its inspector by default.
+ * Conversations drawer (M3). `active` registers Ctrl/Cmd+J and keys `chat.jobs` by exact id (`flight`); leaving,
+ * or another session file, drops every surface. The inspector opens only from its toggle (Apple v2 Chat has none open).
  */
 export function useWorkspaceSurfaces(active: boolean, selection: ProjectSelection, chat: ChatContext): {trigger: ComponentChild; surfaces: ComponentChild; conversations: ComponentChild; composer: ComposerMenuContext | null; openJob: ((id: string, tab: JobTab, opener: HTMLElement | null) => void) | null; flight: Map<string, ViewerJob> | null} {
- const jobs = useScreenData<JobsResponse>(active ? "/api/jobs" : null, "/api/stream?view=jobs");
- const flight = jobs.data ? new Map(jobs.data.jobs.map(j => [j.id, j])) : null;
- const opened = active && chat.current && nowWide();
+ const jobs = chat.jobs;
+ const flight = active && jobs.data ? new Map(jobs.data.jobs.map(j => [j.id, j])) : null;
  const [drawer, setDrawer] = useState(false);
  const [job, setJob] = useState<{id: string; tab: JobTab} | null>(null);
- const [panel, setPanel] = useState<"inspector" | "sheet" | null>(opened ? "inspector" : null);
+ const [panel, setPanel] = useState<"inspector" | "sheet" | null>(null);
  const [sessions, setSessions] = useState(false);
  const opener = useRef<HTMLElement | null>(null), toggle = useRef<HTMLButtonElement>(null);
- // The user's own close of the default inspector holds until they leave the chat or reload.
- const dismissed = useRef(false);
  const overlays = {drawer, job: job !== null, sheet: panel === "sheet", sessions};
  const restore = () => { const el = opener.current; opener.current = null; if (el?.isConnected) el.focus(); };
  /** Focus returns only once the last overlay closes; the inspector is a panel, never an overlay. */
@@ -87,12 +85,8 @@ export function useWorkspaceSurfaces(active: boolean, selection: ProjectSelectio
  const pickJob = (id: string) => openJob(id, undefined, panel === "inspector" ? toggle.current : null);
  const closeJob = () => { setJob(null); shut("job"); };
  const closePanel = () => { if (panel === "sheet") shut("sheet"); else toggle.current?.focus(); setPanel(null); };
- const dismiss = () => { if (panel === "inspector") dismissed.current = true; closePanel(); };
  const closeSessions = () => { setSessions(false); shut("sessions"); };
- useEffect(() => {
-  if (!active) dismissed.current = false;
-  setDrawer(false); setJob(null); setPanel(opened && !dismissed.current ? "inspector" : null); setSessions(false); opener.current = null;
- }, [active, chat.session]);
+ useEffect(() => { setDrawer(false); setJob(null); setPanel(null); setSessions(false); opener.current = null; }, [active, chat.session]);
  // Layout timing: the listener must see the drawer as soon as `showModal` opens it, or Escape closes a stale surface.
  useLayoutEffect(() => {
   if (!active) return;
@@ -100,7 +94,7 @@ export function useWorkspaceSurfaces(active: boolean, selection: ProjectSelectio
    if (jobsKey(e)) { e.preventDefault(); if (drawer) closeDrawer(); else openDrawer(document.activeElement as HTMLElement | null); return; }
    if (e.key !== "Escape" || e.isComposing || e.defaultPrevented || document.querySelector(OWNERS) || !(drawer || sessions || panel || job)) return;
    e.preventDefault();
-   if (drawer) closeDrawer(); else if (sessions) closeSessions(); else if (panel === "sheet") closePanel(); else if (job) closeJob(); else dismiss();
+   if (drawer) closeDrawer(); else if (sessions) closeSessions(); else if (panel === "sheet") closePanel(); else if (job) closeJob(); else closePanel();
   };
   window.addEventListener("keydown", key);
   return () => window.removeEventListener("keydown", key);
@@ -113,11 +107,11 @@ export function useWorkspaceSurfaces(active: boolean, selection: ProjectSelectio
   return () => query.removeEventListener("change", change);
  }, [active, panel, job]);
  if (!active) return {trigger: null, surfaces: null, conversations: null, composer: null, openJob: null, flight: null};
- const context = {live: chat.live.filter(w => matchesProject(w.project, selection)), selection, onClose: dismiss, onJob: pickJob,
+ const context = {live: chat.live.filter(w => matchesProject(w.project, selection)), selection, onClose: closePanel, onJob: pickJob,
   jobs: flight, jobsError: jobs.error, onJobs: () => openDrawer(toggle.current)};
  return {
   trigger: <button ref={toggle} type="button" class="workspace-context-open" aria-expanded={panel !== null} aria-label="Context" title="Context"
-   onClick={e => { if (panel) dismiss(); else if (nowWide()) setPanel("inspector"); else { from(e.currentTarget); setPanel("sheet"); } }}><Icon name="panel"/></button>,
+   onClick={e => { if (panel) closePanel(); else if (nowWide()) setPanel("inspector"); else { from(e.currentTarget); setPanel("sheet"); } }}><Icon name="panel"/></button>,
   surfaces: <>
    {job && <JobPane key={`${job.id}:${job.tab}`} id={job.id} tab={job.tab} onClose={closeJob} worker={chat.live.find(w => w.job_id === job.id)}/>}
    {panel === "inspector" && !job && <ConversationContext {...context} sheet={false}/>}

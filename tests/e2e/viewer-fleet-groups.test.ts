@@ -94,7 +94,8 @@ async function sessions(d: Awaited<ReturnType<typeof viewer>>, path = PARENT): P
 const shown = (tab: Tab, scope: string) => tab.$$(`${scope} .fleet-group`).map((g) => ({
 	group: g.getAttribute("data-group"), name: g.querySelector(".fleet-group-name")?.textContent,
 	count: g.querySelector(".fleet-group-count")?.textContent, open: g.querySelector(".fleet-group-head")?.getAttribute("aria-expanded"),
-	rows: [...g.querySelectorAll(".session-choice strong")].map((s) => s.getAttribute("title")),
+	// The phone drawer's Chats rows name the id on <strong>; the desktop rail's rows (Apple v2 `.fi`) on the row itself.
+	rows: [...g.querySelectorAll(".session-choice strong, .shell-fleet-row")].map((s) => s.getAttribute("title")),
 }));
 const CATEGORY_DOM = [
 	{ group: "in_progress", name: "In progress", count: "1", open: "true", rows: ["cp-live-a1b2"] },
@@ -120,7 +121,7 @@ test("FG-1: the Fleet groups each job by recorded state, in order, with counts, 
 	const desk = await d.open("#sessions?view=parent");
 	await desk.find(".session-sidebar .fleet-group");
 	assert.deepEqual(shown(desk, ".session-sidebar"), CATEGORY_DOM, "desktop sidebar");
-	assert.deepEqual(desk.$$(".session-sidebar h2").map((h) => h.textContent), ["Fleet1 running"], "the Fleet heading is unchanged");
+	assert.deepEqual(desk.$$(".session-sidebar .shell-group").map((h) => h.textContent), ["ProjectsAll projects", "Fleet1 running"], "the rail's Projects and Fleet headers");
 	assert.equal(desk.$$(".session-sidebar .session-stuck-reason").length, 1, "only the stuck row carries a reason");
 
 	const phone = await d.open("#sessions?view=you&transcript=1");
@@ -184,20 +185,18 @@ const STUCK_REASONS = {
 };
 
 // Scenario FG-2: Given one job per stuck rule, When the parent view loads, Then each is Stuck with its rule's exact
-//   reason in the payload and in one `small.session-stuck-reason` (full text in its title), the meta line unchanged.
-test("FG-2: every stuck rule fires with its one-line reason, the meta line kept", { timeout: 120_000 }, async (t) => {
+//   reason in the payload and in one `small.session-stuck-reason` (full text in its title) under the rail row's id.
+test("FG-2: every stuck rule fires with its one-line reason under the rail row", { timeout: 120_000 }, async (t) => {
 	const d = await viewer(t, { at: PINNED, seed: STUCK });
 	const body = await sessions(d);
 	assert.deepEqual(Object.fromEntries(body.workers.map((w: Json) => [w.id, w.fleet_group?.group])), Object.fromEntries(Object.keys(STUCK_REASONS).map((id) => [id, "stuck"])));
 	assert.deepEqual(Object.fromEntries(body.workers.map((w: Json) => [w.id, w.fleet_group?.reason])), STUCK_REASONS, "payload reasons");
 	const tab = await d.open("#sessions?view=parent");
 	await tab.find(".session-sidebar .fleet-group-stuck .session-stuck-reason");
-	const rows = tab.$$(".session-sidebar .fleet-group-stuck .session-choice");
-	const read = (row: Element) => [row.querySelector("strong")?.getAttribute("title"), {
-		reason: row.querySelector("small.session-stuck-reason")?.textContent, title: row.querySelector("small.session-stuck-reason")?.getAttribute("title"),
-		meta: row.querySelector("small.session-model")?.textContent }];
-	const metaOf = (w: Json) => `x · ${w.run_phase ?? "no run status"}`;
-	assert.deepEqual(Object.fromEntries(rows.map(read)), Object.fromEntries(body.workers.map((w: Json) => [w.id, { reason: STUCK_REASONS[w.id as keyof typeof STUCK_REASONS], title: STUCK_REASONS[w.id as keyof typeof STUCK_REASONS], meta: metaOf(w) }])), "one reason line per stuck row");
+	const rows = tab.$$(".session-sidebar .fleet-group-stuck .shell-fleet-row");
+	const read = (row: Element) => [row.querySelector("code.shell-fleet-id")?.textContent, {
+		reason: row.querySelector("small.session-stuck-reason")?.textContent, title: row.querySelector("small.session-stuck-reason")?.getAttribute("title") }];
+	assert.deepEqual(Object.fromEntries(rows.map(read)), Object.fromEntries(body.workers.map((w: Json) => [w.id, { reason: STUCK_REASONS[w.id as keyof typeof STUCK_REASONS], title: STUCK_REASONS[w.id as keyof typeof STUCK_REASONS] }])), "one reason line per stuck row");
 	assert.equal(tab.$(".session-sidebar .fleet-group-stuck .fleet-group-count")?.textContent, "13");
 });
 
@@ -268,7 +267,7 @@ test("FG-3: groups collapse, Done starts collapsed, the choice persists and the 
 	const d = await viewer(t, { at: PINNED, seed: CATEGORIES });
 	const tab = await d.open("#sessions?view=parent");
 	const head = (id: string) => tab.$(`.session-sidebar .fleet-group-${id} .fleet-group-head`)!;
-	const rowsOf = (id: string) => tab.$$(`.session-sidebar .fleet-group-${id} .session-choice`);
+	const rowsOf = (id: string) => tab.$$(`.session-sidebar .fleet-group-${id} .shell-fleet-row`);
 	await tab.find(".session-sidebar .fleet-group-done");
 	assert.deepEqual([head("done").getAttribute("aria-expanded"), rowsOf("done").length], ["false", 0], "Done collapsed on first load");
 	tab.click(head("done"));
@@ -280,16 +279,16 @@ test("FG-3: groups collapse, Done starts collapsed, the choice persists and the 
 	assert.deepEqual(JSON.parse(tab.storage.get("cp-sessions-fleet-collapsed")!), ["in_progress"], "stored collapse state");
 
 	const again = await tab.reopen();
-	await again.find(".session-sidebar .fleet-group-done .session-choice");
+	await again.find(".session-sidebar .fleet-group-done .shell-fleet-row");
 	assert.deepEqual(shown(again, ".session-sidebar").map((g) => [g.group, g.open, g.rows.length]),
 		[["in_progress", "false", 0], ["automated_review", "true", 1], ["waiting_for_team", "true", 5], ["stuck", "true", 1], ["done", "true", 2]], "after reopen");
 
 	const picked = await tab.reopen("#sessions?view=workers&id=cp-live-a1b2");
-	const row = await picked.find('.session-sidebar .fleet-group-in_progress .session-choice[aria-current="page"]');
+	const row = await picked.find('.session-sidebar .fleet-group-in_progress .shell-fleet-row[aria-current="page"]');
 	assert.equal(row.getAttribute("href"), "#sessions?view=workers&id=cp-live-a1b2", "the selected worker's group renders open");
 	picked.click(picked.$(".session-sidebar .fleet-group-in_progress .fleet-group-head")!);
 	await new Promise((done) => setTimeout(done, 100));
-	assert.equal(picked.$$(".session-sidebar .fleet-group-in_progress .session-choice").length, 1, "the selected group does not collapse");
+	assert.equal(picked.$$(".session-sidebar .fleet-group-in_progress .shell-fleet-row").length, 1, "the selected group does not collapse");
 });
 
 // Scenario FG-4: Given a silent live worker, an owed review, an escalation, holds and a team-parked PR whose record
@@ -346,11 +345,11 @@ test("FG-5: 300 parked jobs count 300 and a collapsed group renders none of them
 	const body = await sessions(d);
 	assert.equal(body.workers.filter((w: Json) => w.fleet_group?.group === "waiting_for_team").length, 300);
 	const tab = await d.open("#sessions?view=parent");
-	await tab.find(".session-sidebar .fleet-group-waiting_for_team .session-choice");
+	await tab.find(".session-sidebar .fleet-group-waiting_for_team .shell-fleet-row");
 	assert.equal(tab.$(".session-sidebar .fleet-group-waiting_for_team .fleet-group-count")?.textContent, "300");
-	assert.equal(tab.$$(".session-sidebar .session-choice-nested").length, 300);
+	assert.equal(tab.$$(".session-sidebar .fleet-group .shell-fleet-row").length, 300);
 	tab.click(tab.$(".session-sidebar .fleet-group-waiting_for_team .fleet-group-head")!);
-	await until(() => tab.$$(".session-sidebar .session-choice-nested").length, (n) => n === 0, "the collapsed group's rows gone");
+	await until(() => tab.$$(".session-sidebar .fleet-group .shell-fleet-row").length, (n) => n === 0, "the collapsed group's rows gone");
 });
 
 // Scenario FG-6: Given an unparseable integration.json, no escalations.json, a native-wait.json that is an array and a
@@ -374,8 +373,8 @@ test("FG-6: malformed files never crash the view, never hide a row and never gue
 	});
 	const tab = await d.open("#sessions?view=parent");
 	await tab.find(".session-sidebar .fleet-group");
-	const all = tab.$$(".session-sidebar .session-choice-nested").map((a) => a.querySelector("strong")?.getAttribute("title"));
+	const all = tab.$$(".session-sidebar code.shell-fleet-id").map((c) => c.textContent);
 	assert.deepEqual(all, ["cp-live-ok", "cp-bad-int", "cp-landed"], "every fleet row rendered, the unmatched one last");
-	const landed = tab.$$(".session-sidebar .session-choice-nested").find((a) => a.textContent!.includes("cp-landed"))!;
+	const landed = tab.$$(".session-sidebar .shell-fleet-row").find((a) => a.textContent!.includes("cp-landed"))!;
 	assert.equal(landed.closest(".fleet-group"), null, "the unmatched row sits outside every group");
 });

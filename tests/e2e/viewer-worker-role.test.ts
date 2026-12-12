@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type Json, jsonl, viewer, write } from "../harness/conversations.ts";
+import { browserShims } from "../harness/dashboard.ts";
 
 /** A few minutes before the run, never before local midnight: the Jobs list shows only done rows finished today. */
 const AT = new Date(Math.max(Date.now() - 5 * 60_000, new Date().setHours(0, 0, 0, 0))).toISOString();
@@ -92,8 +93,12 @@ test("Worker role: each payload and list names a worker's role, unknown as —",
 	assert.deepEqual(badges([...heads.values()], (head) => [...heads].find(([, h]) => h === head)?.[0], ".role-badge"), titled(EXPECTED), "Job detail headers");
 	const shown = [".role-badge-full", ".role-badge-short"].map((cell) => heads.get("cp-repair")!.querySelector(cell)?.textContent);
 	assert.deepEqual(shown, [repair.label, repair.short], "full label and its short form");
-	const chats = await d.open("#sessions?view=parent");
-	await chats.find(".session-choice-nested .role-badge");
+	// Apple v2 X2: the desktop rail's Fleet rows carry no badge; the Conversations drawer keeps the Chats rows.
+	const chats = await d.open("#sessions?view=you&transcript=1");
+	browserShims(t, chats);
+	chats.click(await chats.find(".session-bar .workspace-sessions-open"));
+	await chats.find("dialog.workspace-sessions[open] .session-choice-nested .role-badge");
+	assert.equal(chats.$(".session-sidebar .role-badge"), null, "the rail's rows carry no role badge");
 	const titleOf = (row: Element) => row.querySelector("strong")?.getAttribute("title");
 	assert.deepEqual(badges(chats.$$(".session-choice-nested"), titleOf, ".role-badge"), titled(LIVE), "Chats Fleet");
 	const unrolled = chats.$(".session-choice:not(.session-choice-nested) .role-badge");

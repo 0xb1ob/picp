@@ -109,7 +109,9 @@ test("M3-composer-typed: a `/` draft offers /status, /jobs and /stop; Enter/Tab 
 	assert.deepEqual([tab.$('[role="listbox"]')!.getAttribute("aria-label"), options(tab)], ["Installed skills", ["@teachExplain step by step"]], "skills keep the @ list");
 	await type(tab, "1/jobs");
 	assert.equal(n(tab, '[role="listbox"]'), 0, "only a whole `/word` draft is a command");
-	// Full match S1: the inspector is open by default, so Escape with nothing else open is the chat's; an IME one is not.
+	// With the inspector open, Escape with nothing else open is the chat's; an IME one is not (X1: opened by its toggle).
+	tab.click(await tab.find(".workspace-context-open[aria-expanded=false]"));
+	await tab.find("aside.workspace-context");
 	assert.deepEqual([await press(tab, "Escape", true), !!tab.$("aside.workspace-context")], [false, true], "an IME Escape keeps the inspector");
 	const footer = [...tab.document.querySelectorAll(".operator-composer-attach, .operator-composer-at, .operator-composer-slash")] as unknown as Element[];
 	assert.deepEqual(footer.map((el) => el.textContent), ["", "@ job", "/ command"], "the paperclip first, then frame 4's `@ job` and `/ command`");
@@ -252,7 +254,9 @@ test("M3-composer-viewport: crossing 900 px with the context open closes it, so 
 	await tab.find(".operator-composer textarea");
 	await settle();
 	const toggle = await tab.find(".workspace-context-open");
-	// Full match S1: from 900 px the chat opens its inspector by default, so no click is needed here.
+	// Apple v2 X1: no inspector is open by default; the toggle opens it from 900 px.
+	assert.equal(n(tab, ".workspace-context"), 0, "closed by default");
+	tab.click(toggle);
 	await tab.find(".sessions > aside.workspace-context");
 	assert.equal(listeners.size, 2, "the open context and the status footer watch 900 px; the operator chat has no About");
 	await cross(false);

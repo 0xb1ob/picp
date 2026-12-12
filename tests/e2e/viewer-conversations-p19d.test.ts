@@ -611,9 +611,10 @@ test("P19-chat-chats: the Operator preview is the newest loaded message of the l
 	assert.deepEqual(await until(() => operator(tab), (row) => row?.[0] !== undefined && row[1] !== null, "the preview"), ["Reply with code and more", at9], "markdown marks dropped, tools skipped");
 	// The ⊙ Session sheet (design screen 20) holds session rows only; the chat list owns every stream.
 	assert.ok(tab.$("header.session-bar details.session-menu-sheet"), "the phone bar has the ⊙ Session sheet");
-	assert.deepEqual(["view=you", "view=parent", "view=workers"].map((v) => tab.$$(".session-sidebar-chats a").some((a) => a.getAttribute("href")?.includes(v))), [true, true, true], "the chat list links every stream");
-	assert.match(tab.$(".session-sidebar section:last-child h2")?.textContent ?? "", /^Fleet1 running$/, "a held-idle worker still counts as live");
-	assert.equal(tab.$(".session-choice-nested strong")?.getAttribute("title"), "cp-idle", "workers nest under CP parent, full id in the title");
+	// Apple v2 X2: the rail's Projects rows and Fleet (CP parent, then each worker) link every stream.
+	assert.deepEqual(["view=you", "view=parent", "view=workers"].map((v) => tab.$$(".session-sidebar .shell-groups a").some((a) => a.getAttribute("href")?.includes(v))), [true, true, true], "the chat list links every stream");
+	assert.match(tab.$(".session-sidebar .shell-group:not(.project-rows-head)")?.textContent ?? "", /^Fleet1 running$/, "a held-idle worker still counts as live");
+	assert.deepEqual([...tab.$$(".session-sidebar .shell-fleet-row")].map((a) => a.getAttribute("title")), ["CP parent", "cp-idle"], "workers follow CP parent, full id in the title");
 	d.append(stamped(local(15, 11), { role: "user", content: [{ type: "text", text: "ship it" }] }));
 	tab.refresh();
 	assert.deepEqual(await until(() => operator(tab), (row) => row?.[0] === "You: ship it", "the own preview"), ["You: ship it", local(15, 11)]);

@@ -611,7 +611,7 @@ try {
 				summary_x: [...document.querySelectorAll(".session-steps-open .session-steps-rows")].map(card => [...new Set([...card.querySelectorAll(".session-tool > summary > span")].map(s => Math.round(s.getBoundingClientRect().left)))]),
 				heading: document.querySelector(".session-heading")?.innerText ?? null, composer: document.querySelector(".operator-composer textarea")?.placeholder ?? null,
 				columns: [".shell-sidebar", ".session-sidebar", ".session-panel"].map(s => Math.round(document.querySelector(s)?.getBoundingClientRect().width ?? 0)),
-				chats: [...document.querySelectorAll(".session-sidebar .session-choice strong")].map(e => e.getAttribute("aria-label") ?? e.textContent),
+				chats: [...document.querySelectorAll(".session-sidebar .shell-fleet-title")].map(e => e.textContent),
 				page_scroll: document.documentElement.scrollHeight - innerHeight, scroll_top: Math.round(document.querySelector(".session-transcript")?.scrollTop ?? -1),
 				jump: !!document.querySelector(".session-new"), overlap: Math.round((document.querySelector(".session-transcript")?.getBoundingClientRect().bottom ?? 0) - (document.querySelector(".operator-composer")?.getBoundingClientRect().top ?? Infinity)),
 				small_targets: [...document.querySelectorAll(".session-bar-icon, .session-menu-sheet > summary, .session-menu-sheet .session-menu-row, .session-menu-head > button, .session-menu-sheet .operator-restart-button, .operator-composer-box button, .operator-composer-more > summary, .session-pending-actions button")]
@@ -700,9 +700,9 @@ try {
 	}
 	if (stage === "pr3") {
 		const base = shots.find(s => (s as { file: string }).file.endsWith("pr3-desktop-dark-1440x1000.png")) as { columns: number[] };
-		// Combine (m3-shell) replaced the 208 px rail + 281 px Chats with one column, 260 px in Apple v2; full match S1 opens
-		// the 340 px inspector by default at 1440 px (`full-match-shell` desktop), so the conversation is 840 px.
-		if (base.columns.join() !== "0,260,840") throw new Error(`pr3: rail, Chats and conversation are ${base.columns.join(" + ")} px, not 0 + 260 + 840`);
+		// Combine (m3-shell) replaced the 208 px rail + 281 px Chats with one column, 260 px in Apple v2; the inspector starts
+		// closed (Apple v2 X1), so the conversation takes the remaining 1180 px.
+		if (base.columns.join() !== "0,260,1180") throw new Error(`pr3: rail, Chats and conversation are ${base.columns.join(" + ")} px, not 0 + 260 + 1180`);
 		// Step names at phone width too: cp_integrate and fetch_content fit their column (the run fails on a clipped one).
 		await capture("pr3-steps-phone-dark-390x844", transcript, 390, 844, "dark", loaded, "bottom", [[`document.querySelector(".session-steps:has(.session-bridge) > .session-tools").click()`, `!!document.querySelector(".session-steps-open")`],
 			[`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-steps-open").getBoundingClientRect().top - t.getBoundingClientRect().top - 60; })()`, "true"]]);
@@ -1003,7 +1003,7 @@ try {
 		if (posts.length) throw new Error(`m3-fidelity-composer sent ${posts.join(", ")}: the menu only reads`);
 	}
 	if (stage === "full-match-shell") {
-		// Full match S1 (frames 1/6/11) per capture. Negative controls: a closed inspector fails `inspector` at 1440; a 48 px
+		// Full match S1 (frames 1/6/11) per capture. Negative controls: an open inspector fails `inspector` (X1); a 48 px
 		// bar or 14 px sides fail `phone`, a one-row composer `field`, an idle worker counted as working `strip`.
 		const look = `(() => { const q = s => document.querySelector(s), h = s => Math.round(q(s)?.getBoundingClientRect().height ?? 0), cs = s => q(s) && getComputedStyle(q(s)), r = s => q(s).getBoundingClientRect();
 			const shown = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length);
@@ -1022,9 +1022,9 @@ try {
 		const drawer: Step = [`document.querySelector(".workspace-sessions-open").click()`, `!!document.querySelector(".workspace-sessions[open] .shell-icon-nav")`];
 		// The committed five are desktop, phone, 899, 900 and drawer; 1279 stays in the artifacts.
 		const shotsS: [string, number, number, Step[], object][] = [
-			["desktop", 1440, 1000, [], { inspector: true, sheet: false, heading: 48, rail: "Operator,Overview,Decisions,Jobs,More", icons: 0, search: 1, jobs: 0, small: "" }],
-			["1279", 1279, 1000, [], { inspector: true, sheet: false, heading: 48, small: "" }],
-			["900", 900, 1000, [], { inspector: true, sheet: false, heading: 48, small: "" }],
+			["desktop", 1440, 1000, [], { inspector: false, sheet: false, heading: 48, rail: "Operator,Overview,Decisions,Jobs,More", icons: 0, search: 1, jobs: 0, small: "" }],
+			["1279", 1279, 1000, [], { inspector: false, sheet: false, heading: 48, small: "" }],
+			["900", 900, 1000, [], { inspector: false, sheet: false, heading: 48, small: "" }],
 			["phone", 390, 844, [], { inspector: false, sheet: false, heading: 45, bar: 53, sides: "10px 14px", field: "18px field over footer full width",
 				strip: "1 working · pr3", small: "" }],
 			["899", 899, 1000, [], { inspector: false, sheet: false, heading: 45, bar: 53, small: "" }],
@@ -1683,7 +1683,7 @@ try {
 			["15-phone-dark", list, 390, 844, "dark", ready, []], ["15-phone-light", list, 390, 844, "light", ready, []],
 			["back-phone-dark", transcript, 390, 844, "dark", ".operator-composer textarea", [draft, back]],
 			["pick-phone-dark", list, 390, 844, "dark", ready, [pick]], ["open-phone-dark", list, 390, 844, "dark", ready, [pick, open]],
-			["desktop-dark", list, 1440, 900, "dark", ".session-sidebar .session-choice", []],
+			["desktop-dark", list, 1440, 900, "dark", ".session-sidebar .shell-fleet-row", []],
 		];
 		for (const [name, hash, width, height, theme, ready, steps] of shotsL) {
 			await capture(`apple-v2-phone-list-${name}-${width}x${height}`, hash, width, height, theme, ready, undefined, steps);
