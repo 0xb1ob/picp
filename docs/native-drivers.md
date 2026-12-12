@@ -1391,7 +1391,7 @@ and the lockdown reads the resumed thread back; no app-server lives between turn
 |---|---|
 | `cp_send` idle (`auto` or `prompt`) | admission (`assertNativeResume`: drain (never the update hold), model, project, per-job budget, `codexSelectionRefusal`), then one new app-server with `thread/resume` on the recorded thread; `native` starts `resuming:` |
 | `cp_send` busy, `follow_up` (or `prompt`) | appended to `native-followups.jsonl`; at the turn end the queue is claimed, admitted again and delivered as the next resumed turn; `native_followup_delivered`, or `native_followup_refused` with the claim returned; a claim settles only after its turn returned; its turn starts with a reopened report slot (generation N+1, the `report_slot` handshake) |
-| `cp_send` busy, `steer` or `auto` (C2b) | `turn/steer` with the live turn id: the CLI's ack is receipt `delivered` with disposition `steered` and run event `native_steered`; `-32600` (no or another active turn) or no live turn queues as a follow-up (`queued`); once this busy period reported, a refused steer fails by name with nothing queued |
+| `cp_send` busy, `steer` or `auto` (C2b) | `turn/steer` with the live turn id: the CLI's ack is receipt `delivered` with disposition `steered` and run event `native_steered`, once per ack on that same turn with no resume (an ack promises no tool boundary); fallback: `-32600` (no or another active turn) or no live turn queues as a follow-up (`queued`) that runs after readmission; once this busy period reported, a refused steer fails by name with nothing queued. Hard failure: any other RPC error is receipt `failed` with the reason and a `steer_sent` marker, never queued or retried |
 | `cp_send` steer after the report | refused by name: a steer never reopens a filed slot. `auto` resolves to `follow_up` instead, which reopens it (`envelope_superseded`) and queues a turn |
 | settle nudge | a clean unreported turn (`completed`, lockdown ok, no error) settles; settle.ts's one nudge resumes the thread under the same admission |
 | `cp_revive` / bounded recovery | the plain native revive: `nativeReviveRefusal` needs the record's `thread_id`, then `assertNativeResume`; the respawned worker resumes the thread with picp's revive prompt ("resumed its Codex CLI thread"). Bounded recovery refuses the named stops as for Claude |
@@ -1433,7 +1433,7 @@ turn and its text reached the next model request (U1); lockdown `ok`, no bypass,
 first answer's `exec_command` asked picp nothing (ticket matches 0), so the CLI did not run it; `-32600` on the real
 CLI still rests on probe P4 and the fake (U2).
 
-Cases: `tests/e2e/codex-worker-followups.test.ts` (CX-2a…2h), CX-2s in `tests/e2e/codex-worker-spike.test.ts`,
+Cases: `tests/e2e/codex-worker-followups.test.ts` (CX-2a…2n; CX-2f auto then explicit ack, CX-2g fallback, CX-2n hard failure), CX-2s in `tests/e2e/codex-worker-spike.test.ts`,
 CX-off-2 in `tests/e2e/codex-worker.test.ts`, and the opt-in LS-6o-S in `tests/e2e/codex-worker-live-smoke.test.ts`.
 
 ### C3 usage and availability
