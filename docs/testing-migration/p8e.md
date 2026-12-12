@@ -44,7 +44,7 @@ in src/ constructs; and two call the runner on a spawn error, or an untracked or
 | 04-29 | tests/e2e/worker-lifecycle-p8e.test.ts | P8e look-alike: a worker whose own text reads like a provider error is an ordinary unreported settle, never a model-call failure or an outer retry |
 | 04-30 | tests/e2e/worker-lifecycle-p8e.test.ts | P8e episode end: a drained parent's shutdown leaves no worker alive and its held and waiting jobs revivable on the next start, none failed |
 | 04-31 | tests/e2e/worker-lifecycle-p8e.test.ts | P8e spawn cap: at the cap another job is refused naming the live worker, the same job promotes instead of a second worker, and the slot frees on the observed close |
-| 04-32 | tests/e2e/worker-lifecycle-p8e.test.ts | P8e send receipts: a busy worker queues a follow_up and a steer, refuses a bare prompt with pi's reason, and the steer reaches the model first |
+| 04-32 | tests/e2e/worker-lifecycle-p8e.test.ts | P8e send receipts: a busy worker queues a follow_up, two auto steers and a steer, refuses a bare prompt with pi's reason, and the steers reach the model in order after the tool batch, before the follow_up |
 | 04-33 | tests/e2e/script-jobs-p8e.test.ts | P8e script dispatch: a script job leases its branch, intakes once, refuses every replay, and tears down only clean |
 | 04-34 | tests/e2e/script-jobs-p8e.test.ts | P8e script gates: a risk:high script is only previewed under ask_on and refused before any lease; a denied project refuses first |
 | 04-35 | tests/e2e/script-jobs-p8e.test.ts | P8e script runner: the home cap reaches the record and an override wins, a malformed cap refuses before a lease, and exit, timeout and signal each land as their own failure |
