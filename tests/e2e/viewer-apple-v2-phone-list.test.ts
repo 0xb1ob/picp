@@ -16,11 +16,11 @@ const CHROME = "/usr/bin/google-chrome";
 type Shot = { file: string; overflow: number; list: Record<string, unknown> };
 /** Design `.lt h1`, `.sect`, `.lst`, `.li.sli` (30 px `.av.xl`, 18 px `.badge`), 48 px project rows, 60 px `.li`. */
 const LIST = { list: true, panel: false, tabs: true, title: "32px 38px 700", section: "13px 400 uppercase",
-	op: "60 / 30 / Operator | 2 things need your answer / 2 / 18", sections: ["SHOW MESSAGES FROM", "FLEET 4 running"],
+	op: "60 / 30 / Operator | Two things need your answer / 2 / 18", sections: ["SHOW MESSAGES FROM", "FLEET 4 running"],
 	rows: [60, 60, 60, 78, 60], marks: [10, 12, 12, 12, 12], clamped: [false, false, false, true, false], inside: true };
 /** `.ph.grpd` page and `.lst` fill per scheme (dark `#000`/`#28282b`, light `#f2f2f7`/`#f5f5f7`). */
 const FILL = { dark: { page: "rgb(0, 0, 0)", group: "12px rgb(40, 40, 43)" }, light: { page: "rgb(242, 242, 247)", group: "12px rgb(245, 245, 247)" } };
-const FLEET = ["CP parent | claude-sonnet-5-5 | idle", "Qualify pi 1.6.1 | cp-qualify-pi-161-70du | 10m", "Show worker role on fleet rows | cp-fleet-worker-role-ku4s | 14m",
+const FLEET = ["CP parent | Sonnet 5.5 | idle", "Qualify pi 1.6.1 | cp-qualify-pi-161-70du | 10m", "Show worker role on fleet rows | cp-fleet-worker-role-ku4s | 14m",
 	"Show queued time on the Jobs page, with a title long enough to wrap onto a second line and then ellipsize the rest of it | cp-az05 | 6m", "Self-review: queued-time display | cp-d8kv | 5m"];
 const pick = (got: Record<string, unknown>, want: object) => Object.fromEntries(Object.keys(want).map((k) => [k, got[k]]));
 
