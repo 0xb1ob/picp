@@ -67,6 +67,9 @@ process.env.PI_HOME = scratchHome;
 const scratchUploads = mkdtempSync(join(tmpdir(), "cp-hermetic-uploads-"));
 process.env.CP_UPLOAD_ROOT = scratchUploads;
 
+// Refresh frames go out per change, as the existing live-refresh assertions expect; a case opts in to the window.
+process.env.CP_VIEWER_REFRESH_WINDOW_MS ??= "0";
+
 // The host's real gh (and its auth) must never be reachable from a test child: a stub goes first on PATH.
 const ghStub = installGhStub();
 process.env.PATH = `${ghStub}${delimiter}${process.env.PATH ?? ""}`;

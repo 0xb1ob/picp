@@ -5,9 +5,21 @@ export const refreshStreams = (): number => active;
 /** Calls `onChange` with the changed views among `views` until the returned stop runs (view-sources.ts `subscribe`). */
 export type ChangeFeed = (views: readonly ViewName[], onChange: (changed: readonly ViewName[]) => void) => () => void;
 const frame = (views: readonly ViewName[]) => `event: refresh\ndata: ${JSON.stringify({ views })}\n\n`;
+/** Change frames to one stream are at least this far apart; `CP_VIEWER_REFRESH_WINDOW_MS` overrides it (tests: 0). */
+export const REFRESH_WINDOW_MS = 6_000;
+const windowMs = (): number => {
+ const raw = process.env.CP_VIEWER_REFRESH_WINDOW_MS ?? "", ms = Number(raw);
+ return raw !== "" && Number.isFinite(ms) && ms >= 0 ? ms : REFRESH_WINDOW_MS;
+};
+/** After a dashboard write, changes go out at once for this long: its own effects land within seconds. */
+const ACTION_MS = 10_000;
+let actedAt = -Infinity;
+/** Called on every dashboard write request, so the screen that acted sees its outcome without the window. */
+export const refreshAfterAction = (): void => { actedAt = performance.now(); };
 /**
  * A read-only change stream: on open one `refresh` naming every view in `views`, then one per change naming only the
  * changed ones; a client that stops reading gets the merged set once on drain. At idle only `: hb` comments flow.
+ * The first change frame goes out at once; later ones within the window merge into one trailing frame.
  * With `replies`, also one `reply` frame per change of its value (the latest only, once a slow client drains).
  */
 export function refreshStream(req: IncomingMessage, res: ServerResponse, views: readonly ViewName[], feed: ChangeFeed, stillValid?: () => boolean, replies?: (push: (reply: unknown) => void) => () => void): void {
@@ -15,9 +27,13 @@ export function refreshStream(req: IncomingMessage, res: ServerResponse, views: 
  if (req.method === "HEAD") { res.end(); return; }
  let ready = res.write(`retry: 2000\n\n${frame(views)}`);
  const pending = new Set<ViewName>();
- let closed = false;
+ let closed = false, last = -Infinity, trailing: ReturnType<typeof setTimeout> | undefined;
+ const spacing = windowMs();
  const flush = () => {
   if (closed || !ready || pending.size === 0) return;
+  const now = performance.now(), wait = last + spacing - now;
+  if (wait > 0 && now - actedAt > ACTION_MS) { trailing ??= setTimeout(() => { trailing = undefined; flush(); }, wait); return; }
+  clearTimeout(trailing); trailing = undefined; last = now;
   const changed = views.filter((view) => pending.has(view));
   pending.clear(); ready = res.write(frame(changed));
  };
@@ -31,7 +47,7 @@ export function refreshStream(req: IncomingMessage, res: ServerResponse, views: 
  let unsubscribe = () => {}, unwatch = () => {}, heartbeat: ReturnType<typeof setInterval> | undefined, validity: ReturnType<typeof setInterval> | undefined;
  const stop = () => {
   if (closed) return;
-  closed = true; active--; clearInterval(heartbeat); clearInterval(validity); unsubscribe(); unwatch();
+  closed = true; active--; clearInterval(heartbeat); clearInterval(validity); clearTimeout(trailing); unsubscribe(); unwatch();
   res.off("drain", drain); req.off("close", stop);
   // A response can emit an error after close; stop remains an idempotent sink.
  };

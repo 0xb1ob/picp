@@ -42,7 +42,7 @@ import { sessionsView, readWorkerTranscript } from "./sessions-view.ts";
 import { filesView } from "./files-view.ts";
 import { dependencyMap } from "./mandates-map-view.ts";
 import { APP_CSP, appPage, type ViewerApp } from "./app-page.ts";
-import { refreshStream, refreshStreams } from "./refresh-stream.ts";
+import { refreshAfterAction, refreshStream, refreshStreams } from "./refresh-stream.ts";
 import { revisions, streamViews, subscribe, type ViewName } from "./view-sources.ts";
 import { awaitingScreen, decidedScreen, decisionsScreen } from "./decision-views.ts";
 import { BOARD_CSP, BOARD_CSS, type BoardWarn, contentType, listBoards, onceWarner, readBoard, resolveBoardFile } from "./boards.ts";
@@ -306,6 +306,7 @@ export function handle(req: IncomingMessage, res: ServerResponse, options: Viewe
 export function dispatch(req: IncomingMessage, res: ServerResponse, options: ViewerOptions, warn: BoardWarn = () => {}): void {
 	const requestPath = (req.url ?? "/").split("?")[0];
 	const devices = options.devices;
+	if (req.method !== "GET" && req.method !== "HEAD") refreshAfterAction();
 	if (devices && (requestPath === PAIR_CREATE_PATH || requestPath === DEVICES_REVOKE_PATH)) {
 		handleDevicesWrite(req, options, devices, requestPath === PAIR_CREATE_PATH ? "create" : "revoke")
 			.then((out) => sendJson(res, out.status, out.body, out.headers))
