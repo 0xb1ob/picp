@@ -400,7 +400,8 @@ test("M3-context-phone: the context sheet and the Conversations drawer are modal
 		[["#All projects", "#atlas"], "#atlas", false], "the drawer carries the project rows: no session project, the selection kept");
 	assert.equal(escape(tab), true);
 	await until(() => tab.$("dialog.workspace-sessions"), (el) => el === null, "Escape to close Conversations");
-	assert.ok(focused() === conversations);
+	// The v2 bar is ‹ and ⊙ only (X6): Conversations is a ⊙ sheet row, so focus returns to ⊙.
+	assert.ok(focused() === tab.$(".session-bar details.session-menu-sheet > summary"));
 	tab.click(conversations);
 	const worker = await tab.find(".workspace-sessions .session-choice", (a) => a.textContent!.includes("cp-live-t7ah"));
 	tab.click(worker);

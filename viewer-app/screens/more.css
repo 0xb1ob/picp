@@ -35,6 +35,8 @@
 .more-push-steps { margin: 0; padding: 0 14px 0 34px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--secondary); }
 @media (max-width: 899px) {
  .shell:has(> .shell-main > .more) { background: var(--grouped); }
+ /* Screen 18's `.lt`: an empty 32 px nav row above the large title, as on Jobs. */
+ .more { padding-top: 32px; }
 }
 @media (min-width: 900px) {
  .more { max-width: none; margin: 0; gap: 22px; }
