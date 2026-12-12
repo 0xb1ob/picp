@@ -7,10 +7,10 @@
  overflow-wrap: anywhere; }
 .role-badge-unknown { border-style: dashed; }
 .role-badge-short { display: none; }
-/* The Overview and Jobs tables (from 1200 px) show `short`; the full name stays in the title and to a screen reader. */
+/* The Jobs table (from 1200 px) show `short`; the full name stays in the title and to a screen reader. */
 @media (min-width: 1200px) {
- .overview-role .role-badge-short, .job-role .role-badge-short { display: inline; white-space: nowrap; }
- .overview-role .role-badge-full:not(:only-child), .job-role .role-badge-full:not(:only-child) {
+ .job-role .role-badge-short { display: inline; white-space: nowrap; }
+ .job-role .role-badge-full:not(:only-child) {
   position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip: rect(0 0 0 0); white-space: nowrap; }
 }
