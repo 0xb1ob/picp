@@ -117,7 +117,8 @@ export function QuestionDock({asks, control, answering, current, session}: Props
  // keyboard keeps its place and its ring, and a mouse click (Chrome: focused, not focus-visible) shows none.
  const collapse = useRef<HTMLButtonElement>(null), expand = useRef<HTMLButtonElement>(null), handoff = useRef<HTMLButtonElement | null>(null);
  const toggle = (to: boolean, from: EventTarget) => { if (document.activeElement === from) handoff.current = to ? expand.current : collapse.current; setMin(to); };
- useEffect(() => { handoff.current?.focus({preventScroll: true}); handoff.current = null; }, [min]);
+ // Layout effect: a paint-deferred effect from the previous toggle could focus the twin while it is still hidden.
+ useLayoutEffect(() => { handoff.current?.focus({preventScroll: true}); handoff.current = null; }, [min]);
  const [picks, setPicks] = useState<Record<string, string>>({}), [drafts, setDrafts] = useState<Record<string, string>>({});
  // The strip's Answer, recorded from the click: iOS Safari does not focus a tapped button.
  const opener = useRef<HTMLElement | null>(null);
