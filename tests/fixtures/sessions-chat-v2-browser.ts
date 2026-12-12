@@ -63,6 +63,11 @@ const MORE = args.stage === "apple-v2-more";
 const AJ = args.stage === "apple-v2-jobs";
 /** Apple v2 worker session (screens 04, 16): a running worker's brief, steps and About at 1440×900 and 390×844. */
 const WK = args.stage === "apple-v2-worker", WID = "cp-fleet-worker-role-ku4s";
+/** Design `.nav` (screens 13, 16): the phone top bar's visible controls, its state line, the title's offset from centre, any strip. */
+const TOPBAR = `(b => { const t = b.querySelector(".session-bar-id > strong").getBoundingClientRect();
+	return [[...b.querySelectorAll(":scope > a, :scope > button, :scope > details > summary")].filter(e => e.getClientRects().length).map(e => e.getAttribute("aria-label")).join(", "),
+		[...b.querySelector(".session-bar-sub").children].map(e => e.textContent).filter(Boolean).join(" · "),
+		Math.round((t.left + t.right) / 2 - innerWidth / 2), [...document.querySelectorAll(".session-heading, .session-strip")].some(e => e.getClientRects().length) ? "strip" : "no strip"].join(" | "); })(document.querySelector("header.session-bar"))`;
 /** `--background` as the shell computes it per scheme preference (Apple v2 light theme). */
 const WIN = { dark: "#1c1c1e", light: "#ffffff" } as const;
 /** Apple v2 shell: the 260 px sidebar on Chat, Jobs (Fleet open) and More at 1440×900; the phone tab bar at 390×844. */
@@ -1415,7 +1420,8 @@ try {
 				asks: all(".session-ask-row").map(a => a.querySelector(".session-oneline").textContent + " | " + a.querySelector(".session-ask").textContent),
 				corners: all(".session-ask-row > .session-body").map(b => getComputedStyle(b).borderRadius), waiting: cs(".session-ask-pointer")?.color ?? null,
 				clear: q(".session-clear")?.textContent ?? null, state: q(".session-heading-state")?.textContent ?? null, ring: q(".session-ctx-ring")?.textContent ?? null,
-				arc: q(".session-ctx-arc")?.getAttribute("stroke-dasharray") ?? null, bar: n(r(".session-heading").height), bar_shown: !!q(".session-ctx-ring")?.getClientRects().length }; })()`;
+				arc: q(".session-ctx-arc")?.getAttribute("stroke-dasharray") ?? null, bar: n(r(".session-heading").height), bar_shown: !!q(".session-ctx-ring")?.getClientRects().length,
+				top: innerWidth < 900 ? ${TOPBAR} : null }; })()`;
 		const openSteps: Step = [`document.querySelector(".session-steps > .session-tools").click()`, `!!document.querySelector(".session-steps-open")`];
 		for (const [name, width, height, open] of [["answered-desktop", 1440, 900, false], ["answered-phone", 390, 844, false], ["open-desktop", 1440, 900, true], ["open-phone", 390, 844, true]] as const) {
 			appleChat(open);
@@ -1568,13 +1574,16 @@ try {
 				heading: q(".session-heading-id") ? txt(".session-heading-id strong") + " | " + txt(".session-heading-state > span:nth-child(2)") : txt(".session-bar-id strong") + " | " + txt(".session-bar-sub > span:nth-child(2)"),
 				watch: h(".session-watch > a, .session-watch > span") + " " + cs(".session-watch > a, .session-watch > span")?.borderRadius + (q(".session-watch > p") ? " bar " + h(".session-watch") : ""),
 				card: q(".about-card") ? txt(".about-card-now") : null, sheet: sheet ? Math.round(sheet.getBoundingClientRect().top) + " | " + h("dialog.about-job-sheet .about-job-head") : null,
-				inside: box ? [...box.querySelectorAll("*")].filter(e => e.getClientRects().length && e.getBoundingClientRect().right > right + 0.5).map(e => e.className || e.tagName).join() : "" }; })()`;
+				inside: box ? [...box.querySelectorAll("*")].filter(e => e.getClientRects().length && e.getBoundingClientRect().right > right + 0.5).map(e => e.className || e.tagName).join() : "",
+				top: innerWidth < 900 ? ${TOPBAR} : null }; })()`;
 		const hash = `#sessions?view=workers&id=${WID}`, ready = ".session-brief .session-brief-k";
 		const facts = `Project=picp | Role=Implementer | Model=claude-opus-5-5 · high | Time=14 of 180 min | Context=18% of 1M | Pull request=None yet | Job ID=${WID}`;
 		const GREEN = { dark: "rgb(48, 209, 88)", light: "rgb(26, 127, 55)" }, heading = "Show worker role on fleet rows | Running · 14 min · picp";
 		const desk = (theme: "dark" | "light") => ({ aside: 320, head: 54, toggle: "true", pill: `Running · 14 min 22 ${GREEN[theme]}`, title: "16px/21px 600", progress: "Progress · step 4 of 5",
 			now: "Update the grids and column testsChecking which tests pin the column lists", facts, brief: "14px 14px 16px", clamped: true, more: "Show the full brief", avatar: true, heading, watch: "30 15px bar 46", card: null, sheet: null, inside: "" });
-		const phone = { aside: null, toggle: null, card: "Step 4 of 5 · Checking which tests pin the column lists", heading, watch: "44 22px", sheet: null, clamped: true, avatar: false, inside: "" };
+		// Screen 16's `.nav`: ‹ and ⓘ only, the centred title over `● Running · 14 min · picp` (no context, no ⊙, no live dot).
+		const phone = { aside: null, toggle: null, card: "Step 4 of 5 · Checking which tests pin the column lists", heading, watch: "44 22px", sheet: null, clamped: true, avatar: false, inside: "",
+			top: "Back to Sessions, About this job | Running · 14 min · picp | 0 | no strip" };
 		const close: Step = [`document.querySelector(".session-about-open").click()`, `!document.querySelector("aside.about-job")`];
 		const open: Step = [`document.querySelector(".session-brief-more").click()`, `document.querySelector(".session-brief-more").textContent === "Show less"`];
 		const info: Step = [`document.querySelector(".session-about-info").click()`, `!!document.querySelector("dialog.about-job-sheet[open] .about-job-facts")`];
@@ -1609,16 +1618,26 @@ try {
 				search: n(r(".jobs-search").height), column: n(r(".jobs-ig").width), chevron: !!q(".jobs-li-cv").getClientRects().length, title: cs(".jobs-v2 h1").fontSize,
 				ask: q(".jobs-li-ask .jobs-li-tr")?.innerText ?? null, wide: all(".jobs-li, .jobs-callout").filter(e => e.scrollWidth > e.clientWidth + 1).length,
 				summary: q(".jobs-summary").textContent, bar: n(r(".jobs-heading").height),
-				one_row: [".jobs-heading h1", ".jobs-summary", ".jobs-views", ".jobs-search", ".jobs-history-link"].every(s => r(s).top >= r(".jobs-heading").top && r(s).bottom <= r(".jobs-heading").bottom) }; })()`;
+				one_row: [".jobs-heading h1", ".jobs-summary", ".jobs-views", ".jobs-search", ".jobs-history-link"].every(s => r(s).top >= r(".jobs-heading").top && r(s).bottom <= r(".jobs-heading").bottom),
+				chrome: [".shell-header", ".page-header-end", ".shell-more"].filter(s => q(s)?.getClientRects().length).join() || "none", filter: n(r(".jobs-filter").width) + "x" + n(r(".jobs-filter").height),
+				centred: innerWidth < 900 ? null : n((r(".jobs-views").left + r(".jobs-views").right) / 2 - (Math.max(r(".jobs-heading h1").right, r(".jobs-summary").right) + r(".jobs-filter").left) / 2),
+				title_x: n(r(".jobs-heading h1").left), hairline: n(r(".jobs-heading").left),
+				nav: innerWidth < 900 ? [".jobs-find", ".jobs-filter", ".jobs-history-link"].map(s => n(r(s).top + r(s).height / 2) === n(r(".jobs-find").top + r(".jobs-find").height / 2) && r(s).bottom <= r(".jobs-heading h1").top + 7).join() : null }; })()`;
 		const groups = "Running 1 of 4 slots | Held waiting on CI or review, normal for hours | With the team waiting on a human merge | Queued 2 | Done today $16.93 | Failed today 1";
 		const base = { groups, rows: 12, list: "12px", callout: "14px 2 questions need your answer", wide: 0, summary: "2 running · 2 queued · 6 done today" };
-		// Screen 05's `.tb`: one 54 px heading row. Negative control: the stacked title, summary and toolbar are taller.
-		const desk = { ...base, row: "54px", head: "12px 600 none", seg: 24, search: 28, column: 780, chevron: true, ask: "Needs answer\n24h 0m", bar: 54, one_row: true };
-		const phone = { ...base, row: "60px", head: "13px 400 uppercase", seg: 28, search: 36, column: 358, chevron: false, title: "32px", ask: "Needs answer" };
+		// Screen 05's `.tb`: one 54 px full-bleed row (title at 280, hairline from the 260 px sidebar), segments centred
+		// between title and the 32×30 funnel, a 716 px `.pw` column, no status or ⋮. Negative control: the 780 px column,
+		// the `updated` status and ⋮, or the `All ▾` select fail `column`, `chrome`, `filter` and `centred`.
+		const desk = { ...base, row: "54px", head: "12px 600 none", seg: 24, search: 28, column: 716, chevron: true, ask: "Needs answer\n24h 0m", bar: 54, one_row: true,
+			chrome: "none", filter: "32x30", centred: 0, title_x: 280, hairline: 260 };
+		// Screen 17: no shell bar; Search, Filter and History on the 32 px nav row above the title; the field stays folded.
+		const phone = { ...base, row: "60px", head: "13px 400 uppercase", seg: 28, search: 0, column: 358, chevron: false, title: "32px", ask: "Needs answer",
+			chrome: "none", filter: "44x44", nav: "true,true,true" };
 		const search: Step = [`(f => { f.value = "fonts"; f.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector(".jobs-search input"))`, `document.querySelectorAll(".jobs-li").length === 1`];
+		const find: Step = [`document.querySelector(".jobs-find").click()`, `document.activeElement === document.querySelector(".jobs-search input")`];
 		for (const [name, width, height, theme, steps, want] of [["05-desktop-dark", 1440, 900, "dark", [], desk], ["05-desktop-light", 1440, 900, "light", [], desk],
 			["17-phone-dark", 390, 844, "dark", [], phone], ["17-phone-light", 390, 844, "light", [], phone],
-			["search-desktop-dark", 1440, 900, "dark", [search], { rows: 1, wide: 0 }]] as [string, number, number, "dark" | "light", Step[], Record<string, unknown>][]) {
+			["search-desktop-dark", 1440, 900, "dark", [search], { rows: 1, wide: 0 }], ["search-phone-dark", 390, 844, "dark", [find, search], { rows: 1, wide: 0, search: 36 }]] as [string, number, number, "dark" | "light", Step[], Record<string, unknown>][]) {
 			await capture(`apple-v2-jobs-${name}-${width}x${height}`, "#jobs", width, height, theme, ".jobs-callout", undefined, steps);
 			const got = await evaluate(look);
 			Object.assign(shots.at(-1)!, { jobs: got });
@@ -1674,7 +1693,9 @@ try {
 				label: b.fontSize + " " + b.fontWeight, head: h.fontSize + " " + h.fontWeight + " " + h.textTransform, title: t.fontSize + "/" + t.lineHeight + " " + t.fontWeight,
 				files: q(".more-menu > a[href='#files'] .more-trail").textContent, count: q(".more-count")?.textContent ?? null, count_fill: cs(".more-count")?.backgroundColor ?? null,
 				toggle: box(".more-switch") + " " + cs(".more-switch").backgroundColor + " " + q(".more-switch").getAttribute("aria-checked"), send: q(".more-send").textContent + " " + cs(".more-send").color,
-				meta: q(".more-push .more-meta").textContent, foot: q(".more-foot").textContent, canvas: getComputedStyle(document.querySelector(".shell")).backgroundColor }; })()`;
+				meta: q(".more-push .more-meta").textContent, foot: q(".more-foot").textContent, canvas: getComputedStyle(document.querySelector(".shell")).backgroundColor,
+				chrome: [".shell-header", ".page-header-end", ".shell-more"].filter(s => q(s)).join() || "none", title_x: n(q(".more h1").getBoundingClientRect().left),
+				title_y: n(q(".more h1").getBoundingClientRect().top), hairline: innerWidth < 900 ? null : n(q(".more .page-header").getBoundingClientRect().left) }; })()`;
 		const shotsM: [string, number, number, "dark" | "light"][] = [["06-desktop-dark", 1440, 900, "dark"], ["06-desktop-light", 1440, 900, "light"], ["18-phone-dark", 390, 844, "dark"],
 			["18-phone-light", 390, 844, "light"], ["long-phone-dark", 390, 844, "dark"], ["long-desktop-dark", 1440, 900, "dark"]];
 		for (const [name, width, height, theme] of shotsM) {

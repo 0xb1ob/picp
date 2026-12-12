@@ -987,10 +987,10 @@ test("P17-composer: open asks render no decisions panel in the chat; it sends, s
 	assert.equal(settled.textContent, "Keep", "an answered ask reads its label, the time in the title");
 	const labels = (view: Tab) => view.$$(".session-panel button").map((b) => b.textContent).filter((text) => text === "Yes" || text === "No");
 	assert.deepEqual([labels(tab), tab.$$(".session-ask-pointer").length], [[], 1], "the open ask's options are no chips in the chat");
-	// The phone ⊙ Session sheet (design screen 20) replaced the ⋯ sheet; the bar keeps the state dot.
-	await tab.find("header.session-bar .session-bar-sub .session-dot-idle");
+	// The phone ⊙ Session sheet (design screen 20) replaced the ⋯ sheet; screen 13's bar reads the state, no dot.
+	await tab.find("header.session-bar .session-bar-state", (s) => s.textContent === "Idle");
 	const sheet = await tab.find("header.session-bar details.session-menu-sheet");
-	assert.deepEqual([sheet.querySelector("summary")?.getAttribute("aria-label"), !!sheet.querySelector(".session-menu-restart .operator-restart-button"), tab.$("header.session-bar .session-bar-sub .session-dot")?.getAttribute("class")], ["Session menu", true, "session-dot session-dot-idle"], "the ⊙ sheet");
+	assert.deepEqual([sheet.querySelector("summary")?.getAttribute("aria-label"), !!sheet.querySelector(".session-menu-restart .operator-restart-button"), tab.$("header.session-bar .session-bar-sub .session-dot")], ["Session menu", true, null], "the ⊙ sheet");
 	assert.deepEqual([[404, 401, 403].includes(tab.requests.find((r) => r.path === "/api/devices/notices")?.status ?? 0), tab.$(".device-notices")?.outerHTML], [true, undefined], "off: no notices");
 
 	const field = await tab.find("textarea");
@@ -1013,7 +1013,7 @@ test("P17-composer: open asks render no decisions panel in the chat; it sends, s
 	tab = await tab.reopen();
 	assert.ok(await tab.find(".operator-composer-send", (b) => b.getAttribute("aria-label") === "Send after this turn"), "busy: follow-up");
 	await tab.waitText(/Session busy — send after this turn, steer, or abort/);
-	assert.equal(tab.$("header.session-bar .session-bar-sub .session-dot")?.getAttribute("class"), "session-dot session-dot-working", "busy: the bar's dot");
+	assert.equal(tab.$("header.session-bar .session-bar-state")?.textContent, "Working", "busy: the bar's state");
 	assert.deepEqual(tab.$$(".operator-composer-menu button").map((b) => b.textContent), ["Steer now", "Abort turn"]);
 	tab.type(tab.$("textarea")!, "steer this way");
 	tab.click(await tab.find(".operator-composer-menu button", (b) => b.textContent === "Steer now" && !b.hasAttribute("disabled")));

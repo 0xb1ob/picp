@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import type { NavId } from "../routes.ts";
 // Paths and stroke widths from design screens 00, 04, 05, 09, 10 and 11.
 export function Icon({name, size = 20}: {name:NavId | "awaiting" | "copy" | "check" | "search" | "file" | "back" | "down" | "send" | "vmore" | "attach" | "close" | "refresh" | "notifications" | "panel" | "question" | "next" | "collapse" | "expand" | "info" | "target" | "worker"
- | "session" | "terminal" | "activity" | "link" | "restart" | "bell" | "layers" | "alert"; size?:number}) {
+ | "session" | "terminal" | "activity" | "link" | "restart" | "bell" | "layers" | "alert" | "filter"; size?:number}) {
  let content: ComponentChildren;
  switch (name) {
   case "overview": content = <><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></>; break;
@@ -43,6 +43,7 @@ export function Icon({name, size = 20}: {name:NavId | "awaiting" | "copy" | "che
   case "bell": content = <><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5z" stroke-linejoin="round"/><path d="M10 20h4" stroke-linecap="round"/></>; break;
   case "layers": content = <><path d="M12 4l8.5 4.5L12 13 3.5 8.5z" stroke-linejoin="round"/><path d="M3.5 12.5L12 17l8.5-4.5M3.5 16.5L12 21l8.5-4.5" stroke-linecap="round" stroke-linejoin="round"/></>; break;
   case "alert": content = <><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.2v.1" stroke-linecap="round"/></>; break;
+  case "filter": content = <path d="M4 6.5h16M7 12h10M10 17.5h4" stroke-linecap="round"/>; break;
   case "info": content = <><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8v.1" stroke-linecap="round"/></>; break;
   case "target": content = <><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r=".8"/></>; break;
   case "terminal": case "worker": content = <path d="M5.5 8l4 4-4 4M12.5 16.5h6" stroke-linecap="round" stroke-linejoin="round"/>; break;

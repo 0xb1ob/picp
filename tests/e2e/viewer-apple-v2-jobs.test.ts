@@ -30,7 +30,7 @@ test("apple-v2-jobs: the Jobs list keeps the design's groups, rows and toolbar a
 	const { shots, posts } = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8")) as { shots: Shot[]; posts: string[] };
 	const name = (shot: Shot) => shot.file.replace(/^.*\/apple-v2-jobs-/, "").replace(/\.png$/, "");
 	assert.deepEqual(shots.map(name), ["05-desktop-dark-1440x900", "05-desktop-light-1440x900", "17-phone-dark-390x844", "17-phone-light-390x844",
-		"search-desktop-dark-1440x900"]);
+		"search-desktop-dark-1440x900", "search-phone-dark-390x844"]);
 	assert.deepEqual(posts, [], "the captures only read");
 	for (const shot of shots) {
 		assert.equal(shot.overflow, 0, `${name(shot)}: no sideways scroll`);

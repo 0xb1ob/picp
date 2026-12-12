@@ -42,7 +42,9 @@ test("apple-v2-menu: the ⊙ Session menu, its Versions panel and the phone shee
 		else assert.equal(menu.panel[0], 292, `${n}: the 292 px popover (screen 03)`);
 		if (phone && versions) assert.deepEqual(menu.rows, [], `${n}: Versions is the sheet's second page (screen 21)`);
 		else {
-			assert.deepEqual(menu.rows, ROWS.map((r) => `${r} ${phone ? 48 : 30}`), `${n}: the design's rows, ${phone ? "48 px on a phone" : "30 px on a desktop"}`);
+			// The phone sheet adds Conversations and Context: screen 13's bar dropped their buttons (X6).
+			const rows = phone ? [...ROWS.slice(0, 3), "Conversations", "Context", ...ROWS.slice(3)] : ROWS;
+			assert.deepEqual(menu.rows, rows.map((r) => `${r} ${phone ? 48 : 30}`),`${n}: the design's rows, ${phone ? "48 px on a phone" : "30 px on a desktop"}`);
 			assert.equal(menu.right.at(-1), stale ? "2 need attention" : "Up to date", `${n}: the Versions summary`);
 		}
 		if (!versions) continue;

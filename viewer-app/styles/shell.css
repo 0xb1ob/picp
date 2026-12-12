@@ -77,6 +77,11 @@ h3 { font-size: 12px; font-weight: 600; color: var(--dim); }
  input, textarea, select { font-size: 16px !important; }
  .shell-more-scrim { display: block; position: fixed; inset: 48px 0 0; z-index: 4; background: var(--page); opacity: 0.8; }
 }
+/* Jobs and More (design screens 17/18) are large-title pages: no shell bar; their nav row starts under the safe area. */
+@media (max-width: 899px) {
+ .shell:has(> .shell-main > :is(.jobs-v2, .more)) > .shell-header { display: none; }
+ .shell-main:has(> :is(.jobs-v2, .more)) { padding-top: calc(6px + env(safe-area-inset-top)); }
+}
 /* The session screen owns its own compact top bar and composer on mobile: no global header, no bottom nav. */
 .shell:has(> .shell-main > .sessions) > .shell-header, .shell:has(> .shell-main > .sessions) > .shell-tabs { display: none; }
 /*
@@ -153,6 +158,8 @@ h3 { font-size: 12px; font-weight: 600; color: var(--dim); }
  .page-header-back { display: flex; align-items: center; gap: 10px; min-height: 44px; flex-shrink: 0; font-size: 15px; font-weight: 600; color: var(--muted); text-decoration: none; }
  .page-header-back::after { content: "/"; font-weight: 400; color: var(--faint); }
  .page-header-detail { display: block; flex-shrink: 0; max-width: 40%; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ /* Design `.tb` (screens 05/06): the hairline spans the main column from the sidebar edge, the title 20 px in. */
+ .page-header-bare { margin: 0 -32px; padding: 0 12px 0 20px; }
  .page-header-end { display: flex; align-items: center; gap: 4px; margin-left: auto; flex-shrink: 0; }
  .page-header-end > .shell-live { flex-wrap: nowrap; white-space: nowrap; margin-right: 4px; }
  /* The ⋮ badge sits in the button's free top-right corner, clear of the three dots. */
