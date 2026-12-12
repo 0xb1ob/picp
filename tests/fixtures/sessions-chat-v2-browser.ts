@@ -1427,6 +1427,7 @@ try {
 					+ " | " + a.querySelector(".session-ask").textContent),
 				projects: all(".session-ask-project").filter(e => e.getClientRects().length).map(e => e.textContent),
 				heads: all(".session-say.session-other:not(.session-grouped)").length,
+				pill_lines: all(".session-answer > .session-body p").map(e => n(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight))),
 				corners: all(".session-ask-row > .session-body").map(b => getComputedStyle(b).borderRadius), waiting: cs(".session-ask-pointer")?.color ?? null,
 				clear: q(".session-clear")?.textContent ?? null, state: q(".session-heading-state")?.textContent ?? null, ring: q(".session-ctx-ring")?.textContent ?? null,
 				arc: q(".session-ctx-arc")?.getAttribute("stroke-dasharray") ?? null, bar: n(r(".session-heading").height), bar_shown: !!q(".session-ctx-ring")?.getClientRects().length,
