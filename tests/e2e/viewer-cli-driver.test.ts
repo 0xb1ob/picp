@@ -17,7 +17,7 @@ const routed = (payload: object) => jsonl([{ source: "cp", type: "routing_resolv
 // Scenario: Given held workers recorded on pi (no driver), claude (a research planner) and codex, and one with no
 //   worker record, When the Jobs list and each Job detail open, Then each row shows pi, Claude CLI, Codex CLI or
 //   unknown and each Model fact the same (no worker: not recorded); the Review fact shows the reviewer's routed CLI.
-test("CLI-driver jobs: the Jobs list and Job detail show each worker's and reviewer's recorded CLI", { timeout: 120_000 }, async (t) => {
+test("CLI-driver jobs: Job detail shows each worker's and reviewer's recorded CLI", { timeout: 120_000 }, async (t) => {
 	const d = await viewer(t, { seed: (stateDir) => {
 		const worker = (driver?: string, role = "implementer") => ({ role, model: driver === "codex" ? "openai/gpt-x" : "anthropic/claude-x", ...(driver ? { driver } : {}) });
 		write(join(stateDir, "fleet.json"), { jobs: [
@@ -31,10 +31,7 @@ test("CLI-driver jobs: the Jobs list and Job detail show each worker's and revie
 		write(join(stateDir, "runs", "cp-codex", "review-1", "events.jsonl"), routed({ model: "openai/gpt-x", driver: "codex" }));
 	} });
 	const expected = { "cp-pi": "pi", "cp-claude": "Claude CLI", "cp-codex": "Codex CLI", "cp-none": "unknown" };
-	const jobs = await d.open("#jobs");
-	await jobs.find(".job-model .driver-badge");
-	const rows = Object.fromEntries(jobs.$$("article.job-row").map((row) => [row.querySelector(".job-row-id code")?.textContent, row.querySelector(".job-model .driver-badge")?.textContent]));
-	assert.deepEqual(rows, expected, "one badge per Jobs row");
+	// The Jobs list dropped its Model column (Apple v2): the driver badge reads on Job detail only.
 	const reviewer = { "cp-pi": "pi", "cp-claude": null, "cp-codex": "Codex CLI", "cp-none": "unknown" };
 	for (const [id, shown] of Object.entries(expected)) {
 		const tab = await d.open(`#job/${id}`);

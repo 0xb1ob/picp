@@ -22,7 +22,7 @@ import { overview } from "../../src/viewer/overview-view.ts";
 const STAGES = ["pr1", "pr2", "pr3", "pr4", "pr5", "chips", "rollup", "notice", "m3-transcript", "m3-jobs", "m3-context", "m3-composer", "nav-simplify", "p3-quota", "m3-shell",
 	"m3-fidelity-transcript", "m3-fidelity-surfaces", "m3-fidelity-composer", "full-match-shell", "full-match-transcript", "full-match-jobs", "full-match-log", "full-match-status",
 	"full-match-diff", "full-match-commands", "project-sidebar", "reports-cards", "settings-cli", "settings-models", "working-line",
-	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-shell", "apple-v2-working", "apple-v2-phone-list", "apple-v2-more"];
+	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-shell", "apple-v2-working", "apple-v2-phone-list", "apple-v2-more", "apple-v2-jobs"];
 const { values: args } = parseArgs({ options: { stage: { type: "string" }, chrome: { type: "string", default: "/usr/bin/google-chrome" }, out: { type: "string" } } });
 if (!args.stage || !STAGES.includes(args.stage)) throw new Error(`--stage must be one of ${STAGES.join(", ")} (later stages land with their PRs)`);
 if (!args.out) throw new Error("--out <dir> is required");
@@ -57,6 +57,8 @@ const PL_JOBS: [string, string, number][] = [["cp-qualify-pi-161-70du", "Qualify
 	["cp-d8kv", "Self-review: queued-time display", 300]];
 /** Apple v2 More (screens 06, 18): two open asks, 7 projects · 4 worktrees, push on for this browser. */
 const MORE = args.stage === "apple-v2-more";
+/** Apple v2 Jobs (screens 05, 17): S3's jobs, two open questions (one names a queued job) and four worker slots. */
+const AJ = args.stage === "apple-v2-jobs";
 /** `--background` as the shell computes it per scheme preference (Apple v2 light theme). */
 const WIN = { dark: "#1c1c1e", light: "#ffffff" } as const;
 /** Apple v2 shell: the 248 px sidebar on Chat, Jobs (Fleet open) and More at 1440×900; the phone tab bar at 390×844. */
@@ -350,7 +352,7 @@ try {
 	if (args.stage === "full-match-transcript") routes["/api/jobs"] = { generated_at: GENERATED, awaiting_count: 0, projects: [], warnings: [], jobs: [
 		row("cp-transcript-steps-t7ah", "picp", "working", "Restyle the transcript steps so a long job title keeps wrapping inside its context card", { elapsed_seconds: 540, limit_seconds: 7200, cost_usd: 1.42, model: "fixture-model" })] };
 	// Full match S3: every real group (team and queued too), seven done today for Show more, unrecorded costs and times.
-	if (args.stage === "full-match-jobs" || S5 || S6 || RC) {
+	if (args.stage === "full-match-jobs" || S5 || S6 || RC || AJ) {
 		const done = (id: string, title: string, at: string, cost: number | null, over: object = {}) => row(id, "picp", "done", title, { finished_today: true, finished_at: at, cost_usd: cost, model: "fixture-model", ...over });
 		routes["/api/jobs"] = { generated_at: GENERATED, awaiting_count: 0, projects: [], warnings: [], jobs: [
 			row("cp-transcript-steps-t7ah", "picp", "working", "Restyle the Jobs drawer toolbar, columns and rows so a long job title keeps to one line", { elapsed_seconds: 540, limit_seconds: 7200, cost_usd: 1.54, model: "fixture-model" }),
@@ -365,6 +367,19 @@ try {
 			done("cp-viewer-fonts-f0nt", "Self-host the viewer fonts", "2026-10-15T09:58:00Z", null, { model: null }),
 			row("cp-flaky-shard-fl4k", "picp", "failed", "Rerun the flaky shard", { finished_today: true, finished_at: "2026-10-15T09:40:00Z", cost_usd: 0.12 }),
 		] };
+	}
+	if (AJ) {
+		const wait = (reason: string, seconds: number) => ({ kind: "worker_slot", reason, queued_at: GENERATED, queued_at_source: "dispatch_queue", waiting_seconds: seconds });
+		const list = routes["/api/jobs"] as { awaiting_count: number; jobs: object[] };
+		list.awaiting_count = 2;
+		list.jobs = list.jobs.map(j => (j as { phase: string }).phase === "queued" ? { ...j, queue_wait: wait("Waiting for a worker slot", 480) } : j);
+		list.jobs.push(row("cp-copier-envelope-question-with-a-long-identifier-q7zz", "snipeclub-auto-bot", "queued",
+			"Why was the copier PoC phase B envelope rejected, and what would a mandate covering it need to say before it can dispatch?",
+			{ queue_wait: wait("No mandate covers it, so it was never dispatched", 86_400) }));
+		const ask = (id: string, question: string, jobs: string[]) => ({ ...asked(id, question), job_ids: jobs });
+		routes["/api/overview"] = { ...empty, awaiting: { count: 2, items: [ask("ask-aj01", "Worker limit", []), ask("ask-aj02", "Stale job cp-qth9", ["cp-copier-envelope-question-with-a-long-identifier-q7zz"])] },
+			mandates: { ...empty.mandates, items: [{ id: "md-aj", status: "active", projects: ["picp"], objective: "Jobs", expiry: "2099-01-01T00:00:00Z", pause_reason: null, ask_on: [],
+				spend_cap: { usd: null, tokens: null }, job_cap: null, dispatch_parallelism: 4, spend: null }] } };
 	}
 	if (RC) {
 		const question = "Why does the picp Reports page let a long card title run past its card on a wide desktop, and what should change so every title wraps inside its card, clamps to two lines with an ellipsis, keeps the full text in a tooltip and never covers the date, while the Jobs page rows stay exactly as they were?";
@@ -611,7 +626,7 @@ try {
 	const loaded = ".session-entries .session-pending";
 	const stage = args.stage!;
 	const SC = stage === "settings-cli";
-	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || AS || AW || PL || MORE ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
+	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || AS || AW || PL || MORE || AJ ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 		for (const theme of ["dark", "light"] as const) {
 			// Scroll only the transcript to the rollup: the card's head sits above the bottom-pinned view.
 			const toRollup: Step = [`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-rollup").getBoundingClientRect().top - t.getBoundingClientRect().top - 48; })()`, "true"];
@@ -627,7 +642,7 @@ try {
 		await capture("pr1-overview-light-control-1440x1000", "#overview", 1440, 1000, "light", ".shell");
 		const leak = shots.at(-1) as { background: string };
 		if (leak.background !== WIN.light) throw new Error(`Overview ignored the light scheme (${leak.background})`);
-	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !AS && !AW && !PL && !MORE) {
+	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !AS && !AW && !PL && !MORE && !AJ) {
 		const wakeRun = ".session-steps:has(.session-bridge)";
 		const notice = `document.querySelector("${wakeRun} .session-notice-line").click()`, pill = `document.querySelector("${wakeRun} > .session-tools").click()`;
 		// Scroll only the transcript: scrollIntoView would also pan the phone's visual viewport.
@@ -1352,8 +1367,8 @@ try {
 			await capture(`reports-cards-${name}`, "#reports", width, height, "dark", ".reports-grid > article");
 			Object.assign(shots.at(-1)!, { cards: await evaluate(cards), heading: await evaluate(heading) });
 		}
-		await capture("reports-cards-jobs-desktop", "#jobs", 1440, 1000, "dark", ".job-row-done");
-		Object.assign(shots.at(-1)!, { jobs: await evaluate(`[".job-row-flight", ".job-row-done"].map(s => Math.round(document.querySelector(s).getBoundingClientRect().height))`) });
+		await capture("reports-cards-jobs-desktop", "#jobs", 1440, 1000, "dark", ".jobs-li");
+		Object.assign(shots.at(-1)!, { jobs: await evaluate(`["Running", "Done today"].map(g => Math.round(document.querySelector(\`section[aria-label="\${g}"] .jobs-li\`).getBoundingClientRect().height))`) });
 	}
 	if (AC) {
 		// Design screens 01, 02 and 13 at their artboard sizes: computed sizes, labels and the ring's SVG arc.
@@ -1469,6 +1484,32 @@ try {
 			if (off.length) throw new Error(`apple-v2-dock-${name}: ${off.join("; ")}`);
 		}
 		if (posts.length) throw new Error(`apple-v2-dock sent ${posts.join(", ")}: paging, context, the sheet and a typed draft only read`);
+	}
+	if (AJ) {
+		// Design `.ig`/`.lst`/`.li`/`.callout`/`.seg`/`.fld` (picp-new-design-2026-12-11.html screens 05, 17).
+		// Negative controls: the old column table fails `row` and `groups`, a capped phone column `column`, a clipped row `wide`.
+		const look = `(() => { const q = s => document.querySelector(s), cs = s => getComputedStyle(q(s)), r = s => q(s).getBoundingClientRect(), n = Math.round, all = s => [...document.querySelectorAll(s)];
+			return { groups: all(".jobs-ig-head").map(h => h.firstChild.textContent + " " + h.lastChild.textContent).join(" | "), rows: all(".jobs-li").length, row: cs(".jobs-li").minHeight,
+				list: cs(".jobs-lst").borderRadius, head: [cs(".jobs-ig-head").fontSize, cs(".jobs-ig-head").fontWeight, cs(".jobs-ig-head").textTransform].join(" "),
+				callout: q(".jobs-callout") ? cs(".jobs-callout").borderRadius + " " + q(".jobs-callout b").textContent : null, seg: n(r(".jobs-views > a").height),
+				search: n(r(".jobs-search").height), column: n(r(".jobs-ig").width), chevron: !!q(".jobs-li-cv").getClientRects().length, title: cs(".jobs-v2 h1").fontSize,
+				ask: q(".jobs-li-ask .jobs-li-tr")?.innerText ?? null, wide: all(".jobs-li, .jobs-callout").filter(e => e.scrollWidth > e.clientWidth + 1).length,
+				summary: q(".jobs-summary").textContent }; })()`;
+		const groups = "Running 1 of 4 slots | Held waiting on CI or review, normal for hours | With the team waiting on a human merge | Queued 2 | Done today $16.93 | Failed today 1";
+		const base = { groups, rows: 12, list: "12px", callout: "14px 2 questions need your answer", wide: 0, summary: "2 running · 2 queued · 6 done today" };
+		const desk = { ...base, row: "54px", head: "12px 600 none", seg: 24, search: 28, column: 780, chevron: true, ask: "Needs answer\n24h 0m" };
+		const phone = { ...base, row: "60px", head: "13px 400 uppercase", seg: 28, search: 36, column: 358, chevron: false, title: "32px", ask: "Needs answer" };
+		const search: Step = [`(f => { f.value = "fonts"; f.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector(".jobs-search input"))`, `document.querySelectorAll(".jobs-li").length === 1`];
+		for (const [name, width, height, theme, steps, want] of [["05-desktop-dark", 1440, 900, "dark", [], desk], ["05-desktop-light", 1440, 900, "light", [], desk],
+			["17-phone-dark", 390, 844, "dark", [], phone], ["17-phone-light", 390, 844, "light", [], phone],
+			["search-desktop-dark", 1440, 900, "dark", [search], { rows: 1, wide: 0 }]] as [string, number, number, "dark" | "light", Step[], Record<string, unknown>][]) {
+			await capture(`apple-v2-jobs-${name}-${width}x${height}`, "#jobs", width, height, theme, ".jobs-callout", undefined, steps);
+			const got = await evaluate(look);
+			Object.assign(shots.at(-1)!, { jobs: got });
+			const off = Object.entries(want).filter(([k, v]) => got[k] !== v).map(([k, v]) => `${k} ${JSON.stringify(got[k])} (want ${JSON.stringify(v)})`);
+			if (off.length) throw new Error(`apple-v2-jobs-${name}: ${off.join("; ")}`);
+		}
+		if (posts.length) throw new Error(`apple-v2-jobs sent ${posts.join(", ")}: the list only reads`);
 	}
 	if (PL) {
 		// Design screen 15 at 390×844, dark and light; the chat's back, a project pick and the

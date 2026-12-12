@@ -27,7 +27,7 @@ const SCREENS: Array<[string, string, string, string, string[]]> = [
 	["#sessions", "sessions", "Operator", "Chat", ["Fleet · 0 live", "This conversation"]],
 	["#overview", "overview", "Overview", "More", ["In flight · 0", "Lined up · -", "Landed today · 0 merged"]],
 	["#decisions", "decisions", "Decisions", "More", ["Awaiting you · Nothing needs you", "Worth a look", "What comes to you"]],
-	["#jobs", "jobs-screen", "Jobs", "Jobs", ["In flight · 0", "Done today · 0"]],
+	["#jobs", "jobs-screen", "Jobs", "Jobs", ["Running", "Done today"]],
 	["#stats", "stats", "More", "More", ["Jobs finished", "Spend", "Tokens", "Merge rate", "Median wall clock", "Decisions", "Jobs finishedper hour",
 		"Median time per phasefinished jobs", "Tokens by modelper hour, millions", "Spend by model", "Parentresponsiveness and waste · all projects",
 		"Mandatesspend and tokens against each grant, in this range"]],

@@ -18,6 +18,11 @@ function Chip({href,tone,label,value,title,wide}: {href?:string;tone:string;labe
  const cls = wide ? "overview-chip overview-chip-wide" : "overview-chip";
  return href ? <a href={href} class={cls}>{body}</a> : <div class={cls}>{body}</div>;
 }
+/** Worker slots: the active mandates' dispatch parallelism summed; null when none is active or one is unrecorded. */
+export function dispatchSlots(data: OverviewResponse): number | null {
+ const active = data.mandates.items.filter(m => m.status === "active");
+ return active.length && active.every(m => m.dispatch_parallelism !== null) ? active.reduce((sum,m) => sum + m.dispatch_parallelism!,0) : null;
+}
 /** Audit P3 #18: amber once any parent question has waited this long. */
 const STUCK_SECONDS = 600;
 /** Parent, operator session, main CI and workers at a glance (audit P3 #18, #19); quota only once a quota was observed. */
@@ -35,8 +40,7 @@ function Health({data}: {data:OverviewResponse}) {
  const main = data.main_ci;
  const red = main.red.map(r => `${main.red.length > 1 ? `${r.project} ` : ""}red since ${r.red_since_sha.slice(0,7)} ${time(r.red_since_at)}`);
  const mainValue = main.availability === "unavailable" ? "unreadable" : red.length ? red.join(", ") : "no red latch";
- const active = data.mandates.items.filter(m => m.status === "active");
- const slots = active.length && active.every(m => m.dispatch_parallelism !== null) ? active.reduce((sum,m) => sum + m.dispatch_parallelism!,0) : null;
+ const slots = dispatchSlots(data);
  const tight = data.quota?.providers.filter(p => p.tight).map(p => p.provider) ?? [];
  return <section class="overview-health" aria-label="Health">
   <Chip href="#sessions?view=parent" tone={parent.alive ? "working" : "down"} label="parent" value={parentValue}/>

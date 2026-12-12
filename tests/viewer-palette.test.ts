@@ -73,6 +73,9 @@ const KEEP = [
  /^\.decisions-handled-overdue(?![\w-])/,
  /^\.workspace-badge-ask(?![\w-])/,
  /^\.question-dock-(?:card|strip|count)(?![\w-])/,
+ // Apple v2 Jobs (G-N1 ruled 1:1): the open-question callout and a queued job an open question names.
+ /^\.jobs-callout(?![\w-])/,
+ /^\.jobs-li-ask(?![\w-])/,
  /^\.job-ci-red(?![\w-])/,
  /^\.job-badge\.job-ci-red(?![\w-])/,
  /^\.job-event-red(?![\w-])/,
