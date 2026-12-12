@@ -1,0 +1,1 @@
+- Viewer: delete the leftover Overview screen, GlossaryLink, and the overview/decided stylesheets; the few rules still in use move to shell.css, jobs.css and job-detail.css, and more.css keeps only live More rules (no visual change).

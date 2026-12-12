@@ -69,6 +69,11 @@ details[open] > summary > .jt-caret { transform: rotate(90deg); }
 .job-provider { font-size: 12px; color: var(--dim); }
 .job-sha { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .job-sha > code { font-size: 12px; }
+.overview-reply { display: flex; align-items: center; gap: 8px; padding: 3px 3px 3px 10px; background: var(--surface); border-radius: 9px; }
+.overview-reply code { flex-grow: 1; min-width: 0; font-size: 12px; color: var(--secondary); overflow-wrap: anywhere; }
+.overview-reply button { flex-shrink: 0; min-width: 80px; height: 36px; padding: 0 10px; display: flex; align-items: center; justify-content: center; gap: 6px; background: var(--button); border: 1px solid var(--border); border-radius: 8px; font-size: 12px; }
+.overview-copy-status { font-size: 12px; color: var(--secondary); }
+.overview-copy-status:empty { display: none; }
 .job-sha .overview-reply { position: relative; flex: 0 0 auto; padding: 0; background: transparent; }
 .job-sha .overview-reply code { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .job-sha .overview-reply button { min-width: 44px; min-height: 44px; height: 44px; padding: 15px; gap: 0; border: 0; background: transparent; font-size: 0; }
@@ -121,6 +126,8 @@ details[open] > summary > .jt-caret { transform: rotate(90deg); }
  .jt-review > summary, .jt-trailing > summary { min-height: 44px; }
 }
 @media (min-width: 900px) {
+ .overview-reply { padding-left: 12px; border-radius: 10px; }
+ .overview-reply code { font-size: 13px; }
  .jt-jump button, .jt-brief > button, .jt-tool > .jt-more, .job-summary-more { min-height: 24px; }
  .job-detail-body { display: grid; grid-template-columns: minmax(0,1fr) minmax(18rem,25rem); grid-template-rows: auto 1fr; gap: 24px 40px; align-items: start; }
  .job-detail-main { grid-column: 1; display: flex; flex-direction: column; gap: 24px; min-width: 0; }

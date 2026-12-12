@@ -11,15 +11,13 @@
 .more-trail { text-align: right; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .more-tile { width: 28px; height: 28px; border-radius: 7px; display: flex; align-items: center; justify-content: center; color: var(--tile-ink); }
 .more-tile svg { stroke-width: 2; }
-.more-tile-overview { background: var(--tile-indigo); }
 .more-tile-stats { background: var(--tile-blue); }
 .more-tile-reports, .more-tile-grey { background: var(--tile-grey); }
 .more-tile-files { background: var(--tile-cyan); }
 .more-tile-settings { background: var(--tile-graphite); }
 /* Operator ruling on G-N1: the design's orange and red tiles, 1:1. */
-.more-tile-decisions, .more-tile-schedules { background: var(--tile-orange); }
+.more-tile-schedules { background: var(--tile-orange); }
 .more-tile-push { background: var(--tile-red); }
-.more-count { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--amber); color: var(--badge-text); font-size: 11px; font-weight: 600; }
 .more-push { display: flex; flex-direction: column; gap: 6px; }
 .more-head { padding: 0 14px; font-size: 13px; font-weight: 400; line-height: 18px; text-transform: uppercase; letter-spacing: .01em; color: var(--muted); }
 /* `.sw`: 42×25, a 21px knob; the hit area grows to 44px without changing the drawn switch. */
@@ -48,7 +46,5 @@
  .more-menu b, .more-label > b { display: block; font-size: 13.5px; line-height: 18px; }
  .more-meta { font-size: 12px; }
  .more-head { font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: normal; }
- /* The sidebar carries Overview and Decisions on desktop (design screen 06). */
- .more-menu > a:is([href="#overview"], [href="#decisions"]) { display: none; }
- .more-menu > a[href="#stats"]::before { display: none; }
-}
+ /* The sidebar carries Reports and Schedules, so desktop More hides them. */
+ .more-menu > a:is([href="#reports"], [href="#schedules"]) { display: none; }}
