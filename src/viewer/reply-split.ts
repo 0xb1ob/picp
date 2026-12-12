@@ -39,9 +39,11 @@ export function projectByRefs(text: string, ctx: Pick<SplitContext, "projects" |
 }
 
 export const NO_NEWS = "NO-NEWS";
-/** Header-guard names the viewer shares; they live here because header-guard.ts imports sessions-view.ts. */
+/** Guard names the viewer shares; they live here because viewer modules import nothing outside src/viewer. */
 export const NO_PROJECT = "NO-PROJECT";
 export const HEADER_GUARD_TYPE = "cp-header-guard";
+export const NO_ASK = "NO-ASK";
+export const ASK_GUARD_TYPE = "cp-ask-guard";
 /** The operator's routine reply: exactly `NO-NEWS` once trimmed, case-sensitive; the header guard and viewer share it. */
 export const isNoNewsReply = (text: string): boolean => text.trim() === NO_NEWS;
 
