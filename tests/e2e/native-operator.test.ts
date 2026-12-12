@@ -425,7 +425,8 @@ test("NO-14: a Settings change made mid-turn applies at that turn's settle, with
 
 // Scenario: Given a Claude CLI operator running a built-in Bash mid-turn, When the dashboard reads its status, Then the
 // bridge op and the viewer route name Bash as the running tool; its result clears it while the turn is still open.
-// Regression: the engine fired tool_execution_* for cp tools only, so the header showed a bare "Working".
+// Regression: the engine fired tool_execution_* for cp tools only, so the header showed a bare "Working". The open turn
+// carries the bridge's turn_since until it settles.
 test("NO-16: the Claude CLI operator's status names a running built-in tool and drops it at the tool's end", { timeout: 180_000 }, async (t) => {
 	let op: NativeOperator | undefined;
 	const route = "/api/operator/control?sends=0";
@@ -435,9 +436,14 @@ test("NO-16: the Claude CLI operator's status names a running built-in tool and 
 	const running = await op.view(route, (v) => v.activity?.tool === "Bash", "Bash as the running tool");
 	assert.equal(running.busy, true);
 	assert.ok(Date.now() - Date.parse(running.activity.since) < 30_000, running.activity.since);
+	// The bridge's agent_start handler stamps turn_since (control.turnStarted) on this path too:
+	// the working block's start.
+	assert.ok(Date.parse(running.turn_since) <= Date.parse(running.activity.since),
+		`${running.turn_since} / ${running.activity.since}`);
 	const status = (await op.send("status", {})).result as { activity?: { tool?: string } } | undefined;
 	assert.equal(status?.activity?.tool, "Bash", "the bridge op and the route agree");
-	await op.view(route, (v) => v.busy === false && v.activity === undefined, "settled");
+	await op.view(route, (v) => v.busy === false && v.activity === undefined && v.turn_since === undefined,
+		"settled, the turn stamp cleared");
 });
 
 // Scenario: Given an operator skill under <home>/skills, When the Claude CLI operator's model is called, Then the system

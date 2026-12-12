@@ -542,6 +542,10 @@ test("P19-chat-worker-names: grouped own bubbles in a worker view name the autho
 	// Apple v2 heading (screens 04, 16): state, then project; no run status recorded, so the fleet phase names the state.
 	await tab.find(".session-heading-state > span:not(.session-dot)", (s) => s.textContent === "Held · demo");
 	assert.match(tab.$(".session-brief")?.textContent ?? "", /Brief from CP parent.*brief one/, "the first Parent message is the brief card");
+	// Design `.rob`: with no ask reference the bar's link prefills the Operator composer about this job.
+	const ask = await tab.find(".session-watch a.evidence-ask");
+	assert.deepEqual([ask.textContent, ask.getAttribute("href")],
+		["Ask the Operator about this job", "#sessions?view=you&transcript=1&draft=About+job+cp-w%3A+"]);
 });
 
 test("P19-chat-theme: only the Sessions route's shell carries shell-sessions, so the light palette never reaches another screen", { timeout: 120_000 }, async (t) => {
@@ -604,7 +608,7 @@ test("P19-chat-chats: the Operator preview is the newest loaded message of the l
 	// The ⊙ Session sheet (design screen 20) holds session rows only; the chat list owns every stream.
 	assert.ok(tab.$("header.session-bar details.session-menu-sheet"), "the phone bar has the ⊙ Session sheet");
 	assert.deepEqual(["view=you", "view=parent", "view=workers"].map((v) => tab.$$(".session-sidebar-chats a").some((a) => a.getAttribute("href")?.includes(v))), [true, true, true], "the chat list links every stream");
-	assert.match(tab.$(".session-sidebar section:last-child h2")?.textContent ?? "", /^Fleet · 1 live$/, "a held-idle worker still counts as live");
+	assert.match(tab.$(".session-sidebar section:last-child h2")?.textContent ?? "", /^Fleet1 running$/, "a held-idle worker still counts as live");
 	assert.equal(tab.$(".session-choice-nested strong")?.getAttribute("title"), "cp-idle", "workers nest under CP parent, full id in the title");
 	d.append(stamped(local(15, 11), { role: "user", content: [{ type: "text", text: "ship it" }] }));
 	tab.refresh();

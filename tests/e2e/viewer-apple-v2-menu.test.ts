@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 import { REPO_ROOT } from "../harness/index.ts";
 
 const CHROME = "/usr/bin/google-chrome";
-type Menu = { panel: number[]; versions: number[] | null; rows: string[]; right: string[]; dot: number; acts: string[]; list: string[]; outside: number; title: string | null };
+type Menu = { panel: number[]; versions: number[] | null; rows: string[]; right: string[]; dot: number; acts: string[]; card: string[]; list: string[]; outside: number; title: string | null };
 type Shot = { file: string; overflow: number; menu: Menu };
 const ROWS = ["Transcript", "Tool calls", "Activity", "Refresh now", "Copy link to this view", "Notifications", "Versions", "Restart session", "Restart clean"];
 const ACTS = ["This page is out of date", "The Operator session is on an older version"];
@@ -48,6 +48,8 @@ test("apple-v2-menu: the ⊙ Session menu, its Versions panel and the phone shee
 		}
 		if (!versions) continue;
 		assert.deepEqual(menu.acts, ACTS, `${n}: one attention card per outdated page or stale process (screen 10)`);
+		assert.deepEqual(menu.card, ["Restart session"],
+			`${n}: the stale Operator card carries its own Restart (screens 10, 21)`);
 		assert.deepEqual(menu.list.map((row) => /(Current|Stale|Outdated)$/.exec(row)?.[1]), ["Current", "Current", "Current", "Stale", "Outdated"], `${n}: Running now`);
 		if (!phone) assert.deepEqual([menu.versions![0], menu.versions![2]! <= menu.panel[1]!], [404, true], `${n}: the 404 px panel beside the popover`);
 	}

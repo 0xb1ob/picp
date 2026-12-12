@@ -270,7 +270,7 @@ test("P18-jobs-render: Jobs, a failed job's detail and Board render empty, faile
 		grant(put, "md-active", "active", "demo", { projects: ["demo", "beta"], objective: "Long objective ".repeat(20).trim() });
 		grant(put, "md-paused", "paused", "alpha", { objective: "Paused work", pause_reason: "Budget paused" });
 		grant(put, "md-gone", "revoked", "omega", { objective: "Gone", revoked_at: "2020-01-02T00:00:00Z" });
-		put(join(LAYOUT.state, "operator/asks.jsonl"), JSON.stringify({ type: "open", id: "ask-a", project: "demo", created_at: iso(60), question: "Continue?", options: [{ label: "Keep", consequence: "Paused" }], recommendation: "Keep", job_ids: ["cp-render"] }) + "\n");
+		put(join(LAYOUT.state, "operator/asks.jsonl"), JSON.stringify({ type: "open", id: "ask-a", project: "demo", created_at: iso(60), question: "Continue?", options: [{ label: "Keep", consequence: "Paused" }], recommendation: "Keep", job_ids: ["cp-render", "cp-gamma"] }) + "\n");
 		for (const [slug, ids] of [["alpha", ["cp-render"]], ["beta", ["cp-render", "cp-wide"]]] as const) {
 			put(join(LAYOUT.state, "boards", slug, "board.json"), { title: `${slug} <script> ${"Long report title".repeat(20)}`, created_at: iso(30), job_ids: ids });
 			put(join(LAYOUT.state, "boards", slug, "index.html"), "<p>report</p>");
@@ -294,6 +294,15 @@ test("P18-jobs-render: Jobs, a failed job's detail and Board render empty, faile
 	assert.doesNotMatch(jobs.$(".jobs-v2")!.innerHTML, /job-route|scope:M|md-active|Routing not recorded|Phases:/);
 	assert.equal(row("cp-wait").querySelector(".jobs-li-word")?.textContent, "No run status");
 	assert.ok(jobs.$(".jobs-toolbar .jobs-views") && jobs.$('.jobs-toolbar input[aria-label="Search jobs"]'));
+	// Design screen 05: the Answer callout, a queued job an open ask names, and the Running head's slots (Overview read).
+	const callout = await jobs.find("a.jobs-callout", (a) => !!a.querySelector(".jobs-callout-text > span"));
+	assert.deepEqual([callout.getAttribute("href"), callout.querySelector("b")?.textContent,
+		callout.querySelector(".jobs-callout-text > span")?.textContent, callout.querySelector(".jobs-callout-btn")?.textContent],
+		["#sessions", "1 question needs your answer", "Continue?", "Answer"]);
+	assert.deepEqual([row("cp-gamma").className, row("cp-gamma").querySelector(".jobs-li-word")?.textContent],
+		["jobs-li jobs-li-ask", "Needs answer"]);
+	await until(() => jobs.$('section[aria-label="Running"] .jobs-ig-head > span')?.textContent, (t) => t === "4 of 4 slots",
+		"the active mandates' slots");
 	// Done today: every finished row newest first, the bare cost sum on the header, a closed PR and a ledger-only job.
 	const doneToday = jobs.$('section[aria-label="Done today"]')!;
 	assert.equal(doneToday.querySelector(".jobs-ig-head > span")?.textContent, "$8.00");
@@ -806,6 +815,17 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 	const next = await startDashboardControl({ stateDir: v.stateDir, ports, log: () => {} }) as DashboardControl;
 	t.after(() => next.stop());
 	assert.ok(await until(() => session.$(".session-menu-pop .session-menu-dot"), (dot) => dot === null, "restarted: the dot clears") === null);
+	// Overview's ⋮ keeps the same Restart row: one tap asks to confirm, Cancel posts nothing.
+	const over = await v.open("#overview", true, ".overview-heading .shell-more");
+	const more = over.$(".overview-heading .shell-more")! as Element & { open: boolean };
+	more.open = true;
+	more.dispatchEvent(new over.window.Event("toggle"));
+	const overRestart = (b: Element) => !b.hasAttribute("disabled") && b.textContent === "Restart session";
+	over.click(await over.find(".shell-more-restart .operator-restart-button", overRestart));
+	assert.match((await over.find(".shell-more-restart .operator-restart-confirm")).textContent!, /^Tap again to restart/);
+	over.click(over.$(".shell-more-restart .operator-restart-cancel")!);
+	await over.find(".shell-more-restart .operator-restart-button", overRestart);
+	assert.equal(over.requests.some((r) => r.path === "/api/operator/restart"), false, "Cancel posts nothing");
 
 	// A version alert puts the dot on ⋮ with no session, and Restart stays hidden.
 	const alert = await served(t, (put) => put(join(LAYOUT.state, "update.json"), { schema_version: 1, phase: "idle", last_result: "failed", last_run_at: iso(5), fetch_failures: 0 }));
@@ -813,7 +833,7 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 	assert.ok(await alerted.find('.shell-main .shell-more-dot[aria-label="Version alert"]'), "a version alert dots the menu");
 	assert.doesNotMatch(alerted.text(), /Restart session/);
 
-	// Served CSS: a 44px ⋮ and an in-viewport themed panel; a hairline 48px desktop row, contents-only below 900px.
+	// Served CSS: a 44px ⋮ and an in-viewport themed panel; a hairline 54px desktop row (Apple v2 `.tb`), contents-only below 900px.
 	assert.match(v.rule(".shell-more>summary"), /^width:44px;height:44px;/);
 	assert.match(v.rule(".shell-more-panel"), /max-width:calc\(100vw - 16px\);.*background:var\(--surface\)/);
 	assert.equal(v.css.filter((r) => /\.shell-more(?![\w-])/.test(r.selector) && /overflow:hidden/.test(r.body)).length, 0, "no rule can clip the open panel");
@@ -822,9 +842,9 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 	assert.equal(v.rule(".page-header-back,.page-header-detail,.page-header-end,.page-header-fallback"), "display:none");
 	assert.equal(v.css.filter((r) => r.selector.includes(".shell-main:has(>.page-header-fallback)") && r.media !== WIDE).length, 0, "the fallback column is desktop-only");
 	const row = v.rule(".page-header", WIDE);
-	assert.match(row, /height:48px;.*border-bottom:1px solid var\(--border\)/);
+	assert.match(row, /height:54px;.*border-bottom:1px solid var\(--border\)/);
 	assert.doesNotMatch(row, /background|position|z-index|margin/, "on the page surface, in flow");
-	assert.match(v.rule(".shell .page-header>:is(h1,p)", WIDE), /font-size:20px;font-weight:600;.*text-overflow:ellipsis/);
+	assert.match(v.rule(".shell .page-header>:is(h1,p)", WIDE), /font-size:15px;font-weight:600;.*text-overflow:ellipsis/);
 	assert.equal(v.rule(".shell-main", WIDE), "min-width:0;padding:0 32px 48px");
 	assert.equal(v.rule(".shell-main:has(.page-header:not(.page-header-fallback))>.page-header-fallback", WIDE), "display:none");
 	assert.match(v.rule(".shell", WIDE), /--page-header-gap: 24px/);

@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { ProcessVersion, VersionResponse } from "../../src/viewer/api-types.ts";
 import { elapsed } from "../format.ts";
 import { badgeView, pageScript, type VersionState } from "../use-version.ts";
+import type { ControlView } from "../control.ts";
 import { Icon } from "./icons.tsx";
+import { RestartSession, restartShown } from "./RestartSession.tsx";
 
 export const ROLE: Record<ProcessVersion["role"], string> = {viewer: "Viewer server", host: "Parent host", parent: "CP parent", operator: "Operator session"};
 const ago = (at: string | null): string => at && !Number.isNaN(Date.parse(at)) ? `${elapsed(Math.max(0, (Date.now() - Date.parse(at)) / 1000))} ago` : "unknown";
@@ -32,9 +34,10 @@ const STATE: Record<ProcessVersion["state"], string> = {current: "Current", stal
 const short = (sha: string | null | undefined) => sha ? <code>{sha.slice(0,7)}</code> : "an unknown commit";
 /**
  * The Session menu's Versions panel (design screen 10): an attention card per outdated page or stale process, every
- * running process with its state, then Deployed/Upstream/Updater. Read-only but for the browser's own reload.
+ * running process with its state, then Deployed/Upstream/Updater. Read-only but for the browser's own reload and, given
+ * `control`, the stale Operator session's own Restart.
  */
-export function VersionsPanel({state}: {state: VersionState}) {
+export function VersionsPanel({state, control}: {state: VersionState; control?: ControlView | null}) {
  const {badge, stale} = versionAttention(state);
  const view = state.view;
  const row = (key: string, ok: boolean, name: string, detail: ComponentChildren, word: string, title?: string) => <div key={key} title={title}>
@@ -43,9 +46,11 @@ export function VersionsPanel({state}: {state: VersionState}) {
  return <div class="session-versions">
   {badge.pageStale && <div class="session-versions-act"><Icon name="alert" size={17}/><b>This page is out of date</b><p>The server is running a newer build of the viewer than this page.</p>
    <span class="session-versions-ar"><button type="button" class="session-versions-btn" onClick={() => location.reload()}>Reload page</button></span></div>}
-  {stale.map(p => <div key={p.role} class="session-versions-act"><Icon name="alert" size={17}/><b>The {ROLE[p.role]} is on an older version</b>
+  {stale.map(p => { const restart = p.role === "operator" && !!control && restartShown(control);
+   return <div key={p.role} class="session-versions-act"><Icon name="alert" size={17}/><b>The {ROLE[p.role]} is on an older version</b>
    <p>It started {ago(p.started_at)} on {short(p.commit)}. Restart it to pick up {short(view?.deployed?.sha)}.</p>
-   {p.fix && <span class="session-versions-ar"><span>{p.fix}</span></span>}</div>)}
+   {(restart || p.fix) && <span class="session-versions-ar">
+    {restart && <RestartSession control={control!}/>}{p.fix && <span>{p.fix}</span>}</span>}</div>; })}
   {!view && <p class="session-versions-head">{badge.headline}</p>}
   {view && <>
    <p class="session-versions-cap">Running now</p>

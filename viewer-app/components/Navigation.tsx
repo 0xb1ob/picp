@@ -1,4 +1,5 @@
-import { useEffect, useId, useState } from "preact/hooks";
+import { useId, useState } from "preact/hooks";
+import { useScreenData } from "../use-screen-data.ts";
 import type { FlightJob, OverviewResponse } from "../../src/viewer/api-types.ts";
 import { elapsed, stamp, time } from "../format.ts";
 import { desktopNav, navOwner, navigation, primaryNav, sessionHref, type Route } from "../routes.ts";
@@ -27,17 +28,10 @@ export function Navigation({current, awaiting, running = null, desktop = false, 
 /** Off Chat (no /api/sessions read): Projects opens Chat; Fleet lists the overview's in-flight jobs once expanded. */
 export function SidebarGroups({running}: {running:number | null}) {
  const id = useId(), [open,setOpen] = useState(false);
- const [jobs,setJobs] = useState<FlightJob[] | "error" | null>(null);
- useEffect(() => {
-  if (!open) return;
-  const controller = new AbortController();
-  void fetch("/api/overview",{signal:controller.signal}).then(async response => {
-   if (!response.ok) throw new Error("Overview unavailable");
-   const data = await response.json() as OverviewResponse;
-   if (!controller.signal.aborted) setJobs(data.availability.fleet === "unavailable" ? "error" : data.in_flight);
-  }).catch(() => { if (!controller.signal.aborted) setJobs("error"); });
-  return () => controller.abort();
- },[open]);
+ // The overview stream keeps an open Fleet current: a job that lands or starts shows without re-opening it.
+ const overview = useScreenData<OverviewResponse>(open ? "/api/overview" : null, "/api/stream?view=overview");
+ const jobs: FlightJob[] | "error" | null = overview.data ? overview.data.availability.fleet === "unavailable" ? "error" : overview.data.in_flight
+  : overview.error ? "error" : null;
  return <section class="shell-groups" aria-label="Projects and fleet">
   <a class="shell-group" href="#sessions"><span class="shell-group-chevron" aria-hidden="true"/>Projects<span class="shell-nav-count">All projects</span></a>
   <button type="button" class="shell-group" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><span class="shell-group-chevron" aria-hidden="true"/>Fleet

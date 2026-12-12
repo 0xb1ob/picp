@@ -119,7 +119,8 @@ test("S5-status-footer: the desktop footer shows recorded quota with its age, th
 	await until(() => footer(tab), (text) => text.startsWith("viewer connected | $0.25 today · 1 done |"), "the next local day");
 	const asked = tab.requests.filter((r) => r.path.startsWith("/api/workspace/status")).at(-1)!.path;
 	assert.deepEqual(Object.fromEntries(new URL(asked, "http://x").searchParams), { from: new Date(NOON + 12 * 60 * MIN).toISOString(), to: new Date(NOON + 36 * 60 * MIN).toISOString(), tz: "UTC" });
-	assert.match(footer(tab), /observed 12h 14m ago/);
+	assert.equal(footer(tab),
+		"viewer connected | $0.25 today · 1 done | anthropic 58% 5h · 41% wk | openai-codex — 5h · 37% wk | observed 12h 14m ago");
 
 	// Stale: three days on, the same observation keeps its values and says how old it is; nothing finished that day.
 	d.pin(new Date(NOON + 3 * 1440 * MIN).toISOString());

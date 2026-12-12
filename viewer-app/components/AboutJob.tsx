@@ -4,7 +4,7 @@ import type { ContextUsage, JobResponse, SessionEntry, SessionsResponse } from "
 import { modelText } from "../../src/viewer/model-text.ts";
 import { prNumber, time } from "../format.ts";
 import { composerHref, jobTranscriptHref } from "../routes.ts";
-import { jobAskTarget, todoStep } from "../screens/JobDetail.tsx";
+import { jobAskTarget, todoStep } from "../job-facts.ts";
 import { useScreenData } from "../use-screen-data.ts";
 import { contextText } from "./ContextChip.tsx";
 import { AskAbout } from "./EvidenceReference.tsx";
@@ -19,7 +19,8 @@ export const useAboutJob = (id: string | null) => useScreenData<JobResponse>(id 
 const mins = (seconds: number) => `${Math.floor(seconds / 60)} min`;
 /** "Running · 14 min": the run's state word (else the fleet phase), then the job's recorded elapsed time when known. */
 export function aboutState(w: Worker, job: JobResponse["job"] | undefined): string {
- const run = w.run_phase ?? w.phase ?? "no run status", word = run === "working" ? "Running" : run[0]!.toUpperCase() + run.slice(1);
+ // A done worker has no run left: its fleet phase speaks; `held_idle`-style values read as words.
+ const run = (w.run_phase ?? w.phase ?? "no run status").replaceAll("_", " "), word = run === "working" ? "Running" : run[0]!.toUpperCase() + run.slice(1);
  return job?.elapsed_seconds != null ? `${word} · ${mins(job.elapsed_seconds)}` : word;
 }
 const size = (n: number) => n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : `${Math.round(n / 1000)}K`;
@@ -88,7 +89,17 @@ const BRIEF_LINES = 4;
 /** The worker's first Parent message as the design's brief card: four lines, the rest behind "Show the full brief". */
 export function BriefCard({entry}: {entry: SessionEntry}) {
  const body = useRef<HTMLDivElement>(null), [open, setOpen] = useState(false), [clipped, setClipped] = useState(false);
- useLayoutEffect(() => { const el = body.current; if (el && !open) setClipped(el.scrollHeight > el.clientHeight + 1); }, [entry.text, open]);
+ useLayoutEffect(() => {
+  const el = body.current;
+  if (!el || open) return;
+  const measure = () => setClipped(el.scrollHeight > el.clientHeight + 1);
+  measure();
+  // A narrower column (a rotated phone, About opening beside it) can clip a brief that fitted.
+  if (typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(measure);
+  observer.observe(el);
+  return () => observer.disconnect();
+ }, [entry.text, open]);
  return <article class="session-brief" aria-label="Brief from CP parent">
   <p class="session-brief-k"><Icon name="target" size={15}/>Brief from CP parent{entry.at && <time dateTime={entry.at}>{time(entry.at)}</time>}</p>
   <div ref={body} class={open ? "session-brief-body" : `session-brief-body session-brief-clamp-${BRIEF_LINES}`}><Markdown text={entry.text} links={entry.links}/></div>

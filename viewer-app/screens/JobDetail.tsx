@@ -6,6 +6,7 @@ import { ReviewGuide } from "../components/ReviewGuide.tsx";
 import { findingReference } from "../evidence-ref.ts";
 import { ROLE } from "../components/VersionBadge.tsx";
 import { JobTranscript } from "./JobTranscript.tsx";
+import { jobAskTarget, todoStep } from "../job-facts.ts";
 import { elapsed, money, observedTime, prNumber, shortSha, time, zone } from "../format.ts";
 import { CopyReply } from "../components/CopyReply.tsx";
 import { ContextChip } from "../components/ContextChip.tsx";
@@ -24,11 +25,6 @@ function ModelFact({job}: {job: ViewerJob}) {
 }
 
 /** The Claude CLI worker's task list: step N of M counts the completed items plus the current one. */
-export function todoStep(todos: JobTodo[]): {current: number; step: number} {
- const current = todos.findIndex(t => t.status === "in_progress");
- const completed = todos.filter(t => t.status === "completed").length;
- return {current, step: Math.min(todos.length, completed + (current >= 0 ? 1 : 0))};
-}
 function Progress({todos}: {todos: JobTodo[]}) {
  const {current, step} = todoStep(todos);
  return <section class="job-card job-progress"><h2>Progress · step {step} of {todos.length}</h2><ol>{todos.map((t, i) =>
@@ -147,16 +143,6 @@ function Summary({text}: {text: string}) {
   return () => watch.disconnect();
  }, [text, more]);
  return <div class="job-summary-row"><p ref={ref} class={more ? "job-summary" : "job-summary job-summary-clamp"}>{text}</p>{(clipped || more) && <button type="button" class="job-summary-more" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "less" : "more"}</button>}</div>;
-}
-
-/** The job's Ask target: a failed job's suggested question, its reference (null when none applies) and why unsupported. */
-export function jobAskTarget(data: JobResponse) {
- const failed = data.job.phase === "failed";
- const question = failed ? `Explain why picp job ${data.job.id} failed and the available recovery options.` : "";
- const unsupported = data.evidence_lookup?.supported === false ? data.evidence_lookup.why : undefined;
- // The plain failure question (no reference) names no record, so it stays when the reference cannot be resolved.
- const reference = !data.ask_reference || (failed && unsupported) ? null : data.ask_reference;
- return {failed, question, reference, unsupported};
 }
 
 /** The job action in every phase; a failed job keeps its suggested question; an old operator bridge is unsupported. */

@@ -9,6 +9,7 @@ import { StartSession } from "../components/StartSession.tsx";
 import type { ControlView } from "../control.ts";
 import { count, elapsed, money, observedTime, percent, phaseText, prNumber, shortSha, time } from "../format.ts";
 import { jobHref } from "../routes.ts";
+import { dispatchSlots } from "../job-facts.ts";
 import { matchesProject, pickSelection, type ProjectSelection } from "../project-filter.ts";
 import { ProjectFilter } from "../components/ProjectFilter.tsx";
 import { PageHeader } from "../components/PageHeader.tsx";
@@ -17,11 +18,6 @@ function Chip({href,tone,label,value,title,wide}: {href?:string;tone:string;labe
  const body = <><span class="overview-meta"><span class={`overview-dot overview-dot-${tone}`}/>{label}</span><strong title={title ? `${value}\n${title}` : value}>{value}</strong></>;
  const cls = wide ? "overview-chip overview-chip-wide" : "overview-chip";
  return href ? <a href={href} class={cls}>{body}</a> : <div class={cls}>{body}</div>;
-}
-/** Worker slots: the active mandates' dispatch parallelism summed; null when none is active or one is unrecorded. */
-export function dispatchSlots(data: OverviewResponse): number | null {
- const active = data.mandates.items.filter(m => m.status === "active");
- return active.length && active.every(m => m.dispatch_parallelism !== null) ? active.reduce((sum,m) => sum + m.dispatch_parallelism!,0) : null;
 }
 /** Audit P3 #18: amber once any parent question has waited this long. */
 const STUCK_SECONDS = 600;
