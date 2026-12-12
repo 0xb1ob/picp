@@ -22,7 +22,9 @@ const palette = new Set(("#0b0b0a #111110 #141413 #191917 #1f1f1d #22221f #2a292
  "#ffffff12 #0000000b " +
  // Apple v2 More (screens 06/18): indigo and cyan tiles, `.sw:after` knob shadow, phone `.light .ph.grpd` canvas.
  // The cyan #64d2ff also starts the worker avatar `.av.wo` (screens 04, 16): linear-gradient(160deg, #64d2ff, #0a84ff).
- "#5e5ce6 #64d2ff #00000033 #f2f2f7").split(" "));
+ "#5e5ce6 #64d2ff #00000033 #f2f2f7 " +
+ // Session menu (design `.pop` shadow rgba(0,0,0,.5), light .16), cp-design-pr5-menu-19pi.
+ "#00000080 #00000029").split(" "));
 function violations(path: string, text: string): string[] {
  const out: string[] = [];
  for (const [i,line] of text.split("\n").entries()) {
@@ -82,6 +84,11 @@ const KEEP = [
  /^\.job-event-red(?![\w-])/,
  /^\.map-red-text(?![\w-])/,
  /^\.overview-dot-ci-red(?![\w-])/,
+ // Session menu (design screens 03/10/20/21, operator ruling G-N1): version attention, Stale/Outdated, the ⊙ dot and
+ // Restart clean are orange/red 1:1 with the design.
+ /^\.session-menu-(?:dot|warn)(?![\w-])/,
+ /^\.session-versions-(?:act|warn|wn)(?![\w-])/,
+ /^\.session-menu \.operator-restart-clean(?![\w-])/,
  // More's Decisions count, and its orange/red tiles by the operator's G-N1 ruling (design screens 06/18, 1:1).
  /^\.more-count(?![\w-])/,
  /^\.more-tile-(?:decisions|schedules|push)(?![\w-])/,

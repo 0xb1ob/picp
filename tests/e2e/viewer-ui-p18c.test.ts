@@ -786,14 +786,14 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 		relaunchFile: () => join(v.stateDir, "operator", "relaunch.json"), parentSends: () => ({ ids: [], error: null }) };
 	const control = await startDashboardControl({ stateDir: v.stateDir, ports, log: () => {} }) as DashboardControl;
 	t.after(() => control.stop());
-	const session = await v.open("#overview", true, ".overview-heading h1");
-	const menu = session.$(".shell-main details.shell-more")! as Element & { open: boolean };
-	assert.equal(session.$$(".operator-restart-button").length, 0, "Restart session no longer renders inline on Overview");
-	menu.open = true;
-	menu.dispatchEvent(new session.window.Event("toggle"));
-	const restart = await session.find(".shell-more-panel .operator-restart-button", (b) => !b.hasAttribute("disabled") && b.textContent === "Restart session");
+	// Chat carries it in its ⊙ Session menu (cp-design-pr5): the desktop popover in the page header.
+	assert.equal((await v.open("#overview", true, ".overview-heading h1")).$$(".operator-restart-button").length, 0, "Restart session no longer renders inline on Overview");
+	const session = await v.open("#sessions?view=you", true, ".page-header-end details.session-menu");
+	const menu = session.$(".page-header-end details.session-menu")! as Element & { open: boolean };	menu.open = true;
+	menu.dispatchEvent(new session.window.Event("toggle")); await session.find(".session-menu-pop .session-menu-row"); // open render first: it remounts Restart
+	const restart = await session.find(".session-menu-pop .operator-restart-button", (b) => !b.hasAttribute("disabled") && b.textContent === "Restart session");
 	session.click(restart);
-	const confirm = await session.find(".shell-more-panel .operator-restart-confirm");
+	const confirm = await session.find(".session-menu-pop .operator-restart-confirm");
 	assert.match(confirm.textContent!, /^Tap again to restart/);
 	const posts = () => session.requests.filter((r) => r.method === "POST" && r.path === "/api/operator/restart");
 	assert.equal(posts().length, 0, "one tap sends nothing");
@@ -801,11 +801,11 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 	await until(() => shutdowns, (n) => n === 1, "the second tap restarts");
 	await until(() => posts(), (p) => p.length > 0, "the client logs the restart post");
 	assert.deepEqual([posts().length, posts()[0]!.body], [1, '{"restart":true}']);
-	assert.ok(await session.find('.shell-more-dot[aria-label="Restart in progress"]'), "a dot while the restart runs");
+	assert.ok(await session.find('.session-menu-pop .session-menu-dot[aria-label="Restart in progress"]'), "a dot while the restart runs");
 	control.stop();
 	const next = await startDashboardControl({ stateDir: v.stateDir, ports, log: () => {} }) as DashboardControl;
 	t.after(() => next.stop());
-	assert.ok(await until(() => session.$(".shell-more-dot"), (dot) => dot === null, "restarted: the dot clears") === null);
+	assert.ok(await until(() => session.$(".session-menu-pop .session-menu-dot"), (dot) => dot === null, "restarted: the dot clears") === null);
 
 	// A version alert puts the dot on ⋮ with no session, and Restart stays hidden.
 	const alert = await served(t, (put) => put(join(LAYOUT.state, "update.json"), { schema_version: 1, phase: "idle", last_result: "failed", last_run_at: iso(5), fetch_failures: 0 }));
@@ -838,7 +838,7 @@ function tab_facts(tab: Tab): string[] {
 	return tab.$$(".job-facts > div").map((row) => `${row.querySelector("dt")?.textContent}:${row.querySelector("dd")?.textContent}`);
 }
 
-test("P18-shell-menu-clean: Restart clean in the ⋮ menu confirms, then posts exactly {restart, fresh}", { timeout: 120_000 }, async (t) => {
+test("P18-shell-menu-clean: Restart clean in Chat's ⊙ Session menu confirms, then posts exactly {restart, fresh}", { timeout: 120_000 }, async (t) => {
 	const v = await served(t, () => {}, { tailnet: true });
 	const file = join(v.stateDir, "operator-session.jsonl");
 	writeFileSync(file, "", { flag: "a" });
@@ -847,16 +847,32 @@ test("P18-shell-menu-clean: Restart clean in the ⋮ menu confirms, then posts e
 		relaunchFile: () => join(v.stateDir, "operator", "relaunch.json"), parentSends: () => ({ ids: [], error: null }) };
 	const control = await startDashboardControl({ stateDir: v.stateDir, ports, log: () => {} }) as DashboardControl;
 	t.after(() => control.stop());
-	const tab = await v.open("#overview", true, ".overview-heading h1");
-	const menu = tab.$(".shell-main details.shell-more")! as Element & { open: boolean };
-	menu.open = true;
-	menu.dispatchEvent(new tab.window.Event("toggle"));
-	tab.click(await tab.find(".shell-more-panel .operator-restart-clean", (b) => !b.hasAttribute("disabled") && b.textContent === "Restart clean"));
-	const confirm = await tab.find(".shell-more-panel .operator-restart-confirm");
+	// The phone sheet's scrim sits outside <details>, so a tap on it is an outside tap and closes the sheet.
+	const phone = await v.open("#sessions?view=you", false, ".session-menu-sheet > summary");
+	const sheet = phone.$(".session-menu-sheet")! as Element & { open: boolean };
+	sheet.open = true;
+	sheet.dispatchEvent(new phone.window.Event("toggle"));
+	const scrim = await phone.find(".session-menu-scrim");
+	assert.equal(scrim.closest("details"), null, "the scrim is outside the menu");
+	scrim.dispatchEvent(new phone.window.Event("pointerdown", { bubbles: true }));
+	assert.equal(sheet.open, false, "a scrim tap closes the sheet");
+	const tab = await v.open("#sessions?view=you", true, ".page-header-end details.session-menu");
+	const menu = tab.$(".page-header-end details.session-menu")! as Element & { open: boolean };
+	// Waits for the open-only rows, so the click reaches Restart as rendered for the open menu.
+	const toggle = async (open: boolean) => { menu.open = open; menu.dispatchEvent(new tab.window.Event("toggle")); if (open) await tab.find(".session-menu-pop .session-menu-row"); };
+	const clean = () => tab.find(".session-menu-pop .operator-restart-clean", (b) => !b.hasAttribute("disabled") && b.textContent === "Restart clean");
+	await toggle(true);
+	tab.click(await clean());
+	const confirm = await tab.find(".session-menu-pop .operator-restart-confirm");
 	assert.equal(confirm.textContent, "Tap again to restart clean · starts a new session on the newest handoff");
 	const posts = () => tab.requests.filter((r) => r.method === "POST" && r.path === "/api/operator/restart");
 	assert.equal(posts().length, 0, "one tap sends nothing");
-	tab.click(confirm);
+	// Closing the popover drops the armed confirm: reopened, it starts from the plain row again.
+	await toggle(false);
+	await until(() => tab.$(".session-menu-pop .operator-restart-confirm"), (c) => c === null, "a close resets the confirm");
+	await toggle(true);
+	tab.click(await clean());
+	tab.click(await tab.find(".session-menu-pop .operator-restart-confirm"));
 	await until(() => shutdowns, (n) => n === 1, "the second tap restarts clean");
 	await until(() => posts(), (p) => p.length > 0, "the client logs the clean restart post");
 	assert.deepEqual(posts().map((r) => r.body), ['{"restart":true,"fresh":true}']);
@@ -872,11 +888,11 @@ test("P18-parent-restart: the CP parent view's two restart buttons show the gate
 		parentRestartState: () => gate, parentRestart: async (mode) => { modes.push(mode); return { done: Promise.resolve(`restarted ${mode === "clean" ? "clean" : "resumed"} pid=2 session=x`) }; } };
 	const control = await startDashboardControl({ stateDir: v.stateDir, ports, log: () => {} }) as DashboardControl;
 	t.after(() => control.stop());
-	const sheet = ".session-bar-sheet .parent-restart", panel = ".shell-more-panel .parent-restart";
-	const openMenu = (tab: Tab) => { const menu = tab.$(".shell-main details.shell-more")! as Element & { open: boolean }; menu.open = true; menu.dispatchEvent(new tab.window.Event("toggle")); };
+	const sheet = ".session-menu-sheet .parent-restart", panel = ".session-menu-pop .parent-restart";
+	const openMenu = (tab: Tab) => { const menu = tab.$(".page-header-end details.session-menu")! as Element & { open: boolean }; menu.open = true; menu.dispatchEvent(new tab.window.Event("toggle")); };
 	// B3 on a 390 px phone sheet and a 1440 px desktop ⋮ panel: both disabled, title and visible line the reason.
 	const phone = await v.open("#sessions?view=parent", false, `${sheet} .operator-restart-button`);
-	const desk = await v.open("#sessions?view=parent", true, ".page-header");
+	const desk = await v.open("#sessions?view=parent", true, ".page-header-end details.session-menu");
 	openMenu(desk);
 	for (const [tab, scope] of [[phone, sheet], [desk, panel]] as const) {
 		const buttons = await until(() => tab.$$(`${scope} .operator-restart-button`), (list) => list.length === 2 && list.every((b) => b.getAttribute("title") === reason), `${scope} disabled with the reason`);
@@ -891,7 +907,7 @@ test("P18-parent-restart: the CP parent view's two restart buttons show the gate
 	gate = { safe: true, reason: "drained at now: safe to restart", last: null };
 	const posts = (tab: Tab) => tab.requests.filter((r) => r.method === "POST" && r.path === "/api/parent/restart").map((r) => r.body);
 	for (const [mode, wide, scope, label] of [["resume", true, panel, "Restart parent"], ["clean", false, sheet, "Restart parent clean"]] as const) {
-		const tab = await v.open("#sessions?view=parent", wide, wide ? ".page-header" : `${sheet} .operator-restart-button`);
+		const tab = await v.open("#sessions?view=parent", wide, wide ? ".page-header-end details.session-menu" : `${sheet} .operator-restart-button`);
 		if (wide) openMenu(tab);
 		tab.click(await tab.find(`${scope} .operator-restart-button`, (b) => !b.hasAttribute("disabled") && b.textContent === label));
 		const confirm = await tab.find(`${scope} .operator-restart-confirm`);

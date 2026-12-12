@@ -101,5 +101,6 @@ test("P19-kbd-css: the served page and stylesheet pin the phone shell, stop page
 	assert.match(phone, /\.operator-composer-attach,\.operator-composer-send,\.operator-composer-more>summary\{width:44px;height:44px\}/);
 	assert.match(phone, /\.operator-composer textarea\{min-height:44px;[^}]*font-size:16px;/, "a 16 px field");
 	assert.match(css, /\.session-bar-id\{position:relative;flex:1;align-self:stretch;/, "the bar's name column");
-	assert.match(css, /\.session-bar-icon,\.session-bar-more>summary\{position:relative;width:44px;height:44px;/, "back and ⋯ are 44 px");
+	assert.match(css, /\.session-bar-icon\{position:relative;width:44px;height:44px;/, "back is 44 px");
+	assert.match(css, /\.session-menu-sheet>summary\{width:44px;height:44px;/, "the ⊙ Session menu is 44 px");
 });

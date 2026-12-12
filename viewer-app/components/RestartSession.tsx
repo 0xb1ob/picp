@@ -1,3 +1,4 @@
+import type { ComponentChild } from "preact";
 import { useState } from "preact/hooks";
 import type { ControlView } from "../control.ts";
 import { restartDisabled, restartInFlight, restartLine } from "../restart-control.ts";
@@ -12,7 +13,7 @@ export const restartShown = (control: ControlView): boolean => {
  const status = control.status;
  return (!!status && !("error" in status) && status.running && !!status.token) || !!control.restarting;
 };
-export function RestartSession({control}: {control:ControlView}) {
+export function RestartSession({control, icon}: {control:ControlView; icon?:ComponentChild}) {
  const [confirm,setConfirm] = useState<false | "resume" | "clean">(false);
  const status = control.status;
  const restarting = control.restarting ?? null;
@@ -31,8 +32,8 @@ export function RestartSession({control}: {control:ControlView}) {
     <button key="cancel" type="button" class="operator-restart-cancel" onClick={() => setConfirm(false)}>Cancel</button>,
    ]
    : [
-    <button key="resume" type="button" class="operator-restart-button" disabled={!!disabled} title={disabled ?? undefined} onClick={() => setConfirm("resume")}>Restart session</button>,
-    <button key="clean" type="button" class="operator-restart-button operator-restart-clean" disabled={!!disabled} title={disabled ?? undefined} onClick={() => setConfirm("clean")}>Restart clean</button>,
+    <button key="resume" type="button" class="operator-restart-button" disabled={!!disabled} title={disabled ?? undefined} onClick={() => setConfirm("resume")}>{icon}Restart session</button>,
+    <button key="clean" type="button" class="operator-restart-button operator-restart-clean" disabled={!!disabled} title={disabled ?? undefined} onClick={() => setConfirm("clean")}>{icon}Restart clean</button>,
    ]}
   <p class={failed ? "operator-restart-line operator-restart-failed" : "operator-restart-line"} role={failed ? "alert" : "status"}>{restartLine(status, restarting)}</p>
  </div>;

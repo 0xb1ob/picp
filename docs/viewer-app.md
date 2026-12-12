@@ -445,17 +445,23 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
   shows a **Skills** fact (`ViewerJob.skills` from the fleet record, "none" when absent) as one wrapping `<code>` line.
 - **Mobile layout** (below 900 px, every Sessions view; chat v2 PR 5): the global header and the bottom nav give way
   to one 48 px top bar — a 44 px back to the Sessions list, the 28 px avatar, the name over an 11 px line (the state dot, then
-  the state text), the live dot and a 44 px ⋯ (with the version-alert dot). The ⋯ sheet holds everything the phone moved
-  out of the heading and composer: the state line (dot, state · model, ctx %), the session streams (Operator ↔ you,
-  CP parent, Workers, each worker with its run phase), the tool-call toggle, Search, the session file
-  picker and the file name, the Viewer version and Restart session. Escape or a tap outside closes it, Escape returns
-  focus to ⋯. The composer is one row — attach, the 46 px auto-growing 16 px field, ⋯ steer/abort while busy, round
+  the state text, then the ctx %), the live dot and a 44 px ⊙ (with the attention dot). ⊙ opens the **Session menu**
+  as a bottom sheet (below). The session streams and Search live in the Conversations drawer. Escape or a tap outside
+  closes it, Escape returns focus to ⊙. The composer is one row — attach, the 46 px auto-growing 16 px field, ⋯ steer/abort while busy, round
   send, all 44 px; its own `#` picker and Options are desktop-only. Only the transcript scrolls; the shell follows
   `visualViewport` so the composer sits above the on-screen
   keyboard, and a reader scrolled up keeps their place while a new message raises **Jump to latest**. Measured in
   headless Chrome (`tests/fixtures/sessions-chat-v2-browser.ts --stage pr5` fails on a page scroll, a target under
   44 px, a field under 16 px or a composer overlap); a physical iPhone keyboard remains a device check. The whole app
   disables zoom (viewport `maximum-scale=1, user-scalable=no, viewport-fit=cover`, `touch-action: manipulation`).
+- **Session menu** (design screens 03, 10, 20, 21; `components/SessionMenu.tsx`, `session-menu.css`): on Chat the ⊙
+  replaces the shell's ⋮. Rows: Session (Transcript picker, Tool calls N, Activity N, the parent's restart on the CP
+  parent view), Refresh now, Copy link, Notifications (a switch once push is set up, else a link to `#more`), Versions
+  (`Up to date` or `N need attention`), then Restart session and Restart clean. From 900 px it is a 292 px popover
+  with Versions (`VersionsPanel` in `VersionBadge.tsx`) beside it at 404 px. Below 900 px it is a bottom sheet with
+  Versions as its second page. Versions shows a card per outdated page or stale process, Running now, and
+  Deployed/Upstream/Updater. Orange (attention, Stale/Outdated, the dot) and red (Restart clean) follow the design.
+  `--stage apple-v2-menu` captures all four screens.
 - **Phone Sessions list** (Apple v2 screen 15, cp-design-pr10-phone-list-0ztg): below 900 px `#sessions?list=1`
   (`withList`: the top bar's back over the chat's own hash, view and selection kept) shows `components/SessionsList.tsx` in place of
   the chat panel, with the tab bar back: a large "Sessions" title and search, the Operator card (open-ask count and
@@ -484,8 +490,8 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
   `restart-control.ts`; docs/contracts.md §Dashboard control): the last row of the shell's
   **⋮ More actions** menu (`components/MoreMenu.tsx`). The menu is always there — after Search on the phone header, and at the right end of the desktop page header row (`components/PageHeader.tsx`) — with Refresh now (reloads, and shows the last updated time), Copy link to this view, Notifications (the push phase, linking to `#more` where the toggle stays) and Viewer (the version badge). Restart session
   is shown only when the operator control view is available **and a session runs**, or while its own restart is under way
-  (a dot on the button while a restart runs or the version level is alert; the status line stays inside the menu); Esc or a tap outside closes the menu, and a half-made confirm with it. The same Restart row is in
-  the ⋯ sheet on the mobile Sessions top bar, which replaces the shell header — never inline in the composer or the Overview.
+  (a dot on the button while a restart runs or the version level is alert; the status line stays inside the menu); Esc or a tap outside closes the menu, and a half-made confirm with it. On Chat the
+  same rows are in the ⊙ Session menu (above), never inline in the composer or the Overview.
   Offline, Start session / Resume last session own that space. Two taps: `Restart session` opens the
   confirm, `Tap again to restart · resumes <session file>` sends (`Cancel` backs out), so a stray tap
   never stops the session. The button is disabled, with the reason as its title and on the line
@@ -512,7 +518,7 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
   inside the viewport (`max-width: calc(100vw - 16px)`, the dark palette tokens), stacking the
   button and the line in one column. The shell owns one `useControl` for the menu (`ShellContext.control`);
   the transcript composer stays held while that restart runs.
-- `components/ParentRestart.tsx`: on the CP parent view (phone ⋯ sheet, desktop ⋮ menu), **Restart parent** and
+- `components/ParentRestart.tsx`: on the CP parent view (its ⊙ Session menu, sheet or popover), **Restart parent** and
   **Restart parent clean**, each a two-tap confirm (`Tap again to restart the parent · resumes its session` /
   `… clean · archives its session`) posting `POST /api/parent/restart` `{"restart": "resume"|"clean"}`. Both are
   disabled while `parent_restart.safe` is false, with `parent_restart.reason` (the drain gate, e.g. `warning: not
@@ -1035,7 +1041,7 @@ the parent and workers keep their recorded phase. The streaming `reply` is pushe
 `/api/stream`. It re-reads `/api/operator/control` every second only
 while no reply frame has arrived on an open stream (a quick tunnel, a lost stream, an older bridge), and once after
 each cleared reply. The reply line goes once the recorded reply carries the same text, and the block once the session is idle. The file
-picker and *Tools N* sit in the ⋮ menu. The composer is
+picker and *Tool calls N* sit in the ⊙ Session menu. The composer is
 one rounded box at 900 px and up: the field over the paperclip (disabled, its title saying why, while the session
 takes no attachments), `Options ▾` (the session file) and the round send; below 900 px one row. The chat offers no
 quick-reply chips for an open ask (cp-dashboard-no-ask-chips-lkq9): its row reads "Waiting for you" and

@@ -25,11 +25,9 @@ import { FleetGroups } from "../components/FleetGroups.tsx";
 import { transcriptHasSend } from "../pending-sends.ts";
 import { ShellContext } from "../components/Shell.tsx";
 import { PageHeader } from "../components/PageHeader.tsx";
-import { VersionBadge } from "../components/VersionBadge.tsx";
-import { badgeView } from "../use-version.ts";
-import { RestartSession, restartShown } from "../components/RestartSession.tsx";
+import { SessionMenu } from "../components/SessionMenu.tsx";
 import { ParentRestart } from "../components/ParentRestart.tsx";
-import { type ControlView, controlReady, liveReply } from "../control.ts";
+import { type ControlView, liveReply } from "../control.ts";
 import { useViewportFit } from "../viewport-fit.ts";
 import { useAnswering } from "../components/Answering.tsx";
 import { QuestionDock } from "../components/QuestionDock.tsx";
@@ -302,12 +300,9 @@ function Entry({entry:e,first=true,you=false,chat=false}: {entry:SessionEntry;fi
   {trace.length>0 && <div class="session-trace">{trace.map((step,i)=><details key={`${step.id}-${i}`}><summary><span>{i === 0 && `${step.id} · `}{step.label} {time(step.at!)}</span>{i<trace.length-1 && " →"}</summary><p><InlineText text={step.detail}/></p></details>)}</div>}
  </div>;
 }
-/** Close the menu a tap came from. */
-const closeMenu = (e: {currentTarget: EventTarget | null}) => { const menu = (e.currentTarget as Element | null)?.closest?.("details"); if (menu) (menu as HTMLDetailsElement).open = false; };
 /**
- * The phone top bar (chat v2): back, avatar, the name (a menu with every session) over the state line,
- * and one ⋯ sheet: the state with ctx, tools, search, file, version, restart.
- * It replaces the shell header and the heading below 900 px; desktop keeps its sidebar and heading.
+ * The phone top bar (chat v2): back, avatar, the name (a menu with every session) over the state line and context,
+ * and the ⊙ Session menu as a sheet. It replaces the shell header and the heading below 900 px.
  */
 const sessionWhen = new Intl.DateTimeFormat("en",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
 function sessionOptionLabel(at: string, current: boolean): string {
@@ -321,44 +316,19 @@ function openFile(id: string) {
  query.set("view","you"); query.set("transcript","1"); query.set("session",id);
  window.location.hash=`#sessions?${query}`;
 }
-function SessionBar({data,control,context,toolCalls,showTools,hiddenTools,onTools,activity,showActivity,onActivity,state,conversations,back,name,about}: {data:SessionsResponse;control:ControlView | undefined;context:ContextUsage | null | undefined;toolCalls:number;showTools:boolean;hiddenTools:number;onTools:()=>void;activity:number;showActivity:boolean;onActivity:()=>void;state:{text:string;dot:string};conversations:ComponentChild;back:string;name:string;about:ComponentChild}) {
+function SessionBar({data,context,state,conversations,menu,back,name,about}: {data:SessionsResponse;context:ContextUsage | null | undefined;state:{text:string;dot:string};conversations:ComponentChild;menu:ComponentChild;back:string;name:string;about:ComponentChild}) {
  const shell = useContext(ShellContext);
- const composer = data.transcript === true && control;
- const files = data.operator_sessions ?? [];
- const views = [["you","Operator ↔ you"],["parent","CP parent"],["workers","Workers"]] as const;
- const alert = !!shell.version && badgeView(shell.version, null).level === "alert";
  return <header class="session-bar">
   <a class="session-bar-icon" href={back} aria-label="Back to Sessions"><Icon name="back"/></a>
   {conversations}
   {data.selected !== "workers" && <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>}
   <div class="session-bar-id">
    <strong>{name}</strong>
-   <span class="session-bar-sub"><span class={`session-dot session-dot-${state.dot}`} role="img" aria-label={state.text} title={state.text}/><span aria-hidden="true">{state.text}</span></span>
+   <span class="session-bar-sub"><span class={`session-dot session-dot-${state.dot}`} role="img" aria-label={state.text} title={state.text}/><span aria-hidden="true">{state.text}</span><CtxPct usage={context} label/></span>
   </div>
   <span class={`shell-live shell-live-${shell.status}`} role="status" aria-label={`Data ${shell.status}`} title={shell.status}><span/></span>
   {about}
-  <details class="session-bar-menu session-bar-more">
-   <summary aria-label="More" title="More"><Icon name="more"/>{alert && <span class="shell-more-dot" role="status" aria-label="Version alert"/>}</summary>
-   <div class="session-bar-sheet">
-    <p class="session-bar-state" role="status"><span class={`session-dot session-dot-${state.dot}`}/><span>{state.text}</span><DriverBadge driver={selectedDriver(data)}/><CtxPct usage={context} label/></p>
-    <nav class="session-bar-views" aria-label="Session streams">
-     {views.map(([id,label]) => <a key={id} href={sessionHref(id)} aria-current={data.selected === id ? "page" : undefined} onClick={closeMenu}>{label}</a>)}
-     {data.workers.map(w => <a key={w.id} class="session-bar-worker" href={sessionHref("workers",w.id)}
-      aria-current={data.selected === "workers" && data.session_id === w.id ? "page" : undefined} onClick={closeMenu}>
-      <span class={`session-dot session-dot-${workerDot(w)}`}/><span>{w.id}</span>
-      <RoleBadge role={w.worker_role}/><small>{workerPhase(w)}</small>
-     </a>)}
-    </nav>
-    {toolCalls > 0 && <button type="button" aria-pressed={showTools} onClick={e => { onTools(); closeMenu(e); }}>{showTools ? "Hide tool calls" : `Show tool calls (${hiddenTools})`}</button>}
-    {activity > 0 && !showTools && <button type="button" aria-pressed={showActivity} onClick={e => { onActivity(); closeMenu(e); }}>{showActivity ? "Hide activity" : `Show activity (${activity})`}</button>}
-    <button type="button" aria-haspopup="dialog" onClick={e => { closeMenu(e); shell.openSearch(); }}>Search</button>
-    {data.transcript === true && files.length > 0 && <label class="session-file-picker">Transcript<select aria-label="Operator session file" value={data.operator_session ?? ""} onChange={e=>openFile(e.currentTarget.value)}>{fileOptions(files)}</select></label>}
-    {composer && controlReady(control.status) && control.status.session_file && <p class="session-bar-file">Delivers to <code>{control.status.session_file}</code></p>}
-    {shell.version && <div class="shell-more-version"><span>Viewer</span><VersionBadge state={shell.version} labelled/></div>}
-    {shell.control && restartShown(shell.control) && <div class="session-bar-restart"><RestartSession control={shell.control}/></div>}
-    {data.selected === "parent" && <div class="session-bar-restart"><ParentRestart status={shell.control?.status}/></div>}
-   </div>
-  </details>
+  {menu}
  </header>;
 }
 export function Sessions({data,control,draft,reference,selection:asked=null,list=false}: {data:SessionsResponse;control?:ControlView;draft?:string;reference?:string;selection?:ProjectSelection;list?:boolean}) {
@@ -421,6 +391,16 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const toggleTools=()=>{const next=!showTools; setShowTools(next); rememberToolCalls(next); setOpenRuns([]);};
  const toggleActivity=()=>{const next=!showActivity; setShowActivity(next); rememberActivity(next);};
  const toggleRun=(key:string)=>setOpenRuns(open=>open.includes(key) ? open.filter(k=>k!==key) : [...open,key]);
+ /**
+  * The Session menu's own rows (design `.cap2` Session): transcript file, Tool calls N, Activity N; the parent's restart.
+  * Tools on shows every activity row and ignores a stored Activity on; Tools off brings it back, clearable here.
+  */
+ const sessionRows=()=>(files.length > 0 && data.transcript === true) || toolCalls > 0 || activity > 0 || data.selected === "parent" ? <>
+  {data.transcript === true && files.length > 0 && <label class="session-menu-row session-file-picker"><Icon name="schedules" size={15}/><span>Transcript</span><select aria-label="Operator session file" value={data.operator_session ?? ""} onChange={e=>openFile(e.currentTarget.value)}>{fileOptions(files)}</select></label>}
+  {toolCalls > 0 && <button type="button" class="session-menu-row session-tools-toggle" aria-pressed={showTools} aria-label={showTools ? "Hide tool calls" : `Show tool calls (${hiddenTools})`} title={showTools ? "Hide tool calls" : `Show tool calls (${hiddenTools})`} onClick={toggleTools}><Icon name="terminal" size={15}/><span>Tool calls</span><span class="session-menu-r">{toolCalls}</span></button>}
+  {activity > 0 && !showTools && <button type="button" class="session-menu-row session-activity-toggle" aria-pressed={showActivity} aria-label={showActivity ? "Hide activity" : `Show activity (${activity})`} title={showActivity ? "Hide activity" : `Show activity (${activity})`} onClick={toggleActivity}><Icon name="activity" size={15}/><span>Activity</span><span class="session-menu-r">{activity}</span></button>}
+  {data.selected === "parent" && <ParentRestart status={shell.control?.status}/>}
+ </> : undefined;
  /** A Chats row: avatar (none on a worker nested under CP parent), name, dot, ctx, recorded time, one meta line. */
  const row=(href:string,label:string,meta:string,selected:boolean,{avatar,phase,at,context,preview=false,role,note}:{avatar?:string;phase?:string;at?:string | undefined;context?:ContextUsage | null | undefined;preview?:boolean;role?:Worker["worker_role"] | null;note?:string | undefined})=><a href={href} aria-current={selected ? "page" : undefined} class={avatar ? "session-choice" : "session-choice session-choice-nested"}>
   {avatar && <span class={`session-avatar${avatar === "OP" ? " session-avatar-bot" : ""}`} aria-hidden="true">{avatar}</span>}
@@ -468,15 +448,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  return <div class={list ? "sessions sessions-listing" : "sessions"}>
   {list && <SessionsList data={data} workers={data.workers.filter(countedLive)} selection={asked} preview={history ? "Historical transcript" : preview || modelText(data.operator_context ?? {})}
    flight={workspace.flight} dot={workerDot} phase={workerPhase}/>}
-  {/* The ⋮ menu carries the transcript file and the tool-call toggle; the phone's ⋯ sheet keeps its own. */}
-  <PageHeader title="Chats" menu={(files.length > 0 && data.transcript === true) || toolCalls > 0 || activity > 0 || data.selected === "parent" ? <div class="session-menu">
-   {data.selected === "parent" && <ParentRestart status={shell.control?.status}/>}
-   {/* Audit P4 #27: the decision log lives on the Decisions page; a refused transcript still falls back silently. */}
-   {data.transcript === true && files.length > 0 && <label class="session-file-picker">Transcript<select aria-label="Operator session file" value={data.operator_session ?? ""} onChange={e=>openFile(e.currentTarget.value)}>{fileOptions(files)}</select></label>}
-   {toolCalls > 0 && <button type="button" class="session-tools-toggle" aria-pressed={showTools} aria-label={showTools ? "Hide tool calls" : `Show tool calls (${hiddenTools})`} title={showTools ? "Hide tool calls" : `Show tool calls (${hiddenTools})`} onClick={toggleTools}>Tools {toolCalls}</button>}
-   {/* Tools on shows every activity row and ignores a stored Activity on; Tools off brings it back, clearable here. */}
-   {activity > 0 && !showTools && <button type="button" class="session-activity-toggle" aria-pressed={showActivity} aria-label={showActivity ? "Hide activity" : `Show activity (${activity})`} title={showActivity ? "Hide activity" : `Show activity (${activity})`} onClick={toggleActivity}>Activity {activity}</button>}
-  </div> : undefined}/>
+  <PageHeader title="Chats" actions={<SessionMenu session={sessionRows()}/>}/>
   <aside class="session-sidebar" aria-label="Session streams">
    {shell.rail?.head}
    {shell.rail?.nav({text:history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),at:last?.at})}
@@ -485,7 +457,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   </aside>
   {shell.resizer?.(248)}
   <div class="session-panel">
-   <SessionBar data={data} control={control} context={context} toolCalls={toolCalls} showTools={showTools} hiddenTools={hiddenTools} onTools={toggleTools} activity={activity} showActivity={showActivity} onActivity={toggleActivity} state={state} conversations={workspace.conversations} back={withList(location.hash)} name={name}
+   <SessionBar data={data} context={context} state={state} conversations={workspace.conversations} menu={<SessionMenu sheet session={sessionRows()}/>} back={withList(location.hash)} name={name}
     about={worker && <button type="button" class="session-bar-icon session-about-info" aria-haspopup="dialog" aria-label="About this job" title="About this job" onClick={()=>setAbout("sheet")}><Icon name="info"/></button>}/>
    {/* One compact row: identity and actions from 900 px; on a phone the live/ask strip and the same actions. */}
    <header class="session-heading">{data.selected !== "workers" ? <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>

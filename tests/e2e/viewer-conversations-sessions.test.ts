@@ -362,7 +362,7 @@ test("P19-sessions-transcript-ui: the Full transcript offers a file picker, rend
 	assert.equal(tab.$$('a[href*="transcript="]:not([aria-label="Back to Sessions"]), .session-views').length, 0, "no view toggle; the phone back to the list is none");
 	const notices = tab.$$(".session-message.session-notice.session-system").map((n) => n.textContent ?? "");
 	assert.deepEqual(notices.map((n) => n.replace(/^\d\d:\d\d/, "")), ["bridgesendapproved", "compactionContext compacted (260000 tokens before)"], "the bridge notice and the compaction marker");
-	assert.match(tab.text(), /Tools 1/, "the transcript header offers the hidden count");
+	assert.match(tab.text(), /Tool calls1/, "the Session menu offers the hidden count");
 	assert.match(tab.text(), /1 step/, "the long tool call collapses to its one-line run");
 	assert.doesNotMatch(tab.text(), /show all|-TAIL-MARKER/, "its text and its show-all link both stay hidden until shown");
 });

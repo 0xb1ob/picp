@@ -84,6 +84,10 @@
  --session-code-mix: 7%;
  --session-own-code-ink: #ffffff;
  --session-own-code-mix: 7%;
+ /* Session menu: `.pop`/`.vp` drop shadow, `.dim` scrim (opacity .45 in CSS), white `.btn.p`/`.msw` ink. */
+ --pop-shadow: #00000080;
+ --shade: #000000;
+ --on-accent: #ffffff;
  /* More's icon tiles, switch knob and phone grouped canvas (screens 06/18 `.tile`, `.sw:after`, `.ph.grpd`). */
  --tile-indigo: #5e5ce6;
  --tile-blue: #0a84ff;
@@ -122,6 +126,7 @@
   --map-stranded-border: #a85600;
   --avatar-cp: #8e8e93;
   --session-code-ink: #000000;
+  --pop-shadow: #00000029;
   --grouped: #f2f2f7;
  }
 }
