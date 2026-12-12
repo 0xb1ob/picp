@@ -123,7 +123,7 @@
  .jobs-v2 .board-view { flex: 1 0 100%; order: -1; }
  .jobs-v2 .board-view > * { flex: 1; min-height: 28px; font-size: 13px; }
  .jobs-v2 .project-filter { flex: 0 1 auto; min-width: 0; }
- .jobs-v2 .project-filter > span { display: none; }
+ .jobs-v2 .project-filter > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
  .jobs-v2 .project-filter select { max-width: 120px; height: 36px; border-radius: 10px; background: var(--fill2); font-size: 16px; }
  .jobs-search { flex: 1 1 0; width: auto; height: 36px; border-radius: 10px; background: var(--fill2); }
  .jobs-search input { font-size: 16px; }
@@ -152,9 +152,12 @@
  .jobs-v2 .jobs-summary { grid-area: 2 / 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
  .jobs-v2 .board-view { grid-area: 1 / 3 / 3; }
  .jobs-v2 .project-filter { grid-area: 1 / 5 / 3; margin-left: 0; }
- .jobs-v2 .project-filter > span { display: none; }
+ .jobs-v2 .project-filter > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
  .jobs-v2 .project-filter select { max-width: 160px; }
  .jobs-v2 .jobs-search { grid-area: 1 / 6 / 3; }
  .jobs-v2 .jobs-history-link { grid-area: 1 / 7 / 3; min-height: 28px; }
  .jobs-v2 .jobs-heading .page-header-end { grid-area: 1 / 8 / 3; }
+ /* Any other child would auto-place into a third row past the fixed 54 px, so it is hidden here. */
+ .jobs-v2 .jobs-heading > :not(.page-header, .jobs-summary, .jobs-toolbar), .jobs-v2 .jobs-heading > .page-header > :not(h1, .page-header-end),
+ .jobs-v2 .jobs-toolbar > :not(.board-view, .project-filter, .jobs-search, .jobs-history-link) { display: none; }
 }
