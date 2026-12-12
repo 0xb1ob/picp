@@ -10882,7 +10882,18 @@ prompt is never queued. Promotion of a busy worker is an explicit
 `steer`/`follow_up`.
 
 `cp_send` ([`src/send.ts`](../src/send.ts), T15) picks the mode in `auto`:
-`prompt` when the worker is idle, `steer` when it is busy. It refuses, rather
+`prompt` when the worker is idle, `steer` when it is busy. A pi worker polls
+its steer queue only once the whole current tool batch has finished
+(sequential or parallel, never between two calls of one batch) and takes one
+steer per model request, in arrival order; queued `follow_up`s run only after
+the steer queue is empty, so a later steer overtakes an earlier follow_up.
+During a drain the only send that passes is a busy pi worker's steer
+(omitted, `auto` or `steer` mode, no `task`/`taskFile`); a follow_up, prompt
+or promotion names the drain instead. A steer is mid-run guidance, never
+scope: its marker carries metadata (receipt, disposition, bytes) and never
+the body, and it changes neither the frozen task nor the addenda a reviewer
+scores against — only a verified `cp_job amend` adds scope
+([Authorized task addenda](#authorized-task-addenda)). It refuses, rather
 than improvises, when:
 
 - the job is not in the fleet, or is `done`/`failed` — there is nothing to
