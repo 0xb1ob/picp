@@ -23,7 +23,7 @@ export interface NativeDriverSpec {
 	maxConcurrent(home: string): number;
 	/** The driver's subscription snapshot (S2 Claude, C3 Codex), read before a candidate is selected or resumed. */
 	availability?: (home: string, model: string, options?: { now?: number; env?: NodeJS.ProcessEnv; windowsOnly?: boolean }) => Promise<NativeAvailability>;
-	/** Whether a busy worker takes a mid-turn steer (Codex `turn/steer`, C2b). */
+	/** Whether a busy worker takes a mid-turn steer (Codex `turn/steer`, C2b; Claude live input, slice A). */
 	steers: boolean;
 	/** What the CLI resumes: a Claude "session", a Codex "thread". */
 	session: string;
@@ -34,7 +34,7 @@ export interface NativeDriverSpec {
 // Arrow wrappers: the specs are read lazily, so an import cycle through doctor.ts never sees an uninitialised binding.
 export const NATIVE_DRIVER_SPECS: Readonly<Record<NativeDriver, NativeDriverSpec>> = {
 	claude: {
-		label: "Claude CLI", noun: "native", steers: false, session: "session",
+		label: "Claude CLI", noun: "native", steers: true, session: "session",
 		availability: (home, model, options) => nativeAvailability(home, model, options),
 		isModel: (model) => isNativeModel(model), modelId: (model) => nativeModelId(model), assertEffort: (level) => assertNativeEffort(level),
 		selectionRefusal: (input) => nativeSelectionRefusal(input), maxConcurrent: (home) => nativeMaxConcurrent(home),

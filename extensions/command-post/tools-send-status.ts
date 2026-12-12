@@ -45,7 +45,7 @@ export function registerSendStatusTools(pi: ExtensionAPI, deps: ExtensionDeps): 
 		promptSnippet: "Send a message to a live worker (cp_send)",
 		promptGuidelines: [
 			"Use cp_send to promote or steer an existing worker instead of dispatching a second one.",
-			"cp_send receipt 'delivered' means pi accepted the message, not that the worker complied.",
+			"cp_send receipt 'delivered' means the worker accepted the message, not that it complied; 'queued' means it waits for the running turn (a Claude CLI steer until its echo, see `native`) or its end.",
 			"A promote to a held job reopens its envelope slot: expect a new envelope, and never re-brief a job whose PR already merged.",
 			"When a promotion changes what was asked for, pass `task` (or `task_file`) too, so the reviewer's frozen task matches the new scope instead of flagging it as growth.",
 		],
@@ -54,7 +54,7 @@ export function registerSendStatusTools(pi: ExtensionAPI, deps: ExtensionDeps): 
 			message: Type.String({ description: "The new brief, steer or follow-up text" }),
 			mode: Type.Optional(
 				StringEnum(["auto", "prompt", "steer", "follow_up"], {
-					description: "auto: prompt when idle, steer when busy (a Claude CLI job resumes when idle, queues until the turn ends when busy, refuses steer; a Codex CLI job resumes when idle and steers the running turn when busy, queuing if the CLI refuses the steer)",
+					description: "auto: prompt when idle, steer when busy (a Claude CLI or Codex CLI job resumes when idle and steers the running turn when busy, queuing until the turn ends if the CLI cannot take it; once the busy job reported, auto queues a new turn and steer is refused)",
 				}),
 			),
 			model: Type.Optional(

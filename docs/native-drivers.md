@@ -393,14 +393,29 @@ only path, with the same Bash policy, R1, lockdown, managed hooks, env allow-lis
 | Follow-up | pi | Claude CLI |
 |---|---|---|
 | `cp_send`, worker idle | prompt into the live session | admission, then ONE new claude process resumes the session with the message; worker disposition `resuming` (admitted, process starting, not yet run), ack `native: resuming: …`; a resume that throws journals `native_resume_failed` and the worker exits non-zero |
-| `cp_send`, worker busy (auto/follow_up) | steer (auto) or follow_up | queued in `native-followups.jsonl`; ack `receipt: queued`, `native: queued until the current turn ends …`; its turn starts with a reopened report slot (generation N+1) |
-| `cp_send` mode `steer` | steer into the turn | refused by name; nothing sent |
+| `cp_send`, worker busy, slot open (auto/steer) | steer into the turn | live input to the running query (slice A, below): worker disposition `steer_pending`, ack `receipt: queued`, `native: queued for the running Claude query; replay not yet confirmed …`; without live input it falls back to the queue below (`native_steer_fallback`) |
+| `cp_send`, worker busy (follow_up, or auto once reported) | follow_up | queued in `native-followups.jsonl`; ack `receipt: queued`, `native: queued until the current turn ends …`; its turn starts with a reopened report slot (generation N+1) |
+| `cp_send` mode `steer` after the report | steer into the turn | refused by name (a steer never reopens a filed slot); nothing sent |
 | `cp_revive` | respawn idle | respawn, then resume with picp's revive prompt (also from `failed`) |
 | `cp_revive continue_failed` / bounded recovery | continue / automatic | both run the plain native revive (admission, then the revive prompt): `continue_failed` records `continue_failed_as_revive`, and bounded recovery spends its one attempt, never redispatches, and refuses the named stops `turn_limit`, `provider_limit`, `model_call_failed` and `spawn_failed` (`native_refused`) |
 
-**Busy-send choice: (ii), a durable picp queue.** Streaming user input into a live SDK session is a mid-turn steer
-whose arrival point picp cannot observe or gate, so the ack could not be truthful. A busy send is appended to the queue
-and acked as queued, never as delivered or steered. At turn end the worker first claims the queue atomically (a rename
+**Mid-turn steer (slice A): live input, replay-confirmed.** The worker's query runs on a streaming prompt with
+`--replay-user-messages`. Once the lockdown passed, a busy steer (auto with an open slot, or explicit) is checked by
+`assertBriefIsSafe`, held in the query's inbox and acked `steer_pending` (receipt `queued`): picp does not yet know the
+CLI took it. It is handed to the CLI, at priority `next`, inside the PreToolUse hook of the next non-report tool call,
+before that tool runs, and only after the first prompt's echo proved replay works; so it joins after that tool batch,
+in the next model request, with no turn or report generation of its own. Its echo (matched by uuid, once) logs
+`native_steered` and records the text once in the transcript. Steers keep worker arrival order and overtake queued
+follow-ups. Intake closes at an accepted report, the turn's result, a stop, a freeze or the end: a text never handed to
+the CLI then joins the durable queue below (`native_steer_fallback`, delivered after admission and the report-slot
+handshake), and one handed over without an echo logs `native_steer_unconfirmed` and is never resent. A steer after
+this busy period's report, during a stop or checkpoint, or with credential-shaped text is refused with nothing queued;
+cp_send rechecks the filed slot and the drain after its admission await (auto then queues a follow-up). The send
+marker keeps metadata only (receipt, disposition, bytes); one-shot `runClaudeSpike` callers run as before. Reverting
+slice A as one patch restores the queue-only behaviour.
+
+**Busy-send queue: (ii), a durable picp queue.** A busy follow_up, and a steer with no live input, is appended to the
+queue and acked as queued, never as delivered or steered. At turn end the worker first claims the queue atomically (a rename
 to `native-followups.jsonl.claimed`), so a send queued while admission runs lands in a fresh queue for the next turn end.
 It then re-runs `assertNativeResume`; if admitted it delivers exactly the claimed messages as one resumed turn; if
 refused it puts them back ahead of any newer ones and logs `native_followup_refused` with the reason. A claim (this

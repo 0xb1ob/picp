@@ -3,6 +3,7 @@
  * Agent SDK `query()` on the user's installed `claude`. src/drivers/claude-worker.ts wraps it for dispatch.
  */
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -291,6 +292,18 @@ export interface SpikeRunOptions {
 	scratchDir?: string;
 	/** Resume this session; `ledger` is the previous run's, so the resumed process's restored totals are not recounted. */
 	resume?: { sessionId: string; ledger?: ClaudeModelLedger };
+	/** Mid-turn steering (slice A): the run sets `push` while it takes live input; absent on a one-shot run. */
+	live?: SpikeLiveInput;
+}
+
+/**
+ * The query's live input: `push` exists once the lockdown passed and is removed at a report, result, abort or the end.
+ * A pushed text joins the CLI at the next non-report tool call (priority "next") once the first prompt's echo arrived.
+ */
+export interface SpikeLiveInput {
+	push?: (text: string) => boolean;
+	/** The CLI echoed a pushed text into the conversation: once per text, in order. */
+	onSteered?: (text: string) => void;
 }
 
 export interface SpikeExit {
@@ -326,6 +339,10 @@ export interface SpikeResult {
 	coldStartMs?: number;
 	durationMs: number;
 	error?: string;
+	/** Live input never handed to the CLI (no eligible tool call before intake closed), oldest first. */
+	unsubmitted?: string[];
+	/** Live input handed to the CLI whose echo never arrived: logged, never resent. */
+	unconfirmed?: number;
 }
 
 /**
@@ -399,9 +416,51 @@ async function runInScratch(
 	let settle: () => void = () => {};
 	const settled = new Promise<void>((done) => (settle = done));
 	abort.signal.addEventListener("abort", () => settle(), { once: true });
+	const live = options.live;
+	const firstUuid = randomUUID();
+	// Live input: `pending` waits for a tool call, `inbox` is handed to the CLI, `submitted` awaits its echo by uuid.
+	let intake = live !== undefined;
+	let [echoed, locked] = [false, false];
+	const pending: string[] = [];
+	const inbox: SDKUserMessage[] = [];
+	const submitted = new Map<string, string>();
+	let wake: () => void = () => {};
+	const handing: Array<() => void> = [];
+	const handed = () => {
+		for (const done of handing.splice(0)) done();
+	};
+	const close = () => {
+		intake = false;
+		if (live) delete live.push;
+	};
+	const openIntake = () => {
+		if (!live || !intake || !locked) return;
+		live.push = (text) => intake && (pending.push(text), true);
+	};
+	abort.signal.addEventListener("abort", close, { once: true });
 	async function* input(): AsyncGenerator<SDKUserMessage> {
-		yield { type: "user", message: { role: "user", content: options.prompt }, parent_tool_use_id: null };
+		yield { type: "user", message: { role: "user", content: options.prompt }, parent_tool_use_id: null, ...(live ? { uuid: firstUuid } : {}) };
+		while (live) {
+			while (inbox.length > 0) yield inbox.shift()!;
+			// The SDK asks for the next message only after writing the last: the CLI holds every handed text.
+			handed();
+			const woken = new Promise<"wake">((done) => (wake = () => done("wake")));
+			if ((await Promise.race([settled.then(() => "end" as const), woken])) === "end") return;
+		}
 		await settled;
+	}
+	/** Hands pending texts to the CLI before a non-report tool runs, so they join after its batch. */
+	async function offer(toolName: string): Promise<void> {
+		if (!intake || !echoed || pending.length === 0 || state.accepted !== undefined || state.verdict !== undefined) return;
+		if (toolName === REPORT_TOOL || toolName === VERDICT_TOOL) return;
+		const written = new Promise<void>((done) => handing.push(done));
+		for (const text of pending.splice(0)) {
+			const uuid = randomUUID();
+			submitted.set(uuid, text);
+			inbox.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, uuid, priority: "next" });
+		}
+		wake();
+		await Promise.race([written, settled]);
 	}
 	const finish = native === "reviewer" ? "report_verdict" : "report_result";
 	const canUseTool: Options["canUseTool"] = async (toolName, _input, context) => {
@@ -427,8 +486,16 @@ async function runInScratch(
 		proc.stderr.resume();
 		return proc;
 	};
+	const guard = preToolUseHook([...spikeGuards({ ...options.job, tmp: dirs.tmp }, secrets, options.job.role, web), ...(options.extraGuards ?? [])], (tool, reason) => denials.push({ tool, reason }), ready, options.mcp);
+	const preToolUse: HookCallback = !live ? guard : async (hookInput, toolUseId, context) => {
+		const decided = await guard(hookInput, toolUseId, context);
+		if (hookInput.hook_event_name === "PreToolUse") await offer(hookInput.tool_name);
+		return decided;
+	};
 	const sdkOptions: Options = {
 		cwd: options.job.worktree,
+		// Each input message echoed as the CLI takes it: a live text lands exactly when it joins the conversation.
+		...(live ? { extraArgs: { "replay-user-messages": null } } : {}),
 		pathToClaudeCodeExecutable: claude.path,
 		spawnClaudeCodeProcess,
 		// claude 2.1.322 enables TodoWrite only with its Task tools off.
@@ -449,7 +516,7 @@ async function runInScratch(
 		canUseTool,
 		hooks: {
 			PreToolUse: [
-				{ hooks: [preToolUseHook([...spikeGuards({ ...options.job, tmp: dirs.tmp }, secrets, options.job.role, web), ...(options.extraGuards ?? [])], (tool, reason) => denials.push({ tool, reason }), ready, options.mcp)], onFailure: "block" },
+				{ hooks: [preToolUse], onFailure: "block" },
 			],
 			// A report already on file (an earlier run's) is one this run cannot replace: nothing to ask for.
 			...(native === "reviewer" ? {} : { Stop: [{ hooks: [stopHook(() => state.accepted !== undefined || existsSync(join(options.job.runDir, ENVELOPE_FILE)), () => liveTasks.size)] }] }),
@@ -467,6 +534,19 @@ async function runInScratch(
 	try {
 		const q = query({ prompt: input(), options: sdkOptions });
 		for await (const message of q) {
+			if (message.type === "user" && "isReplay" in message && message.isReplay) {
+				// An echo of our own input: the first prompt's proves replay works, a live text lands once; never relayed.
+				const text = submitted.get(message.uuid);
+				if (message.uuid === firstUuid) echoed = true;
+				else if (text !== undefined && submitted.delete(message.uuid)) {
+					try {
+						live?.onSteered?.(text);
+					} catch {
+						// An observer must never end the run.
+					}
+				}
+				continue;
+			}
 			try {
 				options.onMessage?.(message);
 			} catch {
@@ -478,20 +558,24 @@ async function runInScratch(
 				coldStartMs = Date.now() - started;
 				checking = checkSurface(q, message, expectedTools, { optionalTools, optionalServers: userServers }).then((lockdown) => {
 					if (lockdown.verdict === "refused") abort.abort();
+					else (locked = true), openIntake();
 					release(lockdown.refusal);
 					return lockdown;
 				});
 			}
+			if (state.accepted !== undefined || state.verdict !== undefined) close();
 			if (message.type === "assistant" && message.parent_tool_use_id === null) models.add(message.message.model);
 			if (message.type === "system" && message.subtype === "background_tasks_changed") liveTasks = new Set(message.tasks.map((task) => task.task_id));
 			if (message.type === "result") {
 				result = message;
+				close();
 				if (liveTasks.size === 0) settle();
 			}
 		}
 	} catch (err) {
 		error = (err as Error).message;
 	} finally {
+		close();
 		settle();
 	}
 	release("Refused: the run ended before the lockdown check.");
@@ -519,6 +603,7 @@ async function runInScratch(
 		...(coldStartMs === undefined ? {} : { coldStartMs }),
 		durationMs: Date.now() - started,
 		...(error === undefined ? {} : { error }),
+		...(live ? { unsubmitted: pending.splice(0), unconfirmed: submitted.size } : {}),
 	};
 }
 

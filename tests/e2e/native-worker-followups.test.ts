@@ -78,11 +78,15 @@ async function nativeHome(t: TestContext, script: readonly ClaudeStep[]) {
 
 test("F1/F3/F4/F8: a busy send queues until the turn ends, idle sends resume the session, usage counts once, gates stay on", { skip, timeout: 420_000 }, async (t) => {
 	const ids: string[] = [];
+	const atModel = join(tmpdir(), `cp-f3-at-model-${process.pid}-${Date.now()}`);
+	t.after(() => rmSync(atModel, { force: true }));
+	const marked = (type: string, count: number) => waitFor(() => readRunEvents(h.b.home, ids[0]!).filter((event) => event.type === type).length, (n) => n >= count, { timeoutMs: 120_000, what: `${count} ${type}` });
 	const h = await nativeHome(t, [
-		// Run 1 holds its first answer so the parent's send lands mid-turn.
-		{ kind: "tool_use", calls: [{ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(ids[0]!)), content: "# native\n" }) }], beforeAnswer: () => sleep(6_000) },
+		// Run 1 holds its first answer (a tool batch) until both steers are sent, so they land mid-turn.
+		{ kind: "tool_use", calls: [{ name: "Write", input: () => ({ file_path: join(h.b.home, paths.artifactFile(ids[0]!)), content: "# native\n" }) }], beforeAnswer: async () => { writeFileSync(atModel, ""); await marked("steer_sent", 2); } },
 		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(ids[0]!, h.b.home) }] },
-		{ kind: "text", text: "Reported." },
+		// Held after the report until the late auto send is queued: the late steer meets a filed, still-busy job.
+		{ kind: "text", text: "Reported.", beforeAnswer: () => marked("follow_up_sent", 2).then(() => undefined) },
 		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(ids[0]!, h.b.home) }] },
 		{ kind: "text", text: "Noted the queued follow-up." },
 		call("Bash", { command: "echo x > native-write.txt" }),
@@ -106,8 +110,13 @@ test("F1/F3/F4/F8: a busy send queues until the turn ends, idle sends resume the
 	} }] };
 	const ends = (await h.b.run([
 		h.dispatch(id),
-		tool("cp_send", { job_id: id, message: "Queued follow-up: also note the license." }),
-		tool("cp_send", { job_id: id, message: "Steer now.", mode: "steer" }),
+		h.sh(`for i in $(seq 600); do [ -e "${atModel}" ] && break; sleep 0.2; done`),
+		tool("cp_send", { job_id: id, message: "Queued follow-up: also note the license.", mode: "follow_up" }),
+		tool("cp_send", { job_id: id, message: "Steer A: auto." }),
+		tool("cp_send", { job_id: id, message: "Steer B: explicit.", mode: "steer" }),
+		h.wait(id, "envelope_received", 1),
+		tool("cp_send", { job_id: id, message: "Late steer.", mode: "steer" }),
+		tool("cp_send", { job_id: id, message: "Late auto." }),
 		h.wait(id, "agent_settled", 1),
 		tool("cp_send", { job_id: id, message: "Idle follow-up one." }),
 		h.wait(id, "agent_settled", 2),
@@ -118,23 +127,42 @@ test("F1/F3/F4/F8: a busy send queues until the turn ends, idle sends resume the
 		tool("cp_teardown", { job_id: id }),
 	], h.env)) as Tool[];
 	const sends = ends.filter((end) => end.toolName === "cp_send");
-	const [queued, steer, first, second, overBudget] = sends;
+	const [queued, autoSteer, steer, lateSteer, lateAuto, first, second, overBudget] = sends;
 	const events = readRunEvents(h.b.home, id);
 	const runs = events.filter((event) => event.type === "native_run").map((event) => event.payload as Record<string, unknown>);
 	t.diagnostic(JSON.stringify({ runs: runs.map((run) => ({ resumed: run.resumed, usage: run.usage, report: run.report, lockdown: run.lockdown })) }));
 
-	// F3: the busy send was queued, acked as queued until the turn ended, and delivered by one resume after it.
+	// F3: the explicit follow_up was queued, acked as queued until the turn ended, and delivered by one resume after it.
 	assert.notEqual(queued?.isError, true, text(queued));
 	assert.equal(queued?.result.details?.receipt, "queued", text(queued));
 	assert.equal(queued?.result.details?.mode, "follow_up");
 	assert.match(String(queued?.result.details?.native), /queued until the current turn ends/);
-	assert.equal(steer?.isError, true, "a mid-turn steer is refused, never acked");
-	assert.match(text(steer), /no mid-turn steer/);
-	assert.equal(events.some((event) => event.type === "steer_sent"), false);
-	assert.equal(events.filter((event) => event.type === "native_followup_delivered").length, 1);
+	// Slice A: auto then explicit steer joined the running query as live input, acked pending, never as delivered.
+	for (const send of [autoSteer, steer]) {
+		assert.notEqual(send?.isError, true, text(send));
+		assert.deepEqual([send?.result.details?.receipt, send?.result.details?.mode], ["queued", "steer"], text(send));
+		assert.match(String(send?.result.details?.native), /^queued for the running Claude query; replay not yet confirmed/);
+	}
+	const steerMarkers = events.filter((event) => event.type === "steer_sent");
+	assert.equal(steerMarkers.length, 2);
+	assert.equal(JSON.stringify(steerMarkers).includes("Steer "), false, "a send marker carries a steer body");
+	assert.equal(events.filter((event) => event.type === "native_steered").length, 2);
+	assert.equal(events.some((event) => event.type === "native_steer_fallback" || event.type === "native_steer_unconfirmed"), false);
 	const calls = modelCalls(h.claude.requests);
+	// The request after the held Write batch carries its tool result and both steers, A then B, once each.
+	const afterBatch = messages(calls.find((request) => toolResults([request]).length > 0));
+	assert.ok(afterBatch.indexOf("Steer A: auto.") >= 0 && afterBatch.indexOf("Steer A: auto.") < afterBatch.indexOf("Steer B: explicit."), afterBatch);
+	for (const body of ["Steer A: auto.", "Steer B: explicit."]) assert.equal(afterBatch.split(body).length - 1, 1, body);
+	assert.equal(afterBatch.includes("Queued follow-up: also note the license."), false, "the follow-up overtook the steers");
+	// A report wins: the late explicit steer is refused with no marker, the late auto queues behind the follow-up.
+	assert.equal(lateSteer?.isError, true, text(lateSteer));
+	assert.match(text(lateSteer), /already reported: a steer cannot reopen its report slot/);
+	assert.deepEqual([lateAuto?.result.details?.receipt, lateAuto?.result.details?.mode], ["queued", "follow_up"], text(lateAuto));
+	assert.equal(calls.some((request) => messages(request).includes("Late steer.")), false, "the refused steer reached the model");
+	assert.equal(events.filter((event) => event.type === "native_followup_delivered").length, 1);
 	const run2 = calls.find((request) => messages(request).includes("Queued follow-up: also note the license."));
 	assert.ok(run2, "the queued message reached the model");
+	assert.ok(messages(run2).includes("Late auto."), "the late auto send rode the queued turn");
 	assert.ok(messages(run2).includes("Report the repo"), "the queued follow-up resumed the dispatched conversation");
 	// N4b: the resumed process carries the role contract again, not only the dispatched one.
 	for (const request of [calls[0], run2]) assert.match(JSON.stringify(request?.body.system ?? ""), /A plan is executable or it is not a plan\./);
@@ -184,6 +212,55 @@ test("F1/F3/F4/F8: a busy send queues until the turn ends, idle sends resume the
 	assert.equal(transcript.filter((line) => line.type === "custom_message" && line.content === "Resumed the recorded Claude session").length, 3);
 	const said = transcript.flatMap((line) => line.message?.content?.map((block) => block.text ?? "") ?? []).join("\n");
 	for (const text of ["Queued follow-up: also note the license.", "Idle follow-up two.", "Reported a third time."]) assert.ok(said.includes(text), text);
+	// Each steer is recorded once, on its echo, ahead of the follow-up.
+	for (const text of ["Steer A: auto.", "Steer B: explicit."]) assert.equal(said.split(text).length - 1, 1, text);
+	assert.ok(said.indexOf("Steer B: explicit.") < said.indexOf("Queued follow-up: also note the license."), said);
+	assert.equal(h.claude.overrun(), 0);
+});
+
+// Scenario (slice A, no safe injection): Given a busy Claude worker whose only tool call left is its report, When an
+// auto cp_send arrives, Then it is acked pending, never joins the report batch, falls back to the durable queue once
+// and runs as generation 2 only after the report-slot handshake. A fallback that resent or dropped it fails here.
+test("A2: a steer with no eligible tool batch falls back to the queue once and waits for the report slot", { skip, timeout: 420_000 }, async (t) => {
+	let id = "";
+	const atModel = join(tmpdir(), `cp-a2-at-model-${process.pid}-${Date.now()}`);
+	t.after(() => rmSync(atModel, { force: true }));
+	const filed = (summary: string, beforeAnswer?: () => Promise<void>): ClaudeStep => ({ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => ({ ...report(id, h.b.home), summary }) }], ...(beforeAnswer ? { beforeAnswer } : {}) });
+	const h = await nativeHome(t, [
+		filed("Native research done.", async () => {
+			writeFileSync(atModel, "");
+			await waitFor(() => readRunEvents(h.b.home, id).some((event) => event.type === "steer_sent"), Boolean, { timeoutMs: 120_000, what: "the steer marker" });
+		}),
+		{ kind: "text", text: "Reported." },
+		filed("FALLBACK_DONE"),
+		{ kind: "text", text: "Reported the fallback." },
+	]);
+	id = (await h.job()).id;
+	// The artifact exists up front, so the turn's only tool call is its report: no eligible batch for the steer.
+	mkdirSync(dirname(join(h.b.home, paths.artifactFile(id))), { recursive: true });
+	writeFileSync(join(h.b.home, paths.artifactFile(id)), "# native\n");
+	const body = "Fallback steer: also note the license.";
+	const ends = (await h.b.run([
+		h.dispatch(id),
+		h.sh(`for i in $(seq 600); do [ -e "${atModel}" ] && break; sleep 0.2; done`),
+		tool("cp_send", { job_id: id, message: body }),
+		h.wait(id, "native_followup_delivered", 1),
+		h.wait(id, "agent_settled", 1),
+	], h.env)) as Tool[];
+	const send = ends.find((end) => end.toolName === "cp_send");
+	assert.deepEqual([send?.result.details?.receipt, send?.result.details?.mode], ["queued", "steer"], text(send));
+	assert.match(String(send?.result.details?.native), /^queued for the running Claude query; replay not yet confirmed/);
+	const events = readRunEvents(h.b.home, id);
+	const types = events.map((event) => event.type);
+	assert.deepEqual(events.filter((event) => event.type === "native_steer_fallback").map((event) => (event.payload as { count?: number }).count), [1]);
+	assert.equal(types.includes("native_steered"), false, types.join(","));
+	assert.ok(types.indexOf("native_report_slot") > types.indexOf("native_steer_fallback"), types.join(","));
+	assert.deepEqual(generations(events), [1, 2]);
+	assert.match((events.find((event) => event.type === "envelope_superseded")?.payload as { reason?: string } | undefined)?.reason ?? "", /queued native turn/);
+	const calls = modelCalls(h.claude.requests);
+	assert.ok(messages(calls.find((request) => messages(request).includes(body))).includes("Reported."), "it reached the model before the turn ended");
+	assert.equal(messages(calls.at(-1)).split(body).length - 1, 1, "the fallback reached the model once");
+	assert.equal(JSON.parse(readFileSync(join(h.b.home, paths.envelopeFile(id)), "utf8")).envelope.summary, "FALLBACK_DONE");
 	assert.equal(h.claude.overrun(), 0);
 });
 
@@ -214,7 +291,7 @@ test("Q1: a send queued before the first report is its own generation and wakes 
 	id = (await h.job()).id;
 	const ends = (await h.b.run([
 		h.dispatch(id),
-		tool("cp_send", { job_id: id, message: "Queued follow-up: also note the license." }),
+		tool("cp_send", { job_id: id, message: "Queued follow-up: also note the license.", mode: "follow_up" }),
 		h.wait(id, "agent_settled", 1),
 	], h.env)) as Tool[];
 	const queued = ends.find((end) => end.toolName === "cp_send");
@@ -253,9 +330,9 @@ test("Q2: a send queued behind another queued turn reports as the next generatio
 	const [a, b] = ["Queued follow-up A: note the license.", "Queued follow-up B: note the author."];
 	const ends = (await h.b.run([
 		h.dispatch(id),
-		tool("cp_send", { job_id: id, message: a }),
+		tool("cp_send", { job_id: id, message: a, mode: "follow_up" }),
 		h.wait(id, "envelope_received", 1),
-		tool("cp_send", { job_id: id, message: b }),
+		tool("cp_send", { job_id: id, message: b, mode: "follow_up" }),
 		h.wait(id, "agent_settled", 1),
 	], h.env)) as Tool[];
 	for (const send of ends.filter((end) => end.toolName === "cp_send")) assert.equal(send.result.details?.receipt, "queued", text(send));
@@ -295,7 +372,7 @@ test("Q3: a reopen the parent refuses keeps the follow-up queued and names why",
 	const queued = "Queued follow-up: also note the license.";
 	await h.b.run([
 		h.dispatch(id),
-		tool("cp_send", { job_id: id, message: queued }),
+		tool("cp_send", { job_id: id, message: queued, mode: "follow_up" }),
 		h.wait(id, "native_followup_refused", 1),
 		h.wait(id, "agent_settled", 1),
 	], h.env);
@@ -329,7 +406,7 @@ test("Q4: a timed-out handshake requeues the follow-up and the late reopen deliv
 	const queued = "Queued follow-up: also note the license.";
 	await h.b.run([
 		h.dispatch(id),
-		tool("cp_send", { job_id: id, message: queued }),
+		tool("cp_send", { job_id: id, message: queued, mode: "follow_up" }),
 		h.wait(id, "native_followup_refused", 1),
 		h.wait(id, "native_followup_delivered", 1),
 		h.wait(id, "agent_settled", 2),
@@ -379,7 +456,7 @@ test("Q5: with the settle nudge suppressed, the late ok alone delivers the reque
 	const queued = "Queued follow-up: also note the license.";
 	await h.b.run([
 		h.dispatch(id),
-		tool("cp_send", { job_id: id, message: queued }),
+		tool("cp_send", { job_id: id, message: queued, mode: "follow_up" }),
 		h.wait(id, "native_followup_refused", 1),
 		h.wait(id, "native_followup_delivered", 1),
 		h.wait(id, "agent_settled", 2),
@@ -439,7 +516,7 @@ test("Q6: a stop during the report-slot wait starts no turn and returns the clai
 	const queued = "Queued follow-up: also note the license.";
 	await h.b.run([
 		h.dispatch(id),
-		tool("cp_send", { job_id: id, message: queued }),
+		tool("cp_send", { job_id: id, message: queued, mode: "follow_up" }),
 		h.wait(id, "process_exit", 1),
 	], { ...h.env, CP_NATIVE_REPORT_SLOT_WAIT_MS: "60000" });
 	assert.ok(paused > 0 && paused !== process.pid, `paused ${paused}, not the cp parent`);
@@ -584,7 +661,7 @@ test("H2: a resume that throws returns its claimed sends undelivered, and the ne
 	// and throws (its record lost the session id). Settling that claim before the turn ran lost the send (N3c H2).
 	const first = (await h.b.run([
 		h.dispatch(id),
-		tool("cp_send", { job_id: id, message: queued }),
+		tool("cp_send", { job_id: id, message: queued, mode: "follow_up" }),
 		h.off,
 		h.wait(id, "agent_settled", 1),
 		h.on,
@@ -643,8 +720,8 @@ test("S2 lock: a spent window refuses a native resume, its queued sends stay que
 	const step = (run: () => void) => ({ kind: "tool_calls" as const, calls: [{ name: "bash", args: () => (run(), { command: "true" }) }] });
 	const ends = (await h.b.run([
 		h.dispatch(id),
-		tool("cp_send", { job_id: id, message: "Queued one." }),
-		tool("cp_send", { job_id: id, message: "Queued two." }),
+		tool("cp_send", { job_id: id, message: "Queued one.", mode: "follow_up" }),
+		tool("cp_send", { job_id: id, message: "Queued two.", mode: "follow_up" }),
 		h.wait(id, "native_followup_refused", 1),
 		step(() => { held = queuedFollowUps(runDir); }),
 		tool("cp_send", { job_id: id, message: "Idle while spent." }),
