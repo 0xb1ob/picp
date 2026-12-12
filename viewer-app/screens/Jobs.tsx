@@ -10,7 +10,7 @@ import { Icon } from "../components/icons.tsx";
 import { ProjectFilter } from "../components/ProjectFilter.tsx";
 import { JobsViews } from "../components/JobsViews.tsx";
 import { PageHeader } from "../components/PageHeader.tsx";
-import { dispatchSlots } from "./Overview.tsx";
+import { dispatchSlots } from "../job-facts.ts";
 import "./jobs.css";
 /** A live worker or a pending CP step; a quiescent parked job (`awaiting_merge`) is With the team instead. */
 export const inFlight = (job:ViewerJob) => !["done","failed","queued","awaiting_merge"].includes(job.phase);
@@ -34,10 +34,12 @@ function status(job: ViewerJob, asked: boolean): [Tone, string, string] {
 /** The second line after the project: why it waits or failed, else a finished job's outcome, else its id. */
 function detail(job: ViewerJob): ComponentChildren {
  const wait = job.queue_wait;
+ // A done job's PR outcome ("PR 208 merged") outranks a leftover note; the note stays in its title.
+ if (job.phase === "done" && job.pr_url) return <span title={job.note ?? undefined}>{prNumber(job.pr_url)} {merged(job) ? "merged" : `PR ${job.pr_status ?? "status not recorded"}`}</span>;
  const why = job.failure ?? (job.blockers.length ? `blocked by ${job.blockers.join(", ")}` : null) ?? wait?.reason ?? job.note;
  const stamp = wait && why === wait.reason ? ` · ${queuedText(wait.queued_at, wait.queued_at_source)}` : "";
  if (why) return <span class="job-note" title={why + stamp}>{why}</span>;
- if (job.phase === "done") return job.pr_url ? `${prNumber(job.pr_url)} ${merged(job) ? "merged" : `PR ${job.pr_status ?? "status not recorded"}`}` : job.summary ?? "closed · no PR";
+ if (job.phase === "done") return job.summary ?? "closed · no PR";
  return <code title={job.id}>{job.id}</code>;
 }
 function Glyph({tone}: {tone: Tone}) {

@@ -21,7 +21,7 @@ const known = (field: {availability: string; count: number | null} | undefined, 
 function Meter({provider}: {provider: QuotaObservation["providers"][number]}) {
  const sep = <span class="workspace-status-sep" aria-hidden="true">·</span>;
  return <span class="workspace-status-meter" title={`${provider.provider} ${pct(provider.five_hour, "5h")} · ${pct(provider.seven_day, "wk")}`}>
-  <span class="workspace-status-dim">{provider.provider}</span>
+  <span>{provider.provider}</span>
   {provider.five_hour !== null && <progress max={100} value={provider.five_hour} aria-label={`${provider.provider} 5-hour utilization`}/>}
   <span>{pct(provider.five_hour, "5h")} {sep} {pct(provider.seven_day, "wk")}</span></span>;
 }
@@ -29,35 +29,40 @@ function Meter({provider}: {provider: QuotaObservation["providers"][number]}) {
 /** The status read behind the sidebar footer and Jobs "N running", desktop only: a phone asks for nothing (null). */
 export function useWorkspaceStatus(): Snapshot<WorkspaceStatusResponse> | null {
  const [wide, setWide] = useState(wideNow);
- const [, setTick] = useState(0);
+ const [, setDay] = useState(() => statusUrl(Date.now())), url = statusUrl(Date.now());
  useEffect(() => {
-  // A minute's tick moves the observation age and, past local midnight, the day the URL asks for.
-  const tick = window.setInterval(() => setTick(n => n + 1), 60_000);
+  // The same URL bails out of a re-render, so the tick re-renders the Shell (and its ShellContext readers) only past midnight.
+  const tick = window.setInterval(() => setDay(statusUrl(Date.now())), 60_000);
   const query = typeof matchMedia === "function" ? matchMedia("(min-width: 900px)") : null, change = () => setWide(query!.matches);
   query?.addEventListener("change", change);
   return () => { window.clearInterval(tick); query?.removeEventListener("change", change); };
  }, []);
- const status = useScreenData<WorkspaceStatusResponse>(wide ? statusUrl(Date.now()) : null, "/api/stream?view=overview");
+ const status = useScreenData<WorkspaceStatusResponse>(wide ? url : null, "/api/stream?view=overview");
  return wide ? status : null;
 }
 /** The working count Jobs and Fleet show; null when unread or unreadable. */
 export const runningCount = (status: Snapshot<WorkspaceStatusResponse> | null): number | null =>
  status?.data?.working.availability === "unavailable" ? null : status?.data?.working.count ?? null;
 
+/** The quota observation's age: its own minute tick, so the tick re-renders this leaf only. */
+function ObservedAge({at, source}: {at: string; source: string}) {
+ const [, setTick] = useState(0);
+ useEffect(() => { const tick = window.setInterval(() => setTick(n => n + 1), 60_000); return () => window.clearInterval(tick); }, []);
+ return <time dateTime={at} title={`Recorded at routing by ${source}; not a live feed`}>
+  observed {age(Math.max(0, Math.round((Date.now() - Date.parse(at)) / 1000)))} ago</time>;
+}
 /** Apple v2 `.sfoot`: the sidebar's foot — Claude/Codex and the viewer link, today's spend and finishes, quota. */
 export function WorkspaceStatus({status}: {status: Snapshot<WorkspaceStatusResponse> | null}) {
  if (!status) return null;
- const now = Date.now();
  const data = status.data, quota = data?.quota, observed = quota?.observation;
  const spend = !data ? "—" : data.spend.availability === "unavailable" ? "spend unreadable" : data.spend.usd === null ? "spend not recorded" : money(data.spend.usd);
  const note = !quota ? status.error ? "status unavailable" : null : quota.availability === "unavailable" ? "quota unreadable" : null;
- const cli = (item: WorkspaceStatusResponse["claude"]) => item && <><span class={item.state === "ok" ? "workspace-status-claude" : "workspace-status-claude workspace-status-dim"} title={item.detail}>{item.label}</span> · </>;
+ const cli = (item: WorkspaceStatusResponse["claude"]) => item && <><span class="workspace-status-claude" title={item.detail}>{item.label}</span> · </>;
  return <footer class="workspace-status" aria-label="Status">
   <span class={`workspace-status-link workspace-status-${status.status}`}><span class="workspace-status-dot" aria-hidden="true"/>{cli(data?.claude)}{cli(data?.codex)}{CONNECTION[status.status]}</span>
   <span><span title="Worker and reviewer spend of jobs finished today (local day)">{spend}</span> today · {known(data?.done, "done")}</span>
   {observed ? <span class="workspace-status-quota">{observed.providers.map(p => <Meter key={p.provider} provider={p}/>)}
-   <time class="workspace-status-dim" dateTime={observed.observed_at} title={`Recorded at routing by ${observed.source_job_id}; not a live feed`}>
-    observed {age(Math.max(0, Math.round((now - Date.parse(observed.observed_at)) / 1000)))} ago</time></span>
-   : note && <span class="workspace-status-dim">{note}</span>}
+   <ObservedAge at={observed.observed_at} source={observed.source_job_id}/></span>
+   : note && <span>{note}</span>}
  </footer>;
 }

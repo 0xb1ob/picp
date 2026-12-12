@@ -97,7 +97,11 @@ export const sessionHref = (tier:"you" | "parent" | "workers", id?:string): stri
  * `withList` over the chat's own hash (view, id, selection kept) and `withoutList` back never remount the chat.
  */
 export const withoutList = (query: string): string => { const q=new URLSearchParams(query); q.delete("list"); return q.toString(); };
-export const withList = (hash: string): string => { const q=new URLSearchParams(hash.split("?")[1] ?? ""); q.set("list","1"); return `#sessions?${q}`; };
+export const withList = (hash: string): string => {
+ // A composer link's one-shot draft must not prefill the chat again on the way back from the list.
+ const q=new URLSearchParams(hash.split("?")[1] ?? ""); for (const key of ["draft","ref","append"]) q.delete(key);
+ q.set("list","1"); return `#sessions?${q}`;
+};
 /** The Full transcript with its composer prefilled; with `reference` the draft only fills an empty composer, unless
  * `append` (typed text, not a suggestion) joins it to a kept draft on a new line. */
 export const composerHref = (draft: string, reference?: EvidenceReference, append = false): string =>

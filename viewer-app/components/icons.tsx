@@ -37,7 +37,6 @@ export function Icon({name, size = 20}: {name:NavId | "awaiting" | "copy" | "che
   case "expand": content = <path d="M6 14.5l6-6 6 6" stroke-linecap="round" stroke-linejoin="round"/>; break;
   // Session menu rows and Versions (design screens 03 and 10).
   case "session": content = <><circle cx="12" cy="12" r="8.5"/><circle cx="8.3" cy="12" r=".9"/><circle cx="12" cy="12" r=".9"/><circle cx="15.7" cy="12" r=".9"/></>; break;
-  case "terminal": content = <path d="M5.5 8l4 4-4 4M12.5 16.5h6" stroke-linecap="round" stroke-linejoin="round"/>; break;
   case "activity": content = <path d="M3.5 12h4l2.5-6 4 12 2.5-6h4" stroke-linecap="round" stroke-linejoin="round"/>; break;
   case "link": content = <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" stroke-linecap="round"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" stroke-linecap="round"/></>; break;
   case "restart": content = <><path d="M19 12a7 7 0 1 1-2.2-5.1" stroke-linecap="round"/><path d="M19 4.5V8h-3.5" stroke-linecap="round" stroke-linejoin="round"/></>; break;
@@ -46,7 +45,7 @@ export function Icon({name, size = 20}: {name:NavId | "awaiting" | "copy" | "che
   case "alert": content = <><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.2v.1" stroke-linecap="round"/></>; break;
   case "info": content = <><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8v.1" stroke-linecap="round"/></>; break;
   case "target": content = <><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r=".8"/></>; break;
-  case "worker": content = <path d="M5.5 8l4 4-4 4M12.5 16.5h6" stroke-linecap="round" stroke-linejoin="round"/>; break;
+  case "terminal": case "worker": content = <path d="M5.5 8l4 4-4 4M12.5 16.5h6" stroke-linecap="round" stroke-linejoin="round"/>; break;
  }
  const dots = name === "more" || name === "vmore";
  return <svg width={size} height={size} viewBox="0 0 24 24" fill={dots ? "currentColor" : "none"} stroke={dots ? "none" : "currentColor"} stroke-width={name === "worker" ? 2.4 : name === "check" ? 2 : name === "target" ? 1.9 : 1.6} aria-hidden="true">{content}</svg>;

@@ -91,10 +91,9 @@ const selectedDriver = (data: SessionsResponse) => data.selected === "you" ? dat
  * The conversation header's state line and dot, from recorded facts only: missing busy is unknown (never Idle), an older
  * file names no model, and a parent's recorded activity is not liveness.
  */
-function headerState(data: SessionsResponse, status: ControlView["status"] | undefined, history: boolean, job?: JobResponse["job"]): {text: string; dot: string} {
+function headerState(data: SessionsResponse, status: ControlView["status"] | undefined, history: boolean, w?: Worker, job?: JobResponse["job"]): {text: string; dot: string} {
  if (data.selected === "parent") return {text: `${data.parent.live ? "Recorded activity" : "No recent recorded activity"} · ${modelText(data.parent.context ?? {})}`, dot: data.parent.live ? "working" : "unknown"};
- const w = data.selected === "workers" ? data.workers.find(w => w.id === data.session_id) : undefined;
- // Apple v2 screens 04/16: "Running · 14 min · picp"; the model moved to About's Details.
+ // Apple v2 screens 04/16: "Running · 14 min · picp" (a done worker included); the model moved to About's Details.
  if (w) return {text: [aboutState(w, job), w.project].filter(Boolean).join(" · "), dot: workerDot(w)};
  if (data.selected !== "you" || data.transcript !== true) return {text: data.subtitle, dot: "unknown"};
  if (history) return {text: "Historical transcript", dot: "unknown"};
@@ -428,7 +427,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  },[aboutOpen]);
  const first=worker && !data.truncated ? data.entries.find(isBubble) : undefined, brief=first?.who === "Parent" ? first.id : undefined;
  const name=data.selected === "you" && data.transcript === true ? "Operator" : worker && job.data?.job.title || data.title;
- const state=headerState(data,control?.status,history,job.data?.job);
+ const state=headerState(data,control?.status,history,worker,job.data?.job);
  const shell=useContext(ShellContext);
  // Combine: from 900 px the chat column carries the rail's chrome, so the shell drops its own rail.
  useLayoutEffect(()=>shell.claimRail?.(),[shell.claimRail]);
