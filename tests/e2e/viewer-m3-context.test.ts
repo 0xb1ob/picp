@@ -448,6 +448,12 @@ test("M3-context-phone: the context sheet and the Conversations drawer are modal
 	tab.go(`${CHAT}&project=atlas&list=1`);
 	await until(() => tab.$$(".sessions-listing .sessions-list-section:last-child h2").map((h) => h.textContent), (h) => h[0] === "Fleet2 running", "the list's Fleet");
 	assert.deepEqual(texts(tab, ".sessions-list-section:last-child .sessions-list-row code"), ["cp-other", "cp-live-t7ah"], "no row for cp-exited-q9zz");
+	// Regression (#980): from a composer link the back kept draft, ref and append, so the list → chat trip refilled the
+	// composer. Negative control: without withList's delete the href carries `draft=ONCE`.
+	tab.go(`${CHAT}&project=atlas&draft=ONCE&ref=%7B%7D&append=1`);
+	await until(() => tab.$(".sessions-listing"), (el) => el === null, "the chat from the composer link");
+	assert.equal(tab.$(".session-bar .session-bar-icon[aria-label='Back to Sessions']")?.getAttribute("href"), `${CHAT}&project=atlas&list=1`,
+		"the back drops the one-shot draft, ref and append");
 });
 
 test("M3-context-css: phone sheet and 317 px drawer; inspector over the chat from 900 px, a 340 px column from 1280 px", { timeout: 120_000 }, async (t) => {
@@ -463,5 +469,5 @@ test("M3-context-css: phone sheet and 317 px drawer; inspector over the chat fro
 	const row = css.indexOf(".session-choice{display:grid"), depth = (at: number) => css.slice(0, at).split("{").length - css.slice(0, at).split("}").length;
 	assert.deepEqual([row > 0, depth(row)], [true, 0], "chat rows styled outside the desktop sidebar's media query");
 	assert.match(rule(desktop, "aside.workspace-context"), /position:absolute;.*width:min\(340px,100%\)/, "under 1280 px the inspector covers the chat's edge");
-	assert.match(rule(beside, ".sessions:has(>aside.workspace-context)"), /grid-template-columns:var\(--sidebar-width,248px\) minmax\(0,1fr\) 340px/, "from 1280 px a 340 px column");
+	assert.match(rule(beside, ".sessions:has(>aside.workspace-context)"), /grid-template-columns:var\(--sidebar-width,260px\) minmax\(0,1fr\) 340px/, "from 1280 px a 340 px column");
 });

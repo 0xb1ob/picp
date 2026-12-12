@@ -249,17 +249,17 @@ test("M3-nav: the desktop sidebar adds Overview and Decisions; the phone keeps C
 	}
 });
 
-test("M3-shell: desktop Chat is one 248 px column of the shared sidebar (search, Operator row and nav), chats and the status foot; every rail is 248 px; selects use the system sans", { timeout: 180_000 }, async (t) => {
+test("M3-shell: desktop Chat is one 260 px column of the shared sidebar (search, Operator row and nav), chats and the status foot; every rail is 260 px; selects use the system sans", { timeout: 180_000 }, async (t) => {
 	const d = await viewer(t);
 	const css = await servedCss(d);
 	// Apple v2 `.sb`: negative control — the old 261 px Chat column or 208 px rail fails here.
 	const wide = css.indexOf(".sessions{position:relative;display:grid"), split = css.lastIndexOf("@media(min-width:900px)", wide);
 	assert.ok(split > 0 && wide > split, "the combined column is desktop only");
-	assert.match(rules(css.slice(split), ".sessions"), /grid-template-columns:var\(--sidebar-width,248px\) minmax\(0,1fr\);grid-template-rows:minmax\(0,1fr\)/, "one 248 px column");
-	assert.match(rules(css.slice(split), ".session-sidebar"), /grid-row:1 \/ -1;.*padding:14px 10px 12px;.*background:var\(--nav\)/, "full height on the rail's surface");
+	assert.match(rules(css.slice(split), ".sessions"), /grid-template-columns:var\(--sidebar-width,260px\) minmax\(0,1fr\);grid-template-rows:minmax\(0,1fr\)/, "one 260 px column");
+	assert.match(rules(css.slice(split), ".session-sidebar"), /grid-row:1 \/ -1;.*padding:12px 10px;.*background:var\(--nav\)/, "full height on the rail's surface");
 	assert.match(rules(css, ".shell .sessions>.page-header>h1"), /clip-path:inset\(50%\)/, "no title row of its own; the <h1> stays");
-	assert.match(rules(css, ".shell-sidebar"), /width:var\(--sidebar-width,248px\)/, "every screen's rail is the same 248 px column");
-	assert.doesNotMatch(css, /--sidebar-width,(?!248px)/, "no other default width");
+	assert.match(rules(css, ".shell-sidebar"), /width:var\(--sidebar-width,260px\)/, "every screen's rail is the same 260 px column");
+	assert.doesNotMatch(css, /--sidebar-width,(?!260px)/, "no other default width");
 	assert.doesNotMatch(css, /281px/, "no second Chats column anywhere, open surfaces included");
 	assert.equal(rules(css, "select"), "font-family:var(--font-sans)", "Stats selects: the family only, sizes untouched");
 	const tab = await openTab(t, d.port, "#sessions", activityOn(), undefined, {}, true);

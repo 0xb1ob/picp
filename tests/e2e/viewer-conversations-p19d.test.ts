@@ -546,6 +546,10 @@ test("P19-chat-worker-names: grouped own bubbles in a worker view name the autho
 	const ask = await tab.find(".session-watch a.evidence-ask");
 	assert.deepEqual([ask.textContent, ask.getAttribute("href")],
 		["Ask the Operator about this job", "#sessions?view=you&transcript=1&draft=About+job+cp-w%3A+"]);
+	// Regression (#980): a multi-word run phase read "Held_idle"; it reads as words.
+	write(join(d.stateDir, "runs", "cp-w", "status.json"), { job_id: "cp-w", phase: "held_idle" });
+	const idle = await tab.reopen();
+	await idle.find(".session-heading-state > span:not(.session-dot)", (s) => s.textContent === "Held idle · demo");
 });
 
 test("P19-chat-theme: only the Sessions route's shell carries shell-sessions, so the light palette never reaches another screen", { timeout: 120_000 }, async (t) => {

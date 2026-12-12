@@ -88,8 +88,8 @@ const workerDot = (w: Worker): string => w.phase === "held" || w.phase === "fail
 const selectedDriver = (data: SessionsResponse) => data.selected === "you" ? data.operator_driver
  : data.selected === "parent" ? data.parent.driver : data.workers.find(w => w.id === data.session_id)?.driver;
 /**
- * The conversation header's state line and dot, from recorded facts only: missing busy is unknown (never Idle), an older
- * file names no model, and a parent's recorded activity is not liveness.
+ * The conversation header's state line and dot, from recorded facts only: missing busy is unknown (never Idle),
+ * an older file names no model, and a parent's recorded activity is not liveness.
  */
 function headerState(data: SessionsResponse, status: ControlView["status"] | undefined, history: boolean, w?: Worker, job?: JobResponse["job"]): {text: string; dot: string} {
  if (data.selected === "parent") return {text: `${data.parent.live ? "Recorded activity" : "No recent recorded activity"} · ${modelText(data.parent.context ?? {})}`, dot: data.parent.live ? "working" : "unknown"};
@@ -230,8 +230,9 @@ function BridgeNotice({entry:e,clock,chips=false}: {entry:SessionEntry;clock:Com
  </article>;
 }
 /**
- * A cp-bridge wake or escalation, or any other system entry (compaction, custom messages): one muted line, the rest and a
- * relay's `paths:` links behind one expander (mobile-chat-layout). An opened relay past RELAY_LINES shows its head and "Show more".
+ * A cp-bridge wake or escalation, or any other system entry (compaction, custom messages): one muted line, the rest
+ * and a relay's `paths:` links behind one expander (mobile-chat-layout). An opened relay past RELAY_LINES shows its
+ * head and "Show more".
  */
 function Notice({entry:e,clock}: {entry:SessionEntry;clock:ComponentChild}) {
  const [open,setOpen]=useState(false);
@@ -263,7 +264,8 @@ function Notice({entry:e,clock}: {entry:SessionEntry;clock:ComponentChild}) {
 /** A message bubble: your side a right-hand pill, time below; the session a card under avatar, name and time. */
 const initials = (who: string) => who.replace(/[^A-Za-z]/g,"").slice(0,2).toUpperCase();
 function Bubble({entry:e,first,you}: {entry:SessionEntry;first:boolean;you:boolean}) {
- // In the operator transcript the person is "You" and the session they talk to is "Operator" (frame 06); other views keep the recorded name.
+ // In the operator transcript the person is "You" and the session they talk to is "Operator" (frame 06);
+ // other views keep the recorded name.
  const own = isOwn(e), who = you ? (own ? "You" : e.who === "Assistant" ? "Operator" : e.who) : e.who;
  // Issue 589: a multi-project reply renders one section per project; the toggle shows the reply unsplit.
  const visible = useContext(VisibleSections)?.get(e.id);
@@ -352,7 +354,7 @@ export function Sessions({data,control,draft,reference,selection:asked=null,list
 // slice and the page itself un-panned, so the composer sits above the keyboard with the chat history above it.
 useViewportFit(()=>{if(follow.current) scrollToEnd();});
  // Pinned stays pinned when the entries grow without a new one (web fonts swapping in, a notice opening) or the
- // transcript itself shrinks (the composer's controls arriving). The browser's own scroll anchoring is off (sessions.css).
+ // transcript itself shrinks (the composer's controls arriving). Browser scroll anchoring is off (sessions.css).
  useEffect(()=>{
   const el=scroller.current, entries=el?.firstElementChild;
   if(!el || !entries || typeof ResizeObserver === "undefined") return;
@@ -360,7 +362,8 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   observer.observe(el); observer.observe(entries);
   return ()=>observer.disconnect();
  },[]);
- // A tap outside an open top-bar or composer menu closes it; Escape closes the top bar's ⋯ or Options, focus back on it.
+ // A tap outside an open top-bar or composer menu closes it; Escape closes the top bar's ⋯ or Options,
+ // focus back on it.
  useEffect(()=>{
   const outside=(e:Event)=>{for(const menu of document.querySelectorAll<HTMLDetailsElement>(".session-bar-menu[open], .operator-composer-more[open], .operator-composer-options[open]")) if(!menu.contains(e.target as Node)) menu.open=false;};
   const escape=(e:KeyboardEvent)=>{if(e.key !== "Escape") return; const menu=document.querySelector<HTMLDetailsElement>(".session-bar-menu[open], .operator-composer-options[open]"); if(menu){menu.open=false; menu.querySelector<HTMLElement>("summary")?.focus();}};
@@ -393,8 +396,8 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const toggleActivity=()=>{const next=!showActivity; setShowActivity(next); rememberActivity(next);};
  const toggleRun=(key:string)=>setOpenRuns(open=>open.includes(key) ? open.filter(k=>k!==key) : [...open,key]);
  /**
-  * The Session menu's own rows (design `.cap2` Session): transcript file, Tool calls N, Activity N; the parent's restart.
-  * Tools on shows every activity row and ignores a stored Activity on; Tools off brings it back, clearable here.
+  * The Session menu's own rows (design `.cap2` Session): transcript file, Tool calls N, Activity N; the parent's
+  * restart. Tools on shows every activity row and ignores a stored Activity on; Tools off brings it back, clearable.
   */
  const sessionRows=()=>(files.length > 0 && data.transcript === true) || toolCalls > 0 || activity > 0 || data.selected === "parent" ? <>
   {data.transcript === true && files.length > 0 && <label class="session-menu-row session-file-picker"><Icon name="schedules" size={15}/><span>Transcript</span><select aria-label="Operator session file" value={data.operator_session ?? ""} onChange={e=>openFile(e.currentTarget.value)}>{fileOptions(files)}</select></label>}
@@ -458,7 +461,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
    <div class="session-sidebar-chats">{chats(sessionHref("you"),false)}</div>
    {shell.rail?.status}
   </aside>
-  {shell.resizer?.(248)}
+  {shell.resizer?.(260)}
   <div class="session-panel">
    <SessionBar data={data} context={context} state={state} conversations={workspace.conversations} menu={<SessionMenu sheet session={sessionRows()} delivers={filterable && !history && control?.status && !("error" in control.status) && control.status.running ? control.status.session_file : null}/>} back={withList(location.hash)} name={name}
     about={worker && <button type="button" class="session-bar-icon session-about-info" aria-haspopup="dialog" aria-label="About this job" title="About this job" onClick={()=>setAbout("sheet")}><Icon name="info"/></button>}/>

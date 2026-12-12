@@ -63,7 +63,7 @@ aside.about-job { display: none; }
  .session-brief-clamp-4 { max-height: 88px; }
 }
 @media (min-width: 900px) {
- .sessions:has(> aside.about-job) { grid-template-columns: var(--sidebar-width,248px) minmax(0,1fr) 320px; }
+ .sessions:has(> aside.about-job) { grid-template-columns: var(--sidebar-width,260px) minmax(0,1fr) 320px; }
  .sessions:has(> aside.about-job) > .page-header > .page-header-end { right: 328px; }
  aside.about-job { display: flex; grid-column: 3; grid-row: 1 / -1; border-left: 1px solid var(--sep); }
  .about-card { display: none; }

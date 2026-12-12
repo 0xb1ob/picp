@@ -18,7 +18,7 @@ type Shell = { sidebar: number; brand: boolean; search: number | null; nav: numb
 	running: string | null; group: number | null; foot: string[]; foot_font: string | null; fleet: string[]; tabs: [string, boolean][] | null };
 type Shot = { file: string; overflow: number; shell: Shell };
 
-test("apple-v2-shell: a 248 px sidebar without the brand, 28 px rows, the badge on Operator, the status foot; the phone badge on Chat",
+test("apple-v2-shell: a 260 px sidebar without the brand, 30 px rows, the badge on Operator, the status foot; the phone badge on Chat",
 	{ skip: process.env.CI ? "Chrome cannot start as the CI cpci user (sandbox, crashpad); run locally: npm run test:one -- tests/e2e/viewer-apple-v2-shell.test.ts"
 		: existsSync(CHROME) ? false : `no Chrome at ${CHROME}`, timeout: 240_000 }, async (t) => {
 	const out = mkdtempSync(join(tmpdir(), "cp-apple-v2-shell-"));
@@ -33,10 +33,10 @@ test("apple-v2-shell: a 248 px sidebar without the brand, 28 px rows, the badge 
 	// Desktop: the design's `.sb` on every page, Chat's column included. Negative control: the old 261/208 px rail, brand.
 	for (const shot of shots.slice(0, 3)) {
 		const s = shot.shell;
-		assert.deepEqual([s.sidebar, s.brand, s.search, s.nav, s.labels], [248, false, 28, [28, 28, 28, 28], ["Operator", "Overview", "Decisions", "Jobs", "More"]], `${name(shot)}: the rail`);
+		assert.deepEqual([s.sidebar, s.brand, s.search, s.nav, s.labels], [260, false, 30, [30, 30, 30, 30], ["Operator", "Overview", "Decisions", "Jobs", "More"]], `${name(shot)}: the rail`);
 		// Jobs' own read carries no awaiting count (as before this PR), so its rail shows no badge.
 		const badge = name(shot).includes("-jobs-") ? [null, null] : [18, "rgb(255, 159, 10)"];
-		assert.deepEqual([s.badge, s.badge_bg, s.running, s.group], [...badge, "4 running", 26], `${name(shot)}: badge on Operator, Jobs count, group header`);
+		assert.deepEqual([s.badge, s.badge_bg, s.running, s.group], [...badge, "4 running", 24], `${name(shot)}: badge on Operator, Jobs count, group header`);
 		assert.deepEqual([s.foot, s.foot_font], [["Claude ok · viewer connected", "$11.04 today · 2 done"], "11px"], `${name(shot)}: the status foot`);
 		assert.equal(s.tabs, null, `${name(shot)}: no tab bar on desktop`);
 	}
