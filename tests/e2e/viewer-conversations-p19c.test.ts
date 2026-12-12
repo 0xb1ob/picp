@@ -414,9 +414,27 @@ test("P19-transcript-chat: own bubbles right, the session's left, grouped under 
 	assert.equal(tab.$(".session-system")?.getAttribute("class"), "session-message session-notice session-system", "compaction is a compact system row");
 	assert.match(tab.$(".session-system")?.textContent ?? "", /Context compacted \(182000 tokens before\)/);
 	assert.ok(tab.$("article.session-ask-row .session-ask"), "Apple v2 `.qm`: the ask is a row, not a bubble");
+	assert.equal(tab.$("article.session-ask-row .session-ask-project")?.textContent, "demo", "the served ask row carries its ask's project");
 	const source = bubbles[5]!.querySelector(".session-source");
 	assert.deepEqual([source?.textContent, /dashboard dc-20261004143100-0123abcd/.test(source?.getAttribute("title") ?? "")], ["From dashboard", true],
 		"a dashboard message reads From dashboard and keeps its id in the title");
+});
+
+test("P19-transcript-days: a message from yesterday heads Yesterday and one from now heads Today, each with its time", { timeout: 120_000 }, async (t) => {
+	const now = new Date(), yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12).toISOString(), today = now.toISOString();
+	const say = (timestamp: string, text: string) => ({ type: "message", timestamp, message: { role: "assistant", content: [{ type: "text", text }] } });
+	const d = await chat(t, [say(yesterday, "from yesterday"), say(today, "from now")]);
+	const tab = await d.open(OPERATOR);
+	await count(tab, ".session-day", 2);
+	assert.deepEqual(texts(tab, ".session-day"), [`Yesterday ${time(yesterday)}`, `Today ${time(today)}`]);
+});
+
+test("P19-transcript-answers: answers clicked within five minutes of the first share its row; a later one starts its own", { timeout: 120_000 }, async (t) => {
+	const answer = (hm: string, n: number) => dashboardSay(hm, `dc-20261004${hm.replace(":", "")}00-0000000${n}`, `ask-${"abc"[n]!.repeat(4)}: Keep`, `; ask=ask-${"abc"[n]!.repeat(4)}`);
+	const d = await chat(t, [answer("14:00", 0), answer("14:04", 1), answer("14:08", 2)]);
+	const tab = await d.open(OPERATOR);
+	await count(tab, ".session-answer", 3);
+	assert.deepEqual(tab.$$(".session-answers").map((row) => row.querySelectorAll(".session-answer").length), [2], "14:08 is 4 min after 14:04 but 8 after 14:00");
 });
 
 test("P19-transcript-media: a dashboard bubble's upload ids are thumbnails that open and close, a gone one reads image expired; text files are chips to plain-text views; fences stay code", { timeout: 120_000 }, async (t) => {

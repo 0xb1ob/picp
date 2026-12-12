@@ -100,7 +100,7 @@ export function Jobs({data:all,selection=null}:{data:JobsResponse;selection?:Pro
   <div class="jobs-toolbar"><JobsViews current="jobs"/>
    {/* Design `.tbb`/`.nb` Filter: the native select sits invisible over the funnel, so the picker stays native. */}
    <span class={selection ? "jobs-filter jobs-filter-on" : "jobs-filter"}><Icon name="filter" size={18}/><ProjectFilter names={names} selection={selection} onChange={pickSelection}/></span>
-   <button type="button" class="jobs-find" aria-label="Search jobs" aria-expanded={finding} onClick={()=>setFinding(!finding)}><Icon name="search" size={20}/></button>
+   <button type="button" class="jobs-find" aria-label="Show search" aria-expanded={finding} onClick={()=>setFinding(!finding)}><Icon name="search" size={20}/></button>
    <label class={finding || needle ? "jobs-search" : "jobs-search jobs-search-folded"}><Icon name="search" size={14}/><input ref={field} type="search" placeholder="Search jobs" aria-label="Search jobs" value={query} onInput={e=>setQuery(e.currentTarget.value)}/></label>
    <a class="jobs-history-link" href={jobsHistoryHref()}>History</a></div></header>
   {awaiting>0 && <Callout count={awaiting} questions={asks.map(a=>a.question)}/>}

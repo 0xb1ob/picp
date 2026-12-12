@@ -47,9 +47,9 @@ const AC = args.stage === "apple-v2-chat";
 const DOCK = args.stage === "apple-v2-dock";
 /** Apple v2 minimized dock (screen 02): screen 02's two asks on an idle session, the dock and composer one card. */
 const DM = args.stage === "apple-v2-dock-min";
-/** Apple v2 Session menu (design screens 03, 10, 20, 21): the ⊙ popover and its Versions panel, then the phone sheet. */
+/** Apple v2 Session menu (design screens 03, 10, 20, 21): the ⊙ popover, its Versions panel, then the phone sheet. */
 const AM = args.stage === "apple-v2-menu";
-/** Apple v2 working block (design screens 11, 12, 22): a busy turn after your message, three steps and a running tool. */
+/** Apple v2 working block (design screens 11, 12, 22): a busy turn after your message, three steps, a running tool. */
 const AW = args.stage === "apple-v2-working";
 /**
  * Apple v2 phone Sessions list (design screen 15): two open asks, two projects, an idle parent, four running
@@ -65,7 +65,7 @@ const MORE = args.stage === "apple-v2-more";
 const AJ = args.stage === "apple-v2-jobs";
 /** Apple v2 worker session (screens 04, 16): a running worker's brief, steps and About at 1440×900 and 390×844. */
 const WK = args.stage === "apple-v2-worker", WID = "cp-fleet-worker-role-ku4s";
-/** Design `.nav` (screens 13, 16): the phone top bar's visible controls, its state line, the title's offset from centre, any strip. */
+/** Design `.nav` (screens 13, 16): the phone top bar's controls, state line, title offset from centre, any strip. */
 const TOPBAR = `(b => { const t = b.querySelector(".session-bar-id > strong").getBoundingClientRect();
 	return [[...b.querySelectorAll(":scope > a, :scope > button, :scope > details > summary")].filter(e => e.getClientRects().length).map(e => e.getAttribute("aria-label")).join(", "),
 		[...b.querySelector(".session-bar-sub").children].map(e => e.textContent).filter(Boolean).join(" · "),
@@ -246,7 +246,7 @@ if (args.stage === "chips") {
 		say("p3", "2026-10-15T08:04:38Z", "Assistant", `Another repo: ${long}/pull/1234567 is red.`),
 	];
 }
-/** Rollup: three turns about one PR (a job's CI wake, its review relay, a job-less HELD PR LANDED), then another job and you. */
+/** Rollup: three turns on one PR (a job's CI wake, its review relay, a job-less HELD PR LANDED), another job, you. */
 if (args.stage === "rollup") {
 	const url = "https://github.com/o/picp/pull/360", a = "cp-rollup-pr-a-long-job-identifier", b = "cp-other-job";
 	sessions.pr_chips = { [url]: { kind: "pr", url, number: 360, repo: "o/picp", job_id: a, head_sha: "3f2a9c1e".padEnd(40, "0"), state: "merged", merge_sha: "9b77e02".padEnd(40, "1"),
@@ -474,7 +474,7 @@ try {
 		routes["/api/settings"] = { generated_at: GENERATED, enabled: true, running: true, supported: true, writable: true, reason: null, snapshot: readSettings(scratch, {}), catalog: SETTING_FIELDS, audit: [] };
 		routes["/api/settings/models"] = modelsBody([]);
 	}
-	// CLI switches: the shipped rubric with implementer-small on an openai model, so a Claude CLI draft names a row to fix.
+	// CLI switches: the shipped rubric with implementer-small on an openai model; a Claude CLI draft names a row to fix.
 	// Settings models: the same page with a long parent model pi does not list, its list held until /fixture/models-land.
 	if (args.stage === "settings-cli" || SM) {
 		const routing = JSON.parse(readFileSync(new URL("../../defaults/routing.default.json", import.meta.url), "utf8")) as { rubric: Array<Record<string, unknown>> };
@@ -710,7 +710,7 @@ try {
 	}
 	if (stage === "pr3") {
 		const base = shots.find(s => (s as { file: string }).file.endsWith("pr3-desktop-dark-1440x1000.png")) as { columns: number[] };
-		// Combine (m3-shell) replaced the 208 px rail + 281 px Chats with one column, 260 px in Apple v2; the inspector starts
+		// Combine (m3-shell) replaced the 208 px rail + 281 px Chats with one column, 260 px in Apple v2; inspector starts
 		// closed (Apple v2 X1), so the conversation takes the remaining 1180 px.
 		if (base.columns.join() !== "0,260,1180") throw new Error(`pr3: rail, Chats and conversation are ${base.columns.join(" + ")} px, not 0 + 260 + 1180`);
 		// Step names at phone width too: cp_integrate and fetch_content fit their column (the run fails on a clipped one).
@@ -757,7 +757,7 @@ try {
 			[`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop = t.scrollHeight; })()`, "true"]]);
 		await phone("skills", [[`(() => { const i = document.querySelector(".operator-composer textarea"); i.focus(); i.value = "Run @cp"; i.setSelectionRange(7, 7); i.dispatchEvent(new Event("input", { bubbles: true })); })()`,
 			`document.querySelectorAll(".operator-composer-skills [role=option]").length === 2`]]);
-		// The keyboard shortens the layout viewport; the composer stays on screen, then the full height comes back unscrolled.
+		// The keyboard shortens the layout viewport; the composer stays on screen, then full height comes back unscrolled.
 		const keyboard = { cdp: "Emulation.setDeviceMetricsOverride", params: { width: 390, height: 480, deviceScaleFactor: 1, mobile: true } };
 		const focus: Step = [`document.querySelector(".operator-composer textarea").focus()`, `document.activeElement?.matches(".operator-composer textarea")`];
 		await phone("keyboard", [focus, [keyboard, `innerHeight === 480 && document.querySelector(".operator-composer").getBoundingClientRect().bottom <= 480`]]);
@@ -999,7 +999,7 @@ try {
 				menu: menu ? [n(menu.left - box.left), n(menu.width), cs("#operator-composer-command-menu").backgroundColor, cs("#operator-composer-command-menu").padding].join(" ") : null }; })()`;
 		const shotsD: [string, number, number, Step[], object][] = [
 			["desktop", 1440, 1000, [], { composer: "0 0 656 6px 7px 6px 10px", avatar: "22x22 inset 34" }],
-			// Full match S1: the phone composer is frame 6's rounded box 4 px past the entries' sides (`full-match-shell` phone).
+			// Full match S1: the phone composer is frame 6's rounded box 4 px past the entries' sides (`full-match-shell`).
 			["phone", 390, 844, [reply], { composer: "44 -4 322 0px 4px 0px 14px", avatar: "0x0 inset 0" }],
 			// S6 (frame 10): the phone menu spans the 370 px box, 10 px from the screen edges.
 			["menu-desktop", 1440, 1000, [slash], { menu: "0 534 rgb(49, 49, 53) 6px" }], ["menu-phone", 390, 844, [slash], { menu: "0 370 rgb(49, 49, 53) 6px" }],
@@ -1157,7 +1157,7 @@ try {
 		if (posts.length) throw new Error(`full-match-jobs sent ${posts.join(", ")}: the drawer only reads`);
 	}
 	if (stage === "full-match-log") {
-		// Full match S4 (frames 2/8), reached by a real click on the reply's job link, which lands on the job's Transcript tab.
+		// Full match S4 (frames 2/8), reached by a real click on the reply's job link, landing on the job's Transcript tab.
 		// Negative controls: a link that follows the route fails `pane`, no Diff tab `tabs`, a coloured phase `tones`,
 		// an empty report `report`.
 		const look = `(() => { const q = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length);
@@ -1256,7 +1256,7 @@ try {
 		if (posts.length) throw new Error(`full-match-status sent ${posts.join(", ")}: the footer only reads`);
 	}
 	if (stage === "full-match-diff") {
-		// Full match S7 (frames 2/8) on the real viewer's /api/diff of a scratch picp clone. Negative controls: a coral removal
+		// Full match S7 (frames 2/8) on the real viewer's /api/diff of a scratch picp clone. Negative controls: coral removal
 		// fails `tones`, an unlabelled cut `cut`, a request path or revision let through `refused`, HTML rendered `escaped`.
 		const look = `(async () => { const q = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length);
 			const box = s => { const r = q(s)?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].map(Math.round).join(" ") : null; };
@@ -1674,7 +1674,7 @@ try {
 		const desk = (theme: "dark" | "light") => ({ aside: 320, head: 54, toggle: "true", pill: `Running · 14 min 22 ${GREEN[theme]}`, title: "16px/21px 600", progress: "Progress · step 4 of 5",
 			now: "Update the grids and column testsChecking which tests pin the column lists", facts, brief: "14px 14px 16px", clamped: true, more: "Show the full brief", avatar: true, heading, watch: "30 15px bar 46", card: null, sheet: null, inside: "",
 			badge: false, plan_code: 1, pills: "1 step · src/contracts/runs.ts:340 | 1 step · tests/viewer-serving-retained.test.ts:437" });
-		// Screen 16's `.nav`: ‹ and ⓘ only, the centred title over `● Running · 14 min · picp` (no context, no ⊙, no live dot).
+		// Screen 16's `.nav`: ‹ and ⓘ only, the centred title over `● Running · 14 min · picp` (no context, ⊙ or live dot).
 		const phone = { aside: null, toggle: null, card: "Step 4 of 5 · Checking which tests pin the column lists", heading, watch: "44 22px", sheet: null, clamped: true, avatar: false, inside: "",
 			top: "Back to Sessions, About this job | Running · 14 min · picp | 0 | no strip" };
 		const close: Step = [`document.querySelector(".session-about-open").click()`, `!document.querySelector("aside.about-job")`];
@@ -1703,7 +1703,7 @@ try {
 	}
 	if (AJ) {
 		// Design `.ig`/`.lst`/`.li`/`.callout`/`.seg`/`.fld` (picp-new-design-2026-12-11.html screens 05, 17).
-		// Negative controls: the old column table fails `row` and `groups`, a capped phone column `column`, a clipped row `wide`.
+		// Negative controls: the old column table fails `row` and `groups`, a capped phone column `column`, a clipped `wide`.
 		const look = `(() => { const q = s => document.querySelector(s), cs = s => getComputedStyle(q(s)), r = s => q(s).getBoundingClientRect(), n = Math.round, all = s => [...document.querySelectorAll(s)];
 			return { groups: all(".jobs-ig-head").map(h => h.firstChild.textContent + " " + h.lastChild.textContent).join(" | "), rows: all(".jobs-li").length, row: cs(".jobs-li").minHeight,
 				list: cs(".jobs-lst").borderRadius, head: [cs(".jobs-ig-head").fontSize, cs(".jobs-ig-head").fontWeight, cs(".jobs-ig-head").textTransform].join(" "),
