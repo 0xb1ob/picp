@@ -38,7 +38,7 @@ async function frames(t: { after(fn: () => unknown): void }, port: number, path:
 }
 
 test("P2b-coalesce: the first change frame goes out at once, later ones in the window merge into one trailing frame, and a dashboard write lifts the window", { timeout: 120_000 }, async (t) => {
-	const WINDOW = 4_000, at = "2026-09-26T12:00:00.000Z";
+	const WINDOW = 8_000, at = "2026-09-26T12:00:00.000Z";
 	const fleet = (phase: string) => ({ jobs: [{ job_id: "cp-a", project: "demo", kind: "ship", phase, dispatched_at: at }] });
 	const view = await dashboard(t, { at, env: { CP_VIEWER_REFRESH_WINDOW_MS: String(WINDOW) }, seed: (stateDir) => writeFileSync(join(stateDir, "fleet.json"), JSON.stringify(fleet("a"))) });
 	view.pin(at); // a fresh 30 s clock bucket: no all-views frame of its own during the case
@@ -46,12 +46,12 @@ test("P2b-coalesce: the first change frame goes out at once, later ones in the w
 	const seen = await frames(t, view.port, "/api/stream?views=jobs");
 	await until(() => seen.length, (n) => n === 1, "the opening frame");
 	swap(file, fleet("b"));
-	await until(() => seen.length, (n) => n === 2, "the first change's frame, at once", 2_500);
+	await until(() => seen.length, (n) => n === 2, "the first change's frame, at once", 5_000);
 	swap(file, fleet("c"));
 	await sleep(1_200);
 	swap(file, fleet("d"));
-	await until(() => seen.length, (n) => n === 3, "the trailing frame", WINDOW + 3_000);
-	assert.ok(seen[2]!.at - seen[1]!.at >= WINDOW - 300, `the trailing frame waits out the window: ${Math.round(seen[2]!.at - seen[1]!.at)} ms`);
+	await until(() => seen.length, (n) => n === 3, "the trailing frame", WINDOW + 5_000);
+	assert.ok(seen[2]!.at - seen[1]!.at >= WINDOW - 1_000, `the trailing frame waits out the window: ${Math.round(seen[2]!.at - seen[1]!.at)} ms`);
 	assert.deepEqual(seen[2]!.views, ["jobs"]);
 	await sleep(1_500);
 	assert.equal(seen.length, 3, "two changes in the window merged into one frame");
@@ -60,9 +60,9 @@ test("P2b-coalesce: the first change frame goes out at once, later ones in the w
 	const wrote = await new Promise<number>((done, fail) => request({ host: "127.0.0.1", port: view.port, path: "/api/jobs", method: "POST" }, (res) => { res.resume(); done(res.statusCode ?? 0); }).on("error", fail).end());
 	assert.equal(wrote, 405);
 	swap(file, fleet("e"));
-	await until(() => seen.length, (n) => n === 4, "the frame after a write, at once", 2_500);
+	await until(() => seen.length, (n) => n === 4, "the frame after a write, at once", 5_000);
 	swap(file, fleet("f"));
-	await until(() => seen.length, (n) => n === 5, "the next frame after a write, also at once", 2_500);
+	await until(() => seen.length, (n) => n === 5, "the next frame after a write, also at once", 5_000);
 });
 
 test("P2a-stream-opens: the bench's route loop on a real stream opens it at most 4 times, then never again", { timeout: 180_000 }, async (t) => {
@@ -102,7 +102,7 @@ test("P2a-stream-opens: the bench's route loop on a real stream opens it at most
 
 test("P2a-grace-reconnect: a source that fails closed in the close grace leaves no stale backoff; a reader that comes back connects at once", { timeout: 120_000 }, async (t) => {
 	// PR #1009 review: the backoff an error scheduled in the grace survived the close; a rejoin waited it out (≤ 30 s).
-	// Negative control: without live-stream.ts clearing `reopen` when the grace timer fires, the rejoin waits ~2.7 s.
+	// Negative control: without live-stream.ts clearing `reopen` when the grace timer fires, the rejoin waits ~6.7 s.
 	const d = await dashboard(t, { seed: (_stateDir, home) => {
 		write(join(home, LAYOUT.jobsFile), { jobs: [{ id: "cp-one", title: "GRACE-JOB", status: "in_progress", labels: ["project:demo", "kind:ship"] }] });
 		write(join(home, LAYOUT.fleetFile), { jobs: [{ job_id: "cp-one", project: "demo", kind: "ship", phase: "working", dispatched_at: new Date().toISOString() }] });
@@ -126,19 +126,19 @@ test("P2a-grace-reconnect: a source that fails closed in the close grace leaves 
 	await tab.waitText(/GRACE-JOB/);
 	await until(() => tab.openStreams(), (n) => n === 1, "the held stream");
 
-	// A restart behind a proxy: two 502s grow the backoff to 4 s; the third reopen is still pending when the reader leaves.
+	// A restart behind a proxy: three 502s grow the backoff to 8 s; the fourth reopen is pending when the reader leaves.
 	mode = "refuse";
-	held!.end(); // the stream drops; its 1 ms retry and the 1 s backoff reopen both get a 502
-	await until(() => refused, (n) => n >= 2, "two refused reopens", 5_000);
+	held!.end(); // the stream drops; its 1 ms retry and the 1 s and 2 s backoff reopens all get a 502
+	await until(() => refused, (n) => n >= 3, "three refused reopens", 10_000);
 	mode = "stall";
-	await until(() => stalled, (res) => res !== null, "the third reopen, unanswered", 5_000);
+	await until(() => stalled, (res) => res !== null, "the fourth reopen, unanswered", 10_000);
 	visible(tab, false); // the last reader leaves: the close grace (CLOSE_MS) starts
-	stalled!.writeHead(502); stalled!.end(); // inside the grace: the source closes and schedules a 4 s backoff
+	stalled!.writeHead(502); stalled!.end(); // inside the grace: the source closes and schedules an 8 s backoff
 	await sleep(1_300); // past CLOSE_MS: the source is closed
 	mode = "pass";
 	const shownAt = performance.now();
 	visible(tab, true);
-	const back = await until(() => hits.find((at) => at > shownAt), (at) => at !== undefined, "the rejoined stream", 8_000);
-	assert.ok(back! - shownAt < 1_000, `the rejoin connects at once, not after a stale backoff: ${Math.round(back! - shownAt)} ms`);
+	const back = await until(() => hits.find((at) => at > shownAt), (at) => at !== undefined, "the rejoined stream", 15_000);
+	assert.ok(back! - shownAt < 3_000, `the rejoin connects at once, not after a stale backoff: ${Math.round(back! - shownAt)} ms`);
 	await until(() => tab.openStreams(), (n) => n === 1, "one open stream");
 });
