@@ -61,7 +61,7 @@ async function claudeHome(t: TestContext) {
 	const shim = mkdtempSync(join(tmpdir(), "cp-fake-claude-"));
 	t.after(() => rmSync(shim, { recursive: true, force: true }));
 	for (const dir of ["bin", "tools"]) mkdirSync(join(shim, dir));
-	writeFileSync(join(shim, "bin", "claude"), "#!/bin/sh\necho '2.1.318 (Claude Code)'\n");
+	writeFileSync(join(shim, "bin", "claude"), "#!/bin/sh\necho '2.1.326 (Claude Code)'\n");
 	chmodSync(join(shim, "bin", "claude"), 0o755);
 	const job = async () => (await b.ledger.create({ title: `hard claude ${Math.random()}`, project: "demo", delivery: "local", kind: "research" })).id;
 	const fleet = (id: string) => (existsSync(join(b.home, LAYOUT.fleetFile)) ? readFleet(b.home).jobs.find((record) => record.job_id === id) : undefined);

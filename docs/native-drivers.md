@@ -169,13 +169,14 @@ Both gates below are now measured and closed; see "Step-2 gates result (N3a)".
 
 ### Versions (as T3 handles them)
 
-- `@anthropic-ai/claude-agent-sdk` `^0.3.318` in `package.json`, exact `0.3.318` in `package-lock.json` (T3:
+- `@anthropic-ai/claude-agent-sdk` `^0.3.346` in `package.json`, exact `0.3.346` in `package-lock.json` (T3:
   `apps/server/package.json:37` `^0.3.284`). `zod` `^4.6.7` is added because it is the SDK's peer. N3a moved both
   to `dependencies`; `tests/structure.test.ts` approves them in its runtime dependency allow-list.
 - The SDK always gets the installed `claude` from PATH (`pathToClaudeCodeExecutable` plus `spawnClaudeCodeProcess`,
   which records the spawned command); the e2e asserts it equals the resolved path.
-- Version advisory: `CLAUDE_VERSION_FLOOR` is 2.1.318, the version measured working. A missing `claude` or an older
-  one fails with "run `claude update`". No auto-update (`DISABLE_AUTOUPDATER=1` in the child).
+- Version advisory: `CLAUDE_VERSION_FLOOR` is 2.1.326 (2.1.318 was measured working; SDK 0.3.346 sends MCP servers
+  over stdin, which needs 2.1.326). A missing `claude` or an older one fails with "run `claude update`". No
+  auto-update (`DISABLE_AUTOUPDATER=1` in the child).
 - **Bundled platform binaries are never installed.** T3 drops them with pnpm overrides (`pnpm-workspace.yaml:281–289`).
   picp gets the same result with npm workspaces: `vendor/claude-binary-stub/<platform>/` holds 8 empty stubs (only a
   `package.json` with the SDK's pinned name and version), and root `package.json` `workspaces` links them in. npm
@@ -308,7 +309,7 @@ once the closed record frees the slot. A quality panel keeps the one slot its ro
 start finds the CLI full is queued for that CLI (cp-7qic wait queue); a voter that loses the slot after the panel
 started (mid-panel, at its own spawn) abstains by name and never runs on pi (cp-qmry).
 
-Policy: a version floor (2.1.318), not an exact pin, because `claude` auto-updates and an exact pin would refuse every
+Policy: a version floor (2.1.326), not an exact pin, because `claude` auto-updates and an exact pin would refuse every
 run after each update, while the N3a lockdown digest already refuses a changed built-in surface; remedy `claude update`.
 
 **Lifecycle.** The native worker is `src/drivers/claude-worker.ts`, a child that speaks the pi RPC lines dispatch already

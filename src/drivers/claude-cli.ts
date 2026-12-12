@@ -5,8 +5,8 @@
 import { execFile, execFileSync } from "node:child_process";
 import { whichAll } from "../doctor.ts";
 
-/** The lowest `claude --version` this spike measured working (docs/native-drivers.md "Spike result"). */
-export const CLAUDE_VERSION_FLOOR = "2.1.318";
+/** The lowest `claude` the Agent SDK pin runs: 0.3.346 sends MCP servers over stdin, which needs 2.1.326. */
+export const CLAUDE_VERSION_FLOOR = "2.1.326";
 /** The async probe's bound: a wedged CLI is a `version` refusal, never a parent that waits forever. */
 export const CLAUDE_VERSION_TIMEOUT_MS = 10_000;
 
