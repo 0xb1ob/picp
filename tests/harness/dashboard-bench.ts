@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { brotliCompressSync } from "node:zlib";
 import { LAYOUT } from "../../src/contracts.ts";
 import { operatorSessionsFile } from "../../src/viewer/operator-sessions.ts";
+import { REFRESH_WINDOW_MS } from "../../src/viewer/refresh-stream.ts";
 import { jsonl, write } from "./conversations.ts";
 import { dashboard, openTab, until } from "./dashboard.ts";
 
@@ -99,7 +100,9 @@ const round = (n: number) => Math.round(n * 10) / 10;
 
 /** Runs every metric once against a fresh seeded viewer; `idleMs` shortens the idle window (default `SHAPE.idleMs`). */
 export async function runBench(t: Context, idleMs: number = SHAPE.idleMs): Promise<Results> {
-	const d = await dashboard(t, { seed: (stateDir, home) => seedBench(stateDir, home) });
+	// The production refresh window, not the suite's per-change frames (tests/harness/hermetic-env.ts).
+	const env = { CP_VIEWER_REFRESH_WINDOW_MS: String(REFRESH_WINDOW_MS) };
+	const d = await dashboard(t, { env, seed: (stateDir, home) => seedBench(stateDir, home) });
 	const page = (await d.get("/")).text;
 	const asset = async (pattern: RegExp) => {
 		const href = pattern.exec(page)?.[1];

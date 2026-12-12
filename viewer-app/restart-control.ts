@@ -1,5 +1,6 @@
 import type { OperatorRestartResponse, ParentRestartResponse } from "../src/viewer/api-types.ts";
 import type { ControlStatus } from "./control.ts";
+import { CLIENT_HEADER } from "./live-stream.ts";
 
 /** Restart session (cp-aqxl): the session stops itself after its checks; its cp-operator relaunches the same session file. */
 export const OPERATOR_RESTART_URL = "/api/operator/restart";
@@ -21,7 +22,7 @@ export const restartInFlight = (restarting: Restarting | null | undefined): bool
 /** `POST /api/operator/restart` `{"restart": true}` (+ `"fresh": true`) with the session's CSRF token: the 202, or the refusal. */
 export async function restartOperator(fetch: Fetch, token: string, fresh = false): Promise<OperatorRestartResponse | {error: string; status: number}> {
  try {
-  const response = await fetch(OPERATOR_RESTART_URL, {method: "POST", headers: {"content-type": "application/json", "x-cp-control-token": token}, body: JSON.stringify(fresh ? {restart: true, fresh: true} : {restart: true})});
+  const response = await fetch(OPERATOR_RESTART_URL, {method: "POST", headers: {...CLIENT_HEADER, "content-type": "application/json", "x-cp-control-token": token}, body: JSON.stringify(fresh ? {restart: true, fresh: true} : {restart: true})});
   const body = await response.json().catch(() => ({})) as Partial<OperatorRestartResponse> & {error?: unknown};
   if (response.status === 202 && body.state === "restarting" && typeof body.id === "string") return {state: "restarting", id: body.id, session_file: typeof body.session_file === "string" ? body.session_file : null, ...(body.fresh === true ? {fresh: true, handoff: typeof body.handoff === "string" ? body.handoff : null} : {})};
   return {error: typeof body.error === "string" ? body.error : `HTTP ${response.status}`, status: response.status};
@@ -59,7 +60,7 @@ export const PARENT_RESTART_URL = "/api/parent/restart";
 /** `POST /api/parent/restart` `{"restart": "resume"|"clean"}` with the CSRF token: the 202, or the refusal. */
 export async function restartParent(fetch: Fetch, token: string, mode: "resume" | "clean"): Promise<ParentRestartResponse | {error: string; status: number}> {
  try {
-  const response = await fetch(PARENT_RESTART_URL, {method: "POST", headers: {"content-type": "application/json", "x-cp-control-token": token}, body: JSON.stringify({restart: mode})});
+  const response = await fetch(PARENT_RESTART_URL, {method: "POST", headers: {...CLIENT_HEADER, "content-type": "application/json", "x-cp-control-token": token}, body: JSON.stringify({restart: mode})});
   const body = await response.json().catch(() => ({})) as Partial<ParentRestartResponse> & {error?: unknown};
   if (response.status === 202 && body.state === "restarting" && typeof body.id === "string") return {state: "restarting", id: body.id, mode};
   return {error: typeof body.error === "string" ? body.error : `HTTP ${response.status}`, status: response.status};

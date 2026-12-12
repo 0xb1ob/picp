@@ -42,7 +42,7 @@ import { sessionsView, readWorkerTranscript } from "./sessions-view.ts";
 import { filesView } from "./files-view.ts";
 import { dependencyMap } from "./mandates-map-view.ts";
 import { APP_CSP, appPage, type ViewerApp } from "./app-page.ts";
-import { refreshStream, refreshStreams } from "./refresh-stream.ts";
+import { clientIdOf, refreshAfterAction, refreshStream, refreshStreams } from "./refresh-stream.ts";
 import { revisions, streamViews, subscribe, type ViewName } from "./view-sources.ts";
 import { awaitingScreen, decidedScreen, decisionsScreen } from "./decision-views.ts";
 import { BOARD_CSP, BOARD_CSS, type BoardWarn, contentType, listBoards, onceWarner, readBoard, resolveBoardFile } from "./boards.ts";
@@ -316,7 +316,12 @@ export function dispatch(req: IncomingMessage, res: ServerResponse, options: Vie
 	}
 	if (requestPath === PUSH_SUBSCRIPTION_PATH || requestPath === PUSH_TEST_PATH || requestPath === CONTROL_MESSAGE_PATH || requestPath === OPERATOR_START_PATH || requestPath === OPERATOR_RESTART_PATH || requestPath === PARENT_RESTART_PATH || requestPath === OPERATOR_QUEUE_PATH || requestPath === OPERATOR_UPLOAD_PATH || requestPath === SCHEDULE_CONTROL_PATH || requestPath === SETTINGS_APPLY_PATH || requestPath === SETTINGS_RESTORE_PATH) {
 		(requestPath === PUSH_SUBSCRIPTION_PATH ? handlePushSubscription(req, options) : requestPath === PUSH_TEST_PATH ? handlePushTest(req, options) : requestPath === CONTROL_MESSAGE_PATH ? handleControlMessage(req, options) : requestPath === SCHEDULE_CONTROL_PATH ? handleScheduleControl(req, options) : requestPath === OPERATOR_RESTART_PATH ? handleOperatorRestart(req, options) : requestPath === PARENT_RESTART_PATH ? handleParentRestart(req, options) : requestPath === OPERATOR_QUEUE_PATH ? handleOperatorQueue(req, options) : requestPath === OPERATOR_UPLOAD_PATH ? handleOperatorUpload(req, options) : requestPath === SETTINGS_APPLY_PATH ? handleSettingsWrite(req, options, "set") : requestPath === SETTINGS_RESTORE_PATH ? handleSettingsWrite(req, options, "restore") : handleOperatorStart(req, options))
-			.then((out) => { sendJson(res, out.status, out.body, out.headers); if (out.discard) discardBounded(req, res, out.discard); })
+			.then((out) => {
+				sendJson(res, out.status, out.body, out.headers); if (out.discard) discardBounded(req, res, out.discard);
+				// Only an accepted user write lifts the refresh window, for its own page; push calls run in the background.
+				const background = requestPath === PUSH_SUBSCRIPTION_PATH || requestPath === PUSH_TEST_PATH;
+				if (out.status >= 200 && out.status < 300 && !background) refreshAfterAction(clientIdOf(req.headers["x-cp-client"]));
+			})
 			.catch(() => {
 				if (!res.headersSent) sendJson(res, 500, { error: "internal" });
 			});
@@ -525,7 +530,7 @@ export function dispatch(req: IncomingMessage, res: ServerResponse, options: Vie
 			const views = streamViews(url.searchParams);
 			// The live operator reply rides a Sessions stream, behind the status route's own read gate.
 			const replies = views?.includes("sessions") && readAllowed(req, options) ? (push: (reply: unknown) => void) => watchReply(options.stateDir, push) : undefined;
-			if (views) { refreshStream(req, res, views, (wanted, onChange) => subscribe(options, wanted, onChange, options.clock), streamValidity(req), replies); return; }
+			if (views) { refreshStream(req, res, views, (wanted, onChange) => subscribe(options, wanted, onChange, options.clock), streamValidity(req), replies, clientIdOf(url.searchParams.get("client"))); return; }
 			send(res, 404, "text/plain; charset=utf-8", "no such view\n");
 			return;
 		}
