@@ -181,20 +181,20 @@ test("M3-composer-menu: the `/ command` and `@ job` chips prepare commands and a
 	assert.match(raised, /max-height:45dvh;.*padding:6px;background:var\(--raised\);border:1px solid var\(--border\);border-radius:12px;/, "raised, padding 6");
 	// Full match S6 (frame 10): 10 px phone sides, a 370 px menu at 390 (was 14 px, 362); desktop keeps the box's edge.
 	assert.match(raised, /^position:absolute;left:10px;right:10px;/, "phone: 10 px from each side");
-	assert.match(rule(".operator-composer-command-menu,.operator-composer-skills"), /^left:0;right:0;left:max\(32px,calc\(\(100% - 656px\) ?\/ ?2\)\);right:auto;width:min\(534px,calc\(100% - 64px\)\)$/,
-		"phone: the menus span the pill row; desktop: the box's left edge, at most 534 px, typed lists included");
-	// Full match S1: the phone composer's sides are 10 px, inside the transcript's 14 px; Apple v2 X12 draws no top border.
-	assert.match(rule(".operator-composer"), /padding-left:10px;padding-right:10px;border-top:0;padding:12px max\(32px,calc\(\(100% - 656px\) ?\/ ?2\)\) 16px;border-top:0$/,
+	assert.match(rule(".operator-composer-command-menu,.operator-composer-skills"), /^left:max\(32px,calc\(\(100% - 656px\) ?\/ ?2\)\);right:auto;width:min\(534px,calc\(100% - 64px\)\)$/,
+		"desktop: the box's left edge, at most 534 px, typed lists included");
+	// Full match S1 (design frame 6): the phone composer's sides are 10 px, inside the transcript's 14 px.
+	assert.match(rule(".operator-composer"), /padding-left:10px;padding-right:10px;padding:12px max\(32px,calc\(\(100% - 656px\) ?\/ ?2\)\) 16px$/,
 		"10 px phone sides; from 900 px the 720 px column's 32 px sides (Apple v2 `.col`)");
-	// Apple v2 X12 (screen 01 `.cbx`): one 46 px pill with 6/7/6/10 padding. Negative control: the old 14/12/10/16 two-row box fails.
-	assert.match(rule(".operator-composer-box"), /align-items:center;min-height:46px;padding:6px 7px 6px 10px;background:var\(--surface\);border:0;border-radius:23px;/, "the design pill");
-	// One focus ring (dc-20261104054137-77cdca05): the pill's --focus inset ring, never the global outline on its field too.
-	assert.deepEqual([rule(".operator-composer-box textarea:focus-visible"), rule(".operator-composer-box:focus-within"), rule(".operator-composer-box:focus-within::before") || rule(".operator-composer-box:focus-within:before")],
-		["outline:none", "box-shadow:inset 0 0 0 1px var(--focus)", "box-shadow:inset 0 0 0 1px var(--focus)"], "the focused field draws no outline; the pill ring is --focus on desktop and phone");
-	// Apple v2 X12 (screen 13 `.pcmp`): below 900 px one row, the + circle before the Message pill (::before) and the
-	// footer's buttons in the same row. Negative control: restoring the field-over-footer card fails this.
-	assert.match(rule(".operator-composer-box"), /;position:relative;isolation:isolate;align-items:flex-end;gap:2px;padding-right:2px;/, "phone: one pill row");
-	assert.equal(rule(".operator-composer-footer"), "display:contents", "the footer's buttons join the pill row at every width");
+	assert.match(rule(".operator-composer-box"), /gap:12px;padding:14px 12px 10px 16px;background:var\(--surface\)/, "the design box's 14/12/10/16 padding");
+	// One focus ring (dc-20261104054137-77cdca05): the box's --focus border, never the global outline on its field too.
+	assert.deepEqual([rule(".operator-composer-box textarea:focus-visible"), rule(".operator-composer-box:focus-within")], ["outline:none", "border-color:var(--focus);border-color:var(--focus)"],
+		"the focused field draws no outline; the box border is --focus on phone and desktop");
+	// Full match S1 (frames 6, 10): below 900 px the field takes the card's whole top row and the controls a row below.
+	// Negative control: restoring the single phone row (row box, `display:contents` footer, `order`) fails this.
+	assert.match(rule(".operator-composer-box"), /;flex-direction:column;align-items:stretch;[^;]*;padding:8px 6px 6px 14px;.*border-radius:18px;flex-direction:column;/,
+		"phone: a rounded card stacking the field over its footer");
+	assert.match(rule(".operator-composer-footer"), /^display:contents;display:flex;align-items:center;/, "phone: the footer is its own row");
 	assert.doesNotMatch(css, /\.operator-composer-field\{order:/, "the field is never reordered into the buttons' row");
 });
 

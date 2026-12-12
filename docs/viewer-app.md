@@ -1043,10 +1043,8 @@ the parent and workers keep their recorded phase. The streaming `reply` is pushe
 while no reply frame has arrived on an open stream (a quick tunnel, a lost stream, an older bridge), and once after
 each cleared reply. The reply line goes once the recorded reply carries the same text, and the block once the session is idle. The file
 picker and *Tool calls N* sit in the ⊙ Session menu. The composer is
-one pill row (Apple v2 X12): from 900 px the 46 px `.cbx` of + (attach; disabled, its title saying why, while the
-session takes no attachments), the field, the `@ job`/`/ command` hints and the round send, with no toolbar row; below
-900 px screen 13's + circle beside the Message pill. While the desktop question dock is open its own-answer row is the
-bottom row and an untouched composer steps aside; minimized, the composer is the dock card's bottom row. The chat offers no
+one rounded box at 900 px and up: the field over the paperclip (disabled, its title saying why, while the session
+takes no attachments), `Options ▾` (the session file) and the round send; below 900 px one row. The chat offers no
 quick-reply chips for an open ask (cp-dashboard-no-ask-chips-lkq9): its row reads "Waiting for you" and
 its options answer only on the question dock, which sends `{kind:"answer", ask_id, label}`, holds until the journal
 closes the ask, and re-enables on a failure (`components/Answering.tsx`). The client never generates a suggestion.

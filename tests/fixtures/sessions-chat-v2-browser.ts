@@ -984,9 +984,9 @@ try {
 				avatar: avatar.width + "x" + avatar.height + " inset " + n(r(".session-other > .session-body").left - r(".session-message.session-other").left),
 				menu: menu ? [n(menu.left - box.left), n(menu.width), cs("#operator-composer-command-menu").backgroundColor, cs("#operator-composer-command-menu").padding].join(" ") : null }; })()`;
 		const shotsD: [string, number, number, Step[], object][] = [
-			// Apple v2 X12: the desktop `.cbx` pill's padding; the phone `.pcmp` row 4 px past the entries' sides.
-			["desktop", 1440, 1000, [], { composer: "0 0 656 6px 7px 6px 10px", avatar: "22x22 inset 34" }],
-			["phone", 390, 844, [reply], { composer: "-4 -4 370 0px 2px 0px 0px", avatar: "0x0 inset 0" }],
+			["desktop", 1440, 1000, [], { composer: "0 0 656 14px 12px 10px 16px", avatar: "22x22 inset 34" }],
+			// Full match S1: the phone composer is frame 6's rounded box 4 px past the entries' sides (`full-match-shell` phone).
+			["phone", 390, 844, [reply], { composer: "-4 -4 370 8px 6px 6px 14px", avatar: "0x0 inset 0" }],
 			// S6 (frame 10): the phone menu spans the 370 px box, 10 px from the screen edges.
 			["menu-desktop", 1440, 1000, [slash], { menu: "0 534 rgb(49, 49, 53) 6px" }], ["menu-phone", 390, 844, [slash], { menu: "0 370 rgb(49, 49, 53) 6px" }],
 		];
@@ -1000,7 +1000,7 @@ try {
 	}
 	if (stage === "full-match-shell") {
 		// Full match S1 (frames 1/6/11) per capture. Negative controls: a closed inspector fails `inspector` at 1440; a 48 px
-		// bar or 14 px sides fail `phone`, the old field-over-footer composer `field` (X12), an idle worker counted as working `strip`.
+		// bar or 14 px sides fail `phone`, a one-row composer `field`, an idle worker counted as working `strip`.
 		const look = `(() => { const q = s => document.querySelector(s), h = s => Math.round(q(s)?.getBoundingClientRect().height ?? 0), cs = s => q(s) && getComputedStyle(q(s)), r = s => q(s).getBoundingClientRect();
 			const shown = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length);
 			return { inspector: !!q("aside.workspace-context"), sheet: !!q("dialog[open]"), heading: h(".session-heading"), bar: h(".session-bar"),
@@ -1021,7 +1021,7 @@ try {
 			["desktop", 1440, 1000, [], { inspector: true, sheet: false, heading: 48, rail: "Operator,Overview,Decisions,Jobs,More", icons: 0, search: 1, jobs: 0, small: "" }],
 			["1279", 1279, 1000, [], { inspector: true, sheet: false, heading: 48, small: "" }],
 			["900", 900, 1000, [], { inspector: true, sheet: false, heading: 48, small: "" }],
-			["phone", 390, 844, [], { inspector: false, sheet: false, heading: 45, bar: 53, sides: "10px 14px", field: "0px one row narrow",
+			["phone", 390, 844, [], { inspector: false, sheet: false, heading: 45, bar: 53, sides: "10px 14px", field: "18px field over footer full width",
 				strip: "1 working · pr3", small: "" }],
 			["899", 899, 1000, [], { inspector: false, sheet: false, heading: 45, bar: 53, small: "" }],
 			["drawer", 390, 844, [drawer], { drawer: "Chat,Jobs,More", drawer_width: 317, small: "" }],
@@ -1314,7 +1314,7 @@ try {
 				draft: q(".operator-composer textarea")?.value.length ?? null, working: cs(".workspace-jobs-status-working")?.color ?? null,
 				jobs: all("#operator-composer-command-menu li button").filter(b => b.querySelector("code").textContent.startsWith("@")).slice(0, 3).map(b => b.querySelector("code").textContent + " " + b.querySelector("small").textContent).join(),
 				ring: (t => { if (!t) return null; const p = document.createElement("i"); p.style.color = "var(--focus)"; document.body.append(p); const focus = getComputedStyle(p).color; p.remove();
-					return [document.activeElement === t, getComputedStyle(t).outlineStyle, getComputedStyle(q(".operator-composer-box")).boxShadow.startsWith(focus)].join(" "); })(q(".operator-composer textarea")),
+					return [document.activeElement === t, getComputedStyle(t).outlineStyle, getComputedStyle(q(".operator-composer-box")).borderTopColor === focus].join(" "); })(q(".operator-composer textarea")),
 				measure: { menu: box("#operator-composer-command-menu"), h3: box("#operator-composer-command-menu h3"), row: box("#operator-composer-command-menu button"),
 					at: box(".operator-composer-at"), slash: box(".operator-composer-slash"), command: box(".operator-composer-command"), send: box(".operator-composer-send") },
 				small: innerWidth < 900 ? all(".operator-composer-at, .operator-composer-slash, #operator-composer-command-menu button, .operator-composer-command-remove, .operator-composer-send")
@@ -1419,27 +1419,11 @@ try {
 				corners: all(".session-ask-row > .session-body").map(b => getComputedStyle(b).borderRadius), waiting: cs(".session-ask-pointer")?.color ?? null,
 				clear: q(".session-clear")?.textContent ?? null, state: q(".session-heading-state")?.textContent ?? null, ring: q(".session-ctx-ring")?.textContent ?? null,
 				arc: q(".session-ctx-arc")?.getAttribute("stroke-dasharray") ?? null, bar: n(r(".session-heading").height), bar_shown: !!q(".session-ctx-ring")?.getClientRects().length }; })()`;
-		// X12 (screens 01/13): one pill row, no toolbar. Desktop `.cbx` 656x46; phone `.pcmp` a 40 px + circle, the 40 px pill
-		// from x 58, a 30 px send ending at 376. Negative control: the old two-row box fails `pill` (102 px, field over footer).
-		const pill = `(() => { const q = s => document.querySelector(s), r = s => q(s).getBoundingClientRect(), cs = s => getComputedStyle(q(s)), n = Math.round;
-			const b = r(".operator-composer-box"), t = r(".operator-composer textarea"), a = q(".operator-composer-attach"), s = q(".operator-composer-send"), sc = getComputedStyle(s);
-			const circle = e => { const c = getComputedStyle(e), x = e.getBoundingClientRect(), p = parseFloat(c.paddingLeft); return [n(x.left + p), n(x.right - p), n(x.height - 2 * p), c.backgroundColor].join(" "); };
-			return innerWidth >= 900 ? [n(b.width) + "x" + n(b.height), cs(".operator-composer-box").borderRadius, cs(".operator-composer-box").backgroundColor, cs(".operator-composer-box").boxShadow,
-				n(a.getBoundingClientRect().width), cs(".operator-composer textarea").fontSize, n(s.getBoundingClientRect().width), sc.backgroundColor, q(".operator-composer textarea").placeholder].join(" | ")
-				: [circle(a), n(t.left) + "-" + n(b.right) + "x" + n(b.height), getComputedStyle(q(".operator-composer-box"), "::before").boxShadow, circle(s), n(a.getBoundingClientRect().height), n(s.getBoundingClientRect().height)].join(" | "); })()`;
-		const pills = {
-			desktop: "656x46 | 23px | rgb(40, 40, 43) | rgba(255, 255, 255, 0.08) 0px 0px 0px 1px inset | 28 | 14px | 32 | rgba(255, 255, 255, 0.11) | Message Operator",
-			phone: "10 50 40 rgba(255, 255, 255, 0.11) | 58-380x40 | rgba(255, 255, 255, 0.08) 0px 0px 0px 1px inset | 346 376 30 rgba(255, 255, 255, 0.11) | 44 | 44",
-		};
 		const openSteps: Step = [`document.querySelector(".session-steps > .session-tools").click()`, `!!document.querySelector(".session-steps-open")`];
 		for (const [name, width, height, open] of [["answered-desktop", 1440, 900, false], ["answered-phone", 390, 844, false], ["open-desktop", 1440, 900, true], ["open-phone", 390, 844, true]] as const) {
 			appleChat(open);
 			await capture(`apple-v2-chat-${name}-dark-${width}x${height}`, transcript, width, height, "dark", open ? ".session-ask-row" : ".session-clear", "bottom", open && width > 900 ? [openSteps] : []);
-			// Screens 00/07: with the dock open on desktop, its own-answer row is the bottom row and the empty composer steps aside.
-			const hidden = open && width > 900, want = hidden ? "hidden" : pills[width > 900 ? "desktop" : "phone"];
-			const got = hidden ? await evaluate(`document.querySelector(".operator-composer-box").getClientRects().length ? "shown" : "hidden"`) : await evaluate(pill);
-			if (got !== want) throw new Error(`apple-v2-chat-${name}: composer pill ${JSON.stringify(got)} (want ${JSON.stringify(want)})`);
-			Object.assign(shots.at(-1)!, { chat: await evaluate(look), pill: got });
+			Object.assign(shots.at(-1)!, { chat: await evaluate(look) });
 		}
 		if (posts.length) throw new Error(`apple-v2-chat sent ${posts.join(", ")}: the chat only reads`);
 	}

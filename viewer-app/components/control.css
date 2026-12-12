@@ -136,50 +136,38 @@
 .overview-services { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0 0 16px; }
 .overview-services-line { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 899px) {
- /* Screen 13 `.pcmp`: a 40 px + circle, then the 40 px Message pill (drawn by ::before) holding the field, @, /, ⋯ and
-    the 30 px send. Buttons keep 44 px targets: the circles are their content box (background-clip), the -2 px margins
-    keep the row 40 px. Options is desktop-only (the file name is in the top bar's ⋯ sheet). Sides are 10 px. */
- .operator-composer { padding-left: 10px; padding-right: 10px; border-top: 0; }
- .operator-composer-box { position: relative; isolation: isolate; align-items: flex-end; gap: 2px; padding-right: 2px; }
- .operator-composer-box::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: 20px; box-shadow: inset 0 0 0 1px var(--border); }
- .operator-composer-box:has(.operator-composer-attach)::before { left: 48px; }
- .operator-composer-box:focus-within::before { box-shadow: inset 0 0 0 1px var(--focus); }
- /* The box now positions the menus: they span it, as they spanned the section's content box before. */
- .operator-composer-command-menu, .operator-composer-skills { left: 0; right: 0; }
+ /* Design frames 6 and 10: a rounded card, the full-width field over attach, / and ⋯, send at the row's end. Options
+    is desktop-only (the file name is in the top bar's ⋯ sheet). Sides are 10 px, inside the transcript's 14. */
+ .operator-composer { padding-left: 10px; padding-right: 10px; }
+ .operator-composer-box { flex-direction: column; align-items: stretch; gap: 2px; padding: 8px 6px 6px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; }
+ .operator-composer-box:focus-within { border-color: var(--focus); }
+ .operator-composer-footer { display: flex; align-items: center; gap: 2px; min-width: 0; }
+ .operator-composer-footer > .operator-composer-more, .operator-composer-footer > .operator-composer-send { margin-left: auto; }
+ .operator-composer-more + .operator-composer-send { margin-left: 0; }
  .operator-composer-options { display: none; }
- .operator-composer-attach, .operator-composer-send, .operator-composer-more > summary, .operator-composer-at, .operator-composer-slash { width: 44px; height: 44px; margin: -2px -4px; background-clip: content-box; }
- .operator-composer-attach { order: -1; margin: -2px 4px -2px -2px; padding: 2px; background-color: var(--fill2); }
- .operator-composer-attach svg { width: 20px; height: 20px; stroke-width: 2; }
- .operator-composer-at, .operator-composer-slash { color: var(--dim); }
- .operator-composer-send { margin-right: -5px; padding: 7px; background-color: var(--blue); color: var(--on-accent); }
- .operator-composer-send:disabled { background-color: var(--fill2); color: var(--dim); opacity: 1; }
- .operator-composer-send svg { width: 15px; height: 15px; stroke-width: 2.4; }
- .operator-composer textarea { min-height: 40px; padding: 9px 4px 9px 14px; background: none; border: 0; border-radius: 0; font-size: 16px; line-height: 22px; }
- .operator-composer textarea::placeholder { color: var(--dim); }
+ .operator-composer-attach, .operator-composer-send, .operator-composer-more > summary { width: 44px; height: 44px; }
+ .operator-composer textarea { min-height: 44px; padding: 11px 8px 11px 0; background: none; border: 0; border-radius: 0; font-size: 16px; line-height: 22px; }
  /* The status and file name live in the top bar (dot and ⋯ sheet); only a failure or an unready session speaks here. */
  .operator-composer-delivery:not(.operator-composer-failed) { display: none; }
 }
 @media (min-width: 900px) {
  /* Apple v2 `.col`: the transcript's 720 px column with 32 px sides, so the box is at most 656 px and centred. */
- .operator-composer { padding: 12px max(32px, calc((100% - 656px) / 2)) 16px; border-top: 0; }
+ .operator-composer { padding: 12px max(32px, calc((100% - 656px) / 2)) 16px; }
  .operator-composer > * { max-width: none; }
- /* Screen 01 `.cbx`: one 46 px pill of +, the field, the `@ job`/`/ command` hints, ⋯ and the round send; no toolbar row. */
- .operator-composer-box { align-items: center; min-height: 46px; padding: 6px 7px 6px 10px; background: var(--surface); border: 0; border-radius: 23px; box-shadow: inset 0 0 0 1px var(--border); }
- .operator-composer-box:focus-within { box-shadow: inset 0 0 0 1px var(--focus); }
- .operator-composer-box textarea { min-height: 18px; padding: 0 0 0 4px; background: none; border: 0; border-radius: 0; font-size: 14px; line-height: 18px; }
- .operator-composer-box textarea::placeholder { color: var(--dim); }
- .operator-composer-options { display: none; }
- .operator-composer-attach { order: -1; width: 28px; height: 28px; }
- .operator-composer-attach svg { stroke-width: 1.7; }
- .operator-composer-send, .operator-composer-more > summary { width: 32px; height: 32px; }
- .operator-composer-send { background: var(--blue); color: var(--on-accent); }
- .operator-composer-send:disabled { background: var(--fill2); color: var(--dim); opacity: 1; }
- .operator-composer-send svg { width: 16px; height: 16px; stroke-width: 2.2; }
+ /* Chat v2: one rounded box, the field over a footer of attach, Options and (right) ⋯ and the round send. */
+ .operator-composer-box { flex-direction: column; align-items: stretch; gap: 12px; padding: 14px 12px 10px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; }
+ .operator-composer-box:focus-within { border-color: var(--focus); }
+ .operator-composer-box textarea { min-height: 20px; padding: 0; background: none; border: 0; border-radius: 10px; }
+ .operator-composer-footer { display: flex; align-items: center; gap: 4px; min-width: 0; }
+ .operator-composer-footer > .operator-composer-more { margin-left: auto; }
+ .operator-composer-footer > .operator-composer-send { margin-left: auto; }
+ .operator-composer-more + .operator-composer-send { margin-left: 0; }
+ .operator-composer-options > summary { border: 0; background: none; color: var(--muted); }
  /* Frame 4: the menu and typed lists from the box's left edge, 534 px; 36 px rows, details in a column 250 px in. */
  .operator-composer-command-menu, .operator-composer-skills { left: max(32px, calc((100% - 656px) / 2)); right: auto; width: min(534px, calc(100% - 64px)); }
  .operator-composer-command-menu button, .operator-composer-skills > li { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; min-height: 36px; padding: 0 10px; }
  .operator-composer-command-menu code, .operator-composer-skills > li > span { flex: 0 0 230px; }
- .operator-composer-at, .operator-composer-slash { width: auto; height: 28px; padding: 0 4px; font-size: 14px; color: var(--dim); opacity: 0.75; }
+ .operator-composer-at, .operator-composer-slash { width: auto; height: 28px; padding: 0 8px; border: 1px solid var(--border); font-size: 12.5px; color: var(--muted); }
  .operator-composer-chip-label { display: inline; white-space: pre; }
  .decision-card-options { grid-template-columns: repeat(2,minmax(0,1fr)); }
  .decision-card-question h2 { font-size: 26px; line-height: 1.3; max-width: 760px; }
