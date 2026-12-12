@@ -16,7 +16,7 @@ const WIDE = "(min-width: 900px)";
 const wide = () => typeof matchMedia === "function" ? matchMedia(WIDE).matches : true;
 const contextLines = (ask: AwaitingDetail) => ask.context?.split("\n").map(line => line.replace(/^\s*(?:[-*•]\s+)?/, "").trim()).filter(Boolean) ?? [];
 /** The design's title and muted description, from the one recorded question: the sentence that asks, the rest below. */
-export function splitQuestion(text: string): {title: string; description: string} {
+function splitQuestion(text: string): {title: string; description: string} {
  const parts = text.trim().split(/(?<=[.?!])\s+(?=[A-Z0-9“"‘'`(])/);
  const at = Math.max(0, parts.findIndex(part => part.endsWith("?")));
  return {title: parts[at]!, description: parts.filter((_, i) => i !== at).join(" ")};

@@ -451,7 +451,7 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
   as a bottom sheet (below), whose Conversations and Context rows open those drawers. Escape or a tap outside
   closes it, Escape returns focus to ⊙. The composer is design 13's row — a 40 px + circle, then a 40 px pill of the auto-growing 16 px field, ⋯ steer/abort
   while busy and the 30 px round send, all 44 px targets; the + shows attach, `@ job` and `/ command` in the pill, and
-  Options is desktop-only. From 900 px it is design 07's one 46 px pill (+, the field, the `@ job`/`/ command` hints, send). Only the transcript scrolls; the shell follows
+  Options is hidden at every width (the session file is the ⊙ Session menu's Transcript row). From 900 px it is design 07's one 46 px pill (+, the field, the `@ job`/`/ command` hints, send). Only the transcript scrolls; the shell follows
   `visualViewport` so the composer sits above the on-screen
   keyboard, and a reader scrolled up keeps their place while a new message raises **Jump to latest**. Measured in
   headless Chrome (`tests/fixtures/sessions-chat-v2-browser.ts --stage pr5` fails on a page scroll, a target under
@@ -1057,7 +1057,7 @@ while no reply frame has arrived on an open stream (a quick tunnel, a lost strea
 each cleared reply. The reply line goes once the recorded reply carries the same text, and the block once the session is idle. The file
 picker and *Tool calls N* sit in the ⊙ Session menu. The composer is
 one rounded box at 900 px and up: the field over the paperclip (disabled, its title saying why, while the session
-takes no attachments), `Options ▾` (the session file) and the round send; below 900 px one row. The chat offers no
+takes no attachments) and the round send (no `Options ▾`: the session file is the Session menu's Transcript row); below 900 px one row. The chat offers no
 quick-reply chips for an open ask (cp-dashboard-no-ask-chips-lkq9): its row reads "Waiting for you" and
 its options answer only on the question dock, which sends `{kind:"answer", ask_id, label}`, holds until the journal
 closes the ask, and re-enables on a failure (`components/Answering.tsx`). The client never generates a suggestion.

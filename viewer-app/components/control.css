@@ -141,7 +141,8 @@
 .overview-services-line { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 899px) {
  /* Design 13 `.pcmp`: a 40 px + circle, then a 40 px `Message` pill holding the field and send; the + shows attach,
-    @ job and / command in the pill. Options is desktop-only (the file is in the top bar's ⋯ sheet). Sides are 10 px. */
+    @ job and / command in the pill. Options is hidden at every width: its session file is the ⊙ Session menu's
+    Transcript row. Sides are 10 px. */
  .operator-composer { padding-left: 10px; padding-right: 10px; }
  .operator-composer-row { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
  /* 44 px targets drawn at the design's 40 px (+) and 30 px (send): a transparent border outside the fill. */
@@ -168,6 +169,8 @@
  /* The hints follow the placeholder as in the design; the field grows with its text, send stays at the end. */
  .operator-composer-box .operator-composer-field { flex: 0 1 auto; }
  .operator-composer-box textarea { field-sizing: content; min-width: 40px; }
+ /* Without field-sizing the textarea keeps its fixed cols width; the field fills the pill instead. */
+ @supports not (field-sizing: content) { .operator-composer-box .operator-composer-field { flex: 1 1 auto; } }
  .operator-composer-box .operator-composer-send { margin-left: auto; }
  .operator-composer-options { display: none; }
  .operator-composer-attach { order: -1; width: 28px; height: 28px; }
