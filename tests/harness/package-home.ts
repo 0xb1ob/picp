@@ -66,7 +66,7 @@ export interface PackageBench {
 	post: CommandPost;
 	provider: MockProvider;
 	agentDir: AgentDir;
-	job(slug: string, kind?: "ship" | "research", delivery?: "local" | "pr" | "pipeline" | "answer"): Promise<string>;
+	job(slug: string, kind?: "ship" | "research", delivery?: "local" | "pr" | "pipeline" | "answer" | "board"): Promise<string>;
 	script(name: string, steps: ScriptStep[]): string;
 	events(jobId: string, type: string): Array<Record<string, unknown>>;
 }
