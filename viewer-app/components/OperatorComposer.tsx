@@ -9,8 +9,8 @@ import { StartSession } from "./StartSession.tsx";
 import { restartInFlight } from "../restart-control.ts";
 import { composerMentions, matchSkills, mentionAt, type SkillCatalog } from "../skills.ts";
 
-/** The composer's placeholder (chat v2): short enough for the one-row box at 390px, even with the busy ⋯ button. */
-export const COMPOSER_PLACEHOLDER = "Message Operator…";
+/** The composer's placeholder (Apple v2 `.cbx .ph`): short enough for the 390px pill, even with the busy ⋯ button. */
+export const COMPOSER_PLACEHOLDER = "Message Operator";
 /** Uploads finish sequentially; failed/unfinished attachments must be removed or resolved before send. */
 type Attachment = {key: number; name: string; bytes: number; text: boolean; state: "uploading" | "ready" | "failed"; id?: string; reason?: string};
 type Picked = {name: string; type: string; size: number};
@@ -44,8 +44,8 @@ function WorkingLine({status}: {status: ControlView["status"]}) {
  return line && <p class="operator-working" role="status"><span class="operator-working-dots" aria-hidden="true"><span/><span/><span/></span><span class="operator-working-what">{line.what}</span>{line.clock && <span class="operator-working-clock" aria-hidden="true">{line.clock}</span>}</p>;
 }
 /**
- * The Full transcript's composer, into the running operator session. One rounded box (chat v2): the growing textarea
- * over attach, Options, busy ⋯ (steer, confirm-tap abort) and send; one row below 900 px. Up to 8 attachments.
+ * The Full transcript's composer, into the running operator session. One pill row (Apple v2 `.cbx`/`.pcmp`): +
+ * (attach), the growing textarea, `@ job`/`/ command`, busy ⋯ (steer, confirm-tap abort) and send. Up to 8 attachments.
  */
 export function OperatorComposer({control, draft, reference, chat, working = true}: {control:ControlView; draft?:string; reference?:string; chat?:ComposerMenuContext | null; working?:boolean}) {
  // A reference link (composerHref) keeps saved text: its draft is only a suggestion for an empty composer.
@@ -269,8 +269,8 @@ export function OperatorComposer({control, draft, reference, chat, working = tru
      if (e.key !== "Enter" || e.shiftKey) return; e.preventDefault(); send(busy ? busyDeliver : undefined); }}/>
    </div>
    <div class="operator-composer-footer">
-   {/* The paperclip always leads the footer; disabled, its title says why it cannot attach now. */}
-   {control.upload && <button type="button" class="operator-composer-attach" aria-label="Attach files or images" title={upload ? "Attach files or images (or paste/drop)" : status.running ? "This session does not take attachments (⋮ → Restart session)" : "Attachments need a running session"} disabled={sending || !upload} onClick={() => picker.current?.click()}><Icon name="attach"/><Icon name="plus" size={18}/></button>}
+   {/* The + (attach) always leads the footer; disabled, its title says why it cannot attach now. */}
+   {control.upload && <button type="button" class="operator-composer-attach" aria-label="Attach files or images" title={upload ? "Attach files or images (or paste/drop)" : status.running ? "This session does not take attachments (⋮ → Restart session)" : "Attachments need a running session"} disabled={sending || !upload} onClick={() => picker.current?.click()}><Icon name="plus" size={18}/></button>}
    {upload && <input ref={picker} type="file" accept={controlFiles(status) ? "image/*,.txt,.md,.html,.json" : "image/*"} multiple hidden onChange={e => { const input = e.currentTarget; attach([...(input.files ?? [])]); input.value = ""; }}/>}
    {chat && <ComposerMenu context={chat} disabled={sending} target={command?.name === "stop" && !command.sending} onCommand={run} onRefer={ref => { pin(ref); field.current?.focus(); }}
     onTarget={job => { setCommand(current => current && {...current, job, error: undefined}); field.current?.focus(); }}/>}

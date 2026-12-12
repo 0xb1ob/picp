@@ -91,15 +91,14 @@ test("P19-kbd-css: the served page and stylesheet pin the phone shell, stop page
 	assert.doesNotMatch(css, /operator-composer-field>\.operator-composer-attach/, "the attach icon is never positioned over the field");
 	assert.match(css, /\.operator-composer textarea\{[^}]*padding:10px 12px;/, "the field keeps its own padding only");
 
-	// Full match S1 (design frames 6, 10) supersedes Chat v2's single phone row: the field has the card's top row,
-	// over a footer of 44 px targets with send at its end; Options stays desktop-only and the field stays 16 px.
+	// Apple v2 X12 (screen 13 `.pcmp`) supersedes Full match S1's field-over-footer card: one row of the + circle and the
+	// Message pill (field, @, /, ⋯, send); every button keeps a 44 px target, Options stays desktop-only, the field 16 px.
 	assert.match(css, /\.operator-composer-box\{display:flex;align-items:flex-end;/, "the box is a flex container");
-	assert.match(phone, /\.operator-composer-box\{flex-direction:column;align-items:stretch;/, "the field over the footer");
-	assert.match(phone, /\.operator-composer-footer\{display:flex;align-items:center;/, "the footer is its own row");
-	assert.match(phone, /\.operator-composer-footer>\.operator-composer-more,\.operator-composer-footer>\.operator-composer-send\{margin-left:auto\}/, "send stays at the row's end");
+	assert.match(phone, /\.operator-composer-box\{position:relative;isolation:isolate;align-items:flex-end;/, "one pill row");
+	assert.doesNotMatch(phone, /\.operator-composer-footer\{/, "the footer's buttons stay in the pill row");
 	assert.match(phone, /\.operator-composer-options\{display:none\}/, "Options is desktop-only");
-	assert.match(phone, /\.operator-composer-attach,\.operator-composer-send,\.operator-composer-more>summary\{width:44px;height:44px\}/);
-	assert.match(phone, /\.operator-composer textarea\{min-height:44px;[^}]*font-size:16px;/, "a 16 px field");
+	assert.match(phone, /\.operator-composer-attach,\.operator-composer-send,\.operator-composer-more>summary,\.operator-composer-at,\.operator-composer-slash\{width:44px;height:44px;/, "44 px targets");
+	assert.match(phone, /\.operator-composer textarea\{min-height:40px;[^}]*font-size:16px;/, "a 16 px field");
 	assert.match(css, /\.session-bar-id\{position:relative;flex:1;align-self:stretch;/, "the bar's name column");
 	assert.match(css, /\.session-bar-icon\{position:relative;width:44px;height:44px;/, "back is 44 px");
 	assert.match(css, /\.session-menu-sheet>summary\{width:44px;height:44px;/, "the ⊙ Session menu is 44 px");

@@ -994,7 +994,7 @@ test("P17-composer: open asks render no decisions panel in the chat; it sends, s
 	assert.deepEqual([[404, 401, 403].includes(tab.requests.find((r) => r.path === "/api/devices/notices")?.status ?? 0), tab.$(".device-notices")?.outerHTML], [true, undefined], "off: no notices");
 
 	const field = await tab.find("textarea");
-	assert.deepEqual([field.getAttribute("aria-label"), field.getAttribute("placeholder")], ["Message to the operator session", "Message Operator…"]);
+	assert.deepEqual([field.getAttribute("aria-label"), field.getAttribute("placeholder")], ["Message to the operator session", "Message Operator"]);
 	assert.match(field.outerHTML, /maxlength="16000"/i);
 	assert.equal(tab.$(".operator-composer-more")?.outerHTML, undefined, "no steer or abort while idle");
 	assert.equal(tab.$(".operator-composer-options p")?.textContent, "Delivers to the running session operator-session.jsonl");

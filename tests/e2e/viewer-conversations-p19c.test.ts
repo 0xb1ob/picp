@@ -176,7 +176,7 @@ test("P19-composer-keys: Enter sends (a follow-up while busy), Ctrl+Enter too; S
 	let tab = await d.open(OPERATOR);
 	await tab.find(".operator-composer-send", (b) => b.getAttribute("aria-label") === "Send after this turn");
 	const placeholder = field(tab).getAttribute("placeholder")!;
-	assert.deepEqual([placeholder, field(tab).getAttribute("title"), field(tab).getAttribute("rows")], ["Message Operator…", "Enter sends · Shift+Enter for a new line", "1"]);
+	assert.deepEqual([placeholder, field(tab).getAttribute("title"), field(tab).getAttribute("rows")], ["Message Operator", "Enter sends · Shift+Enter for a new line", "1"]);
 	assert.ok(placeholder.length <= 26, "the placeholder fits the one-row box at 390px");
 	const sent = async (n: number) => pick(await posted(tab, n), ["kind", "text", "deliver"]);
 	tab.type(field(tab), "ship it");
@@ -264,7 +264,7 @@ test("P19-composer-footer: attach and a closed Options naming the session file s
 	assert.equal(options.querySelector("summary")?.getAttribute("aria-label"), "Message options");
 	assert.match(options.querySelector("summary")?.textContent ?? "", /^Options ▾/);
 	assert.match(options.textContent ?? "", /operator-session\.jsonl/);
-	assert.deepEqual([tab.$(".operator-composer-state")?.textContent, tab.$(".operator-composer-state code") === null, field(tab).getAttribute("placeholder")], ["Ready", true, "Message Operator…"]);
+	assert.deepEqual([tab.$(".operator-composer-state")?.textContent, tab.$(".operator-composer-state code") === null, field(tab).getAttribute("placeholder")], ["Ready", true, "Message Operator"]);
 	assert.equal(tab.$('select[aria-label="Thread"]') === null && tab.$(".thread-pill") === null, true, "no thread picker (#588)");
 	write(controlConfigFile(d.stateDir), '{"enabled": false}');
 	tab = await tab.reopen();
