@@ -120,7 +120,7 @@ test("FG-1: the Fleet groups each job by recorded state, in order, with counts, 
 	const desk = await d.open("#sessions?view=parent");
 	await desk.find(".session-sidebar .fleet-group");
 	assert.deepEqual(shown(desk, ".session-sidebar"), CATEGORY_DOM, "desktop sidebar");
-	assert.deepEqual(desk.$$(".session-sidebar h2").map((h) => h.textContent), ["Fleet · 1 live"], "the Fleet heading is unchanged");
+	assert.deepEqual(desk.$$(".session-sidebar h2").map((h) => h.textContent), ["Fleet1 running"], "the Fleet heading is unchanged");
 	assert.equal(desk.$$(".session-sidebar .session-stuck-reason").length, 1, "only the stuck row carries a reason");
 
 	const phone = await d.open("#sessions?view=you&transcript=1");

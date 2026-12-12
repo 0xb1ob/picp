@@ -326,7 +326,7 @@ test("P19-sessions-render: the operator helper, project and bridge chips, the �
 	assert.doesNotMatch(full.$(".session-heading")?.textContent ?? "", /entry for entry|Full transcript/);
 
 	const fleet = await d.open("#sessions?view=workers&id=cp-run");
-	await fleet.waitText(/Fleet · 2 live/);
+	await fleet.waitText(/Fleet2 running/);
 	assert.ok(fleet.$(".session-dot-working") && fleet.$(".session-dot-held") && !fleet.$(".session-dot-waiting"), "audit P2 #14: held-idle is live; a running worker shows its run phase");
 	assert.ok(fleet.$$("small.session-model").some((s) => s.textContent === "m · working"), "S8: the short model with the observed run phase");
 	assert.doesNotMatch(fleet.text(), /waiting · m/);

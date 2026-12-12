@@ -813,7 +813,7 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 	assert.ok(await alerted.find('.shell-main .shell-more-dot[aria-label="Version alert"]'), "a version alert dots the menu");
 	assert.doesNotMatch(alerted.text(), /Restart session/);
 
-	// Served CSS: a 44px ⋮ and an in-viewport themed panel; a hairline 48px desktop row, contents-only below 900px.
+	// Served CSS: a 44px ⋮ and an in-viewport themed panel; a hairline 54px desktop row (Apple v2 `.tb`), contents-only below 900px.
 	assert.match(v.rule(".shell-more>summary"), /^width:44px;height:44px;/);
 	assert.match(v.rule(".shell-more-panel"), /max-width:calc\(100vw - 16px\);.*background:var\(--surface\)/);
 	assert.equal(v.css.filter((r) => /\.shell-more(?![\w-])/.test(r.selector) && /overflow:hidden/.test(r.body)).length, 0, "no rule can clip the open panel");
@@ -822,9 +822,9 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 	assert.equal(v.rule(".page-header-back,.page-header-detail,.page-header-end,.page-header-fallback"), "display:none");
 	assert.equal(v.css.filter((r) => r.selector.includes(".shell-main:has(>.page-header-fallback)") && r.media !== WIDE).length, 0, "the fallback column is desktop-only");
 	const row = v.rule(".page-header", WIDE);
-	assert.match(row, /height:48px;.*border-bottom:1px solid var\(--border\)/);
+	assert.match(row, /height:54px;.*border-bottom:1px solid var\(--border\)/);
 	assert.doesNotMatch(row, /background|position|z-index|margin/, "on the page surface, in flow");
-	assert.match(v.rule(".shell .page-header>:is(h1,p)", WIDE), /font-size:20px;font-weight:600;.*text-overflow:ellipsis/);
+	assert.match(v.rule(".shell .page-header>:is(h1,p)", WIDE), /font-size:15px;font-weight:600;.*text-overflow:ellipsis/);
 	assert.equal(v.rule(".shell-main", WIDE), "min-width:0;padding:0 32px 48px");
 	assert.equal(v.rule(".shell-main:has(.page-header:not(.page-header-fallback))>.page-header-fallback", WIDE), "display:none");
 	assert.match(v.rule(".shell", WIDE), /--page-header-gap: 24px/);

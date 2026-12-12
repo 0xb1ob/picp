@@ -15,7 +15,7 @@ import "./session-menu.css";
  * Notifications switch, Versions and Restart. A 292 px popover with a Versions panel beside it; `sheet` is the phone's
  * bottom sheet with Versions as its second page. `session` rows and Restart stay in the DOM while closed, as the ⋯ sheet's did.
  */
-export function SessionMenu({sheet = false, session}: {sheet?: boolean; session?: ComponentChildren}) {
+export function SessionMenu({sheet = false, session, delivers = null}: {sheet?: boolean; session?: ComponentChildren; delivers?: string | null}) {
  const {control, version = {view: null, error: null}, updatedAt = null} = useContext(ShellContext);
  const menu = useRef<HTMLDetailsElement>(null);
  const [open,setOpen] = useState(false);
@@ -51,8 +51,10 @@ export function SessionMenu({sheet = false, session}: {sheet?: boolean; session?
     {versionsPage ? <button type="button" class="session-menu-back" onClick={() => setVersions(false)}><Icon name="back" size={20}/>Session</button>
      : <button type="button" class="session-menu-done" onClick={close}>Done</button>}
     <b>{versionsPage ? "Versions" : "Session"}</b><span aria-hidden="true"/></div></>}
-   {versionsPage ? <VersionsPanel state={version}/> : <>
+   {versionsPage ? <VersionsPanel state={version} control={control}/> : <>
     {session && <div class="session-menu-group">{!sheet && <span class="session-menu-cap">Session</span>}{session}</div>}
+    {/* The phone composer has no Options, so its destination file is named here (the desktop keeps Options). */}
+    {sheet && delivers && <p class="session-menu-status session-menu-delivers">Delivers to the running session <code>{delivers}</code></p>}
     {open && <>
      <div class="session-menu-group">
       <button type="button" class="session-menu-row" onClick={() => globalThis.location?.reload()}><Icon name="restart" size={15}/><span>Refresh now</span>{updatedAt && <span class="session-menu-r">{time(updatedAt)}</span>}</button>
@@ -71,6 +73,6 @@ export function SessionMenu({sheet = false, session}: {sheet?: boolean; session?
     {control && restartShown(control) && <div class="session-menu-group session-menu-restart"><RestartSession key={String(open)} control={control} icon={<Icon name="restart" size={15}/>}/></div>}
    </>}
   </div>
-  {open && versions && !sheet && <section class="session-menu-versions" aria-label="Versions"><h3>Versions</h3><VersionsPanel state={version}/></section>}
+  {open && versions && !sheet && <section class="session-menu-versions" aria-label="Versions"><h3>Versions</h3><VersionsPanel state={version} control={control}/></section>}
  </details></>;
 }

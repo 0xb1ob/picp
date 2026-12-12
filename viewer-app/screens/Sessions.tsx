@@ -133,10 +133,12 @@ function ProjectRows({names,selection,filterable,you}: {names:readonly string[];
  const label=!selection ? "All projects" : "project" in selection ? selection.project : "Untagged";
  return <>
   <button type="button" class="project-rows-head" aria-expanded={!collapsed} aria-controls={id} aria-label={`Project filter: ${label}`} title={label} onClick={()=>fold(!collapsed)}>
-   <span aria-hidden="true">#</span><span class="project-rows-name">{label}</span><span class="project-rows-chevron" aria-hidden="true">{collapsed ? "▸" : "▾"}</span></button>
+   <span class="project-rows-chevron" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>Projects
+   {/* Apple v2 `.sec`: an open list on All names nothing; folded or filtered, the header keeps the filter in view. */}
+   {(collapsed || selection) && <span class="project-rows-name">{label}</span>}</button>
   <ul id={id} class="project-rows" aria-label="Projects" hidden={collapsed}>{values.map(v=><li key={v || "all"}>
   <a href={rowHash(filterable ? location.hash : you,v)} onClick={e=>{if(filterable) pickRow(e,v); if(plainClick(e) && narrow()) fold(true);}} class="project-row" aria-current={filterable && v === current ? "page" : undefined} title={v || "All projects"}>
-   <span aria-hidden="true">#</span><span class="project-row-name">{v || "All projects"}</span></a></li>)}</ul>
+   <span aria-hidden="true">#</span><span class="project-row-name">{v || "All projects"}</span>{filterable && v === current && <Icon name="check" size={13}/>}</a></li>)}</ul>
  </>;
 }
 
@@ -434,7 +436,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const projectRows=(you:string)=><ProjectRows names={data.projects ?? []} selection={selection} filterable={filterable} you={you}/>;
  /** Chats: the sidebar from 900 px (the nav draws Operator) and the phone drawer, whose href keeps the selection. */
  const chats=(you:string,operator=true)=><><section aria-label="Operator">{operator && row(you,"Operator",history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),data.selected === "you",{avatar:"OP",at:last?.at,context:preview ? null : data.operator_context,preview:!!preview})}{projectRows(you)}</section>
-  <section><h2>Fleet · {data.workers.filter(countedLive).length} live</h2>{row(sessionHref("parent"),"CP parent",`${modelText(data.parent.context ?? {})} · ${data.parent.live ? "recent activity" : "no recent activity"}`,data.selected === "parent",{avatar:"CP",phase:data.parent.live ? "working" : "unknown",at:data.parent.last_activity,context:data.parent.context})}<FleetGroups workers={data.workers} done={data.done_workers ?? []} selected={data.selected === "workers" ? data.session_id : null} row={(w,note,href)=>row(href ?? sessionHref("workers",w.id),w.id,`${modelText({model:w.context?.model ?? w.model,thinking:w.thinking})} · ${workerPhase(w)}`,data.session_id === w.id,
+  <section><h2>Fleet<span>{data.workers.filter(countedLive).length} running</span></h2>{row(sessionHref("parent"),"CP parent",`${modelText(data.parent.context ?? {})} · ${data.parent.live ? "recent activity" : "no recent activity"}`,data.selected === "parent",{avatar:"CP",phase:data.parent.live ? "working" : "unknown",at:data.parent.last_activity,context:data.parent.context})}<FleetGroups workers={data.workers} done={data.done_workers ?? []} selected={data.selected === "workers" ? data.session_id : null} row={(w,note,href)=>row(href ?? sessionHref("workers",w.id),w.id,`${modelText({model:w.context?.model ?? w.model,thinking:w.thinking})} · ${workerPhase(w)}`,data.session_id === w.id,
    {phase:workerDot(w),at:w.last_activity,context:w.context,role:w.worker_role ?? null,note})}/>
    {!data.workers.length && !data.done_workers?.length && <p>No workers</p>}</section></>;
  const workspace=useWorkspaceSurfaces(filterable,selection,{session:data.operator_session ?? null,current:!history,live:data.workers.filter(countedLive),chats});
@@ -456,7 +458,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   </aside>
   {shell.resizer?.(248)}
   <div class="session-panel">
-   <SessionBar data={data} context={context} state={state} conversations={workspace.conversations} menu={<SessionMenu sheet session={sessionRows()}/>} back={withList(location.hash)} name={name}
+   <SessionBar data={data} context={context} state={state} conversations={workspace.conversations} menu={<SessionMenu sheet session={sessionRows()} delivers={filterable && !history && control?.status && !("error" in control.status) && control.status.running ? control.status.session_file : null}/>} back={withList(location.hash)} name={name}
     about={worker && <button type="button" class="session-bar-icon session-about-info" aria-haspopup="dialog" aria-label="About this job" title="About this job" onClick={()=>setAbout("sheet")}><Icon name="info"/></button>}/>
    {/* One compact row: identity and actions from 900 px; on a phone the live/ask strip and the same actions. */}
    <header class="session-heading">{data.selected !== "workers" ? <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>

@@ -604,7 +604,7 @@ test("P19-chat-chats: the Operator preview is the newest loaded message of the l
 	// The ⊙ Session sheet (design screen 20) holds session rows only; the chat list owns every stream.
 	assert.ok(tab.$("header.session-bar details.session-menu-sheet"), "the phone bar has the ⊙ Session sheet");
 	assert.deepEqual(["view=you", "view=parent", "view=workers"].map((v) => tab.$$(".session-sidebar-chats a").some((a) => a.getAttribute("href")?.includes(v))), [true, true, true], "the chat list links every stream");
-	assert.match(tab.$(".session-sidebar section:last-child h2")?.textContent ?? "", /^Fleet · 1 live$/, "a held-idle worker still counts as live");
+	assert.match(tab.$(".session-sidebar section:last-child h2")?.textContent ?? "", /^Fleet1 running$/, "a held-idle worker still counts as live");
 	assert.equal(tab.$(".session-choice-nested strong")?.getAttribute("title"), "cp-idle", "workers nest under CP parent, full id in the title");
 	d.append(stamped(local(15, 11), { role: "user", content: [{ type: "text", text: "ship it" }] }));
 	tab.refresh();

@@ -393,7 +393,7 @@ test("M3-context-phone: the context sheet and the Conversations drawer are modal
 	assert.deepEqual(texts(tab, ".workspace-sessions .session-choice strong"), ["Operator", "CP parent", "cp-live-t7ah", "cp-other"], "current session, then the Fleet by group");
 	assert.deepEqual([!!tab.$(".workspace-sessions-head h2"), !!tab.$(".workspace-sessions-head .shell-rail-search"), tab.$$('.workspace-sessions nav[aria-label="Drawer primary"] a').map((a) => a.getAttribute("href"))],
 		[false, true, ["#sessions", "#jobs", "#more"]], "Full match S1: the rail's chrome replaces the Conversations title row");
-	assert.deepEqual(texts(tab, ".workspace-sessions-list h2"), ["Fleet · 2 live"]);
+	assert.deepEqual(texts(tab, ".workspace-sessions-list h2"), ["Fleet2 running"]);
 	assert.equal(tab.$('.workspace-sessions .session-choice[aria-current="page"]')!.getAttribute("href"), "#sessions?view=you&project=atlas", "the current session keeps the selection");
 	// The drawer carries the sidebar's project rows, atlas current; negative control: the retired thread rail.
 	assert.deepEqual([texts(tab, ".workspace-sessions .project-row"), tab.$('.workspace-sessions .project-row[aria-current="page"]')?.textContent, /New thread/.test(tab.$("dialog.workspace-sessions")!.textContent!)],

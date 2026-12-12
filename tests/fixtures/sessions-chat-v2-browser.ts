@@ -1438,7 +1438,8 @@ try {
 		const look = `(() => { const q = s => document.querySelector(s), r = s => q(s)?.getBoundingClientRect(), n = Math.round, all = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length);
 			const panel = all(".session-menu[open] > .session-menu-panel")[0], box = panel?.getBoundingClientRect(), vp = all(".session-menu-versions")[0]?.getBoundingClientRect();
 			return { panel: box && [n(box.width), n(box.left), n(box.right), n(box.top)], versions: vp ? [n(vp.width), n(vp.left), n(vp.right)] : null,
-				rows: all(".session-menu[open] .session-menu-row, .session-menu[open] .operator-restart-button").map(e => (e.querySelector("span")?.textContent ?? e.textContent) + " " + n(e.getBoundingClientRect().height)),
+				rows: all(".session-menu[open] .session-menu-row, .session-menu[open] .operator-restart-button:not(.session-versions *)").map(e => (e.querySelector("span")?.textContent ?? e.textContent) + " " + n(e.getBoundingClientRect().height)),
+				card: all(".session-versions-act .operator-restart-button").map(e => e.textContent),
 				right: all(".session-menu[open] .session-menu-r").map(e => e.textContent), dot: all(".session-menu-dot").length,
 				acts: all(".session-versions-act > b").map(e => e.textContent), list: all(".session-versions-list > div").map(e => e.textContent),
 				outside: all(".session-menu[open] *").filter(e => { const b = e.getBoundingClientRect(); return b.width && (b.left < -0.5 || b.right > innerWidth + 0.5); }).length,

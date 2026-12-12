@@ -24,7 +24,7 @@ const LIGHT = { win: "#ffffff", side: "#f5f5f7", l1: "#1d1d1f", acc: "#0068d9", 
 /** Each screen: its root class, the item it lights (desktop sidebar, phone tab bar) and its desktop section order. */
 const SCREENS: Array<[string, string, string, string, string[]]> = [
 	// Full match S1: the current operator chat opens its inspector by default from 900 px.
-	["#sessions", "sessions", "Operator", "Chat", ["Fleet · 0 live", "This conversation"]],
+	["#sessions", "sessions", "Operator", "Chat", ["Fleet0 running", "This conversation"]],
 	["#overview", "overview", "Overview", "More", ["In flight · 0", "Lined up · -", "Landed today · 0 merged"]],
 	["#decisions", "decisions", "Decisions", "More", ["Awaiting you · Nothing needs you", "Worth a look", "What comes to you"]],
 	["#jobs", "jobs-screen", "Jobs", "Jobs", ["Running", "Done today"]],
@@ -270,7 +270,7 @@ test("M3-shell: desktop Chat is one 248 px column of the shared sidebar (search,
 	// Negative control: the old brand row, icon-only rail or a second Operator row in the chats fails here.
 	assert.deepEqual([...column.children].map((el) => el.getAttribute("class") ?? el.tagName), ["shell-desktop-search", "shell-sidebar-nav", "session-sidebar-chats", "workspace-status"],
 		"search, nav, chats and the foot in one column");
-	assert.deepEqual([...column.querySelectorAll(".session-sidebar-chats > section")].map((s) => s.getAttribute("aria-label") ?? s.querySelector("h2")?.textContent?.split(" ·")[0]), ["Operator", "Fleet"],
+	assert.deepEqual([...column.querySelectorAll(".session-sidebar-chats > section")].map((s) => s.getAttribute("aria-label") ?? s.querySelector("h2")?.firstChild?.textContent), ["Operator", "Fleet"],
 		"the Operator section (project rows only) and Fleet below the nav");
 	assert.equal(column.querySelectorAll(".session-sidebar-chats .session-choice-head strong[title=Operator]").length, 0, "the nav draws the one Operator row");
 	assert.ok(column.querySelector('.session-sidebar-chats [aria-label="Projects"]'), "project filters below the nav");

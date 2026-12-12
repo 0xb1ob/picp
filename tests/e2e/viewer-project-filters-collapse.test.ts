@@ -38,7 +38,7 @@ const pick = (tab: Tab, name: string) => {
 	tab.go(tab.window.location.hash);
 };
 
-// Scenario: a long project list starts folded behind a header naming the active filter
+// Scenario: a long project list starts folded behind its Projects header, which names an active filter
 //   Given six registered projects named in the chat and no remembered state
 //   When the operator opens the chat on a desktop, expands, picks a project and reloads
 //   Then the list starts collapsed, expands on click, the header follows the pick and the open state survives reload
@@ -60,12 +60,14 @@ test("project-filters-collapse: >5 projects start collapsed; header names the fi
 	tab.click(head);
 	await until(() => state(tab).expanded, (v) => v === "true", "the header expands the list");
 	assert.deepEqual([state(tab).hidden, storage.get(KEY)], [false, "0"], "the list shows and the open state is remembered");
+	assert.deepEqual([head.textContent, state(tab).label], ["▾Projects", undefined], "Apple v2 .sec: open on All, the header is just Projects");
 
 	pick(tab, "eth2-oracle");
 	await until(() => state(tab).label, (v) => v === "eth2-oracle", "the header names the picked project");
 	await tab.waitText(/ASK-eth2-oracle/);
 	assert.equal(tab.window.location.hash, `${CHAT}&session=chat.jsonl&project=eth2-oracle`, "the pick applies the filter");
 	assert.deepEqual([state(tab).expanded, tab.$(`${ROWS}[aria-current="page"]`)?.textContent], ["true", "#eth2-oracle"], "a desktop pick keeps the list open");
+	assert.deepEqual(tab.$$(`${ROWS} svg`).map((s) => s.closest("a")?.textContent), ["#eth2-oracle"], "only the picked row carries the check");
 
 	tab = await tab.reopen(tab.window.location.hash);
 	await tab.find(HEAD);
