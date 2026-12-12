@@ -12,8 +12,8 @@ import "./session-menu.css";
 
 /**
  * The Chat screen's ⊙ Session menu (design screens 03, 10, 20, 21): the screen's `session` rows, Refresh, Copy link, a
- * Notifications switch, Versions and Restart. A 292 px popover with a Versions panel beside it; `sheet` is the phone's
- * bottom sheet with Versions as its second page. `session` rows and Restart stay in the DOM while closed, as the ⋯ sheet's did.
+ * Notifications switch, Versions and Restart. A 292 px popover, or `sheet`, the phone's bottom sheet; Versions is the
+ * second page of either. `session` rows and Restart stay in the DOM while closed, as the ⋯ sheet's did.
  */
 export function SessionMenu({sheet = false, session, delivers = null}:
  {sheet?: boolean; session?: ComponentChildren; delivers?: string | null}) {
@@ -40,15 +40,15 @@ export function SessionMenu({sheet = false, session, delivers = null}:
   void navigator.clipboard?.writeText(href).then(() => setCopied("Link copied"), () => setCopied("Couldn't copy the link"));
  };
  const switchable = push && (push.phase === "on" || push.phase === "off" || push.phase === "busy");
- const versionsPage = sheet && versions;
+ const versionsPage = open && versions;
  // `session-bar-menu` keeps the phone sheet among the Escape owners and outside-tap closers of Chat's top bar.
  // The scrim sits outside <details> so a tap on it is an outside tap and closes the sheet.
  return <>{open && sheet && <div class="session-menu-scrim" aria-hidden="true"/>}
  <details class={`session-menu ${sheet ? "session-menu-sheet session-bar-menu" : "session-menu-pop"}`} ref={menu} onToggle={e => setOpen(e.currentTarget.open)}>
   <summary aria-label="Session menu" title="Session menu"><Icon name="session" size={sheet ? 22 : 18}/>
    {dot && <span class="session-menu-dot" role="status" aria-label={busy ? "Restart in progress" : "Version alert"}/>}</summary>
-  <div class="session-menu-panel" role="group" aria-label={versionsPage ? "Versions" : "Session"}>
-   {sheet && <><span class="session-menu-grab" aria-hidden="true"/><div class="session-menu-head">
+  <div class={versionsPage ? "session-menu-panel session-menu-versions" : "session-menu-panel"} role="group" aria-label={versionsPage ? "Versions" : "Session"}>
+   {(sheet || versionsPage) && <>{sheet && <span class="session-menu-grab" aria-hidden="true"/>}<div class="session-menu-head">
     {versionsPage ? <button type="button" class="session-menu-back" onClick={() => setVersions(false)}><Icon name="back" size={20}/>Session</button>
      : <button type="button" class="session-menu-done" onClick={close}>Done</button>}
     <b>{versionsPage ? "Versions" : "Session"}</b><span aria-hidden="true"/></div></>}
@@ -75,6 +75,5 @@ export function SessionMenu({sheet = false, session, delivers = null}:
     {control && restartShown(control) && <div class="session-menu-group session-menu-restart"><RestartSession key={String(open)} control={control} icon={<Icon name="restart" size={15}/>}/></div>}
    </>}
   </div>
-  {open && versions && !sheet && <section class="session-menu-versions" aria-label="Versions"><h3>Versions</h3><VersionsPanel state={version} control={control}/></section>}
  </details></>;
 }

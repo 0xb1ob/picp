@@ -272,7 +272,8 @@ const control: ControlStatusResponse = {
 // Apple v2 chat: an idle session with nothing queued (design screens 01, 02, 13).
 if (AC || AM) Object.assign(control, { busy: false, pending: false, sends: [] });
 // The Session menu's Restart rows enabled, as screen 03 draws them.
-if (AM) Object.assign(control, { restart: { supported: true, reason: null, blockers: [] } });
+// A long session file name, as the armed "Tap again to restart · resumes <file>" names it.
+if (AM) Object.assign(control, { restart: { supported: true, reason: null, blockers: [] }, session_file: `native-operator-${"1797000000000-".repeat(4)}session.jsonl` });
 if (AW) {
 	const at = (s: number) => new Date(Date.now() - s * 1000).toISOString();
 	sessions.entries.push(say("w1", at(42), "Operator (dashboard)", "Actually, raise the limit to 6 and start the queued self-review.", { kind: "via", tag: "dashboard", dashboard_id: "dc-20261015081400-0123abcd" }),
@@ -1443,15 +1444,24 @@ try {
 				right: all(".session-menu[open] .session-menu-r").map(e => e.textContent), dot: all(".session-menu-dot").length,
 				acts: all(".session-versions-act > b").map(e => e.textContent), list: all(".session-versions-list > div").map(e => e.textContent),
 				outside: all(".session-menu[open] *").filter(e => { const b = e.getBoundingClientRect(); return b.width && (b.left < -0.5 || b.right > innerWidth + 0.5); }).length,
-				title: q(".session-menu-head > b")?.textContent ?? null }; })()`;
+				title: q(".session-menu-head > b")?.textContent ?? null, back: all(".session-menu[open] .session-menu-back").length,
+				// The stale Operator card: its height, and the armed button inside it (ellipsised) with Cancel on its row.
+				card_h: n(all(".session-versions-act:has(.operator-restart)")[0]?.getBoundingClientRect().height ?? 0), armed: (() => {
+					const c = q(".session-versions-act:has(.operator-restart)")?.getBoundingClientRect(), b = q(".session-versions-act .operator-restart-confirm"), x = q(".session-versions-act .operator-restart-cancel");
+					if (!c || !b || !x) return null; const boxRect = b.getBoundingClientRect(), closeRect = x.getBoundingClientRect();
+					return { inside: boxRect.left >= c.left - 0.5 && Math.max(boxRect.right, closeRect.right) <= c.right + 0.5 && closeRect.bottom <= c.bottom + 0.5,
+						row: Math.abs(boxRect.top + boxRect.bottom - closeRect.top - closeRect.bottom) < 4, ellipsis: b.scrollWidth > b.clientWidth && getComputedStyle(b).textOverflow === "ellipsis" }; })() }; })()`;
 		const pop = `document.querySelector(".page-header .session-menu > summary").click()`, popped = `!!document.querySelector(".session-menu-pop[open] .session-menu-restart")`;
 		const sheet = `document.querySelector(".session-menu-sheet > summary").click()`, sheeted = `!!document.querySelector(".session-menu-sheet[open] .session-menu-restart")`;
 		const versions = `[...document.querySelectorAll(".session-menu[open] .session-menu-row")].find(b => b.textContent.startsWith("Versions")).click()`;
+		const arm: Step = [`document.querySelector(".session-versions-act .operator-restart-button").click()`, `!!document.querySelector(".session-versions-act .operator-restart-confirm")`];
 		const shots6: [string, boolean, number, number, "dark" | "light", Step[]][] = [
 			["menu-desktop-dark", false, 1440, 900, "dark", [[pop, popped]]], ["menu-desktop-light", false, 1440, 900, "light", [[pop, popped]]],
 			["versions-desktop-dark", true, 1440, 900, "dark", [[pop, popped], [versions, `!!document.querySelector(".session-menu-versions .session-versions-act")`]]],
+			["armed-desktop-dark", true, 1440, 900, "dark", [[pop, popped], [versions, `!!document.querySelector(".session-menu-versions .session-versions-act")`], arm]],
 			["sheet-phone-dark", false, 390, 844, "dark", [[sheet, sheeted]]], ["sheet-phone-light", true, 390, 844, "light", [[sheet, sheeted]]],
 			["versions-phone-dark", true, 390, 844, "dark", [[sheet, sheeted], [versions, `!!document.querySelector(".session-menu-sheet .session-versions-act")`]]],
+			["armed-phone-dark", true, 390, 844, "dark", [[sheet, sheeted], [versions, `!!document.querySelector(".session-menu-sheet .session-versions-act")`], arm]],
 		];
 		for (const [name, stale, width, height, theme, steps] of shots6) {
 			routes["/api/version"] = version(stale);

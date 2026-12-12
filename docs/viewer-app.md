@@ -458,9 +458,11 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
   replaces the shell's ⋮. Rows: Session (Transcript picker, Tool calls N, Activity N, the parent's restart on the CP
   parent view), Refresh now, Copy link, Notifications (a switch once push is set up, else a link to `#more`), Versions
   (`Up to date` or `N need attention`), then Restart session and Restart clean. From 900 px it is a 292 px popover
-  with Versions (`VersionsPanel` in `VersionBadge.tsx`) beside it at 404 px. Below 900 px it is a bottom sheet with
-  Versions as its second page. Versions shows a card per outdated page or stale process, Running now, and
-  Deployed/Upstream/Updater. Orange (attention, Stale/Outdated, the dot) and red (Restart clean) follow the design.
+  whose second page is Versions (`VersionsPanel` in `VersionBadge.tsx`), 404 px wide in the popover's place under
+  the ⊙ with a `‹ Session` back, so the menu yields rather than staying open beside it. Below 900 px it is a bottom
+  sheet with Versions as its second page. Versions shows a card per outdated page or stale process, Running now, and
+  Deployed/Upstream/Updater. Each card hugs its content; the stale Operator card's armed `Tap again to restart` is
+  its filled button, ellipsised (full text in its `title`) with Cancel beside it. Orange (attention, Stale/Outdated, the dot) and red (Restart clean) follow the design.
   `--stage apple-v2-menu` captures all four screens.
 - **Phone Sessions list** (Apple v2 screen 15, cp-design-pr10-phone-list-0ztg): below 900 px `#sessions?list=1`
   (`withList`: the top bar's back over the chat's own hash, view and selection kept) shows `components/SessionsList.tsx` in place of
