@@ -297,6 +297,12 @@ test("P18-jobs-render: Jobs, a failed job's detail and Board render empty, faile
 	assert.doesNotMatch(jobs.$(".jobs-v2")!.innerHTML, /job-route|scope:M|md-active|Routing not recorded|Phases:/);
 	assert.equal(row("cp-wait").querySelector(".jobs-li-word")?.textContent, "No run status");
 	assert.ok(jobs.$(".jobs-toolbar .jobs-views") && jobs.$('.jobs-toolbar input[aria-label="Search jobs"]'));
+	// Phone screen 17: with search open, the 🔍 toggle and its field have their own names (control: one label on both).
+	const find = jobs.$("button.jobs-find")!;
+	jobs.click(find);
+	await until(() => find.getAttribute("aria-expanded"), (v) => v === "true", "the toggle opens the search");
+	assert.deepEqual([find.getAttribute("aria-label"), jobs.$$('[aria-label="Search jobs"]').map((el) => el.tagName)], ["Show search", ["INPUT"]],
+		"one control per accessible name");
 	// Design screen 05: the Answer callout, a queued job an open ask names, and the Running head's slots (Overview read).
 	const callout = await jobs.find("a.jobs-callout", (a) => !!a.querySelector(".jobs-callout-text > span"));
 	assert.deepEqual([callout.getAttribute("href"), callout.querySelector("b")?.textContent,

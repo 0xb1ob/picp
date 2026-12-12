@@ -289,6 +289,10 @@ test("P19-sessions-render: the operator helper, project and bridge chips, the �
 	assert.match(css, /\.sessions \.page-header-end>\.shell-live\{display:none\}/, "Apple v2 X3: no live dot beside ⊙, so 54px clears only the ⊙");
 	assert.doesNotMatch(css, /\.session-heading\{[^}]*136px/, "the corner clock is gone, so the heading no longer dodges it");
 	assert.doesNotMatch(css, /\.session-tools-toggle[^{]*\{[^}]*display:none/, "the tool-call toggle is never display:none, including at 1440");
+	// s03: the ⊙ and its popover end 12 px from the column edge; an open About or workspace pane adds its width + 4.
+	assert.deepEqual([/\.sessions>\.page-header>\.page-header-end\{[^}]*right:12px/, /about-job\)>\.page-header>\.page-header-end\{right:332px\}/,
+		/workspace-job\)>\.page-header>\.page-header-end\{right:533px\}/, /workspace-context\)>\.page-header>\.page-header-end\{right:352px\}/]
+		.map((rule) => rule.test(css)), [true, true, true, true], "the header end's 12 px anchor and the +4 px pane offsets");
 
 	const file = join(d.home, "pi-sessions", "newest.jsonl");
 	write(file, `${[say(stamped, { role: "assistant", content: [{ type: "text", text: "[picp] landed" }] }), bridgeNote(stamped, "[cp-bridge wake job=cp-x receipt=owner_observed]\nMobile chat landed.\nSecond line."),
@@ -530,7 +534,7 @@ async function choose(tab: Tab, name: string) {
 const bubble = (tab: Tab, text: string) => tab.$$(".session-bubble").find((b) => b.textContent?.includes(text));
 const sections = (b: Element | undefined) => [...(b?.querySelectorAll(".session-segment") ?? [])].map((s) => s.querySelector(".session-project")?.textContent ?? null);
 
-/** Recorded headers, an id-inferred reply, a split, sidecar overrides (to atlas; a stale tag to general) and 30 names. */
+/** Recorded headers, an id-inferred reply, a split, sidecar overrides (atlas; a stale tag to general) and 30 names. */
 async function tagged(t: Context) {
 	return viewer(t, { seed: (stateDir, home) => {
 		for (const name of ["picp", "atlas", ...MANY]) write(join(home, LAYOUT.projects, name, "README.md"), "x\n");

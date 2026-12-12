@@ -1430,7 +1430,8 @@ and never fails the turn.
 **Header guard** (`src/header-guard.ts`, issue 589). It runs at `agent_before_settle` only when the ask guard
 returned nothing for that settle. A miss: the final reply has a section with no `[project]` header of its own whose
 job, ask, escalation or PR ids resolve to a known `projects/*` project (the viewer's resolver, mandates excluded); a
-reply naming no id ("Done.") is never checked. The first miss in a run gets one `continue: true` with a hidden
+reply naming no id ("Done.") is never checked. A header may be wrapped in matching `**`, `__` or `*` (`**[p]**`); the
+guard and the viewer share one parser (`src/viewer/reply-split.ts`). The first miss in a run gets one `continue: true` with a hidden
 `cp-header-guard` message ("re-send with one `[project]` header per section, or reply `NO-PROJECT`"); there is never a
 second header nudge in that run. At the next settle one line is appended to `state/operator/reply-splits.jsonl`:
 `superseded` for the original when the re-send passes, `hidden` for a `NO-PROJECT` reply, or `split` for a re-send that
@@ -1438,7 +1439,10 @@ misses again, its segments tagged by ids, then the human line it answers, then t
 else `general`. A reply that is exactly `NO-NEWS` once trimmed (case-sensitive; `isNoNewsReply`, shared with the
 viewer, which shows it only in Activity) is the routine reply and is never nudged; any other reply is checked as usual.
 Records are keyed by `session_file`, the assistant `message.timestamp` and the text block's index;
-the operator Full transcript applies `split` and folds `superseded`/`hidden` behind a toggle. The transcript is never
+the operator Full transcript applies `split` and folds `superseded`/`hidden` behind a toggle. It also folds at read time
+from the transcript's own hidden nudge line: after a `cp-header-guard` or `cp-ask-guard` message, the next reply
+supersedes the one the nudge followed, or is `hidden` when it starts `NO-ASK`/`NO-PROJECT`. Folded replies show only
+under Activity, so the chat keeps only the accepted reply. The transcript is never
 edited. A guard failure sets the `header-guard` status line and never fails the turn. A line reading exactly `Details:` in an operator reply is a display convention only: the Sessions transcript renders what follows it in each `[project]` section inside a closed `<details>` (own messages, the live reply and job transcripts never fold), and no guard reads it.
 
 **Operator turn binding** (`src/operator-turn-binding.ts`, channel gateway phase 1). The bridge feeds one accumulator
@@ -1452,8 +1456,8 @@ outcome}`. `channel_dc_ids` are the ids whose marker carried `; channel` (a repl
 channel line and marker and the entries match the replay header's count, so typed text adds no id);
 `reply` is the header guard's key (`message.timestamp`, block index), and only a turn with a channel id keeps the reply
 text, capped at 4,000 code points. The Claude CLI operator fires the same events into the same handlers (its
-session engine under `src/drivers/`), but its record holds no reply and its log's timestamps are its own, so the
-text — not the pointer — is what a reader uses. No model sees the file. A failure sets a status line and never fails
+session engine under `src/drivers/`), but its record holds no reply; its log's assistant `message.timestamp` is the
+one the guards key on (one clock read per relayed message), yet the text — not the pointer — is what a reader uses. No model sees the file. A failure sets a status line and never fails
 the turn. Known limit: a Claude turn that throws outside the query never fires `agent_settled`, so its ids join the
 next record (the gateway's one-request rule bounds that).
 
