@@ -669,6 +669,8 @@ async function lockdownKilled(h: H) {
 	await failed(h, job.id);
 	await h.b.closeParents();
 	await workerGone(h, job.id);
+	// The lockdown kill can land before the fake runs `touch r1.txt` (seen on CI); the revive cases need that dirt.
+	writeFileSync(join(h.worktree(job.id), "r1.txt"), "", { flag: "a" });
 	return job;
 }
 
