@@ -500,6 +500,15 @@ test("M3-context-phone: the context sheet and the Conversations drawer are modal
 	await until(() => tab.$("dialog.workspace-sessions"), (el) => el === null, "Escape to close Conversations");
 	// The v2 bar is ‹ and ⊙ only (X6): Conversations is a ⊙ sheet row, so focus returns to ⊙.
 	assert.ok(focused() === tab.$(".session-bar details.session-menu-sheet > summary"));
+	// The ⊙ sheet's Context row opens the context sheet; Escape hands focus back to ⊙ (control: no fromSheet fails).
+	const contextRow = await tab.find(".session-bar .workspace-context-row");
+	(contextRow as HTMLElement).focus(); // a real tap focuses the row first
+	tab.click(contextRow);
+	await tab.find("dialog.workspace-context-sheet[open]");
+	assert.equal(contextRow.getAttribute("aria-expanded"), "true", "the row reports its open sheet");
+	assert.equal(escape(tab), true);
+	await until(() => tab.$("dialog.workspace-context"), (el) => el === null, "Escape to close the row's sheet");
+	assert.ok(focused() === tab.$(".session-bar details.session-menu-sheet > summary"), "focus returns to ⊙");
 	tab.click(conversations);
 	const worker = await tab.find(".workspace-sessions .session-choice", (a) => a.textContent!.includes("cp-live-t7ah"));
 	tab.click(worker);

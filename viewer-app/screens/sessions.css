@@ -56,7 +56,7 @@
 .session-file-picker select { min-width: 0; max-width: 100%; min-height: 44px; padding: 0 8px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 9px; font: inherit; text-overflow: ellipsis; }
 /* The Full transcript's actions in the heading row: Context (M3); Ctrl/⌘ J opens Jobs. */
 .session-filter { display: flex; align-items: center; gap: 6px; flex-shrink: 0; min-width: 0; margin-left: auto; }
-/* Phone live/ask strip (design `.strip`): a neutral run ring, the live count, and the ask count only when one is open. */
+/* Phone live/ask strip (design `.strip`): a neutral run ring, the live count, the ask count only when one is open. */
 .session-strip { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; font-size: 13px; color: var(--muted); white-space: nowrap; }
 .session-strip-job { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .session-strip-run { width: 10px; height: 10px; flex-shrink: 0; border: 2px solid var(--dim); border-radius: 50%; box-sizing: border-box; }
@@ -156,7 +156,8 @@
 .session-notice { margin: 8px 0; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; gap: 4px; }
 .session-notice:has(.session-awaiting) { border-color: var(--ask-border); }
 .session-awaiting .session-who > span:last-child { color: var(--amber); }
-/* A cp-bridge notice or any system entry (mobile-chat-layout, cp-wfw3): one muted line and how much it hides; the body opens in place. */
+/* A cp-bridge notice or any system entry (mobile-chat-layout, cp-wfw3): one muted line and how much it hides;
+   the body opens in place. */
 .session-system .session-notice-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 1 1 160px; min-width: 0; min-height: 44px; padding: 0; background: none; border: 0; font: inherit; font-size: 13px; text-align: left; color: var(--muted); cursor: pointer; }
 .session-system .session-notice-line > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-system .session-notice-line > small { flex-shrink: 0; font-size: 12px; color: var(--dim); }
@@ -234,6 +235,11 @@
 /* A browser-local day opens with one centred stamp (design `.stamp`); undated entries never invent one. */
 .session-day { display: flex; justify-content: center; margin: 18px 0 10px; }
 .session-day > time { font-size: 11px; font-weight: 500; line-height: 14px; color: var(--dim); }
+/* A lifecycle row (compaction, compact request) is the design's `.sys`: a centred muted line, never a card. */
+.session-message.session-event { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 16px 0 4px; padding: 0; background: none; border: 0; }
+.session-event-line { display: block; max-width: 100%; margin: 0; padding: 0; background: none; border: 0; font: inherit; font-size: 11.5px; line-height: 16px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+button.session-event-line { padding: 14px 0; cursor: pointer; }
+.session-event-rest { max-width: 560px; margin: 0; font-size: 12px; line-height: 18px; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
 /* Pending sends stay after the newest transcript entry, sharing the own bubble's responsive widths. */
 .session-pending > .session-body { background: var(--surface); border: 1px dashed var(--muted); color: var(--subtle); gap: 6px; }
 .session-pending-badge { align-self: flex-start; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; color: var(--muted); }
@@ -250,7 +256,8 @@
 .session-pending-editor { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .session-pending-editor > textarea { box-sizing: border-box; width: 100%; min-height: 88px; max-height: 40vh; field-sizing: content; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--background); color: var(--text); font: inherit; font-size: 14px; resize: vertical; overflow-wrap: anywhere; }
 .session-pending-live, .session-who-name { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* Sent images (cp-br81 D9): 96 px tiles in the bubble, wrapping at 390 px; a tap opens one at the bubble's width; a file gone from the upload store reads "image expired". */
+/* Sent images (cp-br81 D9): 96 px tiles in the bubble, wrapping at 390 px; a tap opens one at the bubble's width;
+   a file gone from the upload store reads "image expired". */
 .session-images { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; min-width: 0; }
 .session-images > li { display: flex; min-width: 0; max-width: 100%; }
 .session-images > li.session-image-open { flex-basis: 100%; }
@@ -325,7 +332,8 @@
 .session-dot-held { background: transparent; border: 1.5px solid var(--blue); }
 .session-dot-failed { border-radius: 2px; background: var(--muted); }
 .shell-main:has(> .sessions), .shell-main:has(> .session-loading) { padding: 0; overflow: hidden; }
-/* An error banner can sit above .sessions in .shell-main: it takes what is left, never `height: 100%` on top of it, or the composer is pushed below the viewport. */
+/* An error banner can sit above .sessions in .shell-main: it takes what is left, never `height: 100%` on top of it,
+   or the composer is pushed below the viewport. */
 .shell-main:has(> .sessions) { display: flex; flex-direction: column; }
 .shell-main > .sessions { flex: 1 1 0; }
 @media (min-width: 900px) {
@@ -343,7 +351,7 @@
  .session-panel { grid-column: 2; grid-row: 1 / -1; min-height: 0; border: 0; border-radius: 0; overflow: hidden; }
  .session-sidebar { grid-column: 1; grid-row: 1 / -1; min-height: 0; display: flex; flex-direction: column; padding: 12px 10px; border-right: 1px solid var(--divider); background: var(--nav); overflow-y: auto; }
  .sessions > .sidebar-resizer { position: absolute; top: 0; bottom: 0; left: calc(var(--sidebar-width,260px) - 3px); margin: 0; }
- /* The rail's groups (shell.css `.shell-group`/`.shell-fleet-row`); project rows are design `.ni`: 30 px, `#`, no fill. */
+ /* Rail groups (shell.css `.shell-group`/`.shell-fleet-row`); project rows are design `.ni`: 30 px, `#`, no fill. */
  .session-sidebar .project-rows-head { width: 100%; min-height: 0; margin: 16px 0 0; border-radius: 0; }
  .session-sidebar .project-rows-name { color: var(--dim); }
  .session-sidebar .project-rows { margin: 0; gap: 0; }
@@ -394,6 +402,8 @@
  .session-clear { margin-left: 34px; }
  .session-message.session-system { gap: 12px; }
  .session-message.session-system > .session-time { width: 56px; }
+ .session-message.session-event { margin: 12px 0; }
+ button.session-event-line { padding: 6px 0; }
  .session-tool summary { display: grid; grid-template-columns: 56px 112px minmax(0,1fr); gap: 12px; font-size: 13px; }
  .session-tool pre { margin: 4px 0 12px 68px; padding: 12px 14px; font-size: 12px; }
  .session-message { display: grid; grid-template-columns: 56px minmax(0,1fr); gap: 12px; padding: 14px 0; border: 0; }

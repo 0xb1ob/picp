@@ -1,0 +1,1 @@
+- Chat: system lifecycle rows follow the Apple v2 `.sys` line: compaction is a slim centred divider ("Context compacted · 153.9k before · 15:00") and an operator compact request collapses to "Context 151.5k / 150k: compaction requested", its full text one click away.
