@@ -1114,6 +1114,35 @@ test("P17-working-line: the running tool sits in the transcript's working block,
 	assert.match(tab.$(".session-heading-state > span:not(.session-dot)")?.textContent ?? "", /^Idle · /);
 });
 
+// Scenario: Given your message, an earlier settled turn's two steps and a later busy turn, When the chat opens,
+//   Then the working block's clock and steps start at the bridge's `turn_since`, not at your message.
+//   Negative control: before the turn is stamped the block spans the earlier turn (3 steps, a minutes clock).
+test("P17-working-window: a turn after earlier turns shows only the current turn's clock and steps", { timeout: 120_000 }, async (t) => {
+	const d = await dashboard(t);
+	const transcript = join(d.home, "operator-transcript.jsonl");
+	const line = (at: number, m: unknown) => JSON.stringify({ type: "message", timestamp: new Date(at).toISOString(), message: m });
+	const step = (at: number, id: string, name: string, args: unknown) => [line(at, { role: "assistant", content: [{ type: "toolCall", id, name, arguments: args }] }),
+		line(at, { role: "toolResult", toolCallId: id, toolName: name, content: [{ type: "text", text: "ok" }] })];
+	const ago = (s: number) => Date.now() - s * 1000;
+	write(transcript, [line(ago(300), { role: "user", content: [{ type: "text", text: "Check the queue" }] }), ...step(ago(295), "call-a", "bash", { command: "git status" }),
+		...step(ago(290), "call-b", "read", { path: "PLAN.md" }), line(ago(285), { role: "assistant", content: [{ type: "text", text: "Queue is clear." }] })].join("\n") + "\n");
+	write(operatorSessionsFile(join(d.stateDir, "sessions")), `${JSON.stringify({ at: AT, session_file: transcript })}\n`);
+	const session = await operatorSession(t, d.stateDir, () => false);
+	session.control.toolStarted({ toolCallId: "call-c", toolName: "cp_parent", args: { action: "status" } });
+	const tab = await d.open(OPERATOR);
+	const block = () => tab.find(".session-entries .session-working", (b) => b.querySelector(".session-working-what")?.textContent === "Using cp_parent: status");
+	assert.deepEqual([(await block()).querySelector(".session-working-steps")?.textContent, (await block()).querySelector(".session-working-clock")?.textContent?.startsWith("5m")],
+		["3 steps so far ", true], "unstamped: the window starts at your message and spans the earlier turn");
+	session.control.turnStarted();
+	appendFileSync(transcript, `${step(Date.now() + 100, "call-d", "grep", { pattern: "TODO" }).join("\n")}\n`);
+	tab.refresh();
+	const now = await tab.find(".session-working-steps", (s) => s.textContent === "2 steps so far ", 10_000);
+	assert.match(tab.$(".session-working-clock")?.textContent ?? "", /^\d{1,2}s$/, "the clock counts from the turn's start");
+	tab.click(now);
+	const rail = await tab.find(".session-working-rail");
+	assert.deepEqual([...rail.querySelectorAll(":scope > div > code:nth-child(2)")].map((c) => c.textContent), ["grep", "cp_parent"], "only this turn's steps");
+});
+
 // Scenario: the operator's reply as it is written
 //   Given a busy session whose status carries a streaming `reply`   When the operator chat opens
 //   Then a provisional Operator bubble shows it, the 1 s busy poll alone (no stream refresh) brings its growth, it goes
