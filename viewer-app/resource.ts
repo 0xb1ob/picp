@@ -36,9 +36,13 @@ export async function readDelta<T>(fetch: (url: string, init?: RequestInit) => P
  }
  throw new Error("delta reply for another base");
 }
-export function createResource<T>(url: string, streamUrl: string, deps: Dependencies = {fetch: (u,i) => fetch(u,i), stream:u => new EventSource(u)}) {
- let state: Snapshot<T> = {data:null,status:"connecting",error:null};
- let generation = 0, visible = false, connected = false, trailing = false, disposed = false;
+/**
+ * `seed`: a released resource's data, shown stale at once while the first GET reads in full (no ETag or delta base:
+ * a view revision misses some file edits, e.g. a deleted report.md, so only a fresh body may confirm it).
+ */
+export function createResource<T>(url: string, streamUrl: string, deps: Dependencies = {fetch: (u,i) => fetch(u,i), stream:u => new EventSource(u)}, seed?: T) {
+ let state: Snapshot<T> = {data:seed ?? null,status:seed === undefined ? "connecting" : "stale",error:null};
+ let generation = 0, visible = false, connected = false, trailing = false, disposed = false, seeded = seed !== undefined;
  // The server version `state.data` holds (`x-cp-version`); null asks for a full body next time.
  let version: string | null = null;
  // The ETag of the revision `state.data` holds, sent as If-None-Match: an unchanged view costs the server a 304.
@@ -60,7 +64,7 @@ export function createResource<T>(url: string, streamUrl: string, deps: Dependen
    const response = await deps.fetch(url,{signal:controller.signal,...(base || tag ? {headers} : {})});
    if (response.status === 304 && tag) {
     if (generation !== current || disposed) return;
-    arm();
+    arm(); seeded = false;
     const status = connected ? "live" : "stale";
     if (state.status !== status || state.error !== null || state.code !== undefined) { state = {data:state.data,status,error:null}; publish(); }
     return;
@@ -78,12 +82,13 @@ export function createResource<T>(url: string, streamUrl: string, deps: Dependen
    }
    version = response.headers.get("x-cp-version");
    etag = response.headers.get("etag");
-   arm();
+   arm(); seeded = false;
    state = {data, status:connected ? "live" : "stale", error:null}; publish();
   } catch {
    if (generation !== current || disposed) return;
    // A remote 401 is a revoked or expired device: protected data goes, never shown stale (the local listener never answers 401).
-   if (code === 401) { state.data = null; version = null; etag = null; }
+   // A seed never read back is not "last recorded data": a failed first read ends where a fresh mount would.
+   if (code === 401 || seeded) { state.data = null; version = null; etag = null; seeded = false; }
    clearTimeout(freshness); state.status = state.data ? "stale" : "offline"; state.error = "Refresh failed";
    if (code === undefined) delete state.code; else state.code = code;
    publish();
