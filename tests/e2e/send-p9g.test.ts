@@ -170,6 +170,10 @@ test("P9g-send-busy: a busy worker's auto send steers and queues, and no steer, 
 	assert.equal(f.worker(jobId)?.busy, true);
 	const frozen = f.original(jobId);
 	const original = join(f.home, paths.originalTaskFile(jobId));
+	const addendaFile = join(f.home, paths.taskAddendaFile(jobId));
+	const row = { schema_version: 1, n: 1, added_at: "2026-09-24T10:00:00Z", by: "operator-quote", quote: "approved", reason: "coverage", text: "Implement the additional requirement." };
+	writeFileSync(addendaFile, `${JSON.stringify(row)}\n`);
+	const addenda = readFileSync(addendaFile, "utf8");
 
 	await assert.rejects(f.post.send({ jobId, message: "also check the tests", mode: "steer", task: "A different job entirely." }),
 		(error: Error) => /only accepted with a promotion/.test(error.message) && /resolved to "steer"/.test(error.message));
@@ -190,6 +194,18 @@ test("P9g-send-busy: a busy worker's auto send steers and queues, and no steer, 
 	assert.deepEqual([bare.receipt, Boolean(bare.error)], ["failed", true], "pi refuses a bare prompt while streaming; the receipt says so");
 	assert.deepEqual(f.events(jobId, "prompt_sent").filter((payload) => payload.receipt === "failed").map((payload) => payload.wall_clock_rearmed), [undefined],
 		"the refused prompt is logged and never restarts the wall clock");
+
+	// Steering is guidance, never scope: the worker sees the steer with the verified amendment, the journal keeps only
+	// metadata, and the frozen task and addenda a reviewer scores against stay byte-identical.
+	await waitFor(() => f.provider.requests("busy").findIndex((request) => JSON.stringify(request.body).includes("also check the tests")), (i) => i >= 0,
+		{ timeoutMs: 60_000, what: "the steer to reach the model" });
+	const steerRequest = f.provider.requests("busy").map((request) => JSON.stringify(request.body)).find((body) => body.includes("also check the tests")) ?? "";
+	assert.ok(steerRequest.includes("Implement the additional requirement."), "the steer carries the verified amendment");
+	const markers = JSON.stringify(["prompt_sent", "steer_sent", "follow_up_sent"].map((type) => f.events(jobId, type)));
+	for (const body of ["also check the tests", "afterwards, update the README", "bare prompt", "Implement the additional requirement."]) {
+		assert.ok(!markers.includes(body), `no send marker carries "${body}"`);
+	}
+	assert.deepEqual([f.original(jobId), readFileSync(addendaFile, "utf8")], [frozen, addenda], "the reviewer's task and amendment are unchanged");
 });
 
 test("P9g-send-held: a held worker refuses an idle follow_up, a promote reopens its report and the next one supersedes it; a landed job refuses, a handed-off PR reopens", { skip: SKIP, timeout: 240_000 }, async (t) => {
