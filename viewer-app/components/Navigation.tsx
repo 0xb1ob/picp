@@ -8,7 +8,7 @@ const WORDS = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight
 /** The design's `Two things need your answer`: a count under ten in words, then digits. */
 export const needs = (n: number | null) => n === null ? null : n === 0 ? "Nothing needs you" : `${WORDS[n] ?? n} thing${n === 1 ? "" : "s"} need${n === 1 ? "s" : ""} your answer`;
 /**
- * Desktop: the sidebar list (Operator row, Overview, Decisions, Jobs "N running", More). Phone and `icons` (the
+ * Desktop: the sidebar list (Operator row, Jobs "N running", Reports, Schedules, More). Phone and `icons` (the
  * drawer's foot): Chat, Jobs, More. The awaiting badge rides on the Operator row or Chat; with nothing awaiting,
  * the Operator row shows Chat's `preview` (design `.oprow`: the newest message and its time, or Working… mid-turn).
  */

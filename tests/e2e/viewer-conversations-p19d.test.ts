@@ -556,7 +556,7 @@ test("P19-chat-theme: only the Sessions route's shell carries shell-sessions, so
 	const d = await home(t, [said("13:59", "response")]);
 	const tab = await openTab(t, d.port, OPERATOR);
 	assert.equal((await tab.find(".shell")).getAttribute("class"), "shell shell-sessions");
-	for (const screen of ["overview", "decisions", "jobs", "files"]) {
+	for (const screen of ["reports", "schedules", "jobs", "files"]) {
 		tab.go(`#${screen}`);
 		assert.equal(await until(() => tab.$(".shell")?.getAttribute("class"), (c) => c === "shell", screen), "shell", screen);
 	}

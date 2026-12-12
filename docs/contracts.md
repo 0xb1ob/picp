@@ -1291,7 +1291,7 @@ all known and not `failed`, with no envelope, relays nothing: its first text lin
 `state/operator/housekeeping/<local YYYY-MM-DD>.jsonl` (`{at, kind, job_ids, text}`, kind `unreported` /
 `restart_recovery`), journaled `housekeeping_digest`; a parent rotation appends a `rotation` line. Any other trigger in
 the turn, a failed or unknown job, a read error or the kill switch relays as before. `/api/overview` `housekeeping:
-{availability, today[]}` feeds a collapsed "Housekeeping today · N" block on the Overview. **Operator pauses in `cp_next`.** A grant paused by the operator (`pause_reason: "operator"`) is never
+{availability, today[]}` is read-only API data (the Overview page that showed it is removed). **Operator pauses in `cp_next`.** A grant paused by the operator (`pause_reason: "operator"`) is never
 named in the `cp_next` text: other grants collapse to `N grant(s) paused by the operator — nothing to do`, and a
 primary one reads `a grant paused by the operator: …`. Cap pauses still name their id and the action they need.
 
@@ -6621,9 +6621,8 @@ baselined as before: `skipped` ("open before the push rule changed").
 not when a check starts failing, not per updater failure, not on recovery. **Downtime exception: none.** There used to
 be one — the sweep pushed a `service_health` escalation and the watchdog pushed its own failures and recoveries, because
 a failing service could leave no session up to open an ask; both pushes are removed, the records stay. The same failure
-is on its dashboard paths: the Overview `health failing: <check>` line (`services.health.failing`, immediately), the
-Overview alarm banner, and after 900 s the `service_health` escalation above (a "Being handled" question on Decisions,
-relayed to the operator session). When it needs the human, the main session opens an ask card, which pushes like any
+is on its dashboard paths: `/api/overview`'s `services.health.failing` (immediately) and after 900 s the
+`service_health` escalation above (relayed to the operator session). When it needs the human, the main session opens an ask card, which pushes like any
 other.
 
 **The `relay` check** (cp-6fyl PR2, the last line of defense for parent→operator delivery; independent of the parent and
@@ -6639,8 +6638,7 @@ signal (`skip`); an unreadable file fails with key `unreadable`, never reads as 
 is due on the run that first sees it rather than a further alert window later; cp-health's `state/daemon.log` line names
 every failing check with its key and detail (`healthSummary`), not just the check. Like every check it records one key per failure and the recovery, and pushes nothing. `/api/overview` carries `delivery`
 (`availability`, `unseen`, `oldest_id`, `oldest_kind`, `oldest_age_seconds`, `consumer_seen_at`, `alarm`; counts are null when a
-file is unreadable, never 0) and `services.health.failing[].since`; the Overview renders a `role="alert"` banner above all
-other sections for an unseen relay of 600 s or more, or a health check failing 900 s or more — one line per cause. No new
+file is unreadable, never 0) and `services.health.failing[].since`. No new
 endpoint; both fields extend the existing authenticated `/api/overview`.
 
 **A sweep of the durable records, not a hook in the raise path.** `runPushSweep` runs every
@@ -6687,7 +6685,7 @@ only ([`src/push/webpush.ts`](../src/push/webpush.ts)); no dependency.
 | `data/push/vapid.key` (0600) | `npm run push:init`, once, never overwritten | the sweep only; never printed, logged or quoted |
 | `data/push/subscriptions/<sha256(endpoint)[0:32]>.json` (0600) | the dashboard; the sweep deletes on 404/410 | the sweep, `/doctor` |
 | `state/push-deliveries.json` | the sweep (parent-lock holder) | `/doctor` |
-| `state/health.json` | cp-health (run by cp-daemon, its only writer) | `/doctor` `service.health`, the Overview status line and alarm banner, the parent's `service-alert-tick` |
+| `state/health.json` | cp-health (run by cp-daemon, its only writer) | `/doctor` `service.health`, `/api/overview`, the parent's `service-alert-tick` |
 
 One file per device, so two processes (the viewer adding, the parent deleting) never read-modify-write the
 same file.
@@ -6937,7 +6935,7 @@ ask no longer open marked so, then appends one `delivered` line per id; an older
 listed, never injected. An injection the session refuses leaves them held for the next session. Held messages are
 the human's words, never an authorization.
 
-**Start session** (`POST /api/operator/start`). While offline, the Overview's status line and the composer offer
+**Start session** (`POST /api/operator/start`). While offline, the composer offers
 **Start session**: the same chain (method, `--require-tailnet`, rate, opt-out, Origin, Sec-Fetch-Site, JSON), a body
 of exactly `{"via": "herdr"}` or `{"via": "tmux"}` (400 otherwise), no live session record (409 `already_running`,
 with `via`), the inbox token (403), at most one start per 60 s (429), then a fixed argv, no request data: `tmux` runs

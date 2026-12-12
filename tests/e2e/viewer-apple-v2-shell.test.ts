@@ -33,7 +33,7 @@ test("apple-v2-shell: a 260 px sidebar without the brand, 30 px rows, the badge 
 	// Desktop: the design's `.sb` on every page, Chat's column included. Negative control: the old 261/208 px rail, brand.
 	for (const shot of shots.slice(0, 3)) {
 		const s = shot.shell;
-		assert.deepEqual([s.sidebar, s.brand, s.search, s.nav, s.labels], [260, false, 30, [30, 30, 30, 30], ["Operator", "Overview", "Decisions", "Jobs", "More"]], `${name(shot)}: the rail`);
+		assert.deepEqual([s.sidebar, s.brand, s.search, s.nav, s.labels], [260, false, 30, [30, 30, 30, 30], ["Operator", "Jobs", "Reports", "Schedules", "More"]], `${name(shot)}: the rail`);
 		// Jobs' own read carries no awaiting count (as before this PR), so its rail shows no badge.
 		const badge = name(shot).includes("-jobs-") ? [null, null] : [18, "rgb(255, 159, 10)"];
 		assert.deepEqual([s.badge, s.badge_bg, s.running, s.group], [...badge, "4 running", 24], `${name(shot)}: badge on Operator, Jobs count, group header`);

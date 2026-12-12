@@ -269,56 +269,27 @@ test("P18-overview-health: blockers, flat homes, grants, quota, parent liveness,
 test("P18-overview-lined-up: the Overview tab shows the cp_next snapshot as written, its age, and never invents Nothing queued", { timeout: 120_000 }, async (t) => {
 	const now = Date.now();
 	const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString().replace(/\.\d+Z$/, "Z");
-	const hhmm = (iso: string) => iso.slice(11, 16);
 	const v = await viewer(t, "", new Date(now).toISOString());
-	const screen = async () => { const tab = await v.view.open("#overview"); return { tab, text: await tab.waitText(/Lined up/) }; };
 	assert.deepEqual((await v.o()).lined_up, { availability: "missing", at: null, project: null, empty_since: null, items: [], unavailable: [] });
-	assert.match((await screen()).text, /Lined up · -.*Refreshes on next scheduling pass/s);
 	const job = { id: "cp-q1", title: "Queued <b>title</b>", labels: ["project:demo"] } as unknown as Job;
 	writeNextSnapshot(v.home, { ready: [job], action: { kind: "wait", reason: "md-a dispatch-parallelism 1 is full" }, lined_up: { jobs: [job], queued: [] } }, ago(30), "demo");
 	assert.deepEqual((await v.o()).lined_up.items.map((i) => [i.kind, i.id, i.verdict]), [["job", "cp-q1", "wait"]]);
-	const ready = await screen();
-	assert.match(ready.text, new RegExp(`Lined up · 1.*snapshot from ${hhmm(ago(30))}, 30m ago · demo only`, "s"));
-	const link = ready.tab.$('a[href="#job/cp-q1"]')!;
-	assert.ok(link.textContent!.includes("Queued <b>title") && !link.querySelector("b"), "the title is text, never markup");
-	assert.match(ready.text, /wait · md-a dispatch-parallelism 1 is full/);
-	assert.doesNotMatch(ready.text, /Nothing queued/);
-	const empty = { ready: [], action: { kind: "wait" as const, reason: "nothing ready" }, lined_up: { jobs: [], queued: [] } };
-	writeNextSnapshot(v.home, empty, ago(120));
-	writeNextSnapshot(v.home, empty, ago(60));
-	assert.match((await screen()).text, new RegExp(`Lined up · 0.*snapshot from ${hhmm(ago(60))}, 1h ago.*Nothing queued since ${hhmm(ago(120))}`, "s"));
-	writeNextSnapshot(v.home, { ready: [], action: { kind: "wait", reason: "draining" } }, ago(60), "demo");
-	const unread = await screen();
-	assert.equal(unread.tab.$('p.overview-meta[title="not read: draining"]')?.textContent, "demo: not read", "a short muted note; the error is the tooltip");
-	assert.doesNotMatch(unread.text, /Nothing queued/, "unread evidence is never nothing queued");
 	v.put(join(LAYOUT.state, "next-snapshot.json"), { schema_version: 2, at: ago(60), items: [{ kind: "job", id: "../x", project: "demo", verdict: "wait", reason: "" }], unavailable: [] });
 	assert.equal((await v.o()).lined_up.availability, "unavailable", "an unsafe job id makes the snapshot unreadable");
-	assert.match((await screen()).text, /Lined up unavailable/);
 	v.put(join(LAYOUT.state, "next-snapshot.json"), { schema_version: 1, at: ago(60), items: [{ kind: "bead", id: "bd-7", project: "demo", verdict: "no job", reason: "" }], unavailable: [] });
 	assert.equal((await v.o()).lined_up.availability, "missing", "an older snapshot version is not yet written, not an error");
-	const older = (await screen()).text;
-	assert.match(older, /Lined up · -.*Refreshes on next scheduling pass/s);
-	const pass = "Refreshes on next scheduling pass";
-	const section = older.slice(older.indexOf("Lined up"), older.indexOf(pass, older.indexOf("Lined up")) + pass.length);
-	assert.doesNotMatch(section, /unavailable|unreadable|Nothing queued/, "the Lined up section names neither failure");
 });
 
 test("P18-overview-housekeeping: today's digest is one collapsed block; other days and a torn tail are skipped, a bad line is unavailable", { timeout: 120_000 }, async (t) => {
 	const v = await viewer(t);
 	const file = join(LAYOUT.state, "operator", "housekeeping", "2026-09-26.jsonl");
-	const screen = async () => { const tab = await v.view.open("#overview"); await tab.waitText(/Landed today/); return tab; };
 	const row = (at: string, kind: string, job_ids: string[], text: string) => JSON.stringify({ at, kind, job_ids, text });
 	assert.deepEqual((await v.o()).housekeeping, { availability: "missing", today: [] });
-	assert.equal((await screen()).$("details.overview-housekeeping"), null, "no digest, no block");
 	v.put(file, [row("2026-09-25T23:00:00Z", "rotation", [], "yesterday"), row(AT, "unreported", ["cp-hk1"], "cp-hk1 settled with no report"),
 		row("2026-09-26T11:30:00Z", "restart_recovery", ["cp-hk2"], "RESTART RECOVERY — cp-hk2"), "{\"at\":\"2026-09-26T11:59"].join("\n"));
 	const digest = (await v.o()).housekeeping;
 	assert.equal(digest.availability, "ok");
 	assert.deepEqual(digest.today.map((r) => [r.kind, r.job_ids]), [["unreported", ["cp-hk1"]], ["restart_recovery", ["cp-hk2"]]]);
-	const details = (await screen()).$("details.overview-housekeeping")!;
-	assert.equal(details.hasAttribute("open"), false, "collapsed by default");
-	assert.match(details.querySelector("summary")!.textContent!, /Housekeeping today · 2/);
 	v.put(file, [row(AT, "unreported", ["cp-hk1"], "ok"), "{not json", ""].join("\n"));
 	assert.equal((await v.o()).housekeeping.availability, "unavailable", "a malformed complete line is never an empty digest");
-	assert.match((await screen()).$("details.overview-housekeeping summary")!.textContent!, /Housekeeping today · -/);
 });

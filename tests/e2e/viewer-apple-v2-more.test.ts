@@ -20,16 +20,16 @@ const TILES = ["rgb(10, 132, 255)", "rgb(142, 142, 147)", "rgb(255, 159, 10)", "
  * Design `.lst`/`.li.mli`/`.ig .hd` final cascade: 620px page less 32px padding, rows 54px, 13.5px labels. Its `.tb`
  * (X9): the title at 280 over a hairline from the 260 px sidebar, no status or ⋮.
  */
-const DESKTOP = { rows: NAV, list: 556, row: 54, tiles: TILES, chevrons: 5, label: "13.5px 500", head: "12px 600 none", count: null, chrome: "none", title_x: 280, hairline: 260 };
+const DESKTOP = { rows: ["#stats", "#files", "#settings"], list: 556, row: 54, tiles: [0, 3, 4, 5, 6].map((i) => TILES[i]), chevrons: 3, label: "13.5px 500", head: "12px 600 none", count: null, chrome: "none", title_x: 280, hairline: 260 };
 /**
- * Screen 18: Overview and Decisions (badge 2) lead the list; 60px rows, 16px labels, uppercase head, 32/38 title under
- * the `.lt` 6 px inset and empty 32 px nav row, with no shell bar above it (X8).
+ * Screen 18 without Overview and Decisions (gone); 60px rows, 16px labels, uppercase head, 32/38 title under
+ * the `.lt` 6 px inset and empty 32 px nav row, with no shell bar above it (X8). Desktop hides Reports and Schedules.
  */
-const PHONE = { rows: ["#overview", "#decisions", ...NAV], list: 358, row: 60, tiles: ["28 7px rgb(94, 92, 230)", "28 7px rgb(255, 159, 10)", ...TILES], chevrons: 7,
-	label: "16px 500", head: "13px 400 uppercase", title: "32px/38px 700", count: "2", chrome: "none", title_x: 16, title_y: 38 };
+const PHONE = { rows: NAV, list: 358, row: 60, tiles: TILES, chevrons: 5,
+	label: "16px 500", head: "13px 400 uppercase", title: "32px/38px 700", count: null, count_fill: null, chrome: "none", title_x: 16, title_y: 38 };
 const THEME = {
-	dark: { toggle: "42x25 rgb(48, 209, 88) true", send: "Send rgb(10, 132, 255)", fill: "rgb(255, 159, 10)", phone: "rgb(0, 0, 0)" },
-	light: { toggle: "42x25 rgb(26, 127, 55) true", send: "Send rgb(0, 104, 217)", fill: "rgb(168, 86, 0)", phone: "rgb(242, 242, 247)" },
+	dark: { toggle: "42x25 rgb(48, 209, 88) true", send: "Send rgb(10, 132, 255)", phone: "rgb(0, 0, 0)" },
+	light: { toggle: "42x25 rgb(26, 127, 55) true", send: "Send rgb(0, 104, 217)", phone: "rgb(242, 242, 247)" },
 };
 
 test("apple-v2-more: grouped lists, icon tiles, the push switch, Send and Updated match design screens 06 and 18",
@@ -47,7 +47,7 @@ test("apple-v2-more: grouped lists, icon tiles, the push switch, Send and Update
 	for (const shot of manifest.shots) {
 		const phone = name(shot).includes("-phone-"), theme = THEME[name(shot).includes("-light-") ? "light" : "dark"];
 		const want = { ...(phone ? PHONE : DESKTOP), rule: 58, files: "7 projects · 4 worktrees", toggle: theme.toggle, send: theme.send, foot: "Updated 16:00",
-			...(phone ? { count_fill: theme.fill, canvas: theme.phone } : {}) };
+			...(phone ? { canvas: theme.phone } : {}) };
 		const got = Object.fromEntries(Object.keys(want).map((k) => [k, shot.more[k]]));
 		assert.deepEqual(got, want, `${name(shot)}: the design's measured values`);
 		// Negative control: a long push error wraps inside its row rather than scrolling the page sideways.

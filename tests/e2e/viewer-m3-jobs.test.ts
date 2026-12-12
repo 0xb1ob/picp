@@ -186,7 +186,7 @@ test("M3-jobs-scope: Cmd+J belongs to the operator chat only; elsewhere it is un
 	const tab = await openTab(t, d.port, CHAT, activityOn(), undefined, {}, true);
 	browserShims(t, tab);
 	await tab.waitText(/REPLY-CARD/);
-	for (const hash of ["#jobs", "#overview", "#sessions?view=parent", "#job/cp-park"]) {
+	for (const hash of ["#jobs", "#sessions?view=parent", "#job/cp-park"]) {
 		tab.go(hash);
 		await until(() => tab.$(".workspace-context-open"), (el) => el === null, `${hash} without the chat`);
 		await settle();

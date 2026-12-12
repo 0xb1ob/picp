@@ -123,8 +123,8 @@ test("(c) /api/report serves report.md and contained images only; jobs and Repor
 	assert.equal(jobView(options, "cp-rep")?.report_href, "#report/cp-rep");
 	assert.equal(jobView(options, "cp-none")?.report_href, null);
 	assert.deepEqual(reportsView(options).job_reports?.map((r) => [r.job_id, r.title, r.href]), [["cp-rep", "Delta report", "#report/cp-rep"]]);
-	assert.deepEqual(route(reportHref("cp-rep")), { screen: "report", jobId: "cp-rep", section: null });
-	assert.equal(route("#report/../x").screen, "overview");
+	assert.deepEqual(route(reportHref("cp-rep")), { screen: "report", jobId: "cp-rep" });
+	assert.equal(route("#report/../x").screen, "sessions");
 });
 
 test("the job detail resolves only its own report, not every artifact dir, and still links it", async (t) => {

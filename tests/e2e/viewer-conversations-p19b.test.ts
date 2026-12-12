@@ -43,7 +43,7 @@ test("P19-search: the shell's search lists pages, in-flight and landed jobs from
 	await tab.find("dialog[open]");
 	assert.ok(focused() === tab.$("dialog input"), "header search opens a modal dialog with its input focused");
 	assert.match(tab.$("dialog")!.textContent!, /Loading/);
-	tab.go("#decisions");
+	tab.go("#schedules");
 	await until(() => tab.$("dialog"), (open) => open === null, "leaving the page to unmount the held search");
 	const stale = await tab.find(".shell-search");
 	tab.go("#reports");
@@ -63,9 +63,9 @@ test("P19-search: the shell's search lists pages, in-flight and landed jobs from
 	assert.doesNotMatch(tab.$("dialog")!.textContent!, /unavailable/, "nor can a closed dialog's aborted read");
 	await tab.waitText(/Recently landed/);
 	assert.equal(overview(), 1, "close, cancel and unmount abort their held reads: only the open dialog's read is sent");
-	assert.equal(results().length, 15, "audit P4 #28: 12 pages, two in-flight jobs and one landed");
+	assert.equal(results().length, 13, "audit P4 #28: 10 pages, two in-flight jobs and one landed");
 	assert.deepEqual(tab.$$("dialog h2").map((h) => h.textContent), ["Go to", "In flight", "Recently landed"]);
-	assert.deepEqual(tab.$$(".search-shortcuts .search-items a").map((a) => a.getAttribute("href")), ["#overview", "#decisions", "#jobs", "#board", "#map", "#sessions", "#stats", "#reports", "#schedules", "#files", "#settings", "#more"], "design shortcut order retains every destination, including More");
+	assert.deepEqual(tab.$$(".search-shortcuts .search-items a").map((a) => a.getAttribute("href")), ["#jobs", "#board", "#map", "#sessions", "#stats", "#reports", "#schedules", "#files", "#settings", "#more"], "design shortcut order retains every destination, including More");
 	assert.deepEqual([tab.$("dialog input")!.getAttribute("placeholder"), tab.$("dialog input")!.getAttribute("aria-label")], ["Job ID, title or page", "Search job IDs, titles and pages"]);
 	for (const [id, phase] of [["cp-search", "held"], ["cp-wait", "waiting"], ["cp-landed", "done"]]) {
 		const hit = results().find((a) => a.getAttribute("href") === `#job/${id}`)!;
@@ -81,8 +81,8 @@ test("P19-search: the shell's search lists pages, in-flight and landed jobs from
 	assert.deepEqual(hrefs(), ["#job/cp-search"]);
 	await query("CP-LANDED");
 	assert.deepEqual(hrefs(), ["#job/cp-landed"]);
-	for (const unsupported of ["md-live", "#80", "awaiting", "decided"]) { await query(unsupported); assert.equal(results().length, 0, `no hit for ${unsupported}`); }
-	for (const page of ["files", "decisions", "sessions"]) { await query(page); assert.deepEqual(hrefs(), [`#${page}`]); }
+	for (const unsupported of ["md-live", "#80", "awaiting", "decided", "overview", "decisions"]) { await query(unsupported); assert.equal(results().length, 0, `no hit for ${unsupported}`); }
+	for (const page of ["files", "schedules", "sessions"]) { await query(page); assert.deepEqual(hrefs(), [`#${page}`]); }
 	await query("no match");
 	assert.match(tab.$("dialog")!.textContent!, /No results/);
 	await query("");
@@ -120,8 +120,8 @@ test("P19-search: the shell's search lists pages, in-flight and landed jobs from
 	write(join(d.stateDir, "fleet.json"), "{broken");
 	tab.click(trigger);
 	await tab.waitText(/In-flight jobs unavailable/);
-	assert.equal(results().length, 12, "navigation remains usable when the fleet is unreadable");
-	for (const screen of ["#board", "#map", "#decisions", "#files", "#job/cp-search"]) {
+	assert.equal(results().length, 10, "navigation remains usable when the fleet is unreadable");
+	for (const screen of ["#board", "#map", "#schedules", "#files", "#job/cp-search"]) {
 		tab.go(screen);
 		assert.ok(await tab.find(".shell-search"), `search remains available on ${screen}`);
 	}

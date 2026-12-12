@@ -1,12 +1,10 @@
 /**
- * The route table: Chat, Jobs, More on the phone (`primaryNav`), plus Overview and Decisions in the desktop sidebar
+ * The route table: Chat, Jobs, More on the phone (`primaryNav`), plus Reports and Schedules in the desktop sidebar
  * (`desktopNav`); Board, Map and History are Jobs views, every other page lives under More. Search lists them all.
  */
 import type { EvidenceReference } from "../src/evidence-reference.ts";
 import { withoutSelection } from "./project-filter.ts";
 export const navigation = [
- {id:"overview", label:"Overview", href:"#overview"},
- {id:"decisions", label:"Decisions", href:"#decisions"},
  {id:"jobs", label:"Jobs", href:"#jobs"},
  {id:"sessions", label:"Chat", href:"#sessions"},
  {id:"stats", label:"Stats", href:"#stats"},
@@ -18,27 +16,29 @@ export const navigation = [
  {id:"files", label:"Files", href:"#files"},
  {id:"settings", label:"Settings", href:"#settings"},
 ] as const;
-/** The README's "Words you will see" table: the one glossary that decision cards and Overview rows link to. */
-export const GLOSSARY_HREF = "https://github.com/0xb1ob/picp#words-you-will-see";
 /** A board link made absolute on the Boards public URL leaves the dashboard: a new tab. A relative one stays put. */
 export const newTab = (href: string): {target?: "_blank"; rel?: string} =>
  /^https?:\/\/[^/?#]+(?:\/[^?#]*)?\/boards\/[A-Za-z0-9][A-Za-z0-9_-]*\//i.test(href)
   ? {target:"_blank", rel:"noopener noreferrer"} : {};
 export type NavId = typeof navigation[number]["id"];
+/** Unused here; GlossaryLink.tsx keeps it until the follow-up PR deletes the Overview leftovers. */
+export const GLOSSARY_HREF = "https://github.com/0xb1ob/picp#words-you-will-see";
 /** The phone tab bar: Chat, Jobs, More. */
 export const primaryNav: readonly NavId[] = ["sessions","jobs","more"];
-/** The desktop sidebar (Apple v2 `.sb`): the Operator row, then Overview, Decisions, Jobs and More. */
-export const desktopNav: readonly NavId[] = ["sessions","overview","decisions","jobs","more"];
-/** The item a screen lights: a job, Board and Map are Jobs; Overview and Decisions own a desktop item, else More. */
+/** The desktop sidebar (Apple v2 `.sb`): the Operator row, then Jobs, Reports, Schedules and More. */
+export const desktopNav: readonly NavId[] = ["sessions","jobs","reports","schedules","more"];
+/** The item a screen lights: a job, Board and Map are Jobs; Reports and Schedules own a desktop item, else More. */
 export function navOwner(screen: Route["screen"], desktop = false): NavId {
  if (screen === "job" || screen === "board" || screen === "map") return "jobs";
- if (desktop && (screen === "overview" || screen === "decisions")) return screen;
+ if (desktop && (screen === "reports" || screen === "schedules")) return screen;
+ if (desktop && screen === "report") return "reports";
  return screen === "sessions" || screen === "jobs" ? screen : "more";
 }
-export interface Route {screen:"overview" | "more" | "decisions" | "sessions" | "files" | "map" | "jobs" | "job" | "report" | "board" | "reports" | "schedules" | "settings" | "stats"; jobId?:string; section:"awaiting" | "decided" | null; query?:string; defaulted?:boolean}
+export interface Route {screen:"more" | "sessions" | "files" | "map" | "jobs" | "job" | "report" | "board" | "reports" | "schedules" | "settings" | "stats"; jobId?:string; query?:string; defaulted?:boolean}
 export function route(hash: string): Route {
- const fallback: Route = {screen:"overview",section:null};
- let value: string; try { value = decodeURIComponent(hash.replace(/^#/,"")); } catch { return fallback; }
+ // Bare, unknown and old `#overview`/`#decisions`/`#awaiting`/`#decided` links (PWA, push, Slack) open Chat.
+ const fallback = (): Route => route("#sessions");
+ let value: string; try { value = decodeURIComponent(hash.replace(/^#/,"")); } catch { return fallback(); }
  if (/^(sessions|files|stats)(?:\?|$)/.test(hash.replace(/^#/,""))) {
   const [screen,...query]=hash.replace(/^#/,"").split("?");
   const params=new URLSearchParams(query.join("?"));
@@ -47,38 +47,35 @@ export function route(hash: string): Route {
   // app falls back to Decisions when the server refuses the transcript (`defaulted`, see decisionsFallback).
   const defaulted=screen === "sessions" && params.get("view") === "you" && !params.has("transcript");
   if (defaulted) params.set("transcript","1");
-  return {...fallback,screen:screen as "sessions" | "files" | "stats",query:screen === "sessions" ? params.toString() : query.join("?"),...(defaulted ? {defaulted} : {})};
+  return {screen:screen as "sessions" | "files" | "stats",query:screen === "sessions" ? params.toString() : query.join("?"),...(defaulted ? {defaulted} : {})};
  }
- if (value === "jobs" || value === "board" || value === "reports" || value === "schedules") return {...fallback,screen:value};
+ if (value === "jobs" || value === "board" || value === "reports" || value === "schedules") return {screen:value};
  // Jobs History keeps its filters in the hash: `#jobs?view=history&q=…` (jobsHistoryHref).
- if (/^jobs\?view=history(?:&|$)/.test(hash.replace(/^#/,""))) return {...fallback,screen:"jobs",query:hash.replace(/^#jobs\?/,"")};
+ if (/^jobs\?view=history(?:&|$)/.test(hash.replace(/^#/,""))) return {screen:"jobs",query:hash.replace(/^#jobs\?/,"")};
  // Project handoffs live on Reports: `#reports?view=handoffs&project=…` (handoffsHref).
- if (/^reports\?view=handoffs(?:&|$)/.test(hash.replace(/^#/,""))) return {...fallback,screen:"reports",query:hash.replace(/^#reports\?/,"")};
+ if (/^reports\?view=handoffs(?:&|$)/.test(hash.replace(/^#/,""))) return {screen:"reports",query:hash.replace(/^#reports\?/,"")};
  // A list's project filter (`#jobs?project=…`, project-filter.ts); History and Handoffs matched above keep their own.
- const list=/^(overview|decisions|jobs|reports)\?(.*)$/.exec(hash.replace(/^#/,""));
- if (list) return {...fallback,screen:list[1] as "overview" | "decisions" | "jobs" | "reports",query:list[2]!};
+ const list=/^(jobs|reports)\?(.*)$/.exec(hash.replace(/^#/,""));
+ if (list) return {screen:list[1] as "jobs" | "reports",query:list[2]!};
  // `?tab=transcript` is the one Job query (jobTranscriptHref); any other query is not a job route.
  const job=/^job\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})(\?tab=transcript)?$/.exec(value);
- if (job) return {...fallback,screen:"job",jobId:job[1]!,...(job[2] ? {query:"tab=transcript"} : {})};
- if (value.startsWith("job/")) return fallback;
+ if (job) return {screen:"job",jobId:job[1]!,...(job[2] ? {query:"tab=transcript"} : {})};
+ if (value.startsWith("job/")) return fallback();
  const report=/^report\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})$/.exec(value);
- if (report) return {...fallback,screen:"report",jobId:report[1]!};
- if (value === "more" || value === "decisions" || value === "map" || value === "settings") return {...fallback,screen:value};
- // Awaiting and Decided are one Decisions page (audit P4 #24): their old hashes scroll to its sections.
- if (value === "awaiting" || value === "decided") return {...fallback,screen:"decisions",section:value};
+ if (report) return {screen:"report",jobId:report[1]!};
+ if (value === "more" || value === "map" || value === "settings") return {screen:value};
  // M2 retired Answers to acknowledge: a stale `#answers` link opens Reports, where the answer reports live.
- if (value === "answers") return {...fallback,screen:"reports"};
- if (/^overview\/(awaiting|decided)$/.test(value)) return {...fallback,section:value.slice(9) as Route["section"]};
- if (value === "dashboard") return {...fallback,screen:"jobs"};
+ if (value === "answers") return {screen:"reports"};
+ if (value === "dashboard") return {screen:"jobs"};
  if (/^(session\/)?cp-[A-Za-z0-9_-]+$/.test(value)) {
   const id=value.replace(/^session\//,"");
   return route(sessionHref(id === "cp-parent" ? "parent" : "workers",id === "cp-parent" ? undefined : id));
  }
  if (/^(files|git)\//.test(value)) {
   const [,root,...path]=value.split("/");
-  return root ? route(filesHref(root,path.join("/"))) : fallback;
+  return root ? route(filesHref(root,path.join("/"))) : fallback();
  }
- return fallback;
+ return fallback();
 }
 /** The JSON a detail screen (sessions, files) loads for `current`: the hash's own query, so a deep link reaches the API. */
 export function screenDataUrl(current: Route): string {
