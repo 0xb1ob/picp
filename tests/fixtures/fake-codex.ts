@@ -57,8 +57,9 @@ interface Knobs {
 	modelMs?: number;
 	/** `unasked`: a patch applies with no approval request, a CLI that bypasses picp's decline. */
 	patchApply?: "unasked";
-	/** `refuse`: every `turn/steer` answers -32600, as the CLI does for a turn it no longer runs. */
-	steer?: "refuse";
+	/** `refuse`: every `turn/steer` answers -32600, as the CLI does for a turn it no longer runs; `error`: an ordinary
+	 * -32603 internal error instead, which picp must fail on without queuing. */
+	steer?: "refuse" | "error";
 	/** Servers a thread-scoped `mcpServerStatus/list` names beside the ones its config passed. */
 	extraThreadMcpServers?: number;
 	/** `skip`: an MCP tool call runs with no approval request even in prompt mode, a CLI that bypasses picp. */
@@ -298,6 +299,7 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
 	}
 	if (method === "turn/steer") {
 		const expected = String(params.expectedTurnId ?? "");
+		if (knobs.steer === "error") throw Object.assign(new Error("fake codex: steer failed internally"), { code: -32603 });
 		if (knobs.steer === "refuse" || liveTurn === undefined) throw Object.assign(new Error("no active turn to steer"), { code: -32600 });
 		if (expected !== liveTurn) throw Object.assign(new Error(`expected active turn id ${expected} but found ${liveTurn}`), { code: -32600 });
 		const text = textOf(params.input);
