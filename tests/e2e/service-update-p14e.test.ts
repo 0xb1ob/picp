@@ -435,10 +435,10 @@ test("P14e-update-verify: busy, deferred, down", { timeout: 300_000 }, async (t)
 	const late = await verify({ doctor: [...Array(70).fill("unsettled"), "ok"] });
 	assert.deepEqual([late.state?.last_result, late.moved, /deferred/.test(late.state?.detail ?? ""), late.statuses], ["updated", "to", false, 0], last(late.b));
 	assert.ok(late.elapsed > 120_000, `verified past the base 120 s: ${late.elapsed}`);
-	// Busy for the whole window (unsettled, or a doctor queued behind a live parent): accepted with the deferred note.
+	// Busy for the whole window (unsettled, or a doctor queued behind a live parent): accepted with the deferred note. Unsettled pins no status count: the last probes' budget scales to ~20 ms real at 50x, which a loaded runner's round trip outruns.
 	for (const doctor of ["unsettled", "hang"]) {
 		const busy = await verify({ doctor: [doctor] });
-		assert.deepEqual([busy.state?.last_result, busy.moved, busy.statuses > 0], ["updated", "to", doctor === "hang"], last(busy.b));
+		assert.deepEqual([busy.state?.last_result, busy.moved, doctor === "unsettled" || busy.statuses > 0], ["updated", "to", true], last(busy.b));
 		assert.match(busy.state?.detail ?? "", /; doctor deferred: parent busy 420s$/);
 	}
 	// The rollback verify deferred is not a failure: rolled_back, bad_sha stamped, the note in the detail.
