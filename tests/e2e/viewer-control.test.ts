@@ -999,7 +999,8 @@ test("P17-composer: open asks render no decisions panel in the chat; it sends, s
 	assert.equal(tab.$(".operator-composer-more")?.outerHTML, undefined, "no steer or abort while idle");
 	assert.equal(tab.$(".operator-composer-options p")?.textContent, "Delivers to the running session operator-session.jsonl");
 	// The phone composer hides Options, so the ⊙ sheet names the destination file instead.
-	assert.equal(sheet.querySelector(".session-menu-delivers")?.textContent, "Delivers to the running session operator-session.jsonl", "the sheet's Delivers line");
+	assert.equal(sheet.querySelector(".session-menu-delivers")?.textContent, "Delivers to the running session operator-session.jsonl",
+		"the sheet's Delivers line");
 	assert.deepEqual([tab.$(".operator-composer-send")!.getAttribute("aria-label"), tab.$(".operator-composer-send")!.hasAttribute("disabled")], ["Send", true]);
 	tab.type(field, "hello from the tab");
 	tab.click(await tab.find(".operator-composer-send", (b) => !b.hasAttribute("disabled")));

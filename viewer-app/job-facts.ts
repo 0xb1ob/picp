@@ -7,7 +7,8 @@ export function todoStep(todos: JobTodo[]): {current: number; step: number} {
  return {current, step: Math.min(todos.length, completed + (current >= 0 ? 1 : 0))};
 }
 
-/** The job's Ask target: a failed job's suggested question, its reference (null when none applies) and why unsupported. */
+/** The job's Ask target: a failed job's suggested question, its reference (null when none applies) and why
+ * unsupported. */
 export function jobAskTarget(data: JobResponse) {
  const failed = data.job.phase === "failed";
  const question = failed ? `Explain why picp job ${data.job.id} failed and the available recovery options.` : "";

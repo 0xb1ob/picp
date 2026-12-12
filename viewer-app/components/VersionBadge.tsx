@@ -49,7 +49,8 @@ export function VersionsPanel({state, control}: {state: VersionState; control?: 
   {stale.map(p => { const restart = p.role === "operator" && !!control && restartShown(control);
    return <div key={p.role} class="session-versions-act"><Icon name="alert" size={17}/><b>The {ROLE[p.role]} is on an older version</b>
    <p>It started {ago(p.started_at)} on {short(p.commit)}. Restart it to pick up {short(view?.deployed?.sha)}.</p>
-   {(restart || p.fix) && <span class="session-versions-ar">{restart && <RestartSession control={control!}/>}{p.fix && <span>{p.fix}</span>}</span>}</div>; })}
+   {(restart || p.fix) && <span class="session-versions-ar">
+    {restart && <RestartSession control={control!}/>}{p.fix && <span>{p.fix}</span>}</span>}</div>; })}
   {!view && <p class="session-versions-head">{badge.headline}</p>}
   {view && <>
    <p class="session-versions-cap">Running now</p>

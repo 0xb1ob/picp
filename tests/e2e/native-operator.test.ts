@@ -436,11 +436,14 @@ test("NO-16: the Claude CLI operator's status names a running built-in tool and 
 	const running = await op.view(route, (v) => v.activity?.tool === "Bash", "Bash as the running tool");
 	assert.equal(running.busy, true);
 	assert.ok(Date.now() - Date.parse(running.activity.since) < 30_000, running.activity.since);
-	// The bridge's agent_start handler stamps turn_since (control.turnStarted) on this path too: the working block's start.
-	assert.ok(Date.parse(running.turn_since) <= Date.parse(running.activity.since), `${running.turn_since} / ${running.activity.since}`);
+	// The bridge's agent_start handler stamps turn_since (control.turnStarted) on this path too:
+	// the working block's start.
+	assert.ok(Date.parse(running.turn_since) <= Date.parse(running.activity.since),
+		`${running.turn_since} / ${running.activity.since}`);
 	const status = (await op.send("status", {})).result as { activity?: { tool?: string } } | undefined;
 	assert.equal(status?.activity?.tool, "Bash", "the bridge op and the route agree");
-	await op.view(route, (v) => v.busy === false && v.activity === undefined && v.turn_since === undefined, "settled, the turn stamp cleared");
+	await op.view(route, (v) => v.busy === false && v.activity === undefined && v.turn_since === undefined,
+		"settled, the turn stamp cleared");
 });
 
 // Scenario: Given an operator skill under <home>/skills, When the Claude CLI operator's model is called, Then the system

@@ -31,7 +31,8 @@ export function useWorkspaceStatus(): Snapshot<WorkspaceStatusResponse> | null {
  const [wide, setWide] = useState(wideNow);
  const [, setDay] = useState(() => statusUrl(Date.now())), url = statusUrl(Date.now());
  useEffect(() => {
-  // The same URL bails out of a re-render, so the tick re-renders the Shell (and its ShellContext readers) only past midnight.
+  // The same URL bails out of a re-render, so the tick re-renders the Shell (and its ShellContext readers)
+  // only past midnight.
   const tick = window.setInterval(() => setDay(statusUrl(Date.now())), 60_000);
   const query = typeof matchMedia === "function" ? matchMedia("(min-width: 900px)") : null, change = () => setWide(query!.matches);
   query?.addEventListener("change", change);

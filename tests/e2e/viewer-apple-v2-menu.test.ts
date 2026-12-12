@@ -48,7 +48,8 @@ test("apple-v2-menu: the ⊙ Session menu, its Versions panel and the phone shee
 		}
 		if (!versions) continue;
 		assert.deepEqual(menu.acts, ACTS, `${n}: one attention card per outdated page or stale process (screen 10)`);
-		assert.deepEqual(menu.card, ["Restart session", "Restart clean"], `${n}: the stale Operator card carries its own Restart (screens 10, 21)`);
+		assert.deepEqual(menu.card, ["Restart session", "Restart clean"],
+			`${n}: the stale Operator card carries its own Restart (screens 10, 21)`);
 		assert.deepEqual(menu.list.map((row) => /(Current|Stale|Outdated)$/.exec(row)?.[1]), ["Current", "Current", "Current", "Stale", "Outdated"], `${n}: Running now`);
 		if (!phone) assert.deepEqual([menu.versions![0], menu.versions![2]! <= menu.panel[1]!], [404, true], `${n}: the 404 px panel beside the popover`);
 	}

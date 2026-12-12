@@ -296,10 +296,13 @@ test("P18-jobs-render: Jobs, a failed job's detail and Board render empty, faile
 	assert.ok(jobs.$(".jobs-toolbar .jobs-views") && jobs.$('.jobs-toolbar input[aria-label="Search jobs"]'));
 	// Design screen 05: the Answer callout, a queued job an open ask names, and the Running head's slots (Overview read).
 	const callout = await jobs.find("a.jobs-callout", (a) => !!a.querySelector(".jobs-callout-text > span"));
-	assert.deepEqual([callout.getAttribute("href"), callout.querySelector("b")?.textContent, callout.querySelector(".jobs-callout-text > span")?.textContent, callout.querySelector(".jobs-callout-btn")?.textContent],
+	assert.deepEqual([callout.getAttribute("href"), callout.querySelector("b")?.textContent,
+		callout.querySelector(".jobs-callout-text > span")?.textContent, callout.querySelector(".jobs-callout-btn")?.textContent],
 		["#sessions", "1 question needs your answer", "Continue?", "Answer"]);
-	assert.deepEqual([row("cp-gamma").className, row("cp-gamma").querySelector(".jobs-li-word")?.textContent], ["jobs-li jobs-li-ask", "Needs answer"]);
-	await until(() => jobs.$('section[aria-label="Running"] .jobs-ig-head > span')?.textContent, (t) => t === "4 of 4 slots", "the active mandates' slots");
+	assert.deepEqual([row("cp-gamma").className, row("cp-gamma").querySelector(".jobs-li-word")?.textContent],
+		["jobs-li jobs-li-ask", "Needs answer"]);
+	await until(() => jobs.$('section[aria-label="Running"] .jobs-ig-head > span')?.textContent, (t) => t === "4 of 4 slots",
+		"the active mandates' slots");
 	// Done today: every finished row newest first, the bare cost sum on the header, a closed PR and a ledger-only job.
 	const doneToday = jobs.$('section[aria-label="Done today"]')!;
 	assert.equal(doneToday.querySelector(".jobs-ig-head > span")?.textContent, "$8.00");
@@ -814,11 +817,15 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 	assert.ok(await until(() => session.$(".session-menu-pop .session-menu-dot"), (dot) => dot === null, "restarted: the dot clears") === null);
 	// Overview's ⋮ keeps the same Restart row: one tap asks to confirm, Cancel posts nothing.
 	const over = await v.open("#overview", true, ".overview-heading .shell-more");
-	const more = over.$(".overview-heading .shell-more")! as Element & { open: boolean }; more.open = true; more.dispatchEvent(new over.window.Event("toggle"));
-	over.click(await over.find(".shell-more-restart .operator-restart-button", (b) => !b.hasAttribute("disabled") && b.textContent === "Restart session"));
+	const more = over.$(".overview-heading .shell-more")! as Element & { open: boolean };
+	more.open = true;
+	more.dispatchEvent(new over.window.Event("toggle"));
+	const overRestart = (b: Element) => !b.hasAttribute("disabled") && b.textContent === "Restart session";
+	over.click(await over.find(".shell-more-restart .operator-restart-button", overRestart));
 	assert.match((await over.find(".shell-more-restart .operator-restart-confirm")).textContent!, /^Tap again to restart/);
 	over.click(over.$(".shell-more-restart .operator-restart-cancel")!);
-	assert.deepEqual([await over.find(".shell-more-restart .operator-restart-button", (b) => b.textContent === "Restart session") !== null, over.requests.some((r) => r.path === "/api/operator/restart")], [true, false]);
+	await over.find(".shell-more-restart .operator-restart-button", overRestart);
+	assert.equal(over.requests.some((r) => r.path === "/api/operator/restart"), false, "Cancel posts nothing");
 
 	// A version alert puts the dot on ⋮ with no session, and Restart stays hidden.
 	const alert = await served(t, (put) => put(join(LAYOUT.state, "update.json"), { schema_version: 1, phase: "idle", last_result: "failed", last_run_at: iso(5), fetch_failures: 0 }));

@@ -801,8 +801,9 @@ elapsed time with its project ("Running · 14 min · picp", from `/api/job/<id>`
 "Show the full brief"), and the composer's place holds "You're watching. Workers take direction from the Operator." with
 "Ask the Operator about this job" (the job's ask, else the composer prefilled `About job <id>: `). From 900 px a 320 px
 About inspector shows the phase pill, title, description, "Read the full brief", the Progress plan and Details (project,
-role, model · thinking, time of limit, context, pull request, job id); the ⓘ in the heading toggles it. Below 900 px an
-About card sits above the transcript and it, or ⓘ, opens the same content as a modal sheet 64 px from the top.
+role, model · thinking, time of limit, context, pull request, job id); the panel icon in the heading toggles
+it. Below 900 px an About card sits above the transcript and it, or the top bar's ⓘ, opens the same content as a
+modal sheet 64 px from the top.
 `--stage apple-v2-worker` fails unless the 1440×900 and 390×844 captures keep those boxes with a long title and brief.
 
 **Project rows (cp-2tf2, `screens/Sessions.tsx`).** The project filter is the sidebar: in the operator's Full transcript
