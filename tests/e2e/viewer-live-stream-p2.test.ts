@@ -80,7 +80,7 @@ test("P2a-stream-opens: the bench's route loop on a real stream opens it at most
 		tab.go("#jobs"); await tab.waitText(/BENCH-LIVE-0/);
 		const from = tab.started.length;
 		tab.go("#board"); await tab.find(".board-columns");
-		await sleep(50); // the joined "open" fires a turn after the mount
+		await sleep(1_000); // the mount read answers; a second read queued behind it would start here
 		visits.push(tab.started.slice(from).filter((r) => r === "GET /api/board").length);
 		tab.go("#jobs"); await tab.waitText(/BENCH-LIVE-0/);
 		tab.go("#sessions"); await tab.waitText(/BENCH-LAST-ENTRY/);
@@ -99,17 +99,18 @@ test("P2a-stream-opens: the bench's route loop on a real stream opens it at most
 
 test("P2a-grace-reconnect: a source that fails closed in the close grace leaves no stale backoff; a reader that comes back connects at once", { timeout: 120_000 }, async (t) => {
 	// PR #1009 review: the backoff an error scheduled in the grace survived the close; a rejoin waited it out (≤ 30 s).
-	// Negative control: without live-stream.ts clearing `reopen` when the grace timer fires, the reconnect takes ~1 s.
+	// Negative control: without live-stream.ts clearing `reopen` when the grace timer fires, the rejoin waits ~2.7 s.
 	const d = await dashboard(t, { seed: (_stateDir, home) => {
 		write(join(home, LAYOUT.jobsFile), { jobs: [{ id: "cp-one", title: "GRACE-JOB", status: "in_progress", labels: ["project:demo", "kind:ship"] }] });
 		write(join(home, LAYOUT.fleetFile), { jobs: [{ job_id: "cp-one", project: "demo", kind: "ship", phase: "working", dispatched_at: new Date().toISOString() }] });
 	} });
-	let mode: "pass" | "hold" | "refuse" = "hold", held: ServerResponse | null = null, refused = 0;
+	let mode: "pass" | "hold" | "refuse" | "stall" = "hold", held: ServerResponse | null = null, stalled: ServerResponse | null = null, refused = 0;
 	const hits: number[] = [];
 	const proxy = createServer((req, res) => {
 		if (req.url?.startsWith("/api/stream")) {
 			hits.push(performance.now());
 			if (mode === "refuse") { refused++; res.writeHead(502); res.end(); return; }
+			if (mode === "stall") { stalled = res; return; }
 			if (mode === "hold") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write("retry: 1\n\n"); held = res; return; }
 		}
 		const upstream = request({ host: "127.0.0.1", port: d.port, path: req.url, method: req.method, headers: { ...req.headers, host: `127.0.0.1:${d.port}` } }, (reply) => { res.writeHead(reply.statusCode ?? 502, reply.headers); reply.pipe(res); });
@@ -122,15 +123,19 @@ test("P2a-grace-reconnect: a source that fails closed in the close grace leaves 
 	await tab.waitText(/GRACE-JOB/);
 	await until(() => tab.openStreams(), (n) => n === 1, "the held stream");
 
+	// A restart behind a proxy: two 502s grow the backoff to 4 s; the third reopen is still pending when the reader leaves.
 	mode = "refuse";
+	held!.end(); // the stream drops; its 1 ms retry and the 1 s backoff reopen both get a 502
+	await until(() => refused, (n) => n >= 2, "two refused reopens", 5_000);
+	mode = "stall";
+	await until(() => stalled, (res) => res !== null, "the third reopen, unanswered", 5_000);
 	visible(tab, false); // the last reader leaves: the close grace (CLOSE_MS) starts
-	held!.end(); // the stream drops; its 1 ms retry gets a 502, which closes the source for good inside the grace
-	await until(() => refused, (n) => n >= 1, "the refused reconnect", 2_000);
-	await sleep(1_500); // past CLOSE_MS: the source is closed
+	stalled!.writeHead(502); stalled!.end(); // inside the grace: the source closes and schedules a 4 s backoff
+	await sleep(1_300); // past CLOSE_MS: the source is closed
 	mode = "pass";
 	const shownAt = performance.now();
 	visible(tab, true);
-	const back = await until(() => hits.find((at) => at > shownAt), (at) => at !== undefined, "the rejoined stream", 5_000);
-	assert.ok(back! - shownAt < 500, `the rejoin connects at once, not after a stale backoff: ${Math.round(back! - shownAt)} ms`);
+	const back = await until(() => hits.find((at) => at > shownAt), (at) => at !== undefined, "the rejoined stream", 8_000);
+	assert.ok(back! - shownAt < 1_000, `the rejoin connects at once, not after a stale backoff: ${Math.round(back! - shownAt)} ms`);
 	await until(() => tab.openStreams(), (n) => n === 1, "one open stream");
 });
