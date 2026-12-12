@@ -13,7 +13,7 @@ import {
 	assertNativeResume, claimFollowUps, enqueueFollowUp, NATIVE_CODEX_SCRATCH_PREFIX, NATIVE_CODEX_SESSION_FILE, NATIVE_UNREVIEWED_FILE_ENV, type NativeSession,
 	nativeSessionMoved, queuedFollowUps,
 	readNativeSession, readNativeUnreviewed, removeNativeScratch, REPORT_SLOT_WAIT_MS, reportSlotHandshake, returnClaim, settleClaim, slotForQueuedTurn,
-	writeNativeSession,
+	STEER_AFTER_REPORT, writeNativeSession,
 } from "./claude-followup.ts";
 import { ENVELOPE_FILE } from "../../extensions/worker-reporter/index.ts";
 import { startIdlePrompt } from "./claude-lifecycle.ts";
@@ -454,7 +454,7 @@ function lateQueuedTurn(): void {
 /** Queues a steer the CLI refused, unless this busy period already reported: then it fails with nothing queued. */
 function queueSteer(message: string, reply: (body: Record<string, unknown>) => void): void {
 	if (reportedNow) {
-		return reply({ success: false, error: `${jobId}: the turn ended after its report; the steer was not delivered or queued. Send it again to start a new turn.` });
+		return reply({ success: false, error: `${jobId}: ${STEER_AFTER_REPORT}. Send it again to start a new turn.` });
 	}
 	try {
 		enqueueFollowUp(runDir, message);

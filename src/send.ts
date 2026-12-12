@@ -40,7 +40,7 @@ import { join } from "node:path";
 import { assertNoAuthorityHold } from "./authority-hold.ts";
 import { claimSiblingsNote } from "./sibling-checkouts.ts";
 import { isScriptFleetRecord, type Risk, type SendReceipt } from "./contracts.ts";
-import { assertNativeResume, NATIVE_ACK, nativeDoorRefusal } from "./drivers/claude-followup.ts";
+import { assertNativeResume, NATIVE_ACK, nativeDoorRefusal, STEER_AFTER_REPORT } from "./drivers/claude-followup.ts";
 import { NativeDriverError } from "./drivers/claude.ts";
 import { CODEX_ACK } from "./drivers/codex.ts";
 import { waitingLabel } from "./dispatch-queue.ts";
@@ -505,13 +505,14 @@ export class Sender {
 		// Reopen BEFORE delivering: for the window between the two, the worker must
 		// never be holding work it cannot report (see supersede.ts for the ordering
 		// argument). A promote that changes nothing here returns undefined. A native steer never reopens a slot.
-		const superseded = native && mode === "steer" ? undefined : await reopenEnvelopeSlot({
+		const reopenSlot = () => reopenEnvelopeSlot({
 			home: this.#options.home ?? fleet.home,
 			fleet,
 			runs,
 			jobId: request.jobId,
 			reason: `promoted with a new brief (cp_send ${request.mode ?? "auto"})`,
 		});
+		let superseded = native && mode === "steer" ? undefined : await reopenSlot();
 		// Same invariant from the other side (cp-settle-without-report): a new brief
 		// is a new chance to report, so the settle nudge budget resets with it. A
 		// worker that used its one nudge on the previous brief still gets one for
@@ -522,9 +523,15 @@ export class Sender {
 		// A native worker queues a busy prompt and starts a turn on an idle one, but refuses an idle follow_up:
 		// the busy read above can be stale by delivery, so the native follow_up travels as the verb both states take.
 		const siblingsNote = native ? undefined : claimSiblingsNote(home, request.jobId); // left by a pi revive
-		const outcome = await managed.worker.send(siblingsNote ? `${siblingsNote.text}\n\n${message}` : message, native && mode === "follow_up" ? "prompt" : mode)
+		let outcome = await managed.worker.send(siblingsNote ? `${siblingsNote.text}\n\n${message}` : message, native && mode === "follow_up" ? "prompt" : mode)
 			.catch((error: unknown) => { siblingsNote?.settle(false); throw error; });
 		siblingsNote?.settle(outcome.receipt !== "failed");
+		// The worker's report landed after the recheck and it refused the steer, nothing taken: auto queues a new turn.
+		if (native && mode === "steer" && request.mode !== "steer" && outcome.error?.includes(STEER_AFTER_REPORT)) {
+			mode = "follow_up";
+			superseded = await reopenSlot();
+			outcome = await managed.worker.send(message, "prompt");
+		}
 		// A native worker that failed the prompt, for any reason, took no brief: its filed envelope stands again (N4l).
 		if (native && superseded && outcome.receipt === "failed") {
 			await restoreEnvelopeSlot({ home: this.#options.home ?? fleet.home, fleet, runs, jobId: request.jobId, reason: outcome.error ?? "the native worker failed the prompt", supersession: superseded, phase: record.phase });
