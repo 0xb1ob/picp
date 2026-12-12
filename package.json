@@ -13,7 +13,7 @@
 	},
 	"piCompat": {
 		"min": "1.0.1",
-		"testedMax": "1.6.1"
+		"testedMax": "1.10.0"
 	},
 	"pi": {
 		"extensions": [
@@ -56,14 +56,14 @@
 		"typebox": "*"
 	},
 	"devDependencies": {
-		"@earendil-works/pi-coding-agent": "1.6.1",
+		"@earendil-works/pi-coding-agent": "1.10.0",
 		"@types/node": "^24.3.0",
 		"linkedom": "^0.18.13",
 		"preact-render-to-string": "^6.7.0",
 		"typescript": "^5.9.2"
 	},
 	"dependencies": {
-		"@anthropic-ai/claude-agent-sdk": "^0.3.318",
+		"@anthropic-ai/claude-agent-sdk": "^0.3.346",
 		"esbuild": "^0.28.2",
 		"preact": "^10.29.8",
 		"zod": "^4.6.7"

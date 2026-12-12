@@ -57,9 +57,10 @@ const MAX_STOP_BLOCKS = 3;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 /** `--managed-settings`: claude binds `disableAllHooks` as the managed-only hook lock its hook listing reports. */
 const managedOnly = (JSON.parse(flag("--managed-settings") ?? "{}") as { disableAllHooks?: unknown }).disableAllHooks === true;
-/** `--mcp-config` stdio servers, spawned on first use; an http entry is listed as failed (this fake has no client). */
-const configured = (JSON.parse(flag("--mcp-config") ?? "{}") as { mcpServers?: Record<string, { type?: string; command?: string; args?: string[]; env?: Record<string, string> }> }).mcpServers ?? {};
-const external = Object.entries(configured).filter(([, server]) => server.type !== "sdk");
+/** `--mcp-config` or `initialize` stdio servers, spawned on first use; an http entry is listed as failed (no client). */
+type McpEntry = { type?: string; command?: string; args?: string[]; env?: Record<string, string> };
+let configured = (JSON.parse(flag("--mcp-config") ?? "{}") as { mcpServers?: Record<string, McpEntry> }).mcpServers ?? {};
+let external = Object.entries(configured).filter(([, server]) => server.type !== "sdk");
 /** Test knob (settings env): JSON merged into every `system/init` (arrays appended), a surface picp never passed. */
 const initExtra = JSON.parse(env.FAKE_CLAUDE_INIT_EXTRA ?? "{}") as Record<string, unknown>;
 const resumed = flag("--resume");
@@ -112,7 +113,7 @@ function take(item: Queued): Message["content"] {
 }
 
 type Rpc = { result?: Record<string, unknown>; error?: { message?: string } };
-const stdioNames = external.filter(([, server]) => typeof server.command === "string").map(([name]) => name);
+let stdioNames = external.filter(([, server]) => typeof server.command === "string").map(([name]) => name);
 const stdio = new Map<string, { child: ChildProcessWithoutNullStreams; waiting: Map<number, (rpc: Rpc) => void> }>();
 /** A `--mcp-config` stdio server over newline-delimited JSON-RPC, started on first use. */
 function stdioServer(name: string): { child: ChildProcessWithoutNullStreams; waiting: Map<number, (rpc: Rpc) => void> } {
@@ -403,8 +404,18 @@ function control(line: { request_id: string; request: Record<string, unknown> })
 		stopIds = (hooks.Stop ?? []).flatMap((matcher) => matcher.hookCallbackIds ?? []);
 		servers = Array.isArray(body.sdkMcpServers) ? body.sdkMcpServers.map(String) : [];
 		systemPrompt = Array.isArray(body.systemPrompt) ? body.systemPrompt.join("\n\n") : String(body.systemPrompt ?? "");
+		// SDK 0.3.346 sends user MCP servers here, not in `--mcp-config`, and ends the session without the `_applied` ack.
+		const viaInit = body.mcpServers !== undefined;
+		if (viaInit) {
+			configured = { ...configured, ...(body.mcpServers as Record<string, McpEntry>) };
+			external = Object.entries(configured).filter(([, server]) => server.type !== "sdk");
+			stdioNames = external.filter(([, server]) => typeof server.command === "string").map(([name]) => name);
+		}
 		// The SDK holds the prompt of a query with an `onFailure: "block"` hook (the workers') until this is true.
-		return reply({ commands: [{ name: "compact", description: "Compact the conversation", argumentHint: "<instructions>", builtin: true }], output_style: "default", available_output_styles: ["default"], models: [], account: {}, hook_on_failure_supported: true });
+		return reply({
+			commands: [{ name: "compact", description: "Compact the conversation", argumentHint: "<instructions>", builtin: true }], output_style: "default", available_output_styles: ["default"],
+			models: [], account: {}, hook_on_failure_supported: true, ...(viaInit ? { mcp_servers_applied: true } : {}),
+		});
 	}
 	if (body.subtype === "get_hooks_listing") return reply({ hooks: [], policy: { managedOnly, policyHookCount: 0 } });
 	if (body.subtype === "get_context_usage") {

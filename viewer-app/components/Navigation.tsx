@@ -10,9 +10,10 @@ export const needs = (n: number | null) => n === null ? null : n === 0 ? "Nothin
 /**
  * Desktop: the sidebar list (Operator row, Jobs "N running", Reports, Schedules, More). Phone and `icons` (the
  * drawer's foot): Chat, Jobs, More. The awaiting badge rides on the Operator row or Chat; with nothing awaiting,
- * the Operator row shows Chat's `preview` (design `.oprow`: the newest message and its time, or Working… mid-turn).
+ * the Operator row shows Chat's `preview` (design `.oprow`: the newest message and its time, Working… mid-turn,
+ * or a quiet Woken on a fleet wake's turn).
  */
-export function Navigation({current, awaiting, running = null, desktop = false, icons = false, label, preview}: {current:Route;awaiting:number | null;running?:number | null;desktop?:boolean;icons?:boolean;label?:string;preview?:{text:string;at?:string | undefined;working?:boolean} | undefined}) {
+export function Navigation({current, awaiting, running = null, desktop = false, icons = false, label, preview}: {current:Route;awaiting:number | null;running?:number | null;desktop?:boolean;icons?:boolean;label?:string;preview?:{text:string;at?:string | undefined;working?:boolean;woken?:boolean} | undefined}) {
  const entries = (desktop ? desktopNav : primaryNav).map(id => navigation.find(n => n.id === id)!);
  const active = navOwner(current.screen, desktop);
  const badge = (awaiting ?? 0) > 0 && <span class="shell-count">{awaiting}</span>;
@@ -20,7 +21,8 @@ export function Navigation({current, awaiting, running = null, desktop = false, 
   const lit = active === n.id ? "page" : undefined;
   const said = !badge && preview;
   if (desktop && n.id === "sessions") return <a key={n.id} href={n.href} class="shell-nav-operator" aria-current={lit}><span class="session-avatar session-avatar-bot" aria-hidden="true">OP</span>
-   <span class="shell-nav-who"><span class="shell-nav-label">Operator</span>{(said || awaiting !== null) && (said && said.working
+   <span class="shell-nav-who"><span class="shell-nav-label">Operator</span>{(said || awaiting !== null) && (said && said.woken
+    ? <small class="shell-nav-working shell-nav-woken"><span class="session-dot session-dot-woken" aria-hidden="true"/>Woken</small> : said && said.working
     ? <small class="shell-nav-working"><span class="session-spin session-spin-sm" aria-hidden="true"/>Working…</small> : <small>{said ? said.text : needs(awaiting)}</small>)}</span>
    {badge || said && said.at && <time class="shell-nav-count" dateTime={said.at} title={stamp(said.at,true)}>{time(said.at)}</time>}</a>;
   const content = <><span class="shell-nav-icon"><Icon name={n.id} size={desktop ? 16 : icons ? 18 : 20}/>{!desktop && n.id === "sessions" && badge}</span><span class="shell-nav-label">{n.label}</span>

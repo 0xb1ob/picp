@@ -24,7 +24,7 @@ import { createAgentDir, createScratchHome, type PiChild, REPO_ROOT, startPiChil
 type Finding = DoctorReport["findings"][number];
 const REAL_PI = realpathSync(join(REPO_ROOT, "node_modules", ".bin", "pi"));
 const PI_VERSION = execFileSync(process.execPath, [REAL_PI, "--version"], { encoding: "utf8" }).trim();
-const NO_KEYS = { ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "", CP_GATEWAY_ADMIN_KEY: "", CP_TREEHOUSE_ROOT: "" };
+const NO_KEYS = { ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", OPENAI_API_KEY: "", CP_GATEWAY_ADMIN_KEY: "", CP_TREEHOUSE_ROOT: "" };
 const KEYS = { ANTHROPIC_API_KEY: "sk-ant-test", OPENAI_API_KEY: "sk-test" };
 const LENS = ["typescript-language-server", "ast-grep"];
 const TOOLS = ["treehouse", "gh", "npm", "pgrep", "systemctl", "tmux", ...LENS];
@@ -490,10 +490,10 @@ test("P14-doctor-drift: a newer host pi warns host.pi.drift until a qualify PR i
 	t.after(() => rmSync(second, { recursive: true, force: true }));
 	writeFileSync(join(second, "pi"), `#!/bin/sh\necho "${PI_VERSION}"\n`, { mode: 0o755 });
 	const box = bin(t, TOOLS);
-	box.answer("pi.version", "1.9.9\n");
+	box.answer("pi.version", "1.99.9\n");
 	box.path = `${box.path}:${second}`;
 	const p = await parent(t, box, { env: { ...KEYS, CP_TREEHOUSE_ROOT: "/pools/home-b" } });
-	const released = JSON.stringify({ "1.9.9": new Date(Date.now() - 20 * 86_400_000).toISOString() });
+	const released = JSON.stringify({ "1.99.9": new Date(Date.now() - 20 * 86_400_000).toISOString() });
 	const drift = async () => all(await p.doctor(), "host.pi.drift");
 	box.answer("npm.out", released);
 	box.answer("gh.out", "[]");
@@ -501,8 +501,8 @@ test("P14-doctor-drift: a newer host pi warns host.pi.drift until a qualify PR i
 	assert.match(JSON.stringify(one(first, "host.pi.conflict")), /"error","what":"2 different pi versions on PATH"/);
 	const warned = all(first, "host.pi.drift");
 	assert.deepEqual([warned.length, warned[0]?.severity, warned[0]?.detail], [1, "warn", undefined]);
-	assert.match(warned[0]?.what ?? "", /1\.9\.9.*above the tested/);
-	box.answer("gh.out", JSON.stringify([{ title: "qualify pi 1.9.9", url: "https://example.test/pull/1" }]));
+	assert.match(warned[0]?.what ?? "", /1\.99\.9.*above the tested/);
+	box.answer("gh.out", JSON.stringify([{ title: "qualify pi 1.99.9", url: "https://example.test/pull/1" }]));
 	assert.deepEqual(await drift(), [], "an open qualify PR silences it");
 	box.answer("gh.out", "[]");
 	for (const answer of ["npm warn rate limited", ""]) {

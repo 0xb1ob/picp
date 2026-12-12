@@ -1,6 +1,6 @@
 /** The parent process's argv for each driver (`data/parent.json` `driver`): pi's `--mode rpc` or the native entry. */
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { PARENT_BRIDGE_FLAGS, type ThinkingLevel, WORKER_FORBIDDEN_FLAGS } from "./contracts.ts";
 import { CpBridgeError } from "./cp-bridge-error.ts";
 import { isNativeModel, NativeDriverError, nativeParentSpawnOptions } from "./drivers/claude.ts";
@@ -28,7 +28,8 @@ export function buildParentArgv(options: {
 			throw new CpBridgeError(`forbidden parent flag ${flag}`);
 		}
 	}
-	const args = ["--mode", "rpc", ...PARENT_BRIDGE_FLAGS, "--session", options.sessionFile, "--model", options.model];
+	// pi >= 1.8 puts a rotated (`new_session`) session in the cwd's default dir unless given the opened file's folder.
+	const args = ["--mode", "rpc", ...PARENT_BRIDGE_FLAGS, "--session", options.sessionFile, "--session-dir", dirname(options.sessionFile), "--model", options.model];
 	if (options.thinking) args.push("--thinking", options.thinking);
 	args.push("-e", options.extension);
 	for (const skill of options.skills ?? []) args.push("--skill", skill);

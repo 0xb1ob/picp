@@ -123,7 +123,7 @@ test("loop stall: native selection resolves claude without loading the Agent SDK
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const bin = join(dir, "bin");
 	mkdirSync(bin);
-	writeFileSync(join(bin, "claude"), "#!/bin/sh\necho '2.1.318 (Claude Code)'\n");
+	writeFileSync(join(bin, "claude"), "#!/bin/sh\necho '2.1.326 (Claude Code)'\n");
 	chmodSync(join(bin, "claude"), 0o755);
 	const home = join(dir, "home");
 	mkdirSync(dirname(nativeConfigFile(home)), { recursive: true });

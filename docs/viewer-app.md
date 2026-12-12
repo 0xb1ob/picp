@@ -440,7 +440,7 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
   44 px, a field under 16 px or a composer overlap); a physical iPhone keyboard remains a device check. The whole app
   disables zoom (viewport `maximum-scale=1, user-scalable=no, viewport-fit=cover`, `touch-action: manipulation`).
 - **Session menu** (design screens 03, 10, 20, 21; `components/SessionMenu.tsx`, `session-menu.css`): on Chat the ⊙
-  replaces the shell's ⋮. Rows: Session (Transcript picker, Tool calls N, Activity N, the parent's restart on the CP
+  replaces the shell's ⋮. Rows: Session (Transcript picker, Tool calls N, Show wake-ups N, the parent's restart on the CP
   parent view), Refresh now, Copy link, Notifications (a switch once push is set up, else a link to `#more`), Versions
   (`Up to date` or `N need attention`), then Restart session and Restart clean. The phone sheet's Session group adds
   Conversations and Context on the operator's Full transcript (the v2 bar has no buttons for them). From 900 px it is a 292 px popover
@@ -1033,6 +1033,11 @@ message and the status `turn_since` (the bridge's stamp of this busy turn's star
 `activity.since`), so a turn after earlier turns never spans them, and its steps are the tool entries after that start
 (design gap G-N4), shown in the block only. The composer's own working line shows only where the block does not (a historical
 file), and the header keeps only the Working dot and word;
+a fleet wake's turn (`wakeTurn`: a cp-bridge row after your last message within 5 s of `turn_since`, or the newest row
+before `turn_since` exists; your message over 5 s older, no queued send) keeps only its streaming reply while Show wake-ups and Tool calls are off (none while it
+could still be `NO-NEWS`): no Working… line or steps, and the header and the desktop sidebar read `Woken` with a pulsing
+dot, steady under `prefers-reduced-motion` (`viewer-apple-v2-wake`). Every cp-bridge row (parsed head or not) is hidden
+behind Show wake-ups; below 900 px a `N wake-ups hidden · Show` line under the transcript turns it on.
 the parent and workers keep their recorded phase. The streaming `reply` is pushed as `event: reply` on the page's
 `/api/stream`. It re-reads `/api/operator/control` every second only
 while no reply frame has arrived on an open stream (a quick tunnel, a lost stream, an older bridge), and once after

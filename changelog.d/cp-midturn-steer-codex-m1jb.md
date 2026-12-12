@@ -1,0 +1,1 @@
+- Codex CLI mid-turn steering is pinned end to end: a busy auto then explicit `cp_send` are each acknowledged on the live turn without a resume, `-32600` falls back to one queued follow-up, and any other `turn/steer` RPC error is a `failed` receipt that is never queued or retried (CX-2f, CX-2n).

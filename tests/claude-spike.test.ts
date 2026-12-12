@@ -467,7 +467,7 @@ test("N4h reviewer route: off refuses, on is claude, a pi row is pi, a full CLI 
 	const path = process.env.PATH;
 	t.after(() => { process.env.PATH = path; rmSync(home, { recursive: true, force: true }); });
 	mkdirSync(join(home, "bin"));
-	writeFileSync(join(home, "bin", "claude"), "#!/bin/sh\necho '2.1.318 (Claude Code)'\n", { mode: 0o755 });
+	writeFileSync(join(home, "bin", "claude"), "#!/bin/sh\necho '2.1.326 (Claude Code)'\n", { mode: 0o755 });
 	process.env.PATH = `${join(home, "bin")}${delimiter}${path ?? ""}`;
 	mkdirSync(dirname(nativeConfigFile(home)), { recursive: true });
 	const config = (row: Record<string, unknown>) =>
