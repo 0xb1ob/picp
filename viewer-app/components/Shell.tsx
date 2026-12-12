@@ -21,7 +21,7 @@ function Brand() { return <div class="shell-brand"><code>command-post</code></di
  * a screen that draws it holds `claimRail`. `drawer` is the phone drawer's chrome (head, icon nav).
  */
 export const ShellContext = createContext<{status:string;openSearch:() => void;control?:ControlView | undefined;version?:VersionState;updatedAt?:string | null;
- rail?:{head:ComponentChildren;nav:(preview?:{text:string;at?:string | undefined}) => ComponentChildren;status:ComponentChildren};drawer?:{head:ComponentChildren;nav:(label:string) => ComponentChildren};claimRail?:() => () => void;
+ rail?:{head:ComponentChildren;nav:(preview?:{text:string;at?:string | undefined;working?:boolean}) => ComponentChildren;status:ComponentChildren};drawer?:{head:ComponentChildren;nav:(label:string) => ComponentChildren};claimRail?:() => () => void;
  resizer?:(fallback:number) => ComponentChildren}>({status:"unknown",openSearch:() => {}});
 /** A screen's PageHeader claims this once. The count survives a Shell-only re-render (search, control) that skips those children. */
 export type HeaderSlotApi = {readonly owned:boolean; claim:() => void; release:() => void; listen:(fn:() => void) => () => void};
@@ -84,7 +84,7 @@ export function Shell({current,awaiting,status,updatedAt,children}: {current:Rou
  const live = <span class={`shell-live shell-live-${status}`} role="status"><span/>{status === "live" ? clockNow ?? status : <>{status}{clockNow && <> · {clockNow}</>}</>}</span>;
  // Apple v2 `.sb`: Search, the Operator row and nav, Projects/Fleet, then the status foot; no brand.
  const railHead = <button type="button" class="shell-desktop-search" aria-haspopup="dialog" title="Search (Ctrl/⌘ K)" onClick={openSearch}><Icon name="search" size={14}/><span>Search</span><kbd>⌘K</kbd></button>;
- const railNav = (preview?:{text:string;at?:string | undefined}) => <Navigation current={current} awaiting={awaiting} running={runningCount(workspace)} preview={preview} desktop/>;
+ const railNav = (preview?:{text:string;at?:string | undefined;working?:boolean}) => <Navigation current={current} awaiting={awaiting} running={runningCount(workspace)} preview={preview} desktop/>;
  const railStatus = <WorkspaceStatus status={workspace}/>;
  // The phone drawer (design `.cvh`, `.inav`): brand and a search icon on top, the primary items as icons at the foot.
  const chatHead = <div class="shell-rail-head"><Brand/><button type="button" class="shell-rail-search" aria-label="Search" aria-haspopup="dialog" title="Search (Ctrl/⌘ K)" onClick={openSearch}><Icon name="search" size={18}/></button></div>;

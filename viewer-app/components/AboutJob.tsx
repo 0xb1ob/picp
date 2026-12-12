@@ -9,7 +9,7 @@ import { useScreenData } from "../use-screen-data.ts";
 import { contextText } from "./ContextChip.tsx";
 import { AskAbout } from "./EvidenceReference.tsx";
 import { Icon } from "./icons.tsx";
-import { Markdown } from "./Markdown.tsx";
+import { InlineText, Markdown } from "./Markdown.tsx";
 import "./about.css";
 
 type Worker = SessionsResponse["workers"][number];
@@ -36,7 +36,7 @@ function Plan({todos}: {todos: NonNullable<JobResponse["job"]["todos"]>}) {
  return <section class="about-job-group"><h3>Progress · step {step} of {todos.length}</h3><ol class="about-job-plan">{todos.map((t, i) =>
   <li key={i} class={`about-job-step-${t.status}`} aria-current={i === current ? "step" : undefined}>
    {t.status === "completed" ? <Icon name="check" size={15}/> : <span class={i === current ? "about-job-dot about-job-dot-now" : "about-job-dot"} aria-hidden="true"><i/></span>}
-   <span>{t.content}{i === current && t.active_form && t.active_form !== t.content && <small>{t.active_form}</small>}</span></li>)}</ol></section>;
+   <span><InlineText text={t.content}/>{i === current && t.active_form && t.active_form !== t.content && <small>{t.active_form}</small>}</span></li>)}</ol></section>;
 }
 
 /** The About body: status pill, title, description, progress and the details list; G-N2/G-N5 rows are not recorded. */

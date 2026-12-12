@@ -130,7 +130,7 @@ const asked = (id: string, question: string) => ({ id, project: "picp", question
 		{ label: "Close the PR without merging and file the remaining work as a new job", consequence: "Nothing lands; a long label wraps inside its chip", reply: "" }],
 	source_escalation: null, job_ids: [], context: null, evidence_paths: [], reason: null, source_created_at: null, mandate_id: null, mandate_status: null, spend: null, spend_cap: null,
 	mandate_objective: null, jobs: [], escalation: null, evidence: [] }) as unknown as NonNullable<SessionsResponse["open_asks"]>[number];
-const askCard = (ask: ReturnType<typeof asked>, at: string): SessionEntry => ({ ...say(`c-${ask.id}`, at, "Operator → you", ask.question), kind: "ask", ask_id: ask.id,
+const askCard = (ask: ReturnType<typeof asked>, at: string): SessionEntry => ({ ...say(`c-${ask.id}`, at, "Operator → you", ask.question), kind: "ask", ask_id: ask.id, project: ask.project,
 	ask: { id: ask.id, question: ask.question, options: ask.options, recommendation: ask.recommendation, state: "open", answer: null, answered_at: null, reason: null } });
 const fullMatch = args.stage === "full-match-shell" || S2;
 if (args.stage === "pr4" || args.stage === "pr5" || args.stage === "m3-context" || args.stage === "m3-shell" || args.stage === "m3-fidelity-transcript" || args.stage === "m3-fidelity-surfaces"
@@ -144,7 +144,7 @@ if (args.stage === "pr4" || args.stage === "pr5" || args.stage === "m3-context" 
 const appleChat = (open: boolean) => {
 	const at = (hm: string) => `2026-10-15T${hm}:00Z`;
 	const asks = [asked("ask-ac01", "Raise the Claude CLI worker limit from 4 to 6?"),
-		asked("ask-ac02", "Drop the stale question job cp-qth9 that has waited since last week for an answer nobody gave it?")];
+		{ ...asked("ask-ac02", "Drop the stale question job cp-qth9 that has waited since last week for an answer nobody gave it?"), project: "snipeclub-auto-bot" }];
 	const answers = ["Keep 4", "Drop it"];
 	const card = (i: number) => { const c = askCard(asks[i]!, at("08:10"));
 		return open ? c : { ...c, tag: "answered", ask: { ...c.ask!, state: "answered" as const, answer: answers[i]!, answered_at: at("08:12") } }; };
@@ -190,7 +190,7 @@ const workerJob = (long: boolean) => ({ ...job, description: long ? `${"Adds a s
 	ask_reference: { kind: "job", project: "picp", job_id: WID }, evidence_lookup: { supported: true, why: "fixture" },
 	job: { ...job.job, id: WID, title: long ? `Show worker role on fleet rows, ${"and keep every long title inside the About inspector and the phone bar ".repeat(2)}`.slice(0, 200) : "Show worker role on fleet rows",
 		phase: "waiting", elapsed_seconds: 14 * 60 + 20, limit_seconds: 180 * 60, model: "anthropic/claude-opus-5-5", worker_role: { label: "Implementer", short: "Impl" }, finished_at: null, ledger_status: "in_progress",
-		todos: [{ content: "Trace where worker.role comes from", status: "completed", active_form: "Tracing worker.role" },
+		todos: [{ content: "Trace where `worker.role` comes from", status: "completed", active_form: "Tracing worker.role" },
 			{ content: "Read how the contract defines roles and profiles", status: "completed", active_form: "Reading the contract" },
 			{ content: "Decide the design", status: "completed", active_form: "Deciding the design" },
 			{ content: "Update the grids and column tests", status: "in_progress", active_form: "Checking which tests pin the column lists" },
@@ -1421,8 +1421,14 @@ try {
 				avatar: n(r(".session-other > .session-who > .session-avatar").width) + " " + av.display, inset: n(r(".session-other > .session-body").left - r(".session-message.session-other").left),
 				stamp: cs(".session-day > time").fontSize + " " + cs(".session-day > time").fontWeight + " " + cs(".session-day > time").backgroundColor, tag: n(r(".session-segment > .session-project").height) + " " + tag.borderRadius,
 				steps: n(r(".session-steps-face").height), source: all(".session-own:not(.session-answer) .session-source").map(e => e.textContent), codes: all(".session-bubble .session-send").length,
-				answered: all(".session-answer").map(a => a.querySelector(".session-source").textContent + " " + a.querySelector(".session-time").textContent + " " + a.querySelector(".session-body").textContent),
-				asks: all(".session-ask-row").map(a => a.querySelector(".session-oneline").textContent + " | " + a.querySelector(".session-ask").textContent),
+				// One line per answer row: answers clicked together share the first one's "Answered 08:12".
+				answered: all(".session-answers, .session-entries > .session-answer").map(g => [g.querySelector(".session-source").textContent, g.querySelector(".session-time").textContent,
+					...[...g.querySelectorAll(".session-body")].map(b => b.textContent)].join(" ")),
+				asks: all(".session-ask-row").map(a => [...a.querySelector(".session-oneline").childNodes].filter(c => !c.matches?.(".session-ask-project")).map(c => c.textContent).join("")
+					+ " | " + a.querySelector(".session-ask").textContent),
+				projects: all(".session-ask-project").filter(e => e.getClientRects().length).map(e => e.textContent),
+				heads: all(".session-say.session-other:not(.session-grouped)").length,
+				pill_lines: all(".session-answer > .session-body p").map(e => n(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight))),
 				corners: all(".session-ask-row > .session-body").map(b => getComputedStyle(b).borderRadius), waiting: cs(".session-ask-pointer")?.color ?? null,
 				clear: q(".session-clear")?.textContent ?? null, state: q(".session-heading-state")?.textContent ?? null, ring: q(".session-ctx-ring")?.textContent ?? null,
 				arc: q(".session-ctx-arc")?.getAttribute("stroke-dasharray") ?? null, bar: n(r(".session-heading").height), bar_shown: !!q(".session-ctx-ring")?.getClientRects().length,
@@ -1490,7 +1496,9 @@ try {
 				spin: q(".session-working-line > .session-spin").offsetWidth, sub: cs(".session-working-sub").fontSize, toggle: n(r(".session-working-steps").height),
 				composer_line: !!q(".operator-working"), last: b === all(".session-entries > *").filter(e => !e.matches(".session-pending, .session-day")).at(-1),
 				rail: all(".session-working-rail > div").map(d => [...d.children].map(c => c.textContent).join(" | ")), rail_cols: cs(".session-working-rail > div")?.gridTemplateColumns ?? null,
-				current: !!q(".session-working-current .session-spin-sm"), rail_rule: cs(".session-working-rail")?.borderLeftWidth ?? null }; })()`;
+				current: !!q(".session-working-current .session-spin-sm"), rail_rule: cs(".session-working-rail")?.borderLeftWidth ?? null,
+				state: innerWidth < 900 ? q(".session-bar-sub")?.textContent ?? null : q(".session-heading-state > span:not(.session-dot)")?.textContent ?? null,
+				nav: all(".shell-nav-operator .shell-nav-working").find(e => e.getClientRects().length)?.textContent ?? null, sub_rows: n(r(".session-working-sub").height / parseFloat(cs(".session-working-sub").lineHeight)) }; })()`;
 		const openSteps: Step = [`document.querySelector(".session-working-steps").click()`, `!!document.querySelector(".session-working-rail")`];
 		for (const [name, width, height, open] of [["desktop", 1440, 900, false], ["steps-desktop", 1440, 900, true], ["phone", 390, 844, false], ["steps-phone", 390, 844, true]] as const) {
 			await capture(`apple-v2-working-${name}-dark-${width}x${height}`, transcript, width, height, "dark", ".session-working", "bottom", open ? [openSteps] : []);
@@ -1625,12 +1633,15 @@ try {
 				watch: h(".session-watch > a, .session-watch > span") + " " + cs(".session-watch > a, .session-watch > span")?.borderRadius + (q(".session-watch > p") ? " bar " + h(".session-watch") : ""),
 				card: q(".about-card") ? txt(".about-card-now") : null, sheet: sheet ? Math.round(sheet.getBoundingClientRect().top) + " | " + h("dialog.about-job-sheet .about-job-head") : null,
 				inside: box ? [...box.querySelectorAll("*")].filter(e => e.getClientRects().length && e.getBoundingClientRect().right > right + 0.5).map(e => e.className || e.tagName).join() : "",
+				badge: !!q(".session-heading .driver-badge"), plan_code: box ? box.querySelectorAll(".about-job-plan code").length : null,
+				pills: [...document.querySelectorAll(".session-steps-face")].map(e => e.textContent).join(" | "),
 				top: innerWidth < 900 ? ${TOPBAR} : null }; })()`;
 		const hash = `#sessions?view=workers&id=${WID}`, ready = ".session-brief .session-brief-k";
 		const facts = `Project=picp | Role=Implementer | Model=Opus 5.5 · high | Time=14 of 180 min | Context=18% of 1M | Pull request=None yet | Job ID=${WID}`;
 		const GREEN = { dark: "rgb(48, 209, 88)", light: "rgb(26, 127, 55)" }, heading = "Show worker role on fleet rows | Running · 14 min · picp";
 		const desk = (theme: "dark" | "light") => ({ aside: 320, head: 54, toggle: "true", pill: `Running · 14 min 22 ${GREEN[theme]}`, title: "16px/21px 600", progress: "Progress · step 4 of 5",
-			now: "Update the grids and column testsChecking which tests pin the column lists", facts, brief: "14px 14px 16px", clamped: true, more: "Show the full brief", avatar: true, heading, watch: "30 15px bar 46", card: null, sheet: null, inside: "" });
+			now: "Update the grids and column testsChecking which tests pin the column lists", facts, brief: "14px 14px 16px", clamped: true, more: "Show the full brief", avatar: true, heading, watch: "30 15px bar 46", card: null, sheet: null, inside: "",
+			badge: false, plan_code: 1, pills: "1 step · src/contracts/runs.ts:340 | 1 step · tests/viewer-serving-retained.test.ts:437" });
 		// Screen 16's `.nav`: ‹ and ⓘ only, the centred title over `● Running · 14 min · picp` (no context, no ⊙, no live dot).
 		const phone = { aside: null, toggle: null, card: "Step 4 of 5 · Checking which tests pin the column lists", heading, watch: "44 22px", sheet: null, clamped: true, avatar: false, inside: "",
 			top: "Back to Sessions, About this job | Running · 14 min · picp | 0 | no strip" };
