@@ -186,6 +186,7 @@ test("planner and QA briefs name real tools, forbid patch writers, and require a
 		assert.match(brief, /<<'EOF'/, `${path} must show the quoted-heredoc form`);
 		assert.doesNotMatch(brief, /<<EOF/, `${path} must not show an unquoted heredoc delimiter`);
 	}
+	assert.match(read("prompts/briefs/brief-research.md"), /write_artifact/);
 });
 
 test("brief-ship names the npm ci recovery for a post-merge TS2307/TS7016", () => {

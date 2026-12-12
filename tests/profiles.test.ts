@@ -85,7 +85,7 @@ test("profile tools are built-ins, worker tools, or supplied by an activated pac
 	for (const { frontmatter: profile } of listProfiles(PROFILES_DIR)) {
 		const allowed = new Set([
 			"read", "bash", "edit", "write", "grep", "find", "ls",
-			"report_result", "report_verdict", "ask_operator", "apply_patch",
+			"report_result", "report_verdict", "ask_operator", "apply_patch", "write_artifact",
 			...(profile.packages ?? ROLE_PACKAGES[profile.role]).flatMap((name) => PACKAGE_TOOLS[name] ?? []),
 		]);
 		assert.equal(allowed.has("glob"), false, "glob is not a pi tool");
@@ -101,6 +101,7 @@ test("read-only roles get no write tools", () => {
 			assert.ok(!profile.frontmatter.tools.includes(tool), `${name} must not hold ${tool}`);
 		}
 	}
+	assert.ok(loadProfile(PROFILES_DIR, "planner").frontmatter.tools.includes("write_artifact"));
 	const implementer = loadProfile(PROFILES_DIR, "implementer");
 	assert.equal(implementer.frontmatter.readOnly, false);
 	assert.ok(implementer.frontmatter.tools.includes("write"));
