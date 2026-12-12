@@ -8,10 +8,10 @@
  * cue phrase, and it fires on a rhetorical or quoted question. No pi hook can stop the model writing prose.
  */
 import type { OperatorAsk, OperatorAsks } from "./operator-asks.ts";
+import { ASK_GUARD_TYPE, NO_ASK } from "./viewer/reply-split.ts";
 
-export const ASK_GUARD_TYPE = "cp-ask-guard";
+export { ASK_GUARD_TYPE, NO_ASK };
 export const DETECTED_ASK_PREFIX = "Detected in the main session's reply";
-export const NO_ASK = "NO-ASK";
 const DETECTED_LABEL = "Answer in the operator chat";
 const WINDOW_CHARS = 600;
 // `your (two) choices` (N10): a choice put to the human with no `?` and no other cue. `still waiting` is a status line, not a

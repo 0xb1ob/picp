@@ -194,16 +194,23 @@ test("decisions: the header guard forces one re-send of a reply naming project w
 		mixed: "cp-1234 and cp-5678 merged.", stillMixed: "cp-1234 and cp-5678 are both merged.", bare: "cp-1234 is done.",
 		humanMixed: "cp-1234 and cp-5678 shipped.", humanStill: "cp-1234 and cp-5678 are both shipped.",
 		askMiss: "cp-1234 is merged now.", askMissAsk: "cp-1234 is merged now. Should I proceed?",
+		bold: "cp-1234 landed in bold.", under: "cp-1234 landed underlined.", star: "cp-1234 landed in italics.",
+		odd: "**[demo-app]* cp-1234 landed oddly.",
 	};
 	// Each run: [prompt, replies, header-nudged]. A miss gets one re-send; plain, headed and ask-nudged runs add no turn.
 	const runs: Array<[string, string[], boolean]> = [
 		["Hi.", ["Done."], false],
 		["Status?", ["[demo-app] cp-1234 landed."], false],
+		// An emphasised header counts as a header; mismatched emphasis does not (one re-send).
+		["Bold?", [`**[demo-app]** ${R.bold}`], false],
+		["Under?", [`__[demo-app]__ ${R.under}`], false],
+		["Star?", [`*[demo-app]* ${R.star}`], false],
 		["Status?", [R.first, R.resent], true],
 		["Next?", [R.mixed, R.stillMixed], true],
 		["[other-app] Then?", [R.humanMixed, R.humanStill], true],
 		["Later?", [R.askMiss, R.askMissAsk, "NO-ASK"], true],
 		["And?", [R.bare, "NO-PROJECT"], true],
+		["Odd?", [R.odd, "[demo-app] cp-1234 landed again."], true],
 		["Proceed?", ["cp-1234 landed. Should I proceed?", "NO-ASK"], false],
 	];
 	const sessionDir = join(home.path, "operator-sessions");
@@ -223,7 +230,7 @@ test("decisions: the header guard forces one re-send of a reply naming project w
 	assert.ok(file, "the bridge session was saved");
 	const sidecar = replySplitsFile(stateDir);
 	const records = readFileSync(sidecar, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
-	const kinds = [["superseded", 0], ["superseded", 0], ["split", 0], ["superseded", 0], ["split", 0], ["hidden", 0]];
+	const kinds = [["superseded", 0], ["superseded", 0], ["split", 0], ["superseded", 0], ["split", 0], ["hidden", 0], ["superseded", 0]];
 	assert.deepEqual(records.map((r) => [r.type, r.block]), kinds, "a second miss supersedes the first; NO-PROJECT and an ask-nudged re-send write no superseded");
 	assert.ok(records.every((r) => r.session_file === file && typeof r.ts === "number"));
 	assert.deepEqual(records[2].segments, [{ text: R.stillMixed, projects: ["demo-app"], source: "reply" }], "two projects by id: the active mandate's");
@@ -250,7 +257,13 @@ test("decisions: the header guard forces one re-send of a reply naming project w
 	assert.deepEqual([shown(R.mixed)?.collapsed, shown(R.humanMixed)?.collapsed], ["superseded", "superseded"], "one copy shows");
 	assert.equal(shown(R.stillMixed)?.project, "demo-app", "the split record overrides the read-time split");
 	assert.equal(shown(R.humanStill)?.project, "other-app", "the fallback is the human's project");
-	assert.deepEqual([shown(R.askMiss)?.collapsed, shown(R.askMiss)?.project], [undefined, "demo-app"], "an ask-nudged re-send is not a superseded reply");
+	for (const reply of [R.bold, R.under, R.star]) assert.equal(shown(reply)?.project, "demo-app", `${reply}: header stripped, project tagged`);
+	assert.equal(shown(R.odd)?.collapsed, "superseded", "mismatched emphasis stays text and is re-sent");
+	// Read-time fold from the guards' own nudge lines: the header-blocked draft folds under the ask-nudged re-send,
+	// whose NO-ASK acknowledgement hides; only the reply the guards accepted stays in the chat.
+	assert.deepEqual([shown(R.askMiss)?.collapsed, shown(R.askMiss)?.project, shown(R.askMissAsk)?.collapsed], ["superseded", "demo-app", undefined]);
+	const noAsk = says.filter((e) => e.text === "NO-ASK");
+	assert.deepEqual(noAsk.map((e) => e.collapsed), ["hidden", "hidden"], "every NO-ASK re-send hides");
 	assert.equal(shown("NO-PROJECT")?.collapsed, "hidden");
 	assert.deepEqual([shown(R.bare)?.collapsed, shown(R.bare)?.project], [undefined, "demo-app"], "NO-PROJECT keeps the reply and its id chip");
 	assert.ok(readFileSync(file).equals(bytes), "reading the transcript never rewrites the session file");
