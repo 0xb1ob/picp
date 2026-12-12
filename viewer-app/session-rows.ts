@@ -46,7 +46,7 @@ export const isOwn = (e: SessionEntry) => e.kind === "via" || OWN.has(e.who);
  * Activity: tool steps, every cp-bridge relay row, a NO-NEWS reply and a folded reply (a guard-blocked draft or a
  * NO-ASK/NO-PROJECT acknowledgement), hidden by default behind the Activity toggle.
  */
-export const isActivity = (e: SessionEntry) => e.kind === "tool" || (e.kind === "system" && !!e.bridge) || (e.kind === "say" && !isOwn(e) && isNoNewsReply(e.text))
+export const isActivity = (e: SessionEntry) => e.kind === "tool" || (e.kind === "system" && e.tag === "bridge") || (e.kind === "say" && !isOwn(e) && isNoNewsReply(e.text))
  || (e.kind === "say" && !!e.collapsed);
 /** A row's entries in source order. */
 const entriesOf = (row: Row): SessionEntry[] => row.kind === "entry" ? [row.entry] : row.kind === "steps" ? [...(row.notice ? [row.notice] : []), ...row.entries] : row.turns.flat().flatMap(entriesOf);
