@@ -169,8 +169,6 @@
  /* The hints follow the placeholder as in the design; the field grows with its text, send stays at the end. */
  .operator-composer-box .operator-composer-field { flex: 0 1 auto; }
  .operator-composer-box textarea { field-sizing: content; min-width: 40px; }
- /* Without field-sizing the textarea keeps its fixed cols width; the field fills the pill instead. */
- @supports not (field-sizing: content) { .operator-composer-box .operator-composer-field { flex: 1 1 auto; } }
  .operator-composer-box .operator-composer-send { margin-left: auto; }
  .operator-composer-options { display: none; }
  .operator-composer-attach { order: -1; width: 28px; height: 28px; }
@@ -187,3 +185,6 @@
  .decision-card-question h2 { font-size: 26px; line-height: 1.3; max-width: 760px; }
  .awaiting-card .decision-card-dl { grid-template-columns: minmax(0,1fr) minmax(0,3fr); }
 }
+/* Without field-sizing the desktop textarea keeps its fixed cols width, so the field fills the pill (phone: unchanged).
+   Top level, not nested in @media: the served-CSS tests parse one level of at-rule. */
+@supports not (field-sizing: content) { .operator-composer-box .operator-composer-field { flex: 1; } }
