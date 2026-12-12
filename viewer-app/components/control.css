@@ -160,7 +160,7 @@
  /* Apple v2 `.col`: the transcript's 720 px column with 32 px sides, so the box is at most 656 px and centred. */
  .operator-composer { padding: 12px max(32px, calc((100% - 656px) / 2)) 16px; }
  .operator-composer > * { max-width: none; }
- /* Design 07 `.cbx`: one 46 px pill of +, the field, the `@ job`/`/ command` hints and the round send; no toolbar row. */
+ /* Design 07 `.cbx`: one 46 px pill of +, the field, the `@ job`/`/ command` hints and the send; no toolbar row. */
  .operator-composer-box { align-items: center; gap: 6px; min-height: 46px; padding: 6px 7px 6px 10px; background: var(--surface); border: 0; border-radius: 23px; box-shadow: inset 0 0 0 1px var(--border); }
  .operator-composer-box:focus-within { box-shadow: inset 0 0 0 1px var(--focus); }
  .operator-composer-box textarea { min-height: 18px; padding: 0 0 0 4px; background: none; border: 0; border-radius: 10px; font-size: 14px; line-height: 18px; }

@@ -8,7 +8,7 @@ import { Icon } from "./icons.tsx";
 import { OtherAnswer } from "./OtherAnswer.tsx";
 import "./dock.css";
 
-/** Past these lengths a title clamps to 3 lines, a description to 2 (3 on a phone), behind "Show more" (screens 08, 19). */
+/** Past these lengths a title clamps to 3 lines, a description to 2 (3 on a phone), behind "Show more" (08, 19). */
 const LONG_QUESTION = 180, LONG_DESCRIPTION = 160;
 /** An option's description past this clamps to 3 lines behind its own More (screens 08, 19). */
 const LONG_OPTION = 140;
