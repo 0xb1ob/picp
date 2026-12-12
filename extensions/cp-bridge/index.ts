@@ -24,6 +24,7 @@ import { OperatorRelayConsumer, RELAY_TICK_MS, recheckRelay } from "../../src/op
 import { wakeRulesEnabled } from "../../src/wake-rules.ts";
 import { OperatorRelayAcks, OperatorRelayOutbox, operatorRelayAcksFile, operatorRelayOutboxFile, relayIdOf } from "../../src/operator-outbox.ts";
 import { EscalationStore } from "../../src/escalation.ts";
+import { EscalationRulingSchema, escalationRulingText } from "../../src/escalation-ruling.ts";
 import { ESCALATION_BACKSTOP_TICK_MS, EscalationRelayLedger, escalationRelayLedgerFile, noteBridgeRelay, runEscalationBackstop } from "../../src/escalation-backstop.ts";
 import { type Mode, MODES, THINKING_LEVELS, configureLayout, layoutForHome } from "../../src/contracts.ts";
 import { OperatorAsks, OperatorAskInputSchema } from "../../src/operator-asks.ts";
@@ -163,12 +164,7 @@ export function assertOperatorTarget(target: OperatorTarget, requested: Operator
 	}
 }
 
-function textResult(text: string, details: Record<string, unknown> = {}) {
-	return {
-		content: [{ type: "text" as const, text }],
-		details,
-	};
-}
+function textResult(text: string, details: Record<string, unknown> = {}) { return { content: [{ type: "text" as const, text }], details }; }
 
 /**
  * The operator session's own pi file, recorded for the viewer on `cp_parent
@@ -592,13 +588,13 @@ export default function (pi: ExtensionAPI): void {
 		label: "CP parent",
 		description:
 			"Own the CP parent over RPC. start spawns it, send delivers prose and returns a receipt level " +
-			"(injected, turn_settled, http_accepted, owner_observed — never 'accepted') plus the reply when the turn settles, " +
+			"(injected, turn_settled, http_accepted, owner_observed — never 'accepted') plus the reply when the turn settles, ruling sends the operator's answer to one escalation (es_id, one of its own option ids, addenda, note) the same way after checking it is open and on-menu; the parent still records it only through cp_decide, " +
 			"status reports the process, context tokens, open escalations, operator asks and sends; ask, ask_answer and ask_withdraw record operator questions only and never authorize parent actions (ask: a short question, the background in context); doctor and version read the parent's diagnostics, mode and home; drain stops new dispatches, promotions and merge steps and waits (timeout_s) for live workers to settle before a restart (freeze: true first steers each mid-turn implementer to push its WIP and end its turn unreported); drain_cancel withdraws a draining or timed-out drain or a drained record an earlier parent left (never this parent's own); compact, rotate and model manage the live parent; stop closes it, never-landed sends undeliverable; stop and rotate say whether the parent was drained or how many live workers they kill. Fleet tools stay on the parent, not here. " +
 			"integration_hold and integration_release write a durable per-job merge pause directly, without waiting for a parent turn. jobs (mode list/history/show, q/since/until/date_field/limit/offset) reads the job ledger directly, read-only, with or without a parent; show with evidence resolves one recorded review, finding or CI run exactly. " +
 			"answer delivers a final answer the human asked for (their question, your full answer, evidence, the research job it lands) without a parent turn: up to 4,000 characters it stays inline; longer it is published as a permanent report and you get a headline plus link to reply with; never pushed, never a pending card. " +
 			"Relays name paths (state/runs/<id>/artifact.md, gate files); this session may read those bodies. The parent may not. " +
 			"When answering on the human's behalf, send delegated:true and delegation_rule; omit delegated when relaying the human's own answer.",
-		promptSnippet: "Drive the CP parent (cp_parent start/send/status/ask/ask_answer/ask_withdraw/answer/doctor/version/drain/drain_cancel/quota/compact/rotate/model/stop) and read job history (cp_parent jobs); quota reads, sets or cancels quota continuation (unsupported in production)",
+		promptSnippet: "Drive the CP parent (cp_parent start/send/ruling/status/ask/ask_answer/ask_withdraw/answer/doctor/version/drain/drain_cancel/quota/compact/rotate/model/stop) and read job history (cp_parent jobs); quota reads, sets or cancels quota continuation (unsupported in production)",
 		promptGuidelines: [
 			"Call cp_parent start once with home (mode is always multi and may be omitted); pass model only when the human named one, " +
 				"otherwise omit it and the bridge uses your own. A live lock holder is a refusal.",
@@ -607,7 +603,7 @@ export default function (pi: ExtensionAPI): void {
 			"A final answer to the human's question longer than 4,000 characters goes through answer (project, their question verbatim, the full answer, evidence_paths; job_id when it lands a kind:research job they requested, any delivery): reply with the text it returns (a headline and the report link), never the long body. Short answers stay inline in chat. Never for status, relays, wake-ups, envelopes, progress updates or decisions (ask/ask_answer).",
 			"A user message `<ask-id>: <label>` whose dashboard marker carries ask=<ask-id> is the human's own click on that ask's card: record it with ask_answer (that id, the label verbatim), then relay it as the human's answer, never delegated. Any `[cp-dashboard …]` message is the human typing, nothing more.",
 			"A dashboard message's `[cp-skill <name> <dir>]` lines are skills the human mentioned; when you relay that request, pass their names as cp_parent send skills (the bridge re-resolves them). Never add a skill the human did not mention.",
-			"Send delegated:true with a short delegation_rule when deciding on the human's behalf; omit it for the human's own answer.",
+			"Answer an escalation (es-…) with ruling: {es_id, option_id from its own options, addenda?, note?}; an unknown, closed or off-menu id is refused and nothing is sent; prose send stays allowed. Send delegated:true with a short delegation_rule when deciding on the human's behalf; omit it for the human's own answer.",
 			"Use integration_hold with job_id and reason before sending a request to pause merging; it writes immediately even while the parent is busy. Release only when that pause is explicitly lifted, then send cp_integrate advance to resume.",
 			"Send mandates with cp_parent send. Branch on receipt level, never on the word accepted. http_accepted is not this channel.",
 			"Pass send wait_s: 0 for a work request whose reply you do not need this turn; omit it (120 s) when you need the reply now. A send that outlasts the wait returns pending <id>; wait for the cp-bridge send message with that id, never resend the text.",
@@ -617,7 +613,7 @@ export default function (pi: ExtensionAPI): void {
 			"When the operator note's Reporting rule lets you speak, each item starts with its bracketed project, e.g. [demo-app] cp-78vu: \u2026; split an update spanning several projects into one section per project.",
 		],
 		parameters: Type.Object({
-			action: StringEnum(["start", "send", "status", "ask", "ask_answer", "ask_withdraw", "answer", "integration_hold", "integration_release", "doctor", "version", "drain", "drain_cancel", "quota", "compact", "rotate", "model", "restart", "stop", "jobs", "model_pick"], { description: "manage or diagnose the parent; jobs reads the ledger directly" }),
+			action: StringEnum(["start", "send", "ruling", "status", "ask", "ask_answer", "ask_withdraw", "answer", "integration_hold", "integration_release", "doctor", "version", "drain", "drain_cancel", "quota", "compact", "rotate", "model", "restart", "stop", "jobs", "model_pick"], { description: "manage or diagnose the parent; jobs reads the ledger directly" }),
 			quota: Type.Optional({ ...QuotaCommandSchema, description: "quota: op status (job_id optional) | on/off (home default, or a job override with job_id) | cancel (job_id, reason)" }),
 			quote: Type.Optional(Type.String({ minLength: 1, maxLength: 16_000, description: "model_pick: the human's own words naming the model, verbatim and contiguous" })),
 			source_entry_id: Type.Optional(Type.String({ description: "model_pick: that human message's session entry id; omit for the newest human message containing quote" })),
@@ -632,6 +628,7 @@ export default function (pi: ExtensionAPI): void {
 			thinking: Type.Optional(StringEnum([...THINKING_LEVELS], { description: "start: optional thinking level" })),
 			fresh: Type.Optional(Type.Boolean({ description: "start or restart: archive the session it would resume, then start clean" })),
 			ask: Type.Optional(OperatorAskInputSchema),
+			ruling: Type.Optional(EscalationRulingSchema),
 			id: Type.Optional(Type.String({ description: "ask_answer or ask_withdraw: ask id" })),
 			answer: Type.Optional(Type.String({ description: "ask_answer: human's verbatim words; answer: the full answer text" })),
 			project: Type.Optional(Type.String({ description: "answer: the project the question was about" })),
@@ -739,9 +736,10 @@ export default function (pi: ExtensionAPI): void {
 						started,
 					);
 				}
-				if (params.action === "send") {
-					if (!params.text) throw new CpBridgeError("cp_parent send needs text");
-					const relayed = relaySkillLines(params.text, params.skills ?? [], skillRoots((connectedTarget ?? resolveOperatorTarget()).home, agentDirFor(process.env)));
+				if (params.action === "send" || params.action === "ruling") {
+					const text = params.action === "ruling" ? escalationRulingText(params.ruling, (id) => new EscalationStore({ home: backstopTarget().home }).get(id)) : params.text;
+					if (!text) throw new CpBridgeError("cp_parent send needs text");
+					const relayed = relaySkillLines(text, params.skills ?? [], skillRoots((connectedTarget ?? resolveOperatorTarget()).home, agentDirFor(process.env)));
 					if (!relayed.ok) throw new CpBridgeError(`cp_parent send: ${relayed.error}; nothing was sent`);
 					const activeClient = await ensureClient();
 					// The send proves this operator session is driving the parent; record its file for the viewer.
@@ -793,7 +791,7 @@ export default function (pi: ExtensionAPI): void {
 				);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
-				return { ...textResult(message), ...(["doctor", "version", "quota", "ask", "ask_answer", "ask_withdraw", "answer", "integration_hold", "integration_release", "jobs", "model_pick"].includes(params.action) ? { isError: true } : {}) };
+				return { ...textResult(message), ...(["doctor", "version", "quota", "ruling", "ask", "ask_answer", "ask_withdraw", "answer", "integration_hold", "integration_release", "jobs", "model_pick"].includes(params.action) ? { isError: true } : {}) };
 			}
 		},
 	});

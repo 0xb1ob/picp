@@ -1314,6 +1314,16 @@ card — on `#awaiting` and pinned above the Full transcript's composer — whos
 option buttons and "Other answer…" field go through the guarded
 `POST /api/operator/message` path (`{kind:"answer"}` / `{kind:"message"}`).
 
+**Escalation rulings** (`src/escalation-ruling.ts`). `cp_parent ruling` takes `ruling: {es_id, option_id, addenda?,
+note?}` plus the send fields `delegated`, `delegation_rule` and `wait_s`. The bridge reads `state/escalations.json` and
+refuses an unknown id, a record that is not open, or an `option_id` that is not one of that record's own `options[].id`
+(exact ids only). That one rule covers `plan_approval`'s approve/revise/drop and hold replacements' approve/deny. A
+refusal is `isError` and sends and writes nothing. Otherwise the ruling is rendered — line 1 `Ruling on <es-id> (<kind>;
+<job ids>): <option_id>.`, then a `cp_decide` hint, one single-line `Addendum <n>:` per addendum and `Note:` — and sent
+through the `cp_parent send` outbox with the same receipt, marker and delegation. Nothing new is persisted: the outbox
+entry's `text` is the rendered body. The ruling authorizes nothing by itself; the escalation stays open until the
+parent's `cp_decide` quotes it (the stricter `es-…` rule under cp_decide). Prose sends stay valid.
+
 **Response reports** (M2 PR1, `src/response-reports.ts`; producers since M2 PR2). `deliverFinalAnswer` redacts like
 operator answers (a still-secret-shaped text is refused by pattern name) and keeps an answer of at most 4,000 Unicode
 code points inline (`delivery:"inline"`, `url: null`); a longer one becomes a permanent board
@@ -5699,6 +5709,7 @@ without adding a new refusal.
 An escalation (`es-…`) answer is stricter: the latest operator send containing the quote must also
 name that escalation id (the quote itself need not), or `cp_decide` refuses and the escalation stays
 open — a mandate brief or an answer naming another id is never consent to it.
+A `cp_parent ruling` send satisfies this the same way: its first line names the id and is the quote.
 Refusals name the fix (`no active mandate covers project X`, `quote not found in
 operator messages`, `risk:high requires operator text`). Merge checkpoints need
 an operator quote unless the mandate's `ask_on` omits `merge`. `cp_awaiting`
