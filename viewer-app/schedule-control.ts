@@ -1,5 +1,6 @@
 import type { ScheduleControlRequestView, ScheduleControlSendResponse, ScheduleControlStatusResponse, SchedulePolicyResponse } from "../src/viewer/api-types.ts";
 import type { RunOverrides, SchedulePolicy } from "../src/viewer/schedule-policy.ts";
+import { CLIENT_HEADER } from "./live-stream.ts";
 
 /** Schedules page controls (cp-hhuf P6): enable, disable, run now and remove, journaled for the parent to apply. */
 export const SCHEDULE_CONTROL_STATUS_URL = "/api/schedules/control";
@@ -56,7 +57,7 @@ export async function sendScheduleControl(fetch: Fetch, token: string, body: Sch
  let response: Response;
  try {
   const wire = {op: body.op, schedule_id: body.schedule_id, ...(body.revision !== undefined ? {revision: body.revision} : {}), ...(body.policy ? {policy: body.policy} : {}), ...(body.client_id ? {client_id: body.client_id} : {})};
-  response = await fetch(SCHEDULE_CONTROL_URL, {method: "POST", headers: {"content-type": "application/json", "x-cp-control-token": token}, body: JSON.stringify(wire)});
+  response = await fetch(SCHEDULE_CONTROL_URL, {method: "POST", headers: {...CLIENT_HEADER, "content-type": "application/json", "x-cp-control-token": token}, body: JSON.stringify(wire)});
  } catch {
   return {error: "Could not reach this home", status: 0};
  }

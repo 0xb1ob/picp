@@ -5,6 +5,8 @@
 import type { Stream } from "./resource.ts";
 
 export const BACKOFF_MS = [1000, 2000, 4000, 8000, 16000, 30000] as const;
+/** This page's id on its stream and its control writes: the server skips the refresh window only for its own writes. */
+export const CLIENT_HEADER = {"x-cp-client": Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("")};
 const REOPEN_MS = 100;
 /** A route that renders a big list mounts its readers well after the old ones leave; the source waits for them. */
 const CLOSE_MS = 1000;
@@ -72,7 +74,7 @@ function connect(): void {
 	if (views.length === 0) return;
 	key = views.join(",");
 	try {
-		source = new EventSource(`/api/stream?views=${key}`);
+		source = new EventSource(`/api/stream?views=${key}&client=${CLIENT_HEADER["x-cp-client"]}`);
 	} catch {
 		fire("error");
 		return schedule(BACKOFF_MS[Math.min(attempt++, BACKOFF_MS.length - 1)]!);

@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { LAYOUT } from "../../src/contracts.ts";
 import { write } from "../harness/conversations.ts";
 import { seedBench } from "../harness/dashboard-bench.ts";
-import { dashboard, openTab, type Tab, until } from "../harness/dashboard.ts";
+import { dashboard, openTab, operatorSession, type Tab, until } from "../harness/dashboard.ts";
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const swap = (path: string, value: unknown) => { writeFileSync(`${path}.tmp`, JSON.stringify(value)); renameSync(`${path}.tmp`, path); };
@@ -37,7 +37,7 @@ async function frames(t: { after(fn: () => unknown): void }, port: number, path:
 	return seen;
 }
 
-test("P2b-coalesce: the first change frame goes out at once, later ones in the window merge into one trailing frame, and a dashboard write lifts the window", { timeout: 120_000 }, async (t) => {
+test("P2b-coalesce: the first change frame goes out at once, later ones in the window merge into one trailing frame", { timeout: 120_000 }, async (t) => {
 	const WINDOW = 8_000, at = "2026-09-26T12:00:00.000Z";
 	const fleet = (phase: string) => ({ jobs: [{ job_id: "cp-a", project: "demo", kind: "ship", phase, dispatched_at: at }] });
 	const view = await dashboard(t, { at, env: { CP_VIEWER_REFRESH_WINDOW_MS: String(WINDOW) }, seed: (stateDir) => writeFileSync(join(stateDir, "fleet.json"), JSON.stringify(fleet("a"))) });
@@ -55,14 +55,37 @@ test("P2b-coalesce: the first change frame goes out at once, later ones in the w
 	assert.deepEqual(seen[2]!.views, ["jobs"]);
 	await sleep(1_500);
 	assert.equal(seen.length, 3, "two changes in the window merged into one frame");
+});
 
-	// Any dashboard write: this one is refused (405), and still marks the user acting.
-	const wrote = await new Promise<number>((done, fail) => request({ host: "127.0.0.1", port: view.port, path: "/api/jobs", method: "POST" }, (res) => { res.resume(); done(res.statusCode ?? 0); }).on("error", fail).end());
-	assert.equal(wrote, 405);
-	swap(file, fleet("e"));
-	await until(() => seen.length, (n) => n === 4, "the frame after a write, at once", 5_000);
-	swap(file, fleet("f"));
-	await until(() => seen.length, (n) => n === 5, "the next frame after a write, also at once", 5_000);
+test("P2b-write-scope: only an accepted write lifts the window, and only for the writing page's stream; a refused or push call lifts none", { timeout: 120_000 }, async (t) => {
+	// PR #1010 review: one module-wide flag let any POST (a 405, a push call, another page) switch coalescing off for all.
+	const WINDOW = 8_000, at = "2026-09-26T12:00:00.000Z";
+	const fleet = (phase: string) => ({ jobs: [{ job_id: "cp-a", project: "demo", kind: "ship", phase, dispatched_at: at }] });
+	const view = await dashboard(t, { at, env: { CP_VIEWER_REFRESH_WINDOW_MS: String(WINDOW) }, seed: (stateDir) => writeFileSync(join(stateDir, "fleet.json"), JSON.stringify(fleet("a"))) });
+	await operatorSession(t, view.stateDir);
+	view.pin(at); // a fresh 30 s clock bucket: no all-views frame of its own during the case
+	const file = join(view.stateDir, "fleet.json");
+	const [A, B] = ["pageaaaa0001", "pagebbbb0002"];
+	const a = await frames(t, view.port, `/api/stream?views=jobs&client=${A}`), b = await frames(t, view.port, `/api/stream?views=jobs&client=${B}`);
+	await until(() => a.length + b.length, (n) => n === 2, "both opening frames");
+	swap(file, fleet("b"));
+	await until(() => a.length + b.length, (n) => n === 4, "both leading frames, at once", 5_000);
+
+	const token = String((await view.get("/api/operator/control")).body.token);
+	const headers = { origin: view.origin, "content-type": "application/json", "sec-fetch-site": "same-origin", "x-cp-control-token": token, "x-cp-client": A };
+	assert.equal((await view.get("/api/jobs", { method: "POST", headers })).status, 405, "a refused write");
+	assert.ok((await view.get("/api/push/subscription", { method: "POST", headers, body: "{}" })).status >= 400, "a refused push call");
+	swap(file, fleet("c"));
+	await until(() => a.length + b.length, (n) => n === 6, "both trailing frames", WINDOW + 5_000);
+	for (const [name, seen] of [["A", a], ["B", b]] as const) assert.ok(seen[2]!.at - seen[1]!.at >= WINDOW - 1_000, `${name} waited out the window: ${Math.round(seen[2]!.at - seen[1]!.at)} ms`);
+
+	const sent = await view.get("/api/operator/message", { method: "POST", headers, body: JSON.stringify({ kind: "message", text: "P2B-WRITE", client_id: "dc-20260926120000-00000001" }) });
+	assert.ok(sent.status >= 200 && sent.status < 300, `an accepted write: ${sent.status} ${JSON.stringify(sent.body)}`);
+	swap(file, fleet("d"));
+	await until(() => a.length, (n) => n === 4, "the writing page's frame, at once", 5_000);
+	assert.equal(b.length, 3, "the other page is still in its window");
+	await until(() => b.length, (n) => n === 4, "the other page's trailing frame", WINDOW + 5_000);
+	assert.ok(b[3]!.at - b[2]!.at >= WINDOW - 1_000, `the other page waited out the window: ${Math.round(b[3]!.at - b[2]!.at)} ms`);
 });
 
 test("P2a-stream-opens: the bench's route loop on a real stream opens it at most 4 times, then never again", { timeout: 180_000 }, async (t) => {

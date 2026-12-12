@@ -1,6 +1,7 @@
 import type { ControlCommandBody, ControlMessageBody, ControlSendResponse, ControlStatusResponse, OperatorStartResponse, OperatorUploadResponse, SessionEntry, SkillsResponse } from "../src/viewer/api-types.ts";
 import type { Restarting } from "./restart-control.ts";
 import { type Held, readDelta } from "./resource.ts";
+import { CLIENT_HEADER } from "./live-stream.ts";
 
 /** Dashboard control (cp-dashboard-operator-control): what the Full transcript's composer and decision cards can say and do. */
 export const CONTROL_STATUS_URL = "/api/operator/control";
@@ -62,7 +63,7 @@ export async function readControl(fetch: Fetch, signal?: AbortSignal, sends = tr
 export async function sendControl(fetch: Fetch, token: string, body: ControlBody): Promise<ControlSendResponse | {error: string; status: number}> {
  let response: Response;
  try {
-  response = await fetch(CONTROL_MESSAGE_URL, {method: "POST", headers: {"content-type": "application/json", "x-cp-control-token": token}, body: JSON.stringify(body)});
+  response = await fetch(CONTROL_MESSAGE_URL, {method: "POST", headers: {...CLIENT_HEADER, "content-type": "application/json", "x-cp-control-token": token}, body: JSON.stringify(body)});
  } catch {
   return {error: "Could not reach this home", status: 0};
  }
@@ -83,7 +84,7 @@ export const OPERATOR_QUEUE_URL = "/api/operator/queue";
 export async function queueControl(fetch: Fetch, token: string, body: {op: "edit"; id: string; text: string} | {op: "cancel"; id: string}): Promise<QueueOutcome> {
  let response: Response;
  try {
-  response = await fetch(OPERATOR_QUEUE_URL, {method: "POST", headers: {"content-type": "application/json", "x-cp-control-token": token}, body: JSON.stringify(body)});
+  response = await fetch(OPERATOR_QUEUE_URL, {method: "POST", headers: {...CLIENT_HEADER, "content-type": "application/json", "x-cp-control-token": token}, body: JSON.stringify(body)});
  } catch {
   return {error: "Could not reach this home"};
  }
@@ -120,7 +121,7 @@ export function attachRefusal(file: {name: string; type: string; size: number}, 
 export async function uploadImage(fetch: Fetch, token: string, file: File): Promise<OperatorUploadResponse | {error: string}> {
  let response: Response;
  try {
-  response = await fetch(OPERATOR_UPLOAD_URL, {method: "POST", headers: {"content-type": isTextFile(file) ? "application/octet-stream" : file.type, "x-cp-control-token": token, "x-cp-upload-name": encodeURIComponent(file.name)}, body: file});
+  response = await fetch(OPERATOR_UPLOAD_URL, {method: "POST", headers: {...CLIENT_HEADER, "content-type": isTextFile(file) ? "application/octet-stream" : file.type, "x-cp-control-token": token, "x-cp-upload-name": encodeURIComponent(file.name)}, body: file});
  } catch {
   return {error: "Could not reach this home"};
  }
@@ -188,7 +189,7 @@ export function liveReply(status: ControlStatus | null | undefined, entries: rea
 /** `POST /api/operator/start` `{"via": …}` (plus `"resume": true`) with the inbox token; the reply's state, or the refusal as an error. */
 export async function startOperator(fetch: Fetch, token: string, via: Launcher, resume = false): Promise<OperatorStartResponse | {error: string}> {
  try {
-  const response = await fetch(OPERATOR_START_URL, {method: "POST", headers: {"content-type": "application/json", "x-cp-control-token": token}, body: JSON.stringify(resume ? {via, resume: true} : {via})});
+  const response = await fetch(OPERATOR_START_URL, {method: "POST", headers: {...CLIENT_HEADER, "content-type": "application/json", "x-cp-control-token": token}, body: JSON.stringify(resume ? {via, resume: true} : {via})});
   const body = await response.json().catch(() => ({})) as Partial<OperatorStartResponse> & {error?: unknown};
   if (body.state === "starting" || body.state === "already_running" || body.state === "unavailable") return {state: body.state, ...(typeof body.reason === "string" ? {reason: body.reason} : typeof body.error === "string" ? {reason: body.error} : {})};
   return {error: typeof body.error === "string" ? body.error : `HTTP ${response.status}`};

@@ -11,27 +11,38 @@ const windowMs = (): number => {
  const raw = process.env.CP_VIEWER_REFRESH_WINDOW_MS ?? "", ms = Number(raw);
  return raw !== "" && Number.isFinite(ms) && ms >= 0 ? ms : REFRESH_WINDOW_MS;
 };
-/** After a dashboard write, changes go out at once for this long: its own effects land within seconds. */
+/** A page's id: `?client=` on its stream, `x-cp-client` on its writes; anything else is no client. */
+export const clientIdOf = (value: unknown): string | undefined => typeof value === "string" && /^[A-Za-z0-9]{8,64}$/.test(value) ? value : undefined;
+/** After a client's accepted write (or a `reply` frame on a stream), its changes go out at once for this long. */
 const ACTION_MS = 10_000;
-let actedAt = -Infinity;
-/** Called on every dashboard write request, so the screen that acted sees its outcome without the window. */
-export const refreshAfterAction = (): void => { actedAt = performance.now(); };
+const acted = new Map<string, number>();
+const flushers = new Map<string, Set<() => void>>();
+/** An accepted write by `client`: only its own streams skip the window, and what they hold goes out now. */
+export function refreshAfterAction(client: string | undefined): void {
+ if (!client) return;
+ const now = performance.now();
+ for (const [id, at] of acted) if (now - at > ACTION_MS) acted.delete(id);
+ acted.set(client, now);
+ for (const flush of flushers.get(client) ?? []) flush();
+}
 /**
  * A read-only change stream: on open one `refresh` naming every view in `views`, then one per change naming only the
  * changed ones; a client that stops reading gets the merged set once on drain. At idle only `: hb` comments flow.
- * The first change frame goes out at once; later ones within the window merge into one trailing frame.
+ * The first change frame goes out at once; later ones within the window merge into one trailing frame, unless
+ * `client` wrote or this stream sent a `reply` within ACTION_MS.
  * With `replies`, also one `reply` frame per change of its value (the latest only, once a slow client drains).
  */
-export function refreshStream(req: IncomingMessage, res: ServerResponse, views: readonly ViewName[], feed: ChangeFeed, stillValid?: () => boolean, replies?: (push: (reply: unknown) => void) => () => void): void {
+export function refreshStream(req: IncomingMessage, res: ServerResponse, views: readonly ViewName[], feed: ChangeFeed, stillValid?: () => boolean, replies?: (push: (reply: unknown) => void) => () => void, client?: string): void {
  res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", connection: "keep-alive" });
  if (req.method === "HEAD") { res.end(); return; }
  let ready = res.write(`retry: 2000\n\n${frame(views)}`);
  const pending = new Set<ViewName>();
- let closed = false, last = -Infinity, trailing: ReturnType<typeof setTimeout> | undefined;
+ let closed = false, last = -Infinity, replied = -Infinity, trailing: ReturnType<typeof setTimeout> | undefined;
  const spacing = windowMs();
  const flush = () => {
   if (closed || !ready || pending.size === 0) return;
   const now = performance.now(), wait = last + spacing - now;
+  const actedAt = Math.max(replied, client ? acted.get(client) ?? -Infinity : -Infinity);
   if (wait > 0 && now - actedAt > ACTION_MS) { trailing ??= setTimeout(() => { trailing = undefined; flush(); }, wait); return; }
   clearTimeout(trailing); trailing = undefined; last = now;
   const changed = views.filter((view) => pending.has(view));
@@ -42,16 +53,21 @@ export function refreshStream(req: IncomingMessage, res: ServerResponse, views: 
  const writeReply = () => {
   if (closed || !ready || !replyDue) return;
   replyDue = false; ready = res.write(`event: reply\ndata: ${reply}\n\n`);
+  // The turn's transcript entries follow its reply frames; they must not wait out the window.
+  replied = performance.now(); flush();
  };
  const drain = () => { ready = true; flush(); writeReply(); };
  let unsubscribe = () => {}, unwatch = () => {}, heartbeat: ReturnType<typeof setInterval> | undefined, validity: ReturnType<typeof setInterval> | undefined;
  const stop = () => {
   if (closed) return;
   closed = true; active--; clearInterval(heartbeat); clearInterval(validity); clearTimeout(trailing); unsubscribe(); unwatch();
+  const own = client ? flushers.get(client) : undefined;
+  own?.delete(flush); if (own?.size === 0) flushers.delete(client!);
   res.off("drain", drain); req.off("close", stop);
   // A response can emit an error after close; stop remains an idempotent sink.
  };
  active++;
+ if (client) flushers.set(client, (flushers.get(client) ?? new Set()).add(flush));
  req.on("close", stop); res.on("error", stop); res.on("drain", drain);
  // A throwing first source read ends this stream; the client's EventSource retries after `retry`.
  try { unsubscribe = feed(views, (changed) => { for (const view of changed) pending.add(view); flush(); });
