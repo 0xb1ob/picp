@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import type { NavId } from "../routes.ts";
 // Paths and stroke widths from design screens 00, 04, 05, 09, 10 and 11.
-export function Icon({name, size = 20}: {name:NavId | "awaiting" | "copy" | "check" | "search" | "file" | "back" | "down" | "send" | "vmore" | "attach" | "close" | "refresh" | "notifications" | "panel" | "question" | "next" | "collapse" | "expand" | "info" | "target" | "worker"
+export function Icon({name, size = 20}: {name:NavId | "awaiting" | "copy" | "check" | "search" | "file" | "back" | "down" | "send" | "vmore" | "attach" | "close" | "refresh" | "notifications" | "panel" | "question" | "next" | "collapse" | "expand" | "info" | "target" | "worker" | "plus"
  | "session" | "terminal" | "activity" | "link" | "restart" | "bell" | "layers" | "alert"; size?:number}) {
  let content: ComponentChildren;
  switch (name) {
@@ -19,6 +19,7 @@ export function Icon({name, size = 20}: {name:NavId | "awaiting" | "copy" | "che
   case "settings": content = <><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2L18 18M6 18l1.8-1.8M16.2 7.8L18 6" stroke-linecap="round"/></>; break;
   case "back": content = <path d="M15 6l-6 6 6 6" stroke-linecap="round" stroke-linejoin="round"/>; break;
   case "down": content = <path d="M12 5v14M6 13l6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/>; break;
+  case "plus": content = <path d="M12 5v14M5 12h14" stroke-linecap="round"/>; break;
   case "send": content = <path d="M12 19V5M6 11l6-6 6 6" stroke-linecap="round" stroke-linejoin="round"/>; break;
   case "file": content = <><path d="M6 3.5h8l4 4v13H6z" stroke-linejoin="round"/><path d="M14 3.5v4h4" stroke-linejoin="round"/></>; break;
   case "more": content = <><circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/></>; break;

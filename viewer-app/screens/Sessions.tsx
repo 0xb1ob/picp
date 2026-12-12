@@ -482,8 +482,11 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
     <div class="session-entries"><PrChips.Provider value={data.pr_chips ?? {}}><VisibleSections.Provider value={picked.sections}>{data.warnings.map(w=><p class="session-warning" role="alert" key={w}>{w}</p>)}{control?.status && !("error" in control.status) && control.status.sends_error && <p class="session-warning" role="alert">Queued messages unavailable: {control.status.sends_error}</p>}{data.truncated && <p class="session-empty">Recent entries only</p>}{!data.entries.length && !pending.length && <p class="session-empty">No recorded entries</p>}{data.entries.length > 0 && !shown.length && selection && <p class="session-empty" role="status">{"project" in selection ? `No loaded entries for ${selection.project}` : "No untagged loaded entries"}</p>}{renderRows(visible,null)}{filterable && !history && data.open_asks?.length === 0 && shown.length > 0 && !pending.length && !turn && <p class="session-clear" role="status"><Icon name="check" size={14}/>Nothing needs you</p>}{turn && <WorkingBlock status={control?.status ?? null} entries={data.entries} live={live}/>}{pending.flatMap(send=>{const label=pendingDays.get(send.key), node=<PendingBubble key={send.key} send={send} position={queued.indexOf(send)+1} total={queued.length} control={control!} viewing={data.operator_session ?? null} truncated={data.truncated === true}/>; return label ? [dayPill(send.key,send.at,label),node] : [node];})}</VisibleSections.Provider></PrChips.Provider></div>
     {!atBottom && <div class="session-new-wrap"><button class="session-new" type="button" aria-label="Jump to the newest entries" onClick={()=>{scrollToEnd();follow.current=true;setAtBottom(true);}}><Icon name="down" size={16}/>Jump to latest</button></div>}
    </div>
-   {filterable && open.length > 0 && <QuestionDock asks={open} control={control} answering={answering} current={!history}/>}
-   {data.transcript === true && control && <OperatorComposer control={control} draft={draft} reference={reference} chat={workspace.composer} working={!turn}/>}
+   {/* One wrapper either way, so the composer keeps its mount when the dock comes and goes (screen 02's one card). */}
+   <div class="session-dock">
+    {filterable && open.length > 0 && <QuestionDock asks={open} control={control} answering={answering} current={!history} session={data.session_id ?? ""}/>}
+    {data.transcript === true && control && <OperatorComposer control={control} draft={draft} reference={reference} chat={workspace.composer} working={!turn}/>}
+   </div>
    {jobId && <WatchBar id={jobId} data={job.data}/>}
   </div>
   {workspace.surfaces}

@@ -17,7 +17,17 @@ const counted = (n: number) => `${n} question${n === 1 ? "" : "s"}`;
 /** Typing in the composer, the own-answer modal or any field never picks an option. */
 const typing = (target: EventTarget | null) => !!(target as Element | null)?.closest?.("textarea, input, select, dialog.ask-other");
 
-interface Props { asks: AwaitingDetail[]; control: ControlView | undefined; answering: Answering; current: boolean }
+/** Minimized per session: the ask ids seen at collapse; an id outside that set re-expands the dock. */
+const MIN_KEY = "cp-dock-min:";
+function readSeen(key: string): string[] | null {
+ try { const seen: unknown = JSON.parse(globalThis.localStorage?.getItem(key) ?? "null"); return Array.isArray(seen) ? seen.map(String) : null; } catch { return null; }
+}
+function rememberSeen(key: string, seen: string[] | null) {
+ try { if (seen) globalThis.localStorage?.setItem(key, JSON.stringify(seen)); else globalThis.localStorage?.removeItem(key); }
+ catch { /* storage refused: minimized for this view only */ }
+}
+
+interface Props { asks: AwaitingDetail[]; control: ControlView | undefined; answering: Answering; current: boolean; session: string }
 
 /** One ask's question, context and option radios; `sheet` is the phone's stacked layout. */
 function Question({ask, picked, off, current, sheet, onPick, onAnswer}: {ask: AwaitingDetail; picked: string | undefined; off: boolean; current: boolean; sheet: boolean;
@@ -63,8 +73,14 @@ function Sheet({label, opener, onClose, children}: {label: string; opener: HTMLE
  * The chat's open asks above the composer (design screens 00, 02, 08, 09, 14, 19): one question at a time, an option
  * picked then answered, through the chat's one `useAnswering` path. Below 900 px a strip opens the question sheet.
  */
-export function QuestionDock({asks, control, answering, current}: Props) {
- const [index, setIndex] = useState(0), [min, setMin] = useState(false), [sheet, setSheet] = useState(false), [other, setOther] = useState(false);
+export function QuestionDock({asks, control, answering, current, session}: Props) {
+ const [index, setIndex] = useState(0), [sheet, setSheet] = useState(false), [other, setOther] = useState(false);
+ const key = MIN_KEY + session, [stored, setStored] = useState(() => ({key, seen: readSeen(key)}));
+ const seen = stored.key === key ? stored.seen : readSeen(key), fresh = !!seen && asks.some(a => !seen.includes(a.id));
+ const setMin = (to: boolean) => { const next = to ? asks.map(a => a.id) : null; rememberSeen(key, next); setStored({key, seen: next}); };
+ // A new ask re-expands once and forgets the set; answering or removing asks never does.
+ useEffect(() => { if (fresh) setMin(false); }, [fresh, key]);
+ const min = !!seen && !fresh;
  const [picks, setPicks] = useState<Record<string, string>>({}), [drafts, setDrafts] = useState<Record<string, string>>({});
  // The strip's Answer, recorded from the click: iOS Safari does not focus a tapped button.
  const opener = useRef<HTMLElement | null>(null);
@@ -90,7 +106,8 @@ export function QuestionDock({asks, control, answering, current}: Props) {
   if (option) { event.preventDefault(); pick(option.label); }
  };
  const draft = drafts[ask.id] ?? "";
- const own = () => <button type="button" class="question-dock-own" aria-haspopup="dialog" disabled={off} onClick={() => { if (!off) setOther(true); }}>Or type your own answer</button>;
+ const own = () => <button type="button" class="question-dock-own" aria-haspopup="dialog" disabled={off} onClick={() => { if (!off) setOther(true); }}>
+  <span class="question-dock-own-add" aria-hidden="true"><Icon name="plus" size={18}/></span>Or type your own answer<span class="question-dock-own-send" aria-hidden="true"><Icon name="send" size={16}/></span></button>;
  const otherAnswer = other && <OtherAnswer ask={ask} text={draft} disabled={off} onText={text => setDrafts(all => ({...all, [ask.id]: text}))}
   onClose={() => setOther(false)} onSend={() => { answering.reply(ask, draft); setOther(false); }}/>;
  const send = (extra: string) => <button type="button" class={`question-dock-send${extra}`} disabled={off || picked === undefined} onClick={answer}>Answer “{picked}”</button>;

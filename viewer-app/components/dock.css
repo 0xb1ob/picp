@@ -33,17 +33,52 @@
 .question-dock-hint { display: flex; align-items: center; gap: 6px; margin-left: auto; font-size: 12px; white-space: nowrap; color: var(--dim); }
 .question-dock-own { min-height: 44px; padding: 0 14px; background: var(--raised); color: var(--dim); border: 0; border-radius: 16px; font: inherit; font-size: 14px; text-align: left; cursor: text; }
 .question-dock-own:disabled { cursor: default; opacity: 0.6; }
+/* Screen 00's `.dock .cbx`: the + and the off send around the placeholder, drawn only (the row opens the modal). */
+.question-dock-card .question-dock-own { display: flex; align-items: center; gap: 6px; padding: 6px 7px 6px 10px; }
+.question-dock-own-add, .question-dock-own-send { display: none; }
+.question-dock-card .question-dock-own-add { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px; margin-right: 4px; color: var(--muted); }
+.question-dock-card .question-dock-own-add svg { stroke-width: 1.7; }
+.question-dock-card .question-dock-own-send { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 32px; height: 32px; margin-left: auto; border-radius: 50%; background: var(--fill2); color: var(--dim); }
+.question-dock-card .question-dock-own-send svg { stroke-width: 2.2; }
 .question-dock .session-replies-state { padding: 0 2px; font-size: 12.5px; }
 /* `.dmin`: the minimized strip; on a phone it is the dock, its Answer opening the sheet. */
 .question-dock-strip { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 6px 4px 14px; border-radius: 18px; font-size: 13px; }
 .question-dock-strip-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .question-dock-open { margin-left: auto; height: 30px; border-radius: 15px; }
-.question-dock-expand { display: none; width: 28px; height: 28px; }
+.question-dock-expand { display: none; width: 28px; height: 28px; border-radius: 8px; color: var(--muted); }
+.question-dock-count svg, .question-dock-expand svg { stroke-width: 2; }
+.operator-composer-attach > svg + svg { display: none; }
 @media (min-width: 900px) {
- .question-dock { padding: 12px max(28px, calc((100% - 664px) / 2)) 0; }
+ .question-dock { padding: 12px max(32px, calc((100% - 656px) / 2)) 0; }
  .question-dock:not(.question-dock-min) > .question-dock-strip { display: none; }
  .question-dock:not(.question-dock-min) > .question-dock-card { display: flex; }
  .question-dock-expand { display: flex; }
+ /* Screen 02: the minimized strip and the composer are one `.dock` card, drawn by ::before (nothing moves). */
+ .session-dock:has(> .question-dock-min) { position: relative; isolation: isolate; gap: 6px;
+  padding: 18px calc(max(32px, calc((100% - 656px) / 2)) + 6px) 22px; }
+ .session-dock:has(> .question-dock-min)::before { content: ""; position: absolute; z-index: -1; inset: 12px max(32px, calc((100% - 656px) / 2)) 16px;
+  border-radius: 18px 18px 22px 22px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border), 0 8px 30px color-mix(in srgb, black 35%, transparent); }
+ .session-dock:has(> .question-dock-min) > .question-dock { padding: 0; background: none; }
+ .session-dock:has(> .question-dock-min) .question-dock-strip { background: none; box-shadow: none; border-radius: 0; }
+ .session-dock:has(> .question-dock-min) .question-dock-open { height: 28px; border-radius: 8px; }
+ /* `.dock .cbx`: one row of +, the field, the `@ job`/`/ command` hints and the round send. */
+ .session-dock:has(> .question-dock-min) > .operator-composer { padding: 0; border-top: 0; background: none; }
+ .session-dock:has(> .question-dock-min) .operator-composer-box { flex-direction: row; align-items: center; gap: 6px; min-height: 44px;
+  padding: 6px 7px 6px 10px; background: var(--raised); border: 0; border-radius: 16px; }
+ .session-dock:has(> .question-dock-min) .operator-composer-box:focus-within { box-shadow: inset 0 0 0 1px var(--focus); }
+ .session-dock:has(> .question-dock-min) .operator-composer-footer { display: contents; }
+ .session-dock:has(> .question-dock-min) .operator-composer-options { display: none; }
+ .session-dock:has(> .question-dock-min) .operator-composer-attach { order: -1; width: 28px; height: 28px; }
+ .session-dock:has(> .question-dock-min) .operator-composer-attach > svg:first-child { display: none; }
+ .session-dock:has(> .question-dock-min) .operator-composer-attach > svg + svg { display: block; stroke-width: 1.7; }
+ .session-dock:has(> .question-dock-min) .operator-composer-box textarea { padding: 0 0 0 4px; font-size: 14px; line-height: 18px; }
+ .session-dock:has(> .question-dock-min) .operator-composer-box textarea::placeholder { color: var(--dim); }
+ .session-dock:has(> .question-dock-min) .operator-composer-at, .session-dock:has(> .question-dock-min) .operator-composer-slash {
+  height: 28px; padding: 0 4px; border: 0; font-size: 14px; color: var(--dim); opacity: 0.75; }
+ .session-dock:has(> .question-dock-min) .operator-composer-send, .session-dock:has(> .question-dock-min) .operator-composer-more > summary { width: 32px; height: 32px; }
+ .session-dock:has(> .question-dock-min) .operator-composer-send { background: var(--blue); color: var(--on-accent); }
+ .session-dock:has(> .question-dock-min) .operator-composer-send:disabled { background: var(--fill2); color: var(--dim); opacity: 1; }
+ .session-dock:has(> .question-dock-min) .operator-composer-send svg { width: 16px; height: 16px; stroke-width: 2.2; }
 }
 /* Screens 14 and 19: the phone's question sheet, stacked options and a full-width Answer. */
 .question-sheet { display: flex; flex-direction: column; inset: auto 0 0; width: 100%; max-width: none; height: calc(100dvh - 58px); max-height: none; margin: 0; padding: 0; background: var(--background); color: var(--text); border: 0; border-radius: 12px 12px 0 0; overflow-wrap: anywhere; }

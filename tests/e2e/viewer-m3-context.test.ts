@@ -182,6 +182,30 @@ test("M3-dock-pager: the dock counts and pages the open asks, keeps its question
 	assert.deepEqual(answers(tab).map((r) => JSON.parse(r.body!).label), ["Yes"], "the shown ask's picked option answers");
 });
 
+// Scenario: a minimized dock stays minimized across reloads until a new ask arrives (dc-20261212034651-a904e4d7)
+//   Given one open ask, minimized   When the page reloads   Then still minimized (the defect: every reload expanded it)
+//   When a second ask opens and the page reloads   Then expanded
+//   When minimized again, the second ask withdrawn and the page reloaded   Then still minimized
+test("M3-dock-min-persist: the minimized dock survives a reload; only a new ask's id expands it, a removed ask never does", { timeout: 180_000 }, async (t) => {
+	const d = await start(t);
+	let tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
+	const state = () => [texts(tab, ".question-dock-strip .question-dock-count")[0], tab.$(".question-dock")?.classList.contains("question-dock-min")];
+	assert.deepEqual(await until(state, (s) => s[0] !== undefined, "the dock"), ["1 question", false], "a fresh dock opens expanded");
+	tab.click(tab.$("[aria-label='Minimize questions']")!);
+	await until(state, (s) => s[1] === true, "minimized");
+	tab = await tab.reopen();
+	assert.deepEqual(await until(state, (s) => s[0] !== undefined, "the reloaded dock"), ["1 question", true], "a reload keeps it minimized");
+	const asks = new OperatorAsks(join(d.stateDir, "operator", "asks.jsonl"));
+	const { id } = asks.open({ project: "picp", question: "Second?", recommendation: "Yes", options: [{ label: "No", consequence: "Stops" }, { label: "Yes", consequence: "Goes ahead" }] });
+	tab = await tab.reopen();
+	assert.deepEqual(await until(state, (s) => s[0] !== undefined, "the dock with a new ask"), ["2 questions", false], "a new ask's id expands it");
+	tab.click(tab.$("[aria-label='Minimize questions']")!);
+	await until(state, (s) => s[1] === true, "minimized with both asks");
+	asks.withdraw(id, "no longer needed");
+	tab = await tab.reopen();
+	assert.deepEqual(await until(state, (s) => s[0] !== undefined, "the dock after the removal"), ["1 question", true], "a removed ask never expands it");
+});
+
 // Scenario: the dock sends one answer, never two; number keys pick only inside the dock; Enter answers its own option
 //   Given an open ask in the dock   When "2" is pressed on an option   Then Hold is picked
 //   And a "1" typed in the composer picks nothing; "1" in the dock picks Merge now again
