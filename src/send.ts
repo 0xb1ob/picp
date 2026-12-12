@@ -50,7 +50,7 @@ import type { NativeDriver } from "./worker-driver.ts";
 import { readTask, type ResolvedTask } from "./dispatch.ts";
 import { type BudgetCheck, checkBudget } from "./failures.ts";
 import { voidInFlightFinalFix } from "./final-fix.ts";
-import type { FleetStore } from "./fleet.ts";
+import { type FleetStore, hasEnvelopeOnDisk } from "./fleet.ts";
 import type { MandateStore } from "./mandate.ts";
 import { projectDenial } from "./mandate-defaults.ts";
 import { assertContinuationTask, continueForJob } from "./mandate-continuity.ts";
@@ -381,7 +381,9 @@ export class Sender {
 
 		const busy = managed.worker.busy;
 		// C2b: a steer never reopens a filed report slot; once filed, a busy steering job queues a new turn instead.
-		const filed = fleet.get(request.jobId)?.reported_at !== undefined;
+		// A native worker's report counts once its envelope is on disk: intake stamps reported_at a moment later.
+		const reportFiled = () => fleet.get(request.jobId)?.reported_at !== undefined || (native && hasEnvelopeOnDisk(home, request.jobId));
+		const filed = reportFiled();
 		if (busy && spec?.steers && filed && request.mode === "steer") {
 			throw new SendError(`${request.jobId} has already reported: a steer cannot reopen its report slot; send with mode auto or follow_up to queue a new turn. Nothing was sent.`);
 		}
@@ -492,7 +494,7 @@ export class Sender {
 			// The admission awaited: a report filed or a drain begun meanwhile wins over a native steer.
 			if (mode === "steer") {
 				assertNotDraining(home, `steer to busy ${request.jobId}`);
-				if (fleet.get(request.jobId)?.reported_at !== undefined) {
+				if (reportFiled()) {
 					if (request.mode === "steer") throw new SendError(`${request.jobId} has already reported: a steer cannot reopen its report slot; send with mode auto or follow_up to queue a new turn. Nothing was sent.`);
 					mode = "follow_up";
 				}

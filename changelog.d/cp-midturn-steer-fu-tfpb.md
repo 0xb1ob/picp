@@ -1,0 +1,1 @@
+- A busy native auto `cp_send` that arrives after the worker filed its report but before the parent's intake stamped it now queues a new turn instead of failing as a refused steer (the envelope on disk counts as filed); pinned with the post-admission recheck and the freeze and spent-budget steer refusals (A1w, A1r, A3).
