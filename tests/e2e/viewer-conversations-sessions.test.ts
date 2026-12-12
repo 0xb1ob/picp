@@ -302,7 +302,7 @@ test("P19-sessions-qa: the operator tier shows decisions and every ask state, ne
 	const worker = await d.open("#sessions?view=workers&id=cp-live", undefined, activityOn());
 	const pill = await worker.find("button.session-tools");
 	assert.deepEqual([pill.getAttribute("aria-expanded"), pill.closest(".session-tool-run.session-steps") !== null], ["false", true]);
-	assert.match(pill.textContent ?? "", /≡ 1 step/, "the shared ToolRunRow's collapsed steps pill");
+	assert.match(pill.textContent ?? "", /^1 step/, "the shared ToolRunRow's collapsed steps pill");
 	assert.equal(worker.$(".session-tool") === null, true, "a hidden tool call renders neither its summary nor its result");
 	assert.doesNotMatch(worker.text(), /Full file contents/);
 	assert.deepEqual([worker.$$("strong").some((b) => b.textContent === "Checked"), worker.$$("code").some((c) => c.textContent === "src/main.ts")], [true, true]);

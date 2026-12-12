@@ -107,7 +107,8 @@ and where the transcript is refused with 403 the app falls back to it silently. 
 the operator session's own pi JSONL, entry for entry, as the CLI
 shows it (user and assistant messages, collapsed thinking, tool calls hidden by default behind
 one header toggle — *Tools N*, N the tool calls in view (its label names Show/Hide); the choice is remembered in `localStorage` under one key shared by every view, and a
-run of consecutive calls collapses to one *≡ N steps · detail ▸* pill that opens that run's card
+run of consecutive calls collapses to one *N steps ›* pill (a closed run whose step names a file location adds it as a mono
+chip, *N steps · `file:line` ›*; a bridge run its job suffix) that opens that run's card
 alone; a parsed bridge notice right above the run joins its card, keeping its own toggle, and a card naming a job ends
 in *Open job transcript →* (`#job/<id>?tab=transcript`). With tools shown every card is open and has no pill.
 **Project sections** (issue 589, read-time only; the pi file is never rewritten): an operator reply with two or more
@@ -489,7 +490,9 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
   answer with `ask_answer`; answered and withdrawn cards are read-only with the
   answer or reason. Without control the card falls back to Copy reply.
 - Dashboard-sent messages read `From dashboard` in their time line, the `dc-…` id (and the ask a click answered) in
-  its title; a click's answer is a right-hand `Answered <label>` pill.
+  its title; a click's answer is a right-hand `Answered <label>` pill, and answers clicked within five minutes share the
+  first one's `Answered HH:MM` row. Ask rows show their project after the question from 900 px; a day pill reads
+  `Today 14:07`, `Yesterday 14:07` or `Wed, Oct 15 14:07`.
 - **Restart session** (cp-aqxl; `components/RestartSession.tsx`, `use-restart.ts`,
   `restart-control.ts`; docs/contracts.md §Dashboard control): the last row of the shell's
   **⋮ More actions** menu (`components/MoreMenu.tsx`). The menu is always there — after Search on the phone header, and at the right end of the desktop page header row (`components/PageHeader.tsx`) — with Refresh now (reloads, and shows the last updated time), Copy link to this view, Notifications (the push phase, linking to `#more` where the toggle stays) and Viewer (the version badge). Restart session
