@@ -633,7 +633,11 @@ span the whole row, with `overflow-wrap: anywhere`.
 
 `/api/stream?views=overview,jobs` (or the legacy `?view=overview`) pushes by change: on open one `refresh` with
 `data: {"views":[…]}` naming every subscribed view, retry 2000, then one naming only the views whose sources changed
-(`src/viewer/view-sources.ts`: one 1 s stat pass per state dir while a stream is open). Every view also changes on a
+(`src/viewer/view-sources.ts`: one 1 s stat pass per state dir while a stream is open). The first change frame goes
+out at once; later ones within 6 s of the last frame (`REFRESH_WINDOW_MS` in `src/viewer/refresh-stream.ts`,
+`CP_VIEWER_REFRESH_WINDOW_MS` overrides it; the test suite sets 0) merge into one trailing frame, so live workers
+reach an idle tab about 10 times a minute. For 10 s after any dashboard write every change goes out at once, so the
+screen that acted sees its outcome without the window. Every view also changes on a
 30 s clock bucket, so server clocks move and a missed source is at most 30 s stale; an unknown top-level state entry
 changes every view. At idle only a `: hb` comment flows, every 25 s. There are no replay IDs. Backpressure merges
 changes into one frame on drain; close/error clear the timers once. Unknown views fail closed. The old `?id=`
@@ -650,9 +654,13 @@ marks delayed reads stale without adding a polling loop. Failed reads retain
 last data visibly stale. Listeners, aborts and timers are cleaned up on unmount.
 
 A page holds one EventSource (`viewer-app/live-stream.ts`) on the sorted union of its resources' views; a resource
-gets `refresh` only for its own views (unparsable data refreshes all). A change in the view set reopens it once
-after 100 ms, and the last resource leaving (every one hidden) closes it. A stream the browser closed for good (a
-proxy's non-200 during a restart) reopens after 1, 2, 4, 8, 16, then 30 s, reset on `open`. A resource holding data
+gets `refresh` only for its own views (unparsable data refreshes all). Only a new view reopens it, once, after 100 ms:
+views a route left stay in the set while the page has readers, so moving between routes keeps the same stream. The
+source closes 1 s after its last resource leaves (every one hidden), long enough for a route that renders a big list
+to mount its readers. A resource joining an already open stream gets an `open` marked `joined` and queues no second
+read behind its mount read. The server's opening frame is skipped: each `open` already re-reads. A stream the browser
+closed for good (a proxy's non-200 during a restart) reopens after 1, 2, 4, 8, 16, then 30 s, reset on `open`; a
+backoff still pending when the source closes is dropped, so readers that return connect at once. A resource holding data
 sends its `etag` as `If-None-Match`; a 304 keeps the data, re-arms freshness and publishes only a status change. A
 keyed-delta reply is tagged `"<etag>.d"`: it revalidates only a request that names a delta base.
 
