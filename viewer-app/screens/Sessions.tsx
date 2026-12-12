@@ -433,21 +433,23 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const shell=useContext(ShellContext);
  // Combine: from 900 px the chat column carries the rail's chrome, so the shell drops its own rail.
  useLayoutEffect(()=>shell.claimRail?.(),[shell.claimRail]);
+ // The Fleet count, the drawer's live set and the phone list read one filtered array.
+ const fleetLive=data.workers.filter(countedLive);
  const projectRows=(you:string)=><ProjectRows names={data.projects ?? []} selection={selection} filterable={filterable} you={you}/>;
  /** Chats: the sidebar from 900 px (the nav draws Operator) and the phone drawer, whose href keeps the selection. */
  const chats=(you:string,operator=true)=><><section aria-label="Operator">{operator && row(you,"Operator",history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),data.selected === "you",{avatar:"OP",at:last?.at,context:preview ? null : data.operator_context,preview:!!preview})}{projectRows(you)}</section>
-  <section><h2>Fleet<span>{data.workers.filter(countedLive).length} running</span></h2>{row(sessionHref("parent"),"CP parent",`${modelText(data.parent.context ?? {})} · ${data.parent.live ? "recent activity" : "no recent activity"}`,data.selected === "parent",{avatar:"CP",phase:data.parent.live ? "working" : "unknown",at:data.parent.last_activity,context:data.parent.context})}<FleetGroups workers={data.workers} done={data.done_workers ?? []} selected={data.selected === "workers" ? data.session_id : null} row={(w,note,href)=>row(href ?? sessionHref("workers",w.id),w.id,`${modelText({model:w.context?.model ?? w.model,thinking:w.thinking})} · ${workerPhase(w)}`,data.session_id === w.id,
+  <section><h2>Fleet<span>{fleetLive.length} running</span></h2>{row(sessionHref("parent"),"CP parent",`${modelText(data.parent.context ?? {})} · ${data.parent.live ? "recent activity" : "no recent activity"}`,data.selected === "parent",{avatar:"CP",phase:data.parent.live ? "working" : "unknown",at:data.parent.last_activity,context:data.parent.context})}<FleetGroups workers={data.workers} done={data.done_workers ?? []} selected={data.selected === "workers" ? data.session_id : null} row={(w,note,href)=>row(href ?? sessionHref("workers",w.id),w.id,`${modelText({model:w.context?.model ?? w.model,thinking:w.thinking})} · ${workerPhase(w)}`,data.session_id === w.id,
    {phase:workerDot(w),at:w.last_activity,context:w.context,role:w.worker_role ?? null,note})}/>
    {!data.workers.length && !data.done_workers?.length && <p>No workers</p>}</section></>;
- const workspace=useWorkspaceSurfaces(filterable,selection,{session:data.operator_session ?? null,current:!history,live:data.workers.filter(countedLive),chats});
+ const workspace=useWorkspaceSurfaces(filterable,selection,{session:data.operator_session ?? null,current:!history,live:fleetLive,chats});
  // Live counts held and idle workers too; the strip calls working only a recorded `working` run.
- const working=data.workers.filter(w=>countedLive(w) && w.run_phase === "working");
+ const working=fleetLive.filter(w=>w.run_phase === "working");
  // C1: the first working job's elapsed, joined by exact id; unknown is omitted, never 0.
  const stripClock=working[0] ? workspace.flight?.get(working[0].id)?.elapsed_seconds ?? null : null;
  // A reply's job link opens Transcript beside the chat; renderRows reads it at render time, below this hook.
  const openJob=workspace.openJob, toTranscript:OpenTranscript | undefined=openJob ? (id,el)=>openJob(id,"transcript",el) : undefined;
  return <div class={list ? "sessions sessions-listing" : "sessions"}>
-  {list && <SessionsList data={data} workers={data.workers.filter(countedLive)} selection={asked} preview={history ? "Historical transcript" : preview || modelText(data.operator_context ?? {})}
+  {list && <SessionsList data={data} workers={fleetLive} selection={asked} preview={history ? "Historical transcript" : preview || modelText(data.operator_context ?? {})}
    flight={workspace.flight} dot={workerDot} phase={workerPhase}/>}
   <PageHeader title="Chats" actions={<SessionMenu session={sessionRows()}/>}/>
   <aside class="session-sidebar" aria-label="Session streams">

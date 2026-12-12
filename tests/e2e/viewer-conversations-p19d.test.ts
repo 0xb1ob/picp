@@ -542,6 +542,9 @@ test("P19-chat-worker-names: grouped own bubbles in a worker view name the autho
 	// Apple v2 heading (screens 04, 16): state, then project; no run status recorded, so the fleet phase names the state.
 	await tab.find(".session-heading-state > span:not(.session-dot)", (s) => s.textContent === "Held · demo");
 	assert.match(tab.$(".session-brief")?.textContent ?? "", /Brief from CP parent.*brief one/, "the first Parent message is the brief card");
+	// Design `.rob`: with no ask reference the bar's link prefills the Operator composer about this job.
+	const ask = await tab.find(".session-watch a.evidence-ask");
+	assert.deepEqual([ask.textContent, ask.getAttribute("href")], ["Ask the Operator about this job", "#sessions?view=you&transcript=1&draft=About+job+cp-w%3A+"]);
 });
 
 test("P19-chat-theme: only the Sessions route's shell carries shell-sessions, so the light palette never reaches another screen", { timeout: 120_000 }, async (t) => {
