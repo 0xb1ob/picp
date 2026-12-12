@@ -97,7 +97,7 @@ test("P19-kbd-css: the served page and stylesheet pin the phone shell, stop page
 	assert.match(phone, /\.operator-composer-row\{display:flex;align-items:flex-end;gap:8px;/, "the + beside the pill");
 	assert.match(phone, /\.operator-composer-box\{flex:1;align-items:center;/, "one pill row");
 	assert.match(phone, /\.operator-composer-options\{display:none\}/, "Options is desktop-only");
-	assert.match(phone, /\.operator-composer-attach,\.operator-composer-more>summary\{width:40px;height:40px\}/);
+	assert.match(phone, /\.operator-composer-attach,\.operator-composer-more>summary\{width:44px;height:44px;margin:-2px 0\}/, "44 px targets");
 	assert.match(phone, /\.operator-composer textarea\{min-height:40px;[^}]*font-size:16px;/, "a 16 px field");
 	assert.match(css, /\.session-bar-id\{position:relative;flex:1;align-self:stretch;/, "the bar's name column");
 	assert.match(css, /\.session-bar-icon\{position:relative;width:44px;height:44px;/, "back is 44 px");

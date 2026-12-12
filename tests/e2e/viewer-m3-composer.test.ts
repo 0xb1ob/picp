@@ -197,7 +197,7 @@ test("M3-composer-menu: the `/ command` and `@ job` chips prepare commands and a
 	// X12 (design 13 `.pcmp`): below 900 px a 40 px + circle, then a 40 px pill; the + shows attach, @ job and / command.
 	// Negative control: restoring the stacked phone card (column box, footer row) fails these.
 	assert.match(rule(".operator-composer-box"), /;flex:1;align-items:center;gap:0;min-height:40px;padding:0 4px 0 14px;.*border-radius:20px;/, "phone: the pill");
-	assert.match(rule(".operator-composer-plus"), /display:flex;.*width:40px;height:40px;.*background:var\(--fill2\);/, "phone: the + circle");
+	assert.match(rule(".operator-composer-plus"), /display:flex;.*width:44px;height:44px;margin:-2px;padding:0;background:var\(--fill2\) padding-box;.*border:2px solid transparent;/, "phone: the 40 px + circle in a 44 px target");
 	assert.match(rule(".operator-composer-row:not(.operator-composer-tools-open) :is(.operator-composer-attach,.operator-composer-commands)"), /^display:none$/,
 		"phone: the tools wait behind the +");
 	assert.doesNotMatch(css, /\.operator-composer-footer\{display:flex/, "the footer is never its own row");

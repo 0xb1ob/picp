@@ -1437,7 +1437,7 @@ try {
 					cs(".operator-composer-box").backgroundColor, q(".operator-composer-plus").getClientRects().length ? n(r(".operator-composer-plus").height) + " +" : "no +",
 					all(".operator-composer-box button").filter(b => b.getClientRects().length).map(b => n(b.getBoundingClientRect().height)).join()].join(" | ") }; })()`;
 		// Design 07 `.cbx` (one 46 px pill, no toolbar row) and 13 `.pcmp` (a 40 px + circle, then a 40 px pill).
-		const pill = { desktop: "656x46 | 23px | ", phone: "322x40 | 20px | rgba(0, 0, 0, 0) | 40 + | 30" };
+		const pill = { desktop: "656x46 | 23px | ", phone: "322x40 | 20px | rgba(0, 0, 0, 0) | 44 + | 44" };
 		const openSteps: Step = [`document.querySelector(".session-steps > .session-tools").click()`, `!!document.querySelector(".session-steps-open")`];
 		for (const [name, width, height, open, theme] of [["answered-desktop", 1440, 900, false, "dark"], ["answered-desktop", 1440, 900, false, "light"], ["answered-phone", 390, 844, false, "dark"],
 			["open-desktop", 1440, 900, true, "dark"], ["open-phone", 390, 844, true, "dark"]] as const) {
