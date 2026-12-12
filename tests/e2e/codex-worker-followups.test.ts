@@ -276,28 +276,40 @@ test("CX-2e: bounded recovery revives a SIGKILLed codex worker once on its threa
 	assertClean(h);
 });
 
-test("CX-2f: a busy steer is acknowledged by turn/steer on the live turn: delivered, steered, no second turn", { skip, timeout: 300_000 }, async (t) => {
+// Scenario (C, mid-turn steer): Given an unreported live Codex turn, When auto sends A then explicit steer sends B,
+// Then each is acked by turn/steer on that same turn, delivered once in order, with no resume and body-free markers.
+test("CX-2f: a busy auto then explicit steer are each acknowledged by turn/steer on the live turn: delivered, steered, no second turn", { skip, timeout: 300_000 }, async (t) => {
 	const h = await codexWorkerHome(t);
 	const job = await h.job();
 	const [artifact, ...rest] = h.reporting(job.id);
-	h.setScript({ turns: [[artifact!, { kind: "hold", marker: "held" }, ...rest]] });
+	// Each ack wakes the hold it landed in, so the second hold is the turn still running for the second steer.
+	h.setScript({ turns: [[artifact!, { kind: "hold", marker: "held" }, { kind: "hold", marker: "held2" }, ...rest]] });
+	const [A, B] = ["Steer: also note the README's first line.", "Steer: and its last line."];
 	const ends = await h.run([
 		job.dispatch(), h.awaitFile(join(h.state, "held")),
-		send(job.id, "Steer: also note the README's first line.", "steer"),
+		send(job.id, A),
+		h.awaitFile(join(h.state, "held2")),
+		send(job.id, B, "steer"),
 		h.waitEvent(job.id, "envelope_received", 1), h.waitEvent(job.id, "agent_settled", 1),
 	]);
-	const sent = ends.find((end) => end.toolName === "cp_send");
-	assert.notEqual(sent?.isError, true, text(sent));
-	assert.deepEqual([sent?.result.details?.receipt, sent?.result.details?.mode], ["delivered", "steer"], text(sent));
-	assert.match(String(sent?.result.details?.native), /^steered: the Codex CLI acknowledged turn\/steer/);
-	assert.equal((ofType(h, job.id, "steer_sent")[0]?.payload as { disposition?: string } | undefined)?.disposition, "steered");
-	assert.equal(ofType(h, job.id, "native_steered").length, 1);
+	const sends = ends.filter((end) => end.toolName === "cp_send");
+	assert.equal(sends.length, 2);
+	for (const sent of sends) {
+		assert.notEqual(sent.isError, true, text(sent));
+		assert.deepEqual([sent.result.details?.receipt, sent.result.details?.mode], ["delivered", "steer"], text(sent));
+		assert.match(String(sent.result.details?.native), /^steered: the Codex CLI acknowledged turn\/steer/);
+	}
+	const markers = ofType(h, job.id, "steer_sent");
+	assert.deepEqual(markers.map((event) => (event.payload as { disposition?: string }).disposition), ["steered", "steered"]);
+	for (const marker of markers) assert.ok(!JSON.stringify(marker).includes("Steer:"), "a send marker holds metadata, never the body");
+	assert.equal(ofType(h, job.id, "native_steered").length, 2);
 	const prompts = fakePrompts(h.state);
-	assert.deepEqual(prompts.map((each) => each.method), ["turn/start", "turn/steer"]);
-	assert.equal(prompts[1]?.turnId, prompts[0]?.turnId, "the steer went to the live turn");
+	assert.deepEqual(prompts.map((each) => each.method), ["turn/start", "turn/steer", "turn/steer"]);
+	assert.deepEqual(prompts.slice(1).map((each) => [each.turnId, each.text]), [[prompts[0]?.turnId, A], [prompts[0]?.turnId, B]], "both steers went to the live turn, A then B");
+	assert.equal(fakeRpcMethods(h.state).includes("thread/resume"), false, "no resume");
 	noQueueLeft(h, job.id);
 	assert.equal(ofType(h, job.id, "envelope_received").length, 1);
-	assert.match(readFileSync(readRunStatus(h.b.home, job.id).transcript_file as string, "utf8"), /Steered the running turn[\s\S]*Steer: also note the README/);
+	assert.match(readFileSync(readRunStatus(h.b.home, job.id).transcript_file as string, "utf8"), /Steered the running turn[\s\S]*README's first line[\s\S]*its last line/);
 	assertClean(h);
 });
 
@@ -321,6 +333,34 @@ test("CX-2g: a steer the CLI refuses with -32600 is queued and delivered once as
 	assert.equal(ofType(h, job.id, "native_steered").length, 0);
 	assert.equal(ofType(h, job.id, "native_followup_delivered").length, 1);
 	assert.deepEqual(fakePrompts(h.state).filter((each) => each.text.includes("Refused steer text.")).map((each) => each.method), ["turn/start"]);
+	assertClean(h);
+});
+
+// Scenario (C, hard failure): Given a live turn whose turn/steer answers an ordinary RPC error (not -32600), When auto
+// tries to steer, Then the receipt is failed with the reason and a marker, nothing is queued, retried or resumed.
+test("CX-2n: a steer the CLI fails with another RPC error is a failed receipt, never queued or retried", { skip, timeout: 300_000 }, async (t) => {
+	const h = await codexWorkerHome(t);
+	const job = await h.job();
+	const [artifact, ...rest] = h.reporting(job.id);
+	h.setScript({ knobs: { steer: "error" }, turns: [[artifact!, { kind: "hold", marker: "held", forMs: 8_000 }, ...rest]] });
+	const ends = await h.run([
+		job.dispatch(), h.awaitFile(join(h.state, "held")),
+		send(job.id, "Errored steer text."),
+		h.waitEvent(job.id, "envelope_received", 1), h.waitEvent(job.id, "agent_settled", 1),
+	]);
+	const sent = ends.find((end) => end.toolName === "cp_send");
+	assert.deepEqual([sent?.result.details?.receipt, sent?.result.details?.mode], ["failed", "steer"], text(sent));
+	assert.match(String(sent?.result.details?.error), /the steer was not delivered \(.*steer failed internally.*\); nothing was queued/);
+	assert.equal(sent?.result.details?.native, undefined);
+	const marker = ofType(h, job.id, "steer_sent")[0]?.payload as { receipt?: string; error?: string } | undefined;
+	assert.equal(marker?.receipt, "failed");
+	assert.ok(!JSON.stringify(marker).includes("Errored steer text."), "the failed marker holds no body");
+	assert.deepEqual([ofType(h, job.id, "native_steered").length, ofType(h, job.id, "native_followup_delivered").length], [0, 0]);
+	const methods = fakeRpcMethods(h.state);
+	assert.deepEqual([methods.filter((method) => method === "turn/steer").length, methods.filter((method) => method === "turn/start").length, methods.includes("thread/resume")], [1, 1, false], methods.join(","));
+	assert.equal(fakePrompts(h.state).some((each) => each.text.includes("Errored steer text.")), false);
+	noQueueLeft(h, job.id);
+	assert.equal(ofType(h, job.id, "envelope_received").length, 1);
 	assertClean(h);
 });
 
