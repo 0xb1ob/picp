@@ -18,6 +18,18 @@ export function turnSteps(entries: readonly SessionEntry[], turnSince?: string):
  const tools = entries.slice(from + 1).filter(e => e.kind === "tool");
  return {since, steps: turnSince ? tools.filter(e => e.at && Date.parse(e.at) >= Date.parse(turnSince)) : tools};
 }
+/** A human-started turn records its message within this much of the bridge's `agent_start` stamp. */
+const OWN_TURN_SKEW_MS = 5_000;
+/**
+ * The busy turn is a fleet wake: a cp-bridge row follows your last message, which is older than the turn itself.
+ * Unsure (no `turn_since`, or your message near its start) reads as yours, so the full block shows.
+ */
+export function wakeTurn(entries: readonly SessionEntry[], turnSince?: string): boolean {
+ if (!turnSince) return false;
+ const from = entries.findLastIndex(e => (e.kind === "say" || e.kind === "via") && isOwn(e)), own = entries[from]?.at;
+ if (own && Date.parse(own) >= Date.parse(turnSince) - OWN_TURN_SKEW_MS) return false;
+ return entries.slice(from + 1).some(e => e.kind === "system" && e.tag === "bridge");
+}
 /**
  * The busy operator turn as one Operator row (Apple v2 screens 11/12/22): spinner, "Working…", the turn clock, the
  * streaming reply's last line (or the running tool) and "N steps so far", which opens this turn's steps.

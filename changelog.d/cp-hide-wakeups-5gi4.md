@@ -1,0 +1,1 @@
+- Operator chat: a fleet wake's turn is a quiet pulsing `Woken` dot on the header instead of a working block, and every cp-bridge relay row (an unparsed one too) hides with its NO-NEWS and tool rows behind Activity; human-facing replies and asks stay.

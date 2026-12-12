@@ -912,6 +912,46 @@ test("P17-working-window: a turn after earlier turns shows only the current turn
 	assert.deepEqual([...rail.querySelectorAll(":scope > div > code:nth-child(2)")].map((c) => c.textContent), ["grep", "cp_parent"], "only this turn's steps");
 });
 
+// Scenario: fleet wake-ups stay out of the operator chat (cp-hide-wakeups)
+//   Given an earlier wake's NO-NEWS and human-facing reply, then a busy turn woken by a cp-bridge relay (one parsed head,
+//   one unparsed), When the phone chat opens, Then only the human-facing reply shows and the header pulses "Woken";
+//   Activity on brings the relays, NO-NEWS and the working block back. Regression: an unparsed relay used to show.
+test("P17-wake-quiet: a wake turn is a Woken header dot, its relays and NO-NEWS hidden until Activity is on", { timeout: 120_000 }, async (t) => {
+	const d = await dashboard(t);
+	const transcript = join(d.home, "operator-transcript.jsonl");
+	const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+	const line = (s: number, m: unknown) => JSON.stringify({ type: "message", timestamp: ago(s), message: m });
+	const relay = (s: number, content: string) => JSON.stringify({ type: "custom_message", timestamp: ago(s), customType: "cp-bridge", content, display: true });
+	const say = (s: number, text: string) => line(s, { role: "assistant", content: [{ type: "text", text }] });
+	write(transcript, [line(600, { role: "user", content: [{ type: "text", text: "Check the queue" }] }), say(595, "Queue is clear."),
+		relay(300, "[cp-bridge wake job=cp-wq1 receipt=owner_observed]\nWAKE-ONE body"), say(298, "NO-NEWS"),
+		relay(200, "[cp-bridge wake job=cp-wq2]\nWAKE-TWO body"), say(198, "[alpha] cp-wq2 merged, PR ready for you"),
+		relay(2, "unparsed WAKE-THREE relay\nsecond line")].join("\n") + "\n");
+	write(operatorSessionsFile(join(d.stateDir, "sessions")), `${JSON.stringify({ at: AT, session_file: transcript })}\n`);
+	let busy = true;
+	const session = await operatorSession(t, d.stateDir, () => !busy);
+	session.control.turnStarted();
+	session.control.toolStarted({ toolCallId: "call-w", toolName: "bash", args: { command: "git status" } });
+	const tab = await d.open(OPERATOR);
+	await tab.find(".session-bar-sub .session-dot-woken");
+	assert.match(tab.$(".session-bar-state")?.textContent ?? "", /^Woken · \d+s$/, "phone bar: Woken and the turn clock");
+	assert.match(tab.$(".session-heading-state > span:not(.session-dot)")?.textContent ?? "", /^Woken · /);
+	assert.equal(tab.$(".session-working"), null, "no working block for a wake");
+	assert.match(tab.text(), /cp-wq2 merged, PR ready for you/, "the wake's human-facing reply stays");
+	assert.doesNotMatch(tab.text(), /WAKE-ONE|WAKE-TWO|WAKE-THREE/, "every relay hidden, the unparsed one too");
+	assert.ok(!tab.$$(".session-bubble .session-body").some((b) => b.textContent?.trim() === "NO-NEWS"), "NO-NEWS hidden");
+	const desk = await openTab(t, d.port, OPERATOR, new Map(), undefined, {}, true);
+	await desk.find(".session-heading-state .session-dot-woken");
+	tab.click(await tab.find(".session-activity-toggle", (b) => b.getAttribute("aria-pressed") === "false"));
+	await tab.find(".session-working");
+	await tab.waitText(/WAKE-THREE/);
+	assert.ok(tab.$$(".session-bubble .session-body").some((b) => b.textContent?.trim() === "NO-NEWS"), "Activity on: NO-NEWS shows");
+	assert.match(tab.$(".session-bar-state")?.textContent ?? "", /^Working/, "Activity on: the full working state");
+	busy = false;
+	session.control.settled();
+	await until(() => desk.$(".session-dot-woken"), (el) => el === null, "the indicator goes when the wake settles");
+});
+
 // Scenario: the operator's reply as it is written
 //   Given a busy session whose status carries a streaming `reply`   When the operator chat opens
 //   Then a provisional Operator bubble shows it, the 1 s busy poll alone (no stream refresh) brings its growth, it goes

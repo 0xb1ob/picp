@@ -331,6 +331,10 @@ button.session-event-line { padding: 14px 0; cursor: pointer; }
 .session-dot-starting, .session-dot-launching { background: transparent; border: 1.5px solid var(--green); }
 .session-dot-held { background: transparent; border: 1.5px solid var(--blue); }
 .session-dot-failed { border-radius: 2px; background: var(--muted); }
+/* A fleet wake in progress: a soft pulse, steady under reduced motion. */
+.session-dot-woken { background: var(--green); animation: session-woken 1.6s ease-in-out infinite; }
+@keyframes session-woken { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .session-dot-woken { animation: none; opacity: 0.7; } }
 .shell-main:has(> .sessions), .shell-main:has(> .session-loading) { padding: 0; overflow: hidden; }
 /* An error banner can sit above .sessions in .shell-main: it takes what is left, never `height: 100%` on top of it,
    or the composer is pushed below the viewport. */

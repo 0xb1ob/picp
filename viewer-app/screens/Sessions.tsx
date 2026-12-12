@@ -14,7 +14,7 @@ import { InlineText, Linked, Markdown } from "../components/Markdown.tsx";
 import { PrChips } from "../components/PrChip.tsx";
 import { Icon } from "../components/icons.tsx";
 import { OperatorComposer } from "../components/OperatorComposer.tsx";
-import { turnBusy, turnSteps, WorkingBlock } from "../components/WorkingBlock.tsx";
+import { turnBusy, turnSteps, wakeTurn, WorkingBlock } from "../components/WorkingBlock.tsx";
 import { useWorkspaceSurfaces } from "../components/WorkspaceSurfaces.tsx";
 import { TranscriptAsk } from "../components/TranscriptAsk.tsx";
 import { TranscriptImages } from "../components/TranscriptImages.tsx";
@@ -415,6 +415,8 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const turn=filterable && !history && turnBusy(control?.status);
  const status=control?.status && !("error" in control.status) ? control.status : undefined;
  const turned=turn ? turnSteps(data.entries, status?.turn_since) : null;
+ // A fleet wake's turn stays one quiet header indicator while Activity is off; your queued message makes it yours.
+ const woken=turn && !showTools && !showActivity && !queued.length && wakeTurn(data.entries, status?.turn_since);
  const inBlock=new Set(turned?.steps.map(e=>e.id) ?? []);
  const picked=selectEntries(turn ? data.entries.filter(e=>!inBlock.has(e.id)) : data.entries,selection), shown=picked.entries;
  const activity=shown.filter(isActivity).length;
@@ -477,7 +479,8 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const name=data.selected === "you" && data.transcript === true ? "Operator" : worker && job.data?.job.title || data.title;
  const said=headerState(data,control?.status,history,worker,job.data?.job);
  // The WorkingBlock's own turn start, so the header and the block count the same clock.
- const state={...said,since:turned && said.short === "Working" ? turned.since ?? status?.reply?.since ?? status?.activity?.since : undefined};
+ const since=turned && said.short === "Working" ? turned.since ?? status?.reply?.since ?? status?.activity?.since : undefined;
+ const state:HeaderState=woken && said.short === "Working" ? {text:said.text.replace(/^Working/,"Woken"),short:"Woken",dot:"woken",since} : {...said,since};
  const shell=useContext(ShellContext);
  // Combine: from 900 px the chat column carries the rail's chrome, so the shell drops its own rail.
  useLayoutEffect(()=>shell.claimRail?.(),[shell.claimRail]);
@@ -539,7 +542,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
    {control?.pending_error && <p class="session-warning" role="status" aria-live="polite" aria-atomic="true">{control.pending_error}</p>}
    {control?.pending && <p class="session-pending-live" aria-live="polite" aria-atomic="true">{pending.length ? pending.map(send=>`Message at ${time(send.at)}: ${send.state}${send.reason ? `, ${send.reason}` : ""}`).join(". ") : "No pending messages"}</p>}
    <div class="session-transcript" role="region" aria-label="Transcript" ref={scroller} onScroll={()=>{const el=scroller.current; if(el){follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<48; setAtBottom(follow.current);}}}>
-    <div class="session-entries"><PrChips.Provider value={data.pr_chips ?? {}}><VisibleSections.Provider value={picked.sections}>{data.warnings.map(w=><p class="session-warning" role="alert" key={w}>{w}</p>)}{control?.status && !("error" in control.status) && control.status.sends_error && <p class="session-warning" role="alert">Queued messages unavailable: {control.status.sends_error}</p>}{data.truncated && <p class="session-empty">Recent entries only</p>}{!data.entries.length && !pending.length && <p class="session-empty">No recorded entries</p>}{data.entries.length > 0 && !shown.length && selection && <p class="session-empty" role="status">{"project" in selection ? `No loaded entries for ${selection.project}` : "No untagged loaded entries"}</p>}{renderRows(visible,null)}{filterable && !history && data.open_asks?.length === 0 && shown.length > 0 && !pending.length && !turn && <p class="session-clear" role="status"><Icon name="check" size={14}/>Nothing needs you</p>}{turn && <WorkingBlock status={control?.status ?? null} entries={data.entries} live={live}/>}{pending.flatMap(send=>{const label=pendingDays.get(send.key), node=<PendingBubble key={send.key} send={send} position={queued.indexOf(send)+1} total={queued.length} control={control!} viewing={data.operator_session ?? null} truncated={data.truncated === true}/>; return label ? [dayPill(send.key,send.at,label),node] : [node];})}</VisibleSections.Provider></PrChips.Provider></div>
+    <div class="session-entries"><PrChips.Provider value={data.pr_chips ?? {}}><VisibleSections.Provider value={picked.sections}>{data.warnings.map(w=><p class="session-warning" role="alert" key={w}>{w}</p>)}{control?.status && !("error" in control.status) && control.status.sends_error && <p class="session-warning" role="alert">Queued messages unavailable: {control.status.sends_error}</p>}{data.truncated && <p class="session-empty">Recent entries only</p>}{!data.entries.length && !pending.length && <p class="session-empty">No recorded entries</p>}{data.entries.length > 0 && !shown.length && selection && <p class="session-empty" role="status">{"project" in selection ? `No loaded entries for ${selection.project}` : "No untagged loaded entries"}</p>}{renderRows(visible,null)}{filterable && !history && data.open_asks?.length === 0 && shown.length > 0 && !pending.length && !turn && <p class="session-clear" role="status"><Icon name="check" size={14}/>Nothing needs you</p>}{turn && !woken && <WorkingBlock status={control?.status ?? null} entries={data.entries} live={live}/>}{pending.flatMap(send=>{const label=pendingDays.get(send.key), node=<PendingBubble key={send.key} send={send} position={queued.indexOf(send)+1} total={queued.length} control={control!} viewing={data.operator_session ?? null} truncated={data.truncated === true}/>; return label ? [dayPill(send.key,send.at,label),node] : [node];})}</VisibleSections.Provider></PrChips.Provider></div>
     {!atBottom && <div class="session-new-wrap"><button class="session-new" type="button" aria-label="Jump to the newest entries" onClick={()=>{scrollToEnd();follow.current=true;setAtBottom(true);}}><Icon name="down" size={16}/>Jump to latest</button></div>}
    </div>
    {/* One wrapper either way, so the composer keeps its mount when the dock comes and goes (screen 02's one card). */}

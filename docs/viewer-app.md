@@ -1033,6 +1033,9 @@ message and the status `turn_since` (the bridge's stamp of this busy turn's star
 `activity.since`), so a turn after earlier turns never spans them, and its steps are the tool entries after that start
 (design gap G-N4), shown in the block only. The composer's own working line shows only where the block does not (a historical
 file), and the header keeps only the Working dot and word;
+a fleet wake's turn (`wakeTurn`: a cp-bridge row after your last message, which is over 5 s older than `turn_since`,
+and no queued send) shows no block while Activity and Tool calls are off: the header reads `Woken · <clock>` with a
+pulsing dot, steady under `prefers-reduced-motion`. Every cp-bridge row (parsed head or not) is Activity;
 the parent and workers keep their recorded phase. The streaming `reply` is pushed as `event: reply` on the page's
 `/api/stream`. It re-reads `/api/operator/control` every second only
 while no reply frame has arrived on an open stream (a quick tunnel, a lost stream, an older bridge), and once after

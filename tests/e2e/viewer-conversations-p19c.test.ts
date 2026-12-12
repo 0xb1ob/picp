@@ -498,6 +498,8 @@ test("P19-transcript-scroll: the transcript stays pinned to the bottom unless sc
 		scrollTop: { configurable: true, get(this: object) { return tops.get(this) ?? 0; }, set(this: object, value: number) { tops.set(this, Math.min(value, metrics.scrollHeight - metrics.clientHeight)); } },
 	});
 	tab.globals.ResizeObserver = class { constructor(callback: () => void) { observers.push(callback); } observe() {} disconnect() {} };
+	// Every cp-bridge relay is Activity (cp-hide-wakeups): the opened-relay half needs it on.
+	tab.window.localStorage.setItem("cp-sessions-activity", "1");
 	tab.go(OPERATOR);
 	const scroller = () => tab.$(".session-transcript") as unknown as { scrollTop: number; dispatchEvent(e: Event): boolean };
 	const pill = () => tab.$(".session-new");
