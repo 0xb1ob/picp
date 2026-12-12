@@ -99,7 +99,10 @@ test("P19-queued-bubbles: stored sends follow the newest entry in FIFO order wit
 	assert.match(shown[2]!.textContent!, /Failed: connection refused.*Send again.*Discard/);
 	assert.ok(tab.$(".session-pending-live[aria-live=polite]"), "a polite live region reads the queue");
 	assert.ok(tab.$(".session-entries")?.lastElementChild === shown[2], "the queue sits after the newest transcript entry");
-	assert.match(shown[0]!.previousElementSibling?.textContent ?? "", /streaming response/);
+	// The session is busy: its working block (the running turn) sits between the newest entry and the queue.
+	const block = shown[0]!.previousElementSibling;
+	assert.ok(block?.classList.contains("session-working"), "the running turn's block precedes the queue");
+	assert.match(block!.previousElementSibling?.textContent ?? "", /streaming response/);
 	d.append(own("14:01", `queued one\n\n[cp-dashboard ${dc("a")} — from the dashboard]`));
 	tab.refresh();
 	assert.deepEqual(await bubblesAre(tab, ["queued two", "queued three"], "the arrived send promoted"), ["queued two", "queued three"], "the transcript entry replaces its bubble");
@@ -588,7 +591,8 @@ test("P19-chat-chats: the Operator preview is the newest loaded message of the l
 	write(older, jsonl([reply(at9, "older file")]));
 	write(operatorSessionsFile(join(d.stateDir, "sessions")), jsonl([{ at: ago(172_800_000), session_file: older }, { at: ago(86_400_000), session_file: d.file }]));
 	const operator = (tab: Tab) => {
-		const row = tab.$('section[aria-label="Operator"] .session-choice');
+		// Apple v2: the desktop sidebar's Operator nav row carries the preview (design `.oprow`).
+		const row = tab.$(".session-sidebar .shell-nav-operator");
 		return row && [row.querySelector("small")!.textContent, row.querySelector("time")?.getAttribute("datetime") ?? null];
 	};
 	let tab = await openTab(t, d.port, OPERATOR);

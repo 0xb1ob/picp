@@ -1,6 +1,6 @@
 /**
  * The worker role label (src/viewer/worker-role.ts) through `bin/cp-view` on a scratch home: one fleet record per role,
- * read back from every payload that carries worker rows and from the badge on Overview, Jobs, Chats and job detail.
+ * read back from every payload that carries worker rows and from the badge on Overview, Chats and job detail.
  */
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -86,12 +86,11 @@ test("Worker role: each payload and list names a worker's role, unknown as —",
 	const flight = overview.$$("article.overview-flight");
 	const flightIds = (row: Element) => row.getAttribute("aria-label");
 	assert.deepEqual(badges(flight, flightIds, ".overview-role .role-badge"), titled(LIVE), "Overview In flight");
-	const jobs = await d.open("#jobs");
-	await jobs.find(".job-role .role-badge");
-	const idOf = (row: Element) => row.querySelector(".job-row-id code")?.textContent;
-	assert.deepEqual(badges(jobs.$$("article.job-row"), idOf, ".job-role .role-badge"), titled(EXPECTED), "Jobs list");
-	const repairRow = jobs.$('a[href="#job/cp-repair"]')!.closest(".job-row")!;
-	const shown = [".role-badge-full", ".role-badge-short"].map((cell) => repairRow.querySelector(cell)?.textContent);
+	// The Jobs list dropped its Role column (Apple v2); every job's detail header carries the badge instead.
+	const heads = new Map<string, Element>();
+	for (const id of Object.keys(EXPECTED)) heads.set(id, await (await d.open(`#job/${id}`)).find(".job-badges"));
+	assert.deepEqual(badges([...heads.values()], (head) => [...heads].find(([, h]) => h === head)?.[0], ".role-badge"), titled(EXPECTED), "Job detail headers");
+	const shown = [".role-badge-full", ".role-badge-short"].map((cell) => heads.get("cp-repair")!.querySelector(cell)?.textContent);
 	assert.deepEqual(shown, [repair.label, repair.short], "full label and its short form");
 	const chats = await d.open("#sessions?view=parent");
 	await chats.find(".session-choice-nested .role-badge");

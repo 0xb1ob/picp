@@ -296,7 +296,7 @@ test("P19-sessions-qa: the operator tier shows decisions and every ask state, ne
 	const text = await decisions.waitText(/No longer needed/);
 	assert.doesNotMatch(text, /PARENT-REPLY-MUST-NOT-APPEAR|Parent reply via main session|worth a look|cp-done|told you/);
 	for (const shown of [/send ps-20260926103900-1234abcd/, /Inside the approved objective/, /decided for you/, /awaiting you/, /Question ask-bb/, /Question ask-cc/, /Trace a decision/]) assert.match(text, shown);
-	assert.equal(decisions.$$('a[href*="transcript="], .session-views').length, 0, "audit P4 #27: no Decisions / Full transcript toggle");
+	assert.equal(decisions.$$('a[href*="transcript="]:not([aria-label="Back to Sessions"]), .session-views').length, 0, "audit P4 #27: no Decisions / Full transcript toggle (the phone back to the list keeps the chat's hash)");
 	assert.equal(decisions.$('[aria-label="Operator session file"]') === null, true, "no file picker before the transcript view");
 
 	const worker = await d.open("#sessions?view=workers&id=cp-live", undefined, activityOn());
@@ -359,7 +359,7 @@ test("P19-sessions-transcript-ui: the Full transcript offers a file picker, rend
 	const options = [...picker.querySelectorAll("option")].map((o) => [o.getAttribute("title"), o.textContent]);
 	assert.deepEqual(options, [["newest.jsonl", `${label("2026-09-27T08:24:05Z")} · current`], ["older.jsonl", label("2026-09-26T18:00:00Z")]], "dated labels, the file name only as a title");
 	await tab.waitText(/260000 tokens before/);
-	assert.equal(tab.$$('a[href*="transcript="], .session-views').length, 0);
+	assert.equal(tab.$$('a[href*="transcript="]:not([aria-label="Back to Sessions"]), .session-views').length, 0, "no view toggle; the phone back to the list is none");
 	const notices = tab.$$(".session-message.session-notice.session-system").map((n) => n.textContent ?? "");
 	assert.deepEqual(notices.map((n) => n.replace(/^\d\d:\d\d/, "")), ["bridgesendapproved", "compactionContext compacted (260000 tokens before)"], "the bridge notice and the compaction marker");
 	assert.match(tab.text(), /Tool calls1/, "the Session menu offers the hidden count");

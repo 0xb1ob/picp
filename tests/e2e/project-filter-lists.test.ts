@@ -125,7 +125,7 @@ test("M1-lists-reports-decisions: Reports and Decisions narrow their lists and c
 	await until(page, (s) => s.includes("Decided for you 2") && s.includes("1 decided today · 1 for you, 0 by you"), "untagged decisions");
 });
 
-test("M1-lists-overview-jobs: Overview and Jobs filter before counts, keep global health, phase tabs and job links", { timeout: 120_000 }, async (t) => {
+test("M1-lists-overview-jobs: Overview and Jobs filter before counts, keep global health, job groups and job links", { timeout: 120_000 }, async (t) => {
 	const d = await start(t);
 	const overview = await d.open("#overview");
 	await overview.waitText(/In flight · 2/);
@@ -149,19 +149,18 @@ test("M1-lists-overview-jobs: Overview and Jobs filter before counts, keep globa
 	await jobs.find('a[href="#job/cp-pa"]');
 	const list = () => jobs.$(".jobs-screen")?.textContent ?? "";
 	assert.ok(!list().includes("cp-at") && !list().includes("cp-loose"));
-	assert.match(list(), /In flight1/);
-	jobs.click(jobs.$$(".jobs-segments button").find((b) => b.textContent?.startsWith("In flight"))!);
+	const held = () => jobs.$$('section[aria-label="Held"] a.jobs-li').map((a) => a.getAttribute("data-job"));
+	assert.deepEqual(held(), ["cp-pa"]);
 	await choose(jobs, "atlas");
 	assert.equal(jobs.window.location.hash, "#jobs?project=atlas");
 	await jobs.find('a[href="#job/cp-at"]');
-	assert.equal(jobs.$$(".jobs-segments button").find((b) => b.getAttribute("aria-pressed") === "true")?.textContent, "In flight1", "the phase tab composes with the selection");
+	assert.deepEqual(held(), ["cp-at"], "the groups compose with the selection");
 	await choose(jobs, "/untagged");
-	jobs.click(jobs.$$(".jobs-segments button").find((b) => b.textContent?.startsWith("All"))!);
 	await jobs.find('a[href="#job/cp-loose"]');
 	assert.ok(!list().includes("cp-pa"), "Untagged is the Unassigned bucket only");
 	assert.deepEqual(reads(jobs, "/api/jobs"), ["/api/jobs"]);
 	await choose(jobs, "picp");
-	const guide = await jobs.find("a.job-guide-link");
+	const guide = await jobs.find('section[aria-label="With the team"] a.jobs-li');
 	jobs.go(guide.getAttribute("href")!);
 	await jobs.find('[aria-label="Review guide"]');
 	assert.ok(await jobs.find(".evidence-ask", (a) => /Ask about this job/.test(a.textContent ?? "")), "the P1 action survives the filtered list");

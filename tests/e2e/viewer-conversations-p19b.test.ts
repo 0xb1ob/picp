@@ -30,7 +30,8 @@ test("P19-search: the shell's search lists pages, in-flight and landed jobs from
 		write(ledgerFile(stateDir), { jobs: [job("cp-search", "Repair <script>queue</script>", "in_progress"), job("cp-wait", "Parked work", "in_progress"), job("cp-landed", "Landed work", "closed")] });
 		write(join(stateDir, "runs/cp-landed/merge.json"), { job_id: "cp-landed", pr_url: "https://github.com/acme/repo/pull/80", merge_commit_sha: "a".repeat(40), merged_at: merged });
 	} });
-	const tab = await d.open("#jobs", /^\/api\/overview$/);
+	// Reports hosts the shell: Jobs reads /api/overview itself (Apple v2 slots and asks), which would blur the count.
+	const tab = await d.open("#reports", /^\/api\/overview$/);
 	const focused = browserShims(t, tab);
 	const overview = () => tab.requests.filter((r) => r.path === "/api/overview").length;
 	const results = () => tab.$$("dialog a");
@@ -45,8 +46,8 @@ test("P19-search: the shell's search lists pages, in-flight and landed jobs from
 	tab.go("#decisions");
 	await until(() => tab.$("dialog"), (open) => open === null, "leaving the page to unmount the held search");
 	const stale = await tab.find(".shell-search");
-	tab.go("#jobs");
-	trigger = (await until(() => tab.$(".shell-search"), (el) => !!el && el !== stale, "the Jobs shell to mount again"))!;
+	tab.go("#reports");
+	trigger = (await until(() => tab.$(".shell-search"), (el) => !!el && el !== stale, "the Reports shell to mount again"))!;
 	tab.click(trigger);
 	await tab.find("dialog[open]");
 	tab.click(tab.$('dialog button[aria-label="Close search"]')!);
@@ -318,7 +319,8 @@ test("P19-sessions-render: the operator helper, project and bridge chips, the âŠ
 	assert.deepEqual([line.getAttribute("aria-expanded"), line.getAttribute("aria-label")], ["false", "Show notice"]);
 	assert.doesNotMatch(full.text(), /Second line/, "a collapsed notice shows its first line only");
 	assert.equal(full.$(".sessions > .page-header > h1")?.textContent, "Chats", "the desktop title row stays inside the direct-child screen");
-	assert.equal(full.$('.session-choice[aria-current="page"] strong')?.textContent, "Operator");
+	// Apple v2: on desktop the sidebar's Operator nav row (not a second chats row) is the lit Operator chat.
+	assert.equal(full.$('.shell-nav-operator[aria-current="page"] .shell-nav-label')?.textContent, "Operator");
 	assert.equal(full.$(".page-header-end .session-menu-pop .session-file-picker > span")?.textContent, "Transcript", "amendment 2: the file picker sits in the âŠ™ Session menu");
 	assert.equal(full.$('.session-heading select[aria-label="Operator session file"]') === null, true, "the heading keeps only the filter pill");
 	assert.doesNotMatch(full.$(".session-heading")?.textContent ?? "", /entry for entry|Full transcript/);

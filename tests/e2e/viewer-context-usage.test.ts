@@ -101,15 +101,16 @@ test("P19-ctx-views: Sessions carries operator, parent and worker context; Jobs 
 	await tab.find(".session-ctx.ctx-warn");
 	const titles = tab.$$(".session-ctx").map((s) => s.getAttribute("title"));
 	assert.ok(titles.includes("204,200 tokens used · model max 272,000 (75%)") && titles.some((title) => /^136,000 tokens used · .*model max 272,000 \(50%\)$/.test(title ?? "")), `worker and parent figures: ${titles}`);
-	assert.ok(titles.includes("context n/a"), "the operator's unknown context reads n/a");
+	// Apple v2: the sidebar's Operator row carries no ctx; the operator's n/a is pinned on its heading (`you`, below).
 	assert.doesNotMatch(tab.root.innerHTML, /style=/);
 	const you = await d.open("#sessions?view=you");
 	const heading = await you.find(".session-heading .session-ctx");
 	assert.deepEqual([heading.className, heading.getAttribute("title"), heading.textContent], ["session-ctx ctx-unknown", "context n/a", "ctx n/a"], "the heading shows ctx n/a, never 0");
-	const jobs = await d.open("#jobs");
-	const chip = await jobs.find(".job-context > .ctx-chip.ctx-warn.ctx-compact");
-	assert.match(chip.textContent ?? "", /ctx 204K \/ 272K · 75%/);
-	assert.match(jobs.$('progress[aria-label="Context window used"]')!.getAttribute("value") ?? "", /^75\./);
+	// The Jobs list dropped its Context column (Apple v2); Job detail's Context fact carries the chip.
+	const detail = await d.open("#job/cp-one");
+	const chip = await detail.find(".job-fact-context .ctx-chip.ctx-warn");
+	assert.match(chip.textContent ?? "", /204K \/ 272K · 75%/);
+	assert.match(chip.querySelector('progress[aria-label="Context window used"]')!.getAttribute("value") ?? "", /^75\./);
 });
 
 // Scenario: Given an operator at 6,000 tokens on a 100K-window model and data/operator.json compact_at_tokens 50,000,
@@ -146,7 +147,8 @@ test("P19-ctx-model: the latest model_change and thinking_level_change, else the
 	assert.deepEqual([(you.operator_context as Json).model, (you.operator_context as Json).thinking], ["anthropic/claude-x", "high"], "the latest of each");
 	const parent = (you.parent as Json).context as Json;
 	assert.deepEqual([parent.model, parent.thinking], ["openai/gpt-x", null], "the parent falls back to the bridge's model");
-	const models = async (hash: string) => { const tab = await d.open(hash); await tab.find(".session-model"); return tab.$$(".session-model").map((s) => s.textContent ?? ""); };
+	// Apple v2: the Operator row is the sidebar's nav row; its sub-line is the operator's model.
+	const models = async (hash: string) => { const tab = await d.open(hash); await tab.find(".session-model"); return tab.$$(".session-model, .shell-nav-operator small").map((s) => s.textContent ?? ""); };
 	const first = await models("#sessions?view=you");
 	assert.ok(first.includes("claude-x · high"), `operator model · thinking: ${first}`);
 	assert.ok(first.some((m) => /^gpt-x · (?:no )?recent activity$/.test(m)), `no thinking, no separator: ${first}`);

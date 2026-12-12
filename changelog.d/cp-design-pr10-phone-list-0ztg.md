@@ -1,0 +1,1 @@
+- Viewer (Apple v2 PR10): on a phone, the chat's back button now opens a Sessions list (`#sessions?list=1`, design screen 15) with the Operator card, the project filter rows and the Fleet, and the tab bar returns there.

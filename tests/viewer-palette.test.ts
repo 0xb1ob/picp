@@ -18,6 +18,10 @@ const palette = new Set(("#0b0b0a #111110 #141413 #191917 #1f1f1d #22221f #2a292
  "#1c1c1e #232325 #28282b #313135 #ffffff1c #f5f5f7 #ebebf5a8 #ebebf594 #ffffff14 #0a84ff #30d158 #ff9f0a #ff9f0a1f #ff453a #30d15824 " +
  "#00000014 #1d1d1f #3c3c43db #3c3c43c2 #0068d9 #1a7f37 #a85600 #a856001a #d70015 #28a7451f " +
  "#ffb36b #ff6a3d #636366 #8e8e93 " +
+ // Apple v2 `--fill` (the sidebar search field `.sf`): rgba(255,255,255,.07) dark, rgba(0,0,0,.045) light.
+ "#ffffff12 #0000000b " +
+ // Apple v2 More (screens 06/18): indigo and cyan tiles, `.sw:after` knob shadow, phone `.light .ph.grpd` canvas.
+ "#5e5ce6 #64d2ff #00000033 #f2f2f7 " +
  // Session menu (design `.pop` shadow rgba(0,0,0,.5), light .16), cp-design-pr5-menu-19pi.
  "#00000080 #00000029").split(" "));
 function violations(path: string, text: string): string[] {
@@ -71,6 +75,9 @@ const KEEP = [
  /^\.decisions-handled-overdue(?![\w-])/,
  /^\.workspace-badge-ask(?![\w-])/,
  /^\.question-dock-(?:card|strip|count)(?![\w-])/,
+ // Apple v2 Jobs (G-N1 ruled 1:1): the open-question callout and a queued job an open question names.
+ /^\.jobs-callout(?![\w-])/,
+ /^\.jobs-li-ask(?![\w-])/,
  /^\.job-ci-red(?![\w-])/,
  /^\.job-badge\.job-ci-red(?![\w-])/,
  /^\.job-event-red(?![\w-])/,
@@ -81,8 +88,11 @@ const KEEP = [
  /^\.session-menu-(?:dot|warn)(?![\w-])/,
  /^\.session-versions-(?:act|warn|wn)(?![\w-])/,
  /^\.session-menu \.operator-restart-clean(?![\w-])/,
+ // More's Decisions count, and its orange/red tiles by the operator's G-N1 ruling (design screens 06/18, 1:1).
+ /^\.more-count(?![\w-])/,
+ /^\.more-tile-(?:decisions|schedules|push)(?![\w-])/,
 ];
-const PAINT = /var\(--(?:amber|coral|ask-border|ask-background|ask-card|error-border|map-stranded-border)\)/;
+const PAINT = /var\(--(?:amber|coral|ask-border|ask-background|ask-card|error-border|map-stranded-border|tile-orange|tile-red)\)/;
 function painted(css: string): {selector:string; body:string}[] {
  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
  const out: {selector:string; body:string}[] = [];

@@ -6,11 +6,13 @@ import type { ContextUsage, SessionEntry, SessionsResponse } from "../../src/vie
 import { contextText } from "../components/ContextChip.tsx";
 import { modelText } from "../../src/viewer/model-text.ts";
 import { elapsed, jobSuffix, stamp, time } from "../format.ts";
-import { jobHref, jobTranscriptHref, newTab, sessionHref } from "../routes.ts";
+import { jobHref, jobTranscriptHref, newTab, sessionHref, withList } from "../routes.ts";
+import { SessionsList } from "../components/SessionsList.tsx";
 import { InlineText, Linked, Markdown } from "../components/Markdown.tsx";
 import { PrChips } from "../components/PrChip.tsx";
 import { Icon } from "../components/icons.tsx";
 import { OperatorComposer } from "../components/OperatorComposer.tsx";
+import { turnBusy, turnSteps, WorkingBlock } from "../components/WorkingBlock.tsx";
 import { useWorkspaceSurfaces } from "../components/WorkspaceSurfaces.tsx";
 import { TranscriptAsk } from "../components/TranscriptAsk.tsx";
 import { TranscriptImages } from "../components/TranscriptImages.tsx";
@@ -21,7 +23,6 @@ import { DriverBadge, RoleBadge } from "../components/JobSignals.tsx";
 import { FleetGroups } from "../components/FleetGroups.tsx";
 import { transcriptHasSend } from "../pending-sends.ts";
 import { ShellContext } from "../components/Shell.tsx";
-import { WorkspaceStatus } from "../components/WorkspaceStatus.tsx";
 import { PageHeader } from "../components/PageHeader.tsx";
 import { SessionMenu } from "../components/SessionMenu.tsx";
 import { ParentRestart } from "../components/ParentRestart.tsx";
@@ -313,10 +314,10 @@ function openFile(id: string) {
  query.set("view","you"); query.set("transcript","1"); query.set("session",id);
  window.location.hash=`#sessions?${query}`;
 }
-function SessionBar({data,context,state,conversations,menu}: {data:SessionsResponse;context:ContextUsage | null | undefined;state:{text:string;dot:string};conversations:ComponentChild;menu:ComponentChild}) {
+function SessionBar({data,context,state,conversations,menu,back}: {data:SessionsResponse;context:ContextUsage | null | undefined;state:{text:string;dot:string};conversations:ComponentChild;menu:ComponentChild;back:string}) {
  const shell = useContext(ShellContext);
  return <header class="session-bar">
-  <a class="session-bar-icon" href="#overview" aria-label="Back to Overview"><Icon name="back"/></a>
+  <a class="session-bar-icon" href={back} aria-label="Back to Sessions"><Icon name="back"/></a>
   {conversations}
   {data.selected !== "workers" && <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>}
   <div class="session-bar-id">
@@ -327,7 +328,7 @@ function SessionBar({data,context,state,conversations,menu}: {data:SessionsRespo
   {menu}
  </header>;
 }
-export function Sessions({data,control,draft,reference,selection:asked=null}: {data:SessionsResponse;control?:ControlView;draft?:string;reference?:string;selection?:ProjectSelection}) {
+export function Sessions({data,control,draft,reference,selection:asked=null,list=false}: {data:SessionsResponse;control?:ControlView;draft?:string;reference?:string;selection?:ProjectSelection;list?:boolean}) {
  const scroller=useRef<HTMLDivElement>(null);
  const [atBottom,setAtBottom]=useState(true);
  const [showTools,setShowTools]=useState(readToolCalls);
@@ -362,7 +363,13 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   document.addEventListener("pointerdown",outside); document.addEventListener("keydown",escape);
   return ()=>{document.removeEventListener("pointerdown",outside); document.removeEventListener("keydown",escape);};
  },[]);
- const picked=selectEntries(data.entries,selection), shown=picked.entries;
+ const files=data.operator_sessions ?? [];
+ // The Operator preview comes only from the latest file's loaded transcript; history and other tiers keep theirs.
+ const history=data.transcript === true && !!data.operator_session && !!files[0] && data.operator_session !== files[0].id;
+ // A busy turn's working block replaces the composer's working line and carries this turn's steps itself.
+ const turn=filterable && !history && turnBusy(control?.status);
+ const inBlock=new Set(turn ? turnSteps(data.entries, control?.status && !("error" in control.status) ? control.status.turn_since : undefined).steps.map(e=>e.id) : []);
+ const picked=selectEntries(turn ? data.entries.filter(e=>!inBlock.has(e.id)) : data.entries,selection), shown=picked.entries;
  const activity=shown.filter(isActivity).length;
  const visible=showTools || showActivity ? shown : shown.filter(e=>!isActivity(e));
  // A local-day separator opens each new day; one pending send queued past local midnight opens its own day.
@@ -381,7 +388,6 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const toggleTools=()=>{const next=!showTools; setShowTools(next); rememberToolCalls(next); setOpenRuns([]);};
  const toggleActivity=()=>{const next=!showActivity; setShowActivity(next); rememberActivity(next);};
  const toggleRun=(key:string)=>setOpenRuns(open=>open.includes(key) ? open.filter(k=>k!==key) : [...open,key]);
- const files=data.operator_sessions ?? [];
  /**
   * The Session menu's own rows (design `.cap2` Session): transcript file, Tool calls N, Activity N; the parent's restart.
   * Tools on shows every activity row and ignores a stored Activity on; Tools off brings it back, clearable here.
@@ -401,8 +407,6 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   {note && <small class="session-stuck-reason" title={note}>{note}</small>}</a>;
  const open=data.open_asks ?? [];
  const context=data.selected === "you" ? data.operator_context : data.selected === "parent" ? data.parent.context : data.workers.find(w=>w.id===data.session_id)?.context;
- // The Operator preview comes only from the latest file's loaded transcript; history and other tiers keep theirs.
- const history=data.transcript === true && !!data.operator_session && !!files[0] && data.operator_session !== files[0].id;
  const live=filterable && !history ? liveReply(control?.status,data.entries) : null;
  const last=data.selected === "you" && data.transcript === true && !history ? data.entries.findLast(e=>isBubble(e) && e.text.trim() !== "") : undefined;
  const preview=last && `${isOwn(last) ? "You: " : ""}${last.text.replace(/[`*#>|]/g,"").replace(/\s+/g," ").trim().slice(0,200)}`;
@@ -412,8 +416,8 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  // Combine: from 900 px the chat column carries the rail's chrome, so the shell drops its own rail.
  useLayoutEffect(()=>shell.claimRail?.(),[shell.claimRail]);
  const projectRows=(you:string)=><ProjectRows names={data.projects ?? []} selection={selection} filterable={filterable} you={you}/>;
- /** Chats: the sidebar from 900 px; the phone's Conversations drawer passes an Operator href keeping the selection. */
- const chats=(you:string)=><><section aria-label="Operator">{row(you,"Operator",history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),data.selected === "you",{avatar:"OP",at:last?.at,context:preview ? null : data.operator_context,preview:!!preview})}{projectRows(you)}</section>
+ /** Chats: the sidebar from 900 px (the nav draws Operator) and the phone drawer, whose href keeps the selection. */
+ const chats=(you:string,operator=true)=><><section aria-label="Operator">{operator && row(you,"Operator",history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),data.selected === "you",{avatar:"OP",at:last?.at,context:preview ? null : data.operator_context,preview:!!preview})}{projectRows(you)}</section>
   <section><h2>Fleet · {data.workers.filter(countedLive).length} live</h2>{row(sessionHref("parent"),"CP parent",`${modelText(data.parent.context ?? {})} · ${data.parent.live ? "recent activity" : "no recent activity"}`,data.selected === "parent",{avatar:"CP",phase:data.parent.live ? "working" : "unknown",at:data.parent.last_activity,context:data.parent.context})}<FleetGroups workers={data.workers} done={data.done_workers ?? []} selected={data.selected === "workers" ? data.session_id : null} row={(w,note,href)=>row(href ?? sessionHref("workers",w.id),w.id,`${modelText({model:w.context?.model ?? w.model,thinking:w.thinking})} · ${workerPhase(w)}`,data.session_id === w.id,
    {phase:workerDot(w),at:w.last_activity,context:w.context,role:w.worker_role ?? null,note})}/>
    {!data.workers.length && !data.done_workers?.length && <p>No workers</p>}</section></>;
@@ -424,16 +428,19 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const stripClock=working[0] ? workspace.flight?.get(working[0].id)?.elapsed_seconds ?? null : null;
  // A reply's job link opens Transcript beside the chat; renderRows reads it at render time, below this hook.
  const openJob=workspace.openJob, toTranscript:OpenTranscript | undefined=openJob ? (id,el)=>openJob(id,"transcript",el) : undefined;
- return <div class="sessions">
+ return <div class={list ? "sessions sessions-listing" : "sessions"}>
+  {list && <SessionsList data={data} workers={data.workers.filter(countedLive)} selection={asked} preview={history ? "Historical transcript" : preview || modelText(data.operator_context ?? {})}
+   flight={workspace.flight} dot={workerDot} phase={workerPhase}/>}
   <PageHeader title="Chats" actions={<SessionMenu session={sessionRows()}/>}/>
   <aside class="session-sidebar" aria-label="Session streams">
    {shell.rail?.head}
-   <div class="session-sidebar-chats">{chats(sessionHref("you"))}</div>
+   {shell.rail?.nav({text:history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),at:last?.at})}
+   <div class="session-sidebar-chats">{chats(sessionHref("you"),false)}</div>
    {shell.rail?.status}
   </aside>
-  {shell.resizer?.(261)}
+  {shell.resizer?.(248)}
   <div class="session-panel">
-   <SessionBar data={data} context={context} state={state} conversations={workspace.conversations} menu={<SessionMenu sheet session={sessionRows()}/>}/>
+   <SessionBar data={data} context={context} state={state} conversations={workspace.conversations} menu={<SessionMenu sheet session={sessionRows()}/>} back={withList(location.hash)}/>
    {/* One compact row: identity and actions from 900 px; on a phone the live/ask strip and the same actions. */}
    <header class="session-heading">{data.selected !== "workers" && <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>}
     <div class="session-heading-id"><strong>{data.selected === "you" && data.transcript === true ? "Operator" : data.title}</strong><span class="session-heading-state"><span class={`session-dot session-dot-${state.dot}`}/><span>{state.text}</span><DriverBadge driver={selectedDriver(data)}/></span></div>
@@ -445,13 +452,12 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
    {control?.pending_error && <p class="session-warning" role="status" aria-live="polite" aria-atomic="true">{control.pending_error}</p>}
    {control?.pending && <p class="session-pending-live" aria-live="polite" aria-atomic="true">{pending.length ? pending.map(send=>`Message at ${time(send.at)}: ${send.state}${send.reason ? `, ${send.reason}` : ""}`).join(". ") : "No pending messages"}</p>}
    <div class="session-transcript" role="region" aria-label="Transcript" ref={scroller} onScroll={()=>{const el=scroller.current; if(el){follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<48; setAtBottom(follow.current);}}}>
-    <div class="session-entries"><PrChips.Provider value={data.pr_chips ?? {}}><VisibleSections.Provider value={picked.sections}>{data.warnings.map(w=><p class="session-warning" role="alert" key={w}>{w}</p>)}{control?.status && !("error" in control.status) && control.status.sends_error && <p class="session-warning" role="alert">Queued messages unavailable: {control.status.sends_error}</p>}{data.truncated && <p class="session-empty">Recent entries only</p>}{!data.entries.length && !pending.length && <p class="session-empty">No recorded entries</p>}{data.entries.length > 0 && !shown.length && selection && <p class="session-empty" role="status">{"project" in selection ? `No loaded entries for ${selection.project}` : "No untagged loaded entries"}</p>}{renderRows(visible,null)}{filterable && !history && data.open_asks?.length === 0 && shown.length > 0 && !pending.length && !live && <p class="session-clear" role="status"><Icon name="check" size={14}/>Nothing needs you</p>}{live && <article class="session-message session-say session-bubble session-other session-live-reply" aria-live="polite" aria-label="Operator reply in progress"><div class="session-body"><Markdown text={live}/></div></article>}{pending.flatMap(send=>{const label=pendingDays.get(send.key), node=<PendingBubble key={send.key} send={send} position={queued.indexOf(send)+1} total={queued.length} control={control!} viewing={data.operator_session ?? null} truncated={data.truncated === true}/>; return label ? [dayPill(send.key,send.at,label),node] : [node];})}</VisibleSections.Provider></PrChips.Provider></div>
+    <div class="session-entries"><PrChips.Provider value={data.pr_chips ?? {}}><VisibleSections.Provider value={picked.sections}>{data.warnings.map(w=><p class="session-warning" role="alert" key={w}>{w}</p>)}{control?.status && !("error" in control.status) && control.status.sends_error && <p class="session-warning" role="alert">Queued messages unavailable: {control.status.sends_error}</p>}{data.truncated && <p class="session-empty">Recent entries only</p>}{!data.entries.length && !pending.length && <p class="session-empty">No recorded entries</p>}{data.entries.length > 0 && !shown.length && selection && <p class="session-empty" role="status">{"project" in selection ? `No loaded entries for ${selection.project}` : "No untagged loaded entries"}</p>}{renderRows(visible,null)}{filterable && !history && data.open_asks?.length === 0 && shown.length > 0 && !pending.length && !turn && <p class="session-clear" role="status"><Icon name="check" size={14}/>Nothing needs you</p>}{turn && <WorkingBlock status={control?.status ?? null} entries={data.entries} live={live}/>}{pending.flatMap(send=>{const label=pendingDays.get(send.key), node=<PendingBubble key={send.key} send={send} position={queued.indexOf(send)+1} total={queued.length} control={control!} viewing={data.operator_session ?? null} truncated={data.truncated === true}/>; return label ? [dayPill(send.key,send.at,label),node] : [node];})}</VisibleSections.Provider></PrChips.Provider></div>
     {!atBottom && <div class="session-new-wrap"><button class="session-new" type="button" aria-label="Jump to the newest entries" onClick={()=>{scrollToEnd();follow.current=true;setAtBottom(true);}}><Icon name="down" size={16}/>Jump to latest</button></div>}
    </div>
    {filterable && open.length > 0 && <QuestionDock asks={open} control={control} answering={answering} current={!history}/>}
-   {data.transcript === true && control && <OperatorComposer control={control} draft={draft} reference={reference} chat={workspace.composer}/>}
+   {data.transcript === true && control && <OperatorComposer control={control} draft={draft} reference={reference} chat={workspace.composer} working={!turn}/>}
   </div>
   {workspace.surfaces}
-  <WorkspaceStatus/>
  </div>;
 }

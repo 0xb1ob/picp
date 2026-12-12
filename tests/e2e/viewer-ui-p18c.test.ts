@@ -236,7 +236,7 @@ test("P18-job-detail-ui: Job detail's hero, facts, tabs, timeline, asks, failure
 
 test("P18-jobs-render: Jobs, a failed job's detail and Board render empty, failed, flight, done-today and mandate-filter states", { timeout: 180_000 }, async (t) => {
 	const empty = await served(t, () => {});
-	assert.match((await empty.open("#jobs", false, ".jobs-screen")).text(), /Nothing in flight/);
+	assert.match((await empty.open("#jobs", false, ".jobs-screen")).text(), /Nothing running\..*No finished jobs today\./);
 	const blank = await empty.open("#board", false, ".jobs-views");
 	assert.match(blank.text(), /Nothing here/);
 	blank.click(blank.$(".board-trigger")!);
@@ -277,53 +277,40 @@ test("P18-jobs-render: Jobs, a failed job's detail and Board render empty, faile
 		}
 	});
 
-	// Jobs: a failed row names its ledger disagreement and failure; flight rows carry the column cells.
-	const jobs = await v.open("#jobs", true, ".job-row-done");
-	const failedRow = jobs.$('.job-row a[href="#job/cp-render"]')!.closest(".job-row")!;
+	// Jobs: one-line rows in named groups; a failed row names its ledger disagreement and failure.
+	const jobs = await v.open("#jobs", true, ".jobs-li");
+	const row = (id: string) => jobs.$(`a.jobs-li[href="#job/${id}"]`)!;
+	assert.deepEqual(texts(jobs.$$(".jobs-ig-head > h2")), ["Running", "Queued", "Done today", "Failed today"]);
+	const failedRow = row("cp-render");
 	assert.equal(failedRow.querySelector(".job-ledger")?.textContent, "ledger in_progress");
 	assert.equal(failedRow.querySelector(".job-note")?.textContent, "wall clock limit");
-	assert.deepEqual(texts(jobs.$$(".jobs-columns-flight > span")), ["Job", "Title", "Wall clock", "Context", "Review", "CI", "Role", "Model", "Cost"]);
-	const wide = jobs.$('a[href="#job/cp-wide"]')!.closest(".job-row")!;
-	assert.equal(wide.querySelector(".job-row-id code")?.getAttribute("title"), "cp-wide", "the full id rides on the id title");
-	assert.ok(wide.querySelector(".job-row-link > .job-title + .job-row-heading"), "title precedes the id inside the one job link");
-	assert.deepEqual([...wide.querySelector(".job-signals")!.children].map((e) => e.className), ["job-clock", "job-context", "job-review", "job-ci job-ci-green", "job-role", "job-model", "job-cost"]);
-	assert.match(wide.querySelector(".job-signals")!.textContent!, /10m \/ 2h 0m.*context n\/a.*review not started.*CI green.*claude-opus-5-5.*\$1\.50/);
-	assert.equal(Math.round(Number(wide.querySelector(".job-clock progress")?.getAttribute("value"))), Math.round(600 / 7200 * 100), "elapsed / limit");
-	const bare = jobs.$('a[href="#job/cp-bare"]')!.closest(".job-row")!;
-	assert.deepEqual([bare.querySelector(".job-review")?.textContent, bare.querySelector(".job-ci")?.textContent, bare.querySelector(".job-cost")?.textContent], ["review not started", "no CI yet", "$1.50"]);
-	assert.equal(bare.querySelector(".job-model code")?.getAttribute("title"), "anthropic/claude-opus-5-5");
-	assert.equal(bare.querySelector(".job-model code")?.textContent, "claude-opus-5-5");
-	assert.doesNotMatch(jobs.$(".jobs-group")!.innerHTML, /job-route|scope:M|md-active|Routing not recorded|Phases:|CI -|review -/);
-	assert.equal(jobs.$('a[href="#job/cp-wait"]')!.closest(".job-row")!.querySelector(".job-phase")?.firstChild?.textContent, "no run status");
-	assert.equal(jobs.$$(".jobs-toolbar > p").length, 0, "the held hint lives on the In flight header only");
-	assert.match(jobs.$(".jobs-group > header")!.textContent!, /held = waiting on CI or review/);
-	assert.ok(jobs.$(".jobs-toolbar .jobs-views") && jobs.$(".jobs-toolbar .jobs-segments"));
-	assert.ok(jobs.$(".jobs-group > header")!.compareDocumentPosition(jobs.$(".jobs-columns-flight")!) & 4, "flight headers follow their section heading");
-	// Done today: groups by newest job with counts and bare cost, five rows and a show-more foot, no flight cells.
-	assert.deepEqual(texts(jobs.$$(".jobs-columns-done > span")).slice(0, 8), ["Job", "Title", "Outcome", "Commit", "Role", "Model", "Done", "Cost"]);
-	assert.deepEqual(texts(jobs.$$(".jobs-project h3 > :not(.jobs-project-cost)")), ["demo", " · 1 merged · 5 closed without PR", "beta", " · 0 merged · 3 closed without PR"]);
-	assert.deepEqual(texts(jobs.$$(".jobs-project-cost")), ["$9.00", "$2.00"], "project cost is the bare amount, no middot");
-	const beta = [...jobs.$$(".jobs-project")[1]!.querySelectorAll(".job-row-done")];
-	assert.deepEqual(beta.map((r) => [r.querySelector(".job-outcome")!.textContent!.trim(), r.querySelector(".job-commit")?.textContent, r.querySelector(".job-cost")?.textContent]),
-		[["#43 ↗ PR closed", "no commits", "$1.00"], ["closed · no PR", "no commits", "-"], ["closed · no PR", "no commits", "$1.00"]], "a closed PR; a ledger-only job has no cost");
-	const doneRows = jobs.$$(".jobs-project:first-of-type .job-row-done");
-	assert.deepEqual(doneRows.map((r) => r.querySelector("code[title^='cp-']")?.textContent), ["cp-render", "cp-d0", "cp-d1", "cp-d2", "cp-d3"], "newest first, five rows");
-	assert.deepEqual([doneRows[0]!.querySelector(".job-outcome")!.textContent!.trim(), doneRows[0]!.querySelector(".job-note")?.textContent], ["failed", "wall clock limit"]);
-	assert.equal(doneRows[1]!.querySelector(".job-outcome")!.textContent!.trim(), "#42 ↗ merged");
-	assert.equal(doneRows[1]!.querySelector(".job-outcome a")?.getAttribute("href"), "https://github.com/acme/repo/pull/42");
-	assert.deepEqual([doneRows[1]!.querySelector(".job-commit")?.textContent, doneRows[1]!.querySelector(".job-commit")?.getAttribute("title")], ["ccccccc", C]);
-	assert.deepEqual([...doneRows[1]!.querySelector(".job-finished")!.children].map((e) => e.className), ["job-outcome", "job-commit", "job-role", "job-model", "job-finished-at", "job-cost"]);
-	assert.deepEqual([doneRows[2]!.querySelector(".job-outcome")!.textContent!.trim(), doneRows[2]!.querySelector(".job-commit")?.textContent], ["closed · no PR", "no commits"]);
-	const doneSection = jobs.$$(".jobs-group").at(-1)!;
-	assert.match(doneSection.querySelector("header")!.textContent!, /newest first/);
-	assert.equal(doneSection.querySelectorAll(".job-context, .ctx-chip, .job-ci, .job-review").length, 0, "finished rows have no flight cells");
-	assert.ok(jobs.$$(".jobs-group")[0]!.querySelector(".job-context"), "live rows keep the context cell");
-	assert.equal(jobs.$$("a a").length, 0, "the PR link is separate from the job link");
-	assert.match(jobs.$(".jobs-done-foot")!.textContent!, /Show 2 more from demo.*Nothing done today in alpha \(paused\), delta or gamma\./);
-	assert.match(jobs.$("[aria-label='Filter jobs']")!.textContent!, /Done today10/);
-	assert.ok(jobs.$('a[href="#job/cp-d5"]') === null, "the sixth demo row waits behind show-more");
-	jobs.click(jobs.$(".jobs-more")!);
-	await jobs.find('a[href="#job/cp-d5"]');
+	assert.deepEqual([failedRow.className, failedRow.querySelector(".jobs-li-word")?.textContent], ["jobs-li jobs-li-failed", "Failed"]);
+	const wide = row("cp-wide");
+	assert.deepEqual([wide.querySelector(".jobs-li-main > b")?.getAttribute("title"), wide.querySelector(".jobs-li-sub code")?.getAttribute("title")], [longTitle, "cp-wide"],
+		"the full title and id ride on their titles");
+	assert.deepEqual([wide.querySelector(".jobs-li-word")?.textContent, wide.querySelector(".jobs-li-tr small")?.textContent], ["Running", "10 min"]);
+	// The CI, review, role, model, cost and context columns left the list; Job detail keeps them (below).
+	assert.equal(jobs.$(".jobs-v2")!.querySelectorAll(".job-ci, .job-review, .job-model, .job-cost, .job-role, .job-context, .ctx-chip").length, 0);
+	assert.doesNotMatch(jobs.$(".jobs-v2")!.innerHTML, /job-route|scope:M|md-active|Routing not recorded|Phases:/);
+	assert.equal(row("cp-wait").querySelector(".jobs-li-word")?.textContent, "No run status");
+	assert.ok(jobs.$(".jobs-toolbar .jobs-views") && jobs.$('.jobs-toolbar input[aria-label="Search jobs"]'));
+	// Done today: every finished row newest first, the bare cost sum on the header, a closed PR and a ledger-only job.
+	const doneToday = jobs.$('section[aria-label="Done today"]')!;
+	assert.equal(doneToday.querySelector(".jobs-ig-head > span")?.textContent, "$8.00");
+	const doneRows = [...doneToday.querySelectorAll("a.jobs-li")];
+	assert.deepEqual(doneRows.map((r) => r.getAttribute("data-job")), ["cp-d0", "cp-prclosed", "cp-ledger-only", "cp-beta", "cp-d1", "cp-d2", "cp-d3", "cp-d4", "cp-d5"]);
+	assert.deepEqual(doneRows.slice(0, 3).map((r) => [r.querySelector(".jobs-li-sub")!.textContent, r.querySelector(".jobs-li-word")!.textContent]),
+		[["demo · #42 merged", "Merged"], ["beta · #43 PR closed", "Closed"], ["beta · closed · no PR", "Closed"]]);
+	assert.equal(jobs.$$("a a").length, 0, "one link per row");
+	// Search jobs narrows every group by title, id or project.
+	const search = jobs.$('input[aria-label="Search jobs"]') as HTMLInputElement;
+	search.value = "beta";
+	search.dispatchEvent(new jobs.window.Event("input", { bubbles: true }));
+	await until(() => jobs.$$("a.jobs-li").map((a) => a.getAttribute("data-job")).join(), (ids) => ids === "cp-prclosed,cp-ledger-only,cp-beta", "the search keeps beta's rows");
+	search.value = " nothing-here ";
+	search.dispatchEvent(new jobs.window.Event("input", { bubbles: true }));
+	await until(() => [jobs.$$("a.jobs-li").length, jobs.$('p.jobs-empty[role="status"]')?.textContent].join(),
+		(got) => got === "0,No jobs match “nothing-here”", "a search with no match says so");
 	// One Jobs item with a List | Board | Map toggle on each view, the current one marked.
 	const toggle = (tab: Tab) => tab.$$('nav.jobs-views[aria-label="Jobs view"] a').map((a) => [a.getAttribute("href"), a.getAttribute("aria-current")]);
 	assert.deepEqual(toggle(jobs), [["#jobs", "page"], ["#board", null], ["#map", null]]);
@@ -339,6 +326,10 @@ test("P18-jobs-render: Jobs, a failed job's detail and Board render empty, faile
 		[["/boards/alpha/", "_blank", "noopener noreferrer", true], ["/boards/beta/", "_blank", "noopener noreferrer", true]]);
 	assert.ok(detail.$('.job-detail-side .job-links a[href="/#files?root=project%3Ademo&path="]'), "the job's project files");
 	assert.doesNotMatch((await v.open("#job/cp-bare", false, ".job-facts")).text(), /Web report|Ask about this failure/, "no reports, not failed");
+	// The columns the Jobs list dropped live on Job detail: wall clock, context, review, CI, model and cost.
+	const wideDetail = await v.open("#job/cp-wide", false, ".job-facts");
+	const fact = (name: string) => wideDetail.$(`.job-fact-${name} > dd`)?.textContent;
+	assert.deepEqual(["clock", "context", "review", "ci", "model", "cost"].map(fact), ["10m / 2h 0m", "none", "not started · 0 / 5", "green on bbbbbbb", "claude-opus-5-5anthropicpi", "$1.50"]);
 
 	// Board: one picker, closed; All mandates keeps inactive-grant work; four newest landed cards; folds empty Waiting.
 	const board = await v.open("#board", true, ".board-trigger");
@@ -410,12 +401,8 @@ test("P18-jobs-render: Jobs, a failed job's detail and Board render empty, faile
 	// Served CSS: the phone gutter, wrapped-never segments, the 44px phone link, and the desktop subgrid row.
 	assert.equal(v.css.filter((r) => /\.jobs-screen\b/.test(r.selector) && r.media === "" && /max-width|margin/.test(r.body) && !/ /.test(r.selector.replace(".jobs-screen", ""))).length, 0, "no capped phone column");
 	assert.match(v.rule(".jobs-segments"), /flex-wrap:nowrap;.*overflow-x:auto/);
-	assert.match(v.rule(".job-row-link"), /min-height:44px/, "phone base target");
-	assert.match(v.rule(".jobs-screen .job-row-done .job-cost", PHONE), /^position:absolute;/, "the absolute cost rides done rows only");
-	assert.equal(v.css.filter((r) => r.selector === ".jobs-screen .job-cost").length, 0);
-	assert.match(v.rule(".job-row-link", WIDE), /grid-area:1 \/ 1 \/ 2 \/ 3;.*display:grid;.*min-height:0/);
-	assert.match(v.rule(".jobs-columns-flight,.job-row-flight", WIDE), /grid-template-columns:200px minmax\(0,1fr\) 104px 124px 112px 92px 52px 112px 56px/);
-	assert.doesNotMatch(v.rule(/\.job-row-link/, WIDE), /display:contents/);
+	assert.match(v.rule(".jobs-li"), /grid-template-columns:20px minmax\(0,1fr\) auto 12px;.*min-height:54px/, "design screen 05 row");
+	assert.match(v.rule(".jobs-li", PHONE), /grid-template-columns:20px minmax\(0,1fr\) auto;min-height:60px/, "screen 17: taller rows, no chevron");
 	assert.match(v.rule(".reports-grid", WIDE), /^display:grid;/);
 });
 
@@ -596,10 +583,10 @@ test("P18-map-render: Map renders lanes, history, legend, selection, done folds,
 	for (const phase of ["working", "not dispatched", "held", "done"]) assert.ok(map.$$(".map-graph small").some((s) => s.textContent === phase), phase);
 	assert.ok(map.$(".map-selection-empty svg"));
 
-	// Map is a Jobs view: List | Board | Map, Map current; the sidebar and the tab bar have Chat, Jobs, More, Jobs lit in both.
+	// Map is a Jobs view: List | Board | Map, Map current; the sidebar (Apple v2, five items) and tabs light Jobs.
 	assert.deepEqual(map.$$('nav[aria-label="Jobs view"] a').map((a) => [a.getAttribute("href"), a.textContent, a.getAttribute("aria-current")]), [["#jobs", "List", null], ["#board", "Board", null], ["#map", "Map", "page"]]);
 	const nav = (label: string) => map.document.querySelectorAll(`nav[aria-label="${label}"] a`) as unknown as Element[];
-	assert.deepEqual([...nav("Desktop primary")].map((a) => a.getAttribute("href")), ["#sessions", "#jobs", "#more"]);
+	assert.deepEqual([...nav("Desktop primary")].map((a) => a.getAttribute("href")), ["#sessions", "#overview", "#decisions", "#jobs", "#more"]);
 	assert.deepEqual([...nav("Primary")].map((a) => a.getAttribute("href")), ["#sessions", "#jobs", "#more"]);
 	for (const label of ["Desktop primary", "Primary"]) assert.deepEqual([...nav(label)].filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.getAttribute("href")), ["#jobs"], label);
 	assert.equal(map.root.querySelectorAll("script, [style], [onclick]").length, 0);
@@ -843,7 +830,7 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 	assert.match(v.rule(".shell", WIDE), /--page-header-gap: 24px/);
 	assert.equal(v.rule(".page-header-fallback", WIDE), "margin-bottom:var(--page-header-gap)");
 	assert.equal(v.css.filter((r) => /margin-right:248px|z-index:4$/.test(r.body) || /shell-page-bar|session-title|job-crumb|not-found-crumb/.test(r.selector)).length, 0, "no overlay hacks left");
-	assert.match(v.rule(".shell-sidebar", WIDE), /width:var\(--sidebar-width,208px\);/);
+	assert.match(v.rule(".shell-sidebar", WIDE), /width:var\(--sidebar-width,248px\);/);
 	assert.match(v.rule(".page-header-context"), /height:24px;.*border-radius:999px/);
 });
 

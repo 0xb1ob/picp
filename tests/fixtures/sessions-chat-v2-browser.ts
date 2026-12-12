@@ -22,7 +22,7 @@ import { overview } from "../../src/viewer/overview-view.ts";
 const STAGES = ["pr1", "pr2", "pr3", "pr4", "pr5", "chips", "rollup", "notice", "m3-transcript", "m3-jobs", "m3-context", "m3-composer", "nav-simplify", "p3-quota", "m3-shell",
 	"m3-fidelity-transcript", "m3-fidelity-surfaces", "m3-fidelity-composer", "full-match-shell", "full-match-transcript", "full-match-jobs", "full-match-log", "full-match-status",
 	"full-match-diff", "full-match-commands", "project-sidebar", "reports-cards", "settings-cli", "settings-models", "working-line",
-	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-menu"];
+	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-shell", "apple-v2-working", "apple-v2-phone-list", "apple-v2-more", "apple-v2-jobs", "apple-v2-menu"];
 const { values: args } = parseArgs({ options: { stage: { type: "string" }, chrome: { type: "string", default: "/usr/bin/google-chrome" }, out: { type: "string" } } });
 if (!args.stage || !STAGES.includes(args.stage)) throw new Error(`--stage must be one of ${STAGES.join(", ")} (later stages land with their PRs)`);
 if (!args.out) throw new Error("--out <dir> is required");
@@ -47,8 +47,24 @@ const AC = args.stage === "apple-v2-chat";
 const DOCK = args.stage === "apple-v2-dock";
 /** Apple v2 Session menu (design screens 03, 10, 20, 21): the ⊙ popover and its Versions panel, then the phone sheet. */
 const AM = args.stage === "apple-v2-menu";
+/** Apple v2 working block (design screens 11, 12, 22): a busy turn after your message, three steps and a running tool. */
+const AW = args.stage === "apple-v2-working";
+/**
+ * Apple v2 phone Sessions list (design screen 15): two open asks, two projects, an idle parent, four running
+ * workers and one exited (`failed`) worker the Fleet leaves out.
+ */
+const PL = args.stage === "apple-v2-phone-list";
+const PL_JOBS: [string, string, number][] = [["cp-qualify-pi-161-70du", "Qualify pi 1.6.1", 600], ["cp-fleet-worker-role-ku4s", "Show worker role on fleet rows", 840],
+	["cp-az05", "Show queued time on the Jobs page, with a title long enough to wrap onto a second line and then ellipsize the rest of it", 360],
+	["cp-d8kv", "Self-review: queued-time display", 300]];
+/** Apple v2 More (screens 06, 18): two open asks, 7 projects · 4 worktrees, push on for this browser. */
+const MORE = args.stage === "apple-v2-more";
+/** Apple v2 Jobs (screens 05, 17): S3's jobs, two open questions (one names a queued job) and four worker slots. */
+const AJ = args.stage === "apple-v2-jobs";
 /** `--background` as the shell computes it per scheme preference (Apple v2 light theme). */
 const WIN = { dark: "#1c1c1e", light: "#ffffff" } as const;
+/** Apple v2 shell: the 248 px sidebar on Chat, Jobs (Fleet open) and More at 1440×900; the phone tab bar at 390×844. */
+const AS = args.stage === "apple-v2-shell";
 /** Settings models: the pickers' own list read, loading then filled, beside a long saved model pi does not list. */
 const SM = args.stage === "settings-models", LONG_MODEL = "openrouter/vendor-preview-model-with-a-very-long-identifier-2026-11-10";
 const MODEL_IDS = ["anthropic/claude-fable-5-2", "anthropic/claude-haiku-5", "anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5", "openai/gpt-5", "openai/gpt-6.1-sol"];
@@ -140,10 +156,17 @@ const appleChat = (open: boolean) => {
 	];
 	sessions.open_asks = open ? asks : [];
 };
-if (AC) {
+if (AC || AW) {
 	appleChat(false);
 	sessions.operator_context = { tokens: 72_000, window: 1_000_000, percent: 7.2, compact_at: 200_000, level: "ok", reason: null, model: "anthropic/claude-opus-5-5", last_compact_at: null, thinking: null } as SessionsResponse["operator_context"];
 	sessions.operator_driver = "claude";
+}
+if (PL) {
+	appleChat(true);
+	sessions.projects = ["picp", "snipeclub-auto-bot"];
+	sessions.parent = { ...sessions.parent, live: false, context: { tokens: null, window: null, percent: null, level: null, reason: null, model: "anthropic/claude-sonnet-5-5", last_compact_at: null, thinking: null } as SessionsResponse["operator_context"] };
+	sessions.workers = [...PL_JOBS.map(([id]) => ({ id, kind: "worker" as const, job_id: id, phase: "waiting", run_phase: "working", model: "fixture-model", live: true, last_activity: "2026-10-15T08:04:30Z" })),
+		{ id: "cp-exited-q9zz", kind: "worker" as const, job_id: "cp-exited-q9zz", phase: "failed", run_phase: "exited", model: "fixture-model", live: false, last_activity: "2026-10-15T07:00:00Z" }];
 }
 /** M3 shell: committed captures name picp only, so the table's second project reads picp too. */
 const picpOnly = args.stage === "m3-shell" || args.stage === "m3-fidelity-transcript" || args.stage === "m3-fidelity-surfaces" || args.stage === "m3-fidelity-composer" || fullMatch;
@@ -223,6 +246,15 @@ const control: ControlStatusResponse = {
 if (AC || AM) Object.assign(control, { busy: false, pending: false, sends: [] });
 // The Session menu's Restart rows enabled, as screen 03 draws them.
 if (AM) Object.assign(control, { restart: { supported: true, reason: null, blockers: [] } });
+if (AW) {
+	const at = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+	sessions.entries.push(say("w1", at(42), "Operator (dashboard)", "Actually, raise the limit to 6 and start the queued self-review.", { kind: "via", tag: "dashboard", dashboard_id: "dc-20261015081400-0123abcd" }),
+		tool("w2", at(40), "thinking", "Raising max_concurrent to 6.", "Raising max_concurrent to 6. One-line config change, then dispatch the queued review."),
+		tool("w3", at(30), "edit", "Arguments\n{}\n\nResult\nok", "data/native.json · max_concurrent 4 → 6"),
+		tool("w4", at(20), "cp_parent", "Arguments\n{}\n\nResult\nok", "reload config · ok"));
+	Object.assign(control, { busy: true, pending: false, sends: [], activity: { tool: "cp_parent", action: "dispatch cp-review-ku4s · waiting for the worker to start", since: at(8) },
+		reply: { text: "On it.\n\nStarting the queued self-review `cp-review-ku4s`", since: at(12) }, turn_since: at(41) });
+}
 if (args.stage === "working-line") control.activity = { tool: "cp_parent", action: "send", since: new Date(Date.now() - 9_000).toISOString() };
 /** A done job for the card's "Open job transcript →"; shaped as in tests/viewer-job-detail-render-retained.test.ts. */
 const job = { generated_at: GENERATED, awaiting_count: 0, description: null, mandate: null, timeline: [], timeline_truncated: false, files_href: null, artifact_href: null, artifact_name: null, run_href: null, reports: [], asks: [], questions: [], warnings: [],
@@ -299,6 +331,16 @@ try {
 	const app = await buildViewer({ stateDir: join(scratch, LAYOUT.state) });
 	const empty = overview({ home: scratch, stateDir: join(scratch, LAYOUT.state) }, Date.parse(GENERATED));
 	const routes: Record<string, unknown> = { "/api/sessions": sessions, "/api/overview": empty, "/api/operator/control": control, [`/api/job/${JOB}`]: job, [`/api/job/${JOB}/transcript`]: jobTranscript };
+	if (AS) {
+		// The design's sidebar figures (Claude ok, $11.04 today · 2 done, 4 running, badge 2); Fleet lists two jobs.
+		const flight = (id: string, title: string, phase: string, elapsed_seconds: number) => ({ id, project: "picp", title, phase, model: null, script_path: null, elapsed_seconds,
+			limit_seconds: null, head: null, ci: null, review: null, review_attempts: 0, routing: null, note: null });
+		routes["/api/overview"] = { ...empty, awaiting: { ...empty.awaiting, count: 2 }, in_flight: [flight("cp-qualify-pi-161-70du", "Qualify pi 1.6.1", "working", 600),
+			flight("cp-fleet-worker-role-with-a-long-identifier-ku4s", "Show worker role on fleet rows, a title long enough to ellipsize", "waiting", 840)] };
+		const read = { availability: "ok", observed_at: GENERATED };
+		routes["/api/workspace/status"] = { generated_at: GENERATED, day: { from: GENERATED, to: GENERATED, tz: "UTC" }, quota: { availability: "missing", observed_at: null, observation: null },
+			spend: { ...read, usd: 11.04 }, working: { ...read, count: 4 }, done: { ...read, count: 2 }, claude: { state: "ok", label: "Claude ok", detail: "fixture" } };
+	}
 	if (args.stage === "pr5" || args.stage === "m3-composer") routes["/api/skills"] = { generated_at: GENERATED, skipped: [], omitted: 0, skills: [
 		{ name: "cp-pr-review", description: "Review a pull request against its task file", source: "agent" }, { name: "cp-memory", description: "Capture and curate lessons", source: "home" }] };
 	// M3 slice 2: the chat's Jobs drawer lists these; a long title and id wrap, the done job opens beside the chat.
@@ -309,11 +351,12 @@ try {
 		row("cp-m3-park", "picp", "awaiting_merge", "Parked with the team", { pr_url: "https://github.com/o/picp/pull/712", pr_status: "open" }),
 		row(JOB, "picp", "done", "Sessions chat v2 PR 2", { finished_today: true, finished_at: GENERATED, cost_usd: 2.05, pr_url: "https://github.com/o/picp/pull/700", pr_status: "merged" }),
 	] };
+	if (PL) routes["/api/jobs"] = { generated_at: GENERATED, awaiting_count: 2, projects: [], warnings: [], jobs: PL_JOBS.map(([id, title, s]) => row(id, "picp", "working", title, { elapsed_seconds: s, limit_seconds: 7200 })) };
 	// Full match S2: the chat's context joins /api/jobs by exact worker id; one recorded clock and a long title.
 	if (args.stage === "full-match-transcript") routes["/api/jobs"] = { generated_at: GENERATED, awaiting_count: 0, projects: [], warnings: [], jobs: [
 		row("cp-transcript-steps-t7ah", "picp", "working", "Restyle the transcript steps so a long job title keeps wrapping inside its context card", { elapsed_seconds: 540, limit_seconds: 7200, cost_usd: 1.42, model: "fixture-model" })] };
 	// Full match S3: every real group (team and queued too), seven done today for Show more, unrecorded costs and times.
-	if (args.stage === "full-match-jobs" || S5 || S6 || RC) {
+	if (args.stage === "full-match-jobs" || S5 || S6 || RC || AJ) {
 		const done = (id: string, title: string, at: string, cost: number | null, over: object = {}) => row(id, "picp", "done", title, { finished_today: true, finished_at: at, cost_usd: cost, model: "fixture-model", ...over });
 		routes["/api/jobs"] = { generated_at: GENERATED, awaiting_count: 0, projects: [], warnings: [], jobs: [
 			row("cp-transcript-steps-t7ah", "picp", "working", "Restyle the Jobs drawer toolbar, columns and rows so a long job title keeps to one line", { elapsed_seconds: 540, limit_seconds: 7200, cost_usd: 1.54, model: "fixture-model" }),
@@ -328,6 +371,19 @@ try {
 			done("cp-viewer-fonts-f0nt", "Self-host the viewer fonts", "2026-10-15T09:58:00Z", null, { model: null }),
 			row("cp-flaky-shard-fl4k", "picp", "failed", "Rerun the flaky shard", { finished_today: true, finished_at: "2026-10-15T09:40:00Z", cost_usd: 0.12 }),
 		] };
+	}
+	if (AJ) {
+		const wait = (reason: string, seconds: number) => ({ kind: "worker_slot", reason, queued_at: GENERATED, queued_at_source: "dispatch_queue", waiting_seconds: seconds });
+		const list = routes["/api/jobs"] as { awaiting_count: number; jobs: object[] };
+		list.awaiting_count = 2;
+		list.jobs = list.jobs.map(j => (j as { phase: string }).phase === "queued" ? { ...j, queue_wait: wait("Waiting for a worker slot", 480) } : j);
+		list.jobs.push(row("cp-copier-envelope-question-with-a-long-identifier-q7zz", "snipeclub-auto-bot", "queued",
+			"Why was the copier PoC phase B envelope rejected, and what would a mandate covering it need to say before it can dispatch?",
+			{ queue_wait: wait("No mandate covers it, so it was never dispatched", 86_400) }));
+		const ask = (id: string, question: string, jobs: string[]) => ({ ...asked(id, question), job_ids: jobs });
+		routes["/api/overview"] = { ...empty, awaiting: { count: 2, items: [ask("ask-aj01", "Worker limit", []), ask("ask-aj02", "Stale job cp-qth9", ["cp-copier-envelope-question-with-a-long-identifier-q7zz"])] },
+			mandates: { ...empty.mandates, items: [{ id: "md-aj", status: "active", projects: ["picp"], objective: "Jobs", expiry: "2099-01-01T00:00:00Z", pause_reason: null, ask_on: [],
+				spend_cap: { usd: null, tokens: null }, job_cap: null, dispatch_parallelism: 4, spend: null }] } };
 	}
 	if (RC) {
 		const question = "Why does the picp Reports page let a long card title run past its card on a wide desktop, and what should change so every title wraps inside its card, clamps to two lines with an ellipsis, keeps the full text in a tooltip and never covers the date, while the Jobs page rows stay exactly as they were?";
@@ -392,6 +448,12 @@ try {
 	// M3 slice 4: the composer menu attaches the done job's own P1 reference, as its job page's Ask would.
 	if (args.stage === "m3-composer") routes[`/api/job/${JOB}`] = { ...job, ask_reference: { kind: "job", project: "picp", job_id: JOB }, evidence_lookup: { supported: true, why: "fixture" } };
 	if (PS) sessions.projects = ["atlas", LONG_PROJECT, "picp"];
+	const push = { generated_at: GENERATED, configured: true, origin: null, public_key: "BFixtureKey", devices: 2, last_sent_at: null, undelivered_24h: null as number | null, last_error: null as string | null };
+	if (MORE) {
+		routes["/api/overview"] = { ...empty, awaiting: { ...empty.awaiting, count: 2 }, navigation: { ...empty.navigation, project_count: 7, worktree_count: 4 },
+			availability: { ...empty.availability, fleet: "ok" } };
+		routes["/api/push"] = push;
+	}
 	server.on("request", (req, res) => {
 		const path = new URL(req.url ?? "/", "http://fixture").pathname;
 		const send = (status: number, type: string, data: string | Uint8Array) => { res.writeHead(status, { "content-type": type, "content-security-policy": APP_CSP, "cache-control": "no-store" }); res.end(data); };
@@ -439,7 +501,7 @@ try {
 		if (SM && path === "/api/settings/models") return send(200, "application/json", JSON.stringify(modelsBody(modelsLanded ? MODEL_IDS : null)));
 		if (path in routes) return send(200, "application/json", JSON.stringify(routes[path]));
 		// M3: every other screen reads the real viewer's APIs on this scratch home (empty state, same palette check).
-		if ((args.stage === "m3-transcript" || args.stage === "nav-simplify" || args.stage === "p3-quota" || args.stage === "m3-shell" || args.stage === "settings-cli" || SM) && path.startsWith("/api/") && !ABSENT.has(path)) {
+		if ((args.stage === "m3-transcript" || args.stage === "nav-simplify" || args.stage === "p3-quota" || args.stage === "m3-shell" || args.stage === "settings-cli" || SM || AS) && path.startsWith("/api/") && !ABSENT.has(path)) {
 			return dispatch(req, res, { home: scratch, stateDir: join(scratch, LAYOUT.state), host: "127.0.0.1", port: (server.address() as AddressInfo).port, app });
 		}
 		if (!ABSENT.has(path) && path !== "/favicon.ico" && !path.startsWith("/manifest") && !path.endsWith(".png")) unexpected.push(path);
@@ -541,9 +603,10 @@ try {
 			if (width < 900 && card.toggle < 44) throw new Error(`${name}: the rollup toggle is ${card.toggle}px tall, under 44`);
 		}
 		if (stage === "working-line") {
-			const w = await evaluate(`(() => { const l = document.querySelector(".operator-working"), b = document.querySelector(".operator-composer-box"); return { text: l?.innerText ?? null, gap: l && b ? b.getBoundingClientRect().top - l.getBoundingClientRect().bottom : null, header: [".session-heading", "header.session-bar"].map(s => document.querySelector(s)?.textContent ?? "").join(" ") }; })()`);
-			if (!w.text || !/Using cp_parent: send/.test(w.text)) throw new Error(`${name}: no working line above the composer (${w.text})`);
-			if (w.gap < 0 || w.gap > 16) throw new Error(`${name}: the working line is ${w.gap}px above the field, not within 16`);
+			// Apple v2: the transcript's working block took the composer line's place.
+			const w = await evaluate(`(() => ({ text: document.querySelector(".session-working-what")?.innerText ?? null, composer: !!document.querySelector(".operator-working"), header: [".session-heading", "header.session-bar"].map(s => document.querySelector(s)?.textContent ?? "").join(" ") }))()`);
+			if (!w.text || !/Using cp_parent: send/.test(w.text)) throw new Error(`${name}: no working block naming the tool (${w.text})`);
+			if (w.composer) throw new Error(`${name}: the composer still carries its own working line`);
 			if (/cp_parent/.test(w.header)) throw new Error(`${name}: the header still names the tool`);
 		}
 		if (facts.clipped.length) throw new Error(`${name}: step names clipped: ${facts.clipped.join(", ")}`);
@@ -567,7 +630,7 @@ try {
 	const loaded = ".session-entries .session-pending";
 	const stage = args.stage!;
 	const SC = stage === "settings-cli";
-	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || AM ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
+	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || AS || AW || PL || MORE || AJ || AM ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 		for (const theme of ["dark", "light"] as const) {
 			// Scroll only the transcript to the rollup: the card's head sits above the bottom-pinned view.
 			const toRollup: Step = [`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-rollup").getBoundingClientRect().top - t.getBoundingClientRect().top - 48; })()`, "true"];
@@ -583,7 +646,7 @@ try {
 		await capture("pr1-overview-light-control-1440x1000", "#overview", 1440, 1000, "light", ".shell");
 		const leak = shots.at(-1) as { background: string };
 		if (leak.background !== WIN.light) throw new Error(`Overview ignored the light scheme (${leak.background})`);
-	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !AM) {
+	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !AS && !AW && !PL && !MORE && !AJ && !AM) {
 		const wakeRun = ".session-steps:has(.session-bridge)";
 		const notice = `document.querySelector("${wakeRun} .session-notice-line").click()`, pill = `document.querySelector("${wakeRun} > .session-tools").click()`;
 		// Scroll only the transcript: scrollIntoView would also pan the phone's visual viewport.
@@ -602,9 +665,9 @@ try {
 	}
 	if (stage === "pr3") {
 		const base = shots.find(s => (s as { file: string }).file.endsWith("pr3-desktop-dark-1440x1000.png")) as { columns: number[] };
-		// Combine (m3-shell) replaced the 208 px rail + 281 px Chats with one 261 px column; full match S1 opens the 340 px
-		// inspector by default at 1440 px (`full-match-shell` desktop), so the conversation is 839 px.
-		if (base.columns.join() !== "0,261,839") throw new Error(`pr3: rail, Chats and conversation are ${base.columns.join(" + ")} px, not 0 + 261 + 839`);
+		// Combine (m3-shell) replaced the 208 px rail + 281 px Chats with one column, 248 px in Apple v2; full match S1 opens
+		// the 340 px inspector by default at 1440 px (`full-match-shell` desktop), so the conversation is 852 px.
+		if (base.columns.join() !== "0,248,852") throw new Error(`pr3: rail, Chats and conversation are ${base.columns.join(" + ")} px, not 0 + 248 + 852`);
 		// Step names at phone width too: cp_integrate and fetch_content fit their column (the run fails on a clipped one).
 		await capture("pr3-steps-phone-dark-390x844", transcript, 390, 844, "dark", loaded, "bottom", [[`document.querySelector(".session-steps:has(.session-bridge) > .session-tools").click()`, `!!document.querySelector(".session-steps-open")`],
 			[`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-steps-open").getBoundingClientRect().top - t.getBoundingClientRect().top - 60; })()`, "true"]]);
@@ -730,9 +793,11 @@ try {
 		if (posts.length) throw new Error(`m3-composer sent ${posts.join(", ")}: commands and references never send`);
 	}
 	if (stage === "nav-simplify") {
-		// Chat, Jobs and More are the only visible primary items either side of 900 px; More shows all seven rows at every width.
-		const fits = (lit: string, rows: number): Step => ["true", `(() => { const shown = [...document.querySelectorAll(".shell-sidebar-nav > a, .shell-tabs a")].filter(a => a.getClientRects().length);
-			return shown.map(a => a.textContent).join() === "Chat,Jobs,More" && shown.find(a => a.getAttribute("aria-current") === "page")?.textContent === "${lit}"
+		// The phone's Chat, Jobs, More; from 900 px the Apple v2 rail adds Overview and Decisions. More has seven rows.
+		const fits = (lit: string, rows: number, desk: string): Step => ["true", `(() => { const shown = [...document.querySelectorAll(".shell-sidebar-nav > a, .shell-tabs a")].filter(a => a.getClientRects().length);
+			const label = a => a.querySelector(".shell-nav-label").textContent;
+			return shown.map(label).join() === (innerWidth < 900 ? "Chat,Jobs,More" : "Operator,Overview,Decisions,Jobs,More")
+				&& label(shown.find(a => a.getAttribute("aria-current") === "page")) === (innerWidth < 900 ? "${lit}" : "${lit}".replace("Chat", "Operator").replace(/^More$/, "${desk}"))
 				&& [...document.querySelectorAll(".more-menu > a")].filter(a => a.getClientRects().length).length === ${rows}; })()`];
 		const shots5: [string, string, string, number, number, number][] = [
 			["more-phone-dark-390x844", "#more", ".more-menu", 390, 844, 7], ["more-phone-dark-899x1000", "#more", ".more-menu", 899, 1000, 7],
@@ -744,7 +809,7 @@ try {
 		];
 		for (const [name, hash, ready, width, height, rows] of shots5) {
 			const lit = hash.startsWith("#sessions") ? "Chat" : hash.startsWith("#jobs") || hash === "#map" ? "Jobs" : "More";
-			await capture(`nav-${name}`, hash, width, height, "dark", ready, hash === transcript ? "bottom" : undefined, [fits(lit, rows)]);
+			await capture(`nav-${name}`, hash, width, height, "dark", ready, hash === transcript ? "bottom" : undefined, [fits(lit, rows, hash === "#overview" ? "Overview" : "More")]);
 		}
 		if (posts.length) throw new Error(`nav-simplify sent ${posts.join(", ")}: navigation only reads`);
 	}
@@ -808,21 +873,21 @@ try {
 		if (posts.length) throw new Error(`settings-models sent ${posts.join(", ")}: loading the list writes nothing`);
 	}
 	if (stage === "m3-shell") {
-		// Combine: [shell rail, chat column, conversation] widths; Context open at 1440 leaves 1440 - 261 - 340.
+		// Combine: [shell rail, chat column, conversation] widths; Context open at 1440 leaves 1440 - 248 - 340.
 		const context: Step = [`document.querySelector(".workspace-context-open[aria-expanded=false]")?.click()`, `!!document.querySelector("aside.workspace-context .workspace-context-job")`];
 		const family = `(() => { const s = document.querySelector(".stats select"); return !!s && getComputedStyle(s).fontFamily === getComputedStyle(document.body).fontFamily; })()`;
 		const shots6: [string, string, string, number, number, Step[], string][] = [
-			["desktop-dark-1440x1000", transcript, loaded, 1440, 1000, [context], "0,261,839"], ["900-dark-900x1000", transcript, loaded, 900, 1000, [], "0,261,639"],
+			["desktop-dark-1440x1000", transcript, loaded, 1440, 1000, [context], "0,248,852"], ["900-dark-900x1000", transcript, loaded, 900, 1000, [], "0,248,652"],
 			["899-dark-899x1000", transcript, loaded, 899, 1000, [], "0,0,899"], ["phone-dark-390x844", transcript, loaded, 390, 844, [], "0,0,390"],
-			["more-dark-1440x1000", "#more", ".more-menu", 1440, 1000, [], "208,0,0"], ["stats-dark-1440x1000", "#stats", ".stats select", 1440, 1000, [["true", family]], "208,0,0"],
+			["more-dark-1440x1000", "#more", ".more-menu", 1440, 1000, [], "248,0,0"], ["stats-dark-1440x1000", "#stats", ".stats select", 1440, 1000, [["true", family]], "248,0,0"],
 		];
 		for (const [name, hash, ready, width, height, steps, want] of shots6) {
 			await capture(`m3-shell-${name}`, hash, width, height, "dark", ready, hash === transcript ? "bottom" : undefined, steps);
 			const got = (shots.at(-1) as { columns: number[] }).columns.join();
 			if (got !== want) throw new Error(`m3-shell-${name}: rail, chat column and conversation are ${got} px, not ${want}`);
 		}
-		const lit = await evaluate(`[...document.querySelectorAll(".shell-sidebar-nav > a")].filter(a => a.getClientRects().length).map(a => a.textContent).join()`);
-		if (lit !== "Chat,Jobs,More") throw new Error(`m3-shell: Stats shows ${lit} as navigation, not Chat,Jobs,More`);
+		const lit = await evaluate(`[...document.querySelectorAll(".shell-sidebar-nav > a")].filter(a => a.getClientRects().length).map(a => a.querySelector(".shell-nav-label").textContent).join()`);
+		if (lit !== "Operator,Overview,Decisions,Jobs,More") throw new Error(`m3-shell: Stats shows ${lit} as navigation, not Operator,Overview,Decisions,Jobs,More`);
 		if (posts.length) throw new Error(`m3-shell sent ${posts.join(", ")}: layout and navigation only read`);
 	}
 	if (stage === "m3-fidelity-transcript") {
@@ -922,7 +987,7 @@ try {
 		const drawer: Step = [`document.querySelector(".workspace-sessions-open").click()`, `!!document.querySelector(".workspace-sessions[open] .shell-icon-nav")`];
 		// The committed five are desktop, phone, 899, 900 and drawer; 1279 stays in the artifacts.
 		const shotsS: [string, number, number, Step[], object][] = [
-			["desktop", 1440, 1000, [], { inspector: true, sheet: false, heading: 48, rail: "Chat,Jobs,More", icons: 0, search: 1, jobs: 0, small: "" }],
+			["desktop", 1440, 1000, [], { inspector: true, sheet: false, heading: 48, rail: "Operator,Overview,Decisions,Jobs,More", icons: 0, search: 1, jobs: 0, small: "" }],
 			["1279", 1279, 1000, [], { inspector: true, sheet: false, heading: 48, small: "" }],
 			["900", 900, 1000, [], { inspector: true, sheet: false, heading: 48, small: "" }],
 			["phone", 390, 844, [], { inspector: false, sheet: false, heading: 45, bar: 53, sides: "10px 14px", field: "18px field over footer full width",
@@ -1094,7 +1159,7 @@ try {
 		if (posts.length) throw new Error(`full-match-log sent ${posts.join(", ")}: the log and its Ask only read`);
 	}
 	if (stage === "full-match-status") {
-		// Full match S5 (frames 1/2). Negative controls: a footer under the drawer or pane fails `drawer`/`pane`/`context`,
+		// Full match S5, Apple v2 `.sfoot`: the foot ends the sidebar. Negative controls: the old 37 px row fails `footer`,
 		// a zero bar for an unrecorded 5h `bars`, a daemon claim `text`, a phone footer `phone`.
 		const look = `(() => { const q = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length);
 			const box = s => { const r = q(s)?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].map(Math.round).join(" ") : null; };
@@ -1114,23 +1179,23 @@ try {
 		const steps: Step = [`document.querySelector('.session-steps > .session-tools[title="${JOB}"]').click()`, `!!document.querySelector(".session-steps-link")`];
 		const reply: Step = [`document.querySelector(".session-steps-link").click()`, `!!document.querySelector(".workspace-job .job-detail-embedded[data-tab=transcript] .job-transcript")`];
 		const stale: Step = [`fetch("/fixture/status-stale")`, `/observed 3d ago/.test(document.querySelector(".workspace-status").innerText)`];
-		const live = "today $100.12 · 1 working · 33 done viewer connected";
-		const text = `anthropic 58% 5h · 41% wk openai-codex 52% 5h · 37% wk observed 12m ago ${live}`;
-		const claudeText = `anthropic — 5h · 41% wk openai-codex 52% 5h · 37% wk observed 3d ago Claude limited (reset unknown) ${live}`;
+		const live = "viewer connected $100.12 today · 33 done";
+		const text = `${live} anthropic 58% 5h · 41% wk openai-codex 52% 5h · 37% wk observed 12m ago`;
+		const claudeText = `Claude limited (reset unknown) · ${live} anthropic — 5h · 41% wk openai-codex 52% 5h · 37% wk observed 3d ago`;
 		const withClaude: Step = [`fetch("/fixture/status-claude")`, `/Claude limited/.test(document.querySelector(".workspace-status").innerText)`];
 		// The committed four: desktop (frame 1, context open), desktop-log (frame 2), stale, and footer (cropped).
 		const shotsS: [string, number, number, Step[], object][] = [
-			["desktop", 1440, 1000, [footer, rest], { footer: "0 963 1440 37", context: "1100 0 340 963", text, bars: "58/64,52/64", ring: false, overflow: false }],
-			["desktop-log", 1440, 1000, [footer, steps, reply, rest], { footer: "0 963 1440 37", pane: "919 0 521 963", text, ring: false }],
-			["desktop-jobs", 1440, 1000, [footer, open], { footer: "0 963 1440 37", drawer: "579 0 861 963", text }],
-			["context-1100", 1100, 800, [footer, rest], { footer: "0 763 1100 37", context: "760 0 340 763", text, overflow: false }],
-			["narrow-900", 900, 800, [footer, rest], { footer: "0 763 900 37", overflow: false }],
-			["stale", 1440, 1000, [footer, stale, rest], { footer: "0 963 1440 37", bars: "52/64", ring: false,
-				text: `anthropic — 5h · 41% wk openai-codex 52% 5h · 37% wk observed 3d ago ${live}` }],
+			["desktop", 1440, 1000, [footer, rest], { footer: "10 894 227 94", context: "1100 0 340 1000", text, bars: "58/40,52/40", ring: false, overflow: false }],
+			["desktop-log", 1440, 1000, [footer, steps, reply, rest], { footer: "10 894 227 94", pane: "919 0 521 1000", text, ring: false }],
+			["desktop-jobs", 1440, 1000, [footer, open], { footer: "10 894 227 94", drawer: "579 0 861 1000", text }],
+			["context-1100", 1100, 800, [footer, rest], { footer: "10 694 227 94", context: "760 0 340 800", text, overflow: false }],
+			["narrow-900", 900, 800, [footer, rest], { footer: "10 694 227 94", overflow: false }],
+			["stale", 1440, 1000, [footer, stale, rest], { footer: "10 894 227 94", bars: "52/40", ring: false,
+				text: `${live} anthropic — 5h · 41% wk openai-codex 52% 5h · 37% wk observed 3d ago` }],
 			["phone", 390, 844, [footer], { footer: null, phone: false, overflow: false }],
-			// Last, after stale (which stays on): the Claude item follows the gateway quota and fits from 900 px.
-			["claude", 1440, 1000, [footer, withClaude, rest], { footer: "0 963 1440 37", text: claudeText, bars: "52/64", overflow: false }],
-			["claude-900", 900, 800, [footer, withClaude, rest], { footer: "0 763 900 37", overflow: false }],
+			// Last, after stale (which stays on): the Claude item leads the foot and fits from 900 px.
+			["claude", 1440, 1000, [footer, withClaude, rest], { footer: "10 894 227 94", text: claudeText, bars: "52/40", overflow: false }],
+			["claude-900", 900, 800, [footer, withClaude, rest], { footer: "10 694 227 94", overflow: false }],
 		];
 		for (const [name, width, height, run, want] of shotsS) {
 			await capture(`full-match-status-${name}`, transcript, width, height, "dark", loaded, "bottom", run);
@@ -1139,7 +1204,7 @@ try {
 			const off = Object.entries(want).filter(([k, v]) => got[k] !== v).map(([k, v]) => `${k} ${JSON.stringify(got[k])} (want ${JSON.stringify(v)})`);
 			if (off.length) throw new Error(`full-match-status-${name}: ${off.join("; ")}`);
 			if (name === "desktop") {
-				const crop = await cdp("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 963, width: 1440, height: 37, scale: 1 } });
+				const crop = await cdp("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 884, width: 248, height: 116, scale: 1 } });
 				writeFileSync(join(out, "full-match-status-footer.png"), Buffer.from(crop.data as string, "base64"));
 			}
 		}
@@ -1306,8 +1371,8 @@ try {
 			await capture(`reports-cards-${name}`, "#reports", width, height, "dark", ".reports-grid > article");
 			Object.assign(shots.at(-1)!, { cards: await evaluate(cards), heading: await evaluate(heading) });
 		}
-		await capture("reports-cards-jobs-desktop", "#jobs", 1440, 1000, "dark", ".job-row-done");
-		Object.assign(shots.at(-1)!, { jobs: await evaluate(`[".job-row-flight", ".job-row-done"].map(s => Math.round(document.querySelector(s).getBoundingClientRect().height))`) });
+		await capture("reports-cards-jobs-desktop", "#jobs", 1440, 1000, "dark", ".jobs-li");
+		Object.assign(shots.at(-1)!, { jobs: await evaluate(`["Running", "Done today"].map(g => Math.round(document.querySelector(\`section[aria-label="\${g}"] .jobs-li\`).getBoundingClientRect().height))`) });
 	}
 	if (AC) {
 		// Design screens 01, 02 and 13 at their artboard sizes: computed sizes, labels and the ring's SVG arc.
@@ -1366,6 +1431,24 @@ try {
 		}
 		if (posts.length) throw new Error(`apple-v2-menu sent ${posts.join(", ")}: opening the menu and Versions only reads`);
 	}
+	if (AW) {
+		// Design screens 11 (steps closed), 12 (live steps open) and 22 (phone): computed sizes, labels, spinners.
+		const look = `(() => { const q = s => document.querySelector(s), cs = s => q(s) && getComputedStyle(q(s)), r = s => q(s)?.getBoundingClientRect(), n = Math.round, all = s => [...document.querySelectorAll(s)];
+			const b = q(".session-working"), av = q(".session-working > .session-avatar");
+			return { role: b?.getAttribute("role") ?? null, who: q(".session-working-who")?.textContent ?? null, label: q(".session-working-label")?.textContent ?? null,
+				clock: q(".session-working-clock")?.textContent ?? null, what: q(".session-working-what")?.textContent ?? null, steps: q(".session-working-steps")?.textContent ?? null,
+				avatar: av?.getClientRects().length ? n(av.getBoundingClientRect().width) : 0, line: n(r(".session-working-line").height) + " " + cs(".session-working-line").fontSize,
+				spin: q(".session-working-line > .session-spin").offsetWidth, sub: cs(".session-working-sub").fontSize, toggle: n(r(".session-working-steps").height),
+				composer_line: !!q(".operator-working"), last: b === all(".session-entries > *").filter(e => !e.matches(".session-pending, .session-day")).at(-1),
+				rail: all(".session-working-rail > div").map(d => [...d.children].map(c => c.textContent).join(" | ")), rail_cols: cs(".session-working-rail > div")?.gridTemplateColumns ?? null,
+				current: !!q(".session-working-current .session-spin-sm"), rail_rule: cs(".session-working-rail")?.borderLeftWidth ?? null }; })()`;
+		const openSteps: Step = [`document.querySelector(".session-working-steps").click()`, `!!document.querySelector(".session-working-rail")`];
+		for (const [name, width, height, open] of [["desktop", 1440, 900, false], ["steps-desktop", 1440, 900, true], ["phone", 390, 844, false], ["steps-phone", 390, 844, true]] as const) {
+			await capture(`apple-v2-working-${name}-dark-${width}x${height}`, transcript, width, height, "dark", ".session-working", "bottom", open ? [openSteps] : []);
+			Object.assign(shots.at(-1)!, { working: await evaluate(look) });
+		}
+		if (posts.length) throw new Error(`apple-v2-working sent ${posts.join(", ")}: the block only reads`);
+	}
 	if (AV) {
 		const look = `(() => { const own = document.querySelector(".session-own > .session-body"), body = getComputedStyle(document.body);
 			return { body: body.backgroundColor, text: body.color, font: body.fontFamily, scheme: getComputedStyle(document.documentElement).colorScheme,
@@ -1373,6 +1456,26 @@ try {
 		for (const [device, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]] as const) for (const theme of ["dark", "light"] as const) {
 			await capture(`apple-v2-tokens-${device}-${theme}-${width}x${height}`, transcript, width, height, theme, ".session-own > .session-body", "bottom");
 			Object.assign(shots.at(-1)!, { tokens: await evaluate(look) });
+		}
+	}
+	if (AS) {
+		const look = `(() => { const bar = document.querySelector(".shell-sidebar, .session-sidebar"), box = s => { const e = bar?.querySelector(s); return e ? Math.round(e.getBoundingClientRect().height) : null; };
+			const tabs = document.querySelector(".shell-tabs"), shown = tabs && getComputedStyle(tabs).display !== "none";
+			return { sidebar: bar ? Math.round(bar.getBoundingClientRect().width) : 0, brand: !!bar?.querySelector(".shell-brand"), search: box(".shell-desktop-search"),
+				nav: bar ? [...bar.querySelectorAll(".shell-sidebar-nav > a:not(.shell-nav-operator)")].map(a => Math.round(a.getBoundingClientRect().height)) : [],
+				labels: bar ? [...bar.querySelectorAll(".shell-sidebar-nav .shell-nav-label")].map(e => e.textContent) : [], badge: box(".shell-nav-operator .shell-count"),
+				badge_bg: bar?.querySelector(".shell-nav-operator .shell-count") ? getComputedStyle(bar.querySelector(".shell-nav-operator .shell-count")).backgroundColor : null,
+				running: bar?.querySelector('.shell-sidebar-nav a[href="#jobs"] .shell-nav-count')?.textContent ?? null, group: box(".shell-group, h2"),
+				foot: bar ? [...bar.querySelectorAll(".workspace-status > *")].map(e => e.textContent) : [],
+				foot_font: bar?.querySelector(".workspace-status") ? getComputedStyle(bar.querySelector(".workspace-status")).fontSize : null,
+				fleet: [...document.querySelectorAll(".shell-fleet-row")].map(a => a.querySelector(".shell-fleet-title").textContent),
+				tabs: shown ? [...tabs.querySelectorAll("a")].map(a => [a.querySelector(".shell-nav-label").textContent, !!a.querySelector(".shell-count")]) : null }; })()`;
+		const fleet: Step = [`document.querySelector(".shell-group[aria-expanded=false]").click()`, `document.querySelectorAll(".shell-fleet-row").length === 2`];
+		for (const [name, hash, width, height, ready, steps] of [["chat-desktop", transcript, 1440, 900, ".session-sidebar .workspace-status", []],
+			["jobs-desktop", "#jobs", 1440, 900, ".shell-sidebar .workspace-status", [fleet]], ["more-desktop", "#more", 1440, 900, ".shell-sidebar .workspace-status", []],
+			["jobs-phone", "#jobs", 390, 844, ".shell-tabs a", []], ["more-phone", "#more", 390, 844, ".shell-tabs .shell-count", []]] as const) {
+			await capture(`apple-v2-shell-${name}-${width}x${height}`, hash, width, height, "dark", ready, undefined, [...steps]);
+			Object.assign(shots.at(-1)!, { shell: await evaluate(look) });
 		}
 	}
 	if (DOCK) {
@@ -1420,6 +1523,90 @@ try {
 			if (off.length) throw new Error(`apple-v2-dock-${name}: ${off.join("; ")}`);
 		}
 		if (posts.length) throw new Error(`apple-v2-dock sent ${posts.join(", ")}: paging, context, the sheet and a typed draft only read`);
+	}
+	if (AJ) {
+		// Design `.ig`/`.lst`/`.li`/`.callout`/`.seg`/`.fld` (picp-new-design-2026-12-11.html screens 05, 17).
+		// Negative controls: the old column table fails `row` and `groups`, a capped phone column `column`, a clipped row `wide`.
+		const look = `(() => { const q = s => document.querySelector(s), cs = s => getComputedStyle(q(s)), r = s => q(s).getBoundingClientRect(), n = Math.round, all = s => [...document.querySelectorAll(s)];
+			return { groups: all(".jobs-ig-head").map(h => h.firstChild.textContent + " " + h.lastChild.textContent).join(" | "), rows: all(".jobs-li").length, row: cs(".jobs-li").minHeight,
+				list: cs(".jobs-lst").borderRadius, head: [cs(".jobs-ig-head").fontSize, cs(".jobs-ig-head").fontWeight, cs(".jobs-ig-head").textTransform].join(" "),
+				callout: q(".jobs-callout") ? cs(".jobs-callout").borderRadius + " " + q(".jobs-callout b").textContent : null, seg: n(r(".jobs-views > a").height),
+				search: n(r(".jobs-search").height), column: n(r(".jobs-ig").width), chevron: !!q(".jobs-li-cv").getClientRects().length, title: cs(".jobs-v2 h1").fontSize,
+				ask: q(".jobs-li-ask .jobs-li-tr")?.innerText ?? null, wide: all(".jobs-li, .jobs-callout").filter(e => e.scrollWidth > e.clientWidth + 1).length,
+				summary: q(".jobs-summary").textContent }; })()`;
+		const groups = "Running 1 of 4 slots | Held waiting on CI or review, normal for hours | With the team waiting on a human merge | Queued 2 | Done today $16.93 | Failed today 1";
+		const base = { groups, rows: 12, list: "12px", callout: "14px 2 questions need your answer", wide: 0, summary: "2 running · 2 queued · 6 done today" };
+		const desk = { ...base, row: "54px", head: "12px 600 none", seg: 24, search: 28, column: 780, chevron: true, ask: "Needs answer\n24h 0m" };
+		const phone = { ...base, row: "60px", head: "13px 400 uppercase", seg: 28, search: 36, column: 358, chevron: false, title: "32px", ask: "Needs answer" };
+		const search: Step = [`(f => { f.value = "fonts"; f.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector(".jobs-search input"))`, `document.querySelectorAll(".jobs-li").length === 1`];
+		for (const [name, width, height, theme, steps, want] of [["05-desktop-dark", 1440, 900, "dark", [], desk], ["05-desktop-light", 1440, 900, "light", [], desk],
+			["17-phone-dark", 390, 844, "dark", [], phone], ["17-phone-light", 390, 844, "light", [], phone],
+			["search-desktop-dark", 1440, 900, "dark", [search], { rows: 1, wide: 0 }]] as [string, number, number, "dark" | "light", Step[], Record<string, unknown>][]) {
+			await capture(`apple-v2-jobs-${name}-${width}x${height}`, "#jobs", width, height, theme, ".jobs-callout", undefined, steps);
+			const got = await evaluate(look);
+			Object.assign(shots.at(-1)!, { jobs: got });
+			const off = Object.entries(want).filter(([k, v]) => got[k] !== v).map(([k, v]) => `${k} ${JSON.stringify(got[k])} (want ${JSON.stringify(v)})`);
+			if (off.length) throw new Error(`apple-v2-jobs-${name}: ${off.join("; ")}`);
+		}
+		if (posts.length) throw new Error(`apple-v2-jobs sent ${posts.join(", ")}: the list only reads`);
+	}
+	if (PL) {
+		// Design screen 15 at 390×844, dark and light; the chat's back, a project pick and the
+		// Operator card are real taps.
+		const look = `(() => { const q = s => document.querySelector(s), cs = s => q(s) && getComputedStyle(q(s)), r = s => q(s)?.getBoundingClientRect(), n = Math.round, all = s => [...document.querySelectorAll(s)];
+			const seen = s => !!q(s)?.getClientRects().length, list = seen(".sessions-list"), h1 = cs(".sessions-list-head > h1"), h2 = cs(".sessions-list-section > h2"), g = cs(".sessions-list-group");
+			const fleet = all(".sessions-list-section:last-child .sessions-list-row");
+			return { list, panel: seen(".session-panel"), tabs: seen(".shell-tabs"), hash: location.hash, draft: q(".operator-composer textarea")?.value ?? null,
+				page: list ? cs(".sessions-list").backgroundColor : null, title: list ? [h1.fontSize, h1.lineHeight, h1.fontWeight].join(" ") : null,
+				section: list ? [h2.fontSize, h2.fontWeight, h2.textTransform].join(" ") : null, group: list ? g.borderRadius + " " + g.backgroundColor : null,
+				op: list ? [n(r(".sessions-list-op").height), n(r(".sessions-list-op > .session-avatar").width), q(".sessions-list-op .sessions-list-id").innerText.replace(/\\n/g, " | "),
+					q(".sessions-list-op .workspace-badge")?.textContent ?? "-", n(r(".sessions-list-op .workspace-badge")?.height ?? 0)].join(" / ") : null,
+				sections: all(".sessions-list-section > h2").map(h => h.innerText.replace(/\\n/g, " ")),
+				projects: all(".sessions-list-project").map(a => a.textContent + (a.getAttribute("aria-current") === "true" && a.querySelector(".sessions-list-check svg") ? " ✓" : "") + " " + n(a.getBoundingClientRect().height)),
+				fleet: fleet.map(a => [...a.querySelectorAll("b, .sessions-list-sub, .sessions-list-tail")].map(e => e.textContent).join(" | ")),
+				rows: fleet.map(a => n(a.getBoundingClientRect().height)), marks: fleet.map(a => n(a.querySelector(".session-dot").getBoundingClientRect().width)),
+				clamped: fleet.map(a => { const b = a.querySelector("b"); return b.scrollHeight > b.clientHeight + 1; }),
+				inside: fleet.every(a => a.querySelector(".sessions-list-tail").getBoundingClientRect().right <= a.getBoundingClientRect().right + 0.5) }; })()`;
+		const list = "#sessions?list=1", ready = ".sessions-list-row";
+		const draft: Step = [`(f => { f.value = "KEEP-DRAFT"; f.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector(".operator-composer textarea"))`, `document.querySelector(".operator-composer textarea").value === "KEEP-DRAFT"`];
+		const back: Step = [`document.querySelector(".session-bar-icon[aria-label='Back to Sessions']").click()`, `!!document.querySelector(".sessions-list")?.getClientRects().length`];
+		const pick: Step = [`[...document.querySelectorAll(".sessions-list-project")].find(a => a.textContent.includes("picp")).click()`, `location.hash.includes("project=picp")`];
+		const open: Step = [`document.querySelector(".sessions-list-op").click()`, `!!document.querySelector(".session-panel")?.getClientRects().length`];
+		const shotsL: [string, string, number, number, "dark" | "light", string, Step[]][] = [
+			["15-phone-dark", list, 390, 844, "dark", ready, []], ["15-phone-light", list, 390, 844, "light", ready, []],
+			["back-phone-dark", transcript, 390, 844, "dark", ".operator-composer textarea", [draft, back]],
+			["pick-phone-dark", list, 390, 844, "dark", ready, [pick]], ["open-phone-dark", list, 390, 844, "dark", ready, [pick, open]],
+			["desktop-dark", list, 1440, 900, "dark", ".session-sidebar .session-choice", []],
+		];
+		for (const [name, hash, width, height, theme, ready, steps] of shotsL) {
+			await capture(`apple-v2-phone-list-${name}-${width}x${height}`, hash, width, height, theme, ready, undefined, steps);
+			Object.assign(shots.at(-1)!, { list: await evaluate(look) });
+		}
+		if (posts.length) throw new Error(`apple-v2-phone-list sent ${posts.join(", ")}: the list only reads`);
+	}
+	if (MORE) {
+		// The browser's push service is the one fake: this browser already holds a subscription, so the switch reads On.
+		await cdp("Page.addScriptToEvaluateOnNewDocument", { source: `(() => { const sub = { endpoint: "https://push.invalid/fixture", toJSON: () => ({}), unsubscribe: async () => true };
+			const reg = { pushManager: { getSubscription: async () => sub, subscribe: async () => sub } };
+			if (navigator.serviceWorker) Object.defineProperty(navigator.serviceWorker, "getRegistration", { value: async () => reg }); })()` });
+		const look = `(() => { const all = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length), q = s => all(s)[0] ?? null, cs = s => q(s) && getComputedStyle(q(s));
+			const n = Math.round, box = s => q(s) && n(q(s).getBoundingClientRect().width) + "x" + n(q(s).getBoundingClientRect().height), b = cs(".more-menu b"), h = cs(".more-head"), t = cs(".more h1");
+			const tile = e => { const c = getComputedStyle(e); return n(e.getBoundingClientRect().width) + " " + c.borderRadius + " " + c.backgroundColor; };
+			return { rows: all(".more-menu > a").map(a => a.getAttribute("href")), list: n(q(".more-menu").getBoundingClientRect().width), row: n(q(".more-menu > a").getBoundingClientRect().height),
+				tiles: all(".more-tile").map(tile), chevrons: all(".more-menu > a > svg").length, rule: n(parseFloat(getComputedStyle(q(".more-menu > a + a"), "::before").left)),
+				label: b.fontSize + " " + b.fontWeight, head: h.fontSize + " " + h.fontWeight + " " + h.textTransform, title: t.fontSize + "/" + t.lineHeight + " " + t.fontWeight,
+				files: q(".more-menu > a[href='#files'] .more-trail").textContent, count: q(".more-count")?.textContent ?? null, count_fill: cs(".more-count")?.backgroundColor ?? null,
+				toggle: box(".more-switch") + " " + cs(".more-switch").backgroundColor + " " + q(".more-switch").getAttribute("aria-checked"), send: q(".more-send").textContent + " " + cs(".more-send").color,
+				meta: q(".more-push .more-meta").textContent, foot: q(".more-foot").textContent, canvas: getComputedStyle(document.querySelector(".shell")).backgroundColor }; })()`;
+		const shotsM: [string, number, number, "dark" | "light"][] = [["06-desktop-dark", 1440, 900, "dark"], ["06-desktop-light", 1440, 900, "light"], ["18-phone-dark", 390, 844, "dark"],
+			["18-phone-light", 390, 844, "light"], ["long-phone-dark", 390, 844, "dark"], ["long-desktop-dark", 1440, 900, "dark"]];
+		for (const [name, width, height, theme] of shotsM) {
+			// Long text: a failed-push error at its real length must wrap inside the row at both widths.
+			Object.assign(push, name.startsWith("long") ? { undelivered_24h: 12, last_error: `abcd1234 rejected: HTTP 403 ${"a-long-unbroken-push-service-reason-".repeat(4)}` } : { undelivered_24h: null, last_error: null });
+			await capture(`apple-v2-more-${name}-${width}x${height}`, "#more", width, height, theme, ".more-switch[aria-checked=true]");
+			Object.assign(shots.at(-1)!, { more: await evaluate(look) });
+		}
+		if (posts.length) throw new Error(`apple-v2-more sent ${posts.join(", ")}: More only reads`);
 	}
 	if (unexpected.length) throw new Error(`unexpected routes: ${[...new Set(unexpected)].join(", ")}`);
 	writeFileSync(join(out, "manifest.json"), `${JSON.stringify({ stage: args.stage, chrome: version.product, posts, shots }, null, 2)}\n`);

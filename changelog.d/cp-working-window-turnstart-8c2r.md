@@ -1,0 +1,1 @@
+- Viewer: the working block's clock and `N steps so far` start at the later of your last message and the operator's new `turn_since` status stamp (set when the busy turn starts, cleared when it settles), so a turn after earlier turns no longer counts their time or steps.

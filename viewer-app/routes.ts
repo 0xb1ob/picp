@@ -1,6 +1,6 @@
 /**
- * The route table: three primary items on both widths (`primaryNav`: Chat, Jobs, More), then the views reached through
- * them — Board, Map and History are Jobs views, every other page lives under More. Search lists them all.
+ * The route table: Chat, Jobs, More on the phone (`primaryNav`), plus Overview and Decisions in the desktop sidebar
+ * (`desktopNav`); Board, Map and History are Jobs views, every other page lives under More. Search lists them all.
  */
 import type { EvidenceReference } from "../src/evidence-reference.ts";
 import { withoutSelection } from "./project-filter.ts";
@@ -25,11 +25,14 @@ export const newTab = (href: string): {target?: "_blank"; rel?: string} =>
  /^https?:\/\/[^/?#]+(?:\/[^?#]*)?\/boards\/[A-Za-z0-9][A-Za-z0-9_-]*\//i.test(href)
   ? {target:"_blank", rel:"noopener noreferrer"} : {};
 export type NavId = typeof navigation[number]["id"];
-/** The sidebar (desktop) and the tab bar (phone): the same three items on both widths. */
+/** The phone tab bar: Chat, Jobs, More. */
 export const primaryNav: readonly NavId[] = ["sessions","jobs","more"];
-/** The primary item a screen belongs to: a job, Board and Map are Jobs views; every page but Chat and Jobs is More. */
-export function navOwner(screen: Route["screen"]): NavId {
+/** The desktop sidebar (Apple v2 `.sb`): the Operator row, then Overview, Decisions, Jobs and More. */
+export const desktopNav: readonly NavId[] = ["sessions","overview","decisions","jobs","more"];
+/** The item a screen lights: a job, Board and Map are Jobs; Overview and Decisions own a desktop item, else More. */
+export function navOwner(screen: Route["screen"], desktop = false): NavId {
  if (screen === "job" || screen === "board" || screen === "map") return "jobs";
+ if (desktop && (screen === "overview" || screen === "decisions")) return screen;
  return screen === "sessions" || screen === "jobs" ? screen : "more";
 }
 export interface Route {screen:"overview" | "more" | "decisions" | "sessions" | "files" | "map" | "jobs" | "job" | "report" | "board" | "reports" | "schedules" | "settings" | "stats"; jobId?:string; section:"awaiting" | "decided" | null; query?:string; defaulted?:boolean}
@@ -84,10 +87,17 @@ export function screenDataUrl(current: Route): string {
  query.delete("draft");
  query.delete("ref");
  query.delete("append");
+ query.delete("list");
  if (current.screen !== "sessions") query.set("view","screen");
  return `/api/${current.screen}?${query}`;
 }
 export const sessionHref = (tier:"you" | "parent" | "workers", id?:string): string => `#sessions?${new URLSearchParams({view:tier,...(id ? {id} : {})})}`;
+/**
+ * The phone Sessions list (`list=1`, design screen 15) is view-only: dropped before the API and the screen's key, so
+ * `withList` over the chat's own hash (view, id, selection kept) and `withoutList` back never remount the chat.
+ */
+export const withoutList = (query: string): string => { const q=new URLSearchParams(query); q.delete("list"); return q.toString(); };
+export const withList = (hash: string): string => { const q=new URLSearchParams(hash.split("?")[1] ?? ""); q.set("list","1"); return `#sessions?${q}`; };
 /** The Full transcript with its composer prefilled; with `reference` the draft only fills an empty composer, unless
  * `append` (typed text, not a suggestion) joins it to a kept draft on a new line. */
 export const composerHref = (draft: string, reference?: EvidenceReference, append = false): string =>

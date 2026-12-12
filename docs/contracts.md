@@ -6688,12 +6688,13 @@ the origin must be `https:` with no path) and restart the parent at a quiet poin
 ### Web Push: the dashboard
 
 More → **Notifications** is the only way a device subscribes ([`viewer-app/push.ts`](../viewer-app/push.ts),
-[`viewer-app/components/PushControl.tsx`](../viewer-app/components/PushControl.tsx)). Turn on asks the browser
+[`viewer-app/components/PushControl.tsx`](../viewer-app/components/PushControl.tsx)); its switch turns push on or
+off. Turning on asks the browser
 for permission, registers `/sw.js`, subscribes with the VAPID public key from `/api/push` and stores the
-subscription; a refused store unsubscribes the browser again. Turn off deletes it on the home, then in the
+subscription; a refused store unsubscribes the browser again. Turning off deletes it on the home, then in the
 browser (a failed delete still unsubscribes; the home drops it on its next push with 410). The control
-never offers Turn on where it cannot work, and says why: no HTTPS (with a link to the configured origin),
-iPhone/iPad outside a Home Screen app (Share → Add to Home Screen; Turn on only when `navigator.standalone`
+never offers the switch where it cannot work, and says why: no HTTPS (with a link to the configured origin),
+iPhone/iPad outside a Home Screen app (Share → Add to Home Screen; the switch only when `navigator.standalone`
 or `display-mode: standalone`), no Web Push, push not set up, or notifications blocked.
 
 **Home Screen install** (iOS delivers Web Push only there): a same-origin `/manifest.webmanifest`
@@ -6783,7 +6784,8 @@ MCP tools included, and ends it when the tool's result reaches the session). It 
 Claude CLI operator: SDK partial messages, `includePartialMessages`, never the native parent's), cleared at a tool
 start, a new message and settle, never journaled; the `reply_watch` op keeps its connection, answering `{reply}` at
 once and again on each change (the viewer's `/api/stream` relays it); the viewer passes `reply` on non-`?sends=0`
-status reads only. A click on option *Keep* of open ask `ask-abcd` sends `ask-abcd: Keep` (the reply the Awaiting
+status reads only. `turn_since` is the busy turn's start: stamped at the first `agent_start` after a settle (a forced
+continuation keeps it), cleared at settle, never journaled; unlike `reply` and `activity` it does not reset per tool. A click on option *Keep* of open ask `ask-abcd` sends `ask-abcd: Keep` (the reply the Awaiting
 screen copies). Every injected message ends with one marker line, `[cp-dashboard dc-… — from the dashboard]`
 (a click adds `; ask=<id>`), so the transcript shows it tagged `dashboard`. **A click is the human's answer, never
 an authorization**: it never calls `cp_decide`, a `cp_parent` action or the parent host, and never writes

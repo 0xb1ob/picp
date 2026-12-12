@@ -1,84 +1,106 @@
+import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
-import type { JobsResponse, ViewerJob } from "../../src/viewer/api-types.ts";
-import { elapsed, money, percent, phaseText, prNumber, shortSha, time } from "../format.ts";
+import type { JobsResponse, OverviewResponse, QueueWait, ViewerJob } from "../../src/viewer/api-types.ts";
+import { queuedText, useLive } from "../components/QueueWait.tsx";
+import { elapsed, money, prNumber, time } from "../format.ts";
 import { jobHref, jobsHistoryHref } from "../routes.ts";
 import { matchesProject, pickSelection, type ProjectSelection } from "../project-filter.ts";
+import { useScreenData } from "../use-screen-data.ts";
+import { Icon } from "../components/icons.tsx";
 import { ProjectFilter } from "../components/ProjectFilter.tsx";
-import { ContextChip } from "../components/ContextChip.tsx";
 import { JobsViews } from "../components/JobsViews.tsx";
 import { PageHeader } from "../components/PageHeader.tsx";
-import { WaitingFor, WaitReason } from "../components/QueueWait.tsx";
+import { dispatchSlots } from "./Overview.tsx";
 import "./jobs.css";
-import { CiSignal, DriverBadge, ModelName, PhaseDot, reviewText, RoleBadge } from "../components/JobSignals.tsx";
-export { CiSignal, PhaseDot, reviewText };
 /** A live worker or a pending CP step; a quiescent parked job (`awaiting_merge`) is With the team instead. */
 export const inFlight = (job:ViewerJob) => !["done","failed","queued","awaiting_merge"].includes(job.phase);
-const DONE_ROWS = 5;
-/** The model cell: the worker's recorded CLI badge (none for a script job), then the model. */
-const JobModel = ({job}:{job:ViewerJob}) => <span class="job-model">{!job.script_path && <DriverBadge driver={job.driver}/>}<ModelName job={job}/></span>;
-const JobRole = ({job}:{job:ViewerJob}) => <span class="job-role"><RoleBadge role={job.worker_role}/></span>;
-export function JobSignals({job}:{job:ViewerJob}) {
- return <><span class="job-clock">{elapsed(job.elapsed_seconds)} / {elapsed(job.limit_seconds)}{job.limit_seconds !== null && job.elapsed_seconds !== null && <progress aria-label="Wall clock" max="100" value={percent(job.elapsed_seconds,job.limit_seconds)}/>}</span><span class="job-context"><ContextChip usage={job.context} compact/>{!job.context && "context n/a"}</span><span class="job-review">{reviewText(job)}</span><CiSignal job={job}/>
-  <JobRole job={job}/><JobModel job={job}/><span class="job-cost">{money(job.cost_usd)}</span></>;
-}
-export function JobRow({job}:{job:ViewerJob}) {
- const flight = inFlight(job) || job.phase === "awaiting_merge"; const finished = ["done","failed"].includes(job.phase);
- const merged = job.pr_status === "merged" || job.merge_sha !== null;
- return <article class={`job-row ${flight ? "job-row-flight" : finished ? "job-row-done" : "job-row-queued"}`}><a class="job-row-link" href={jobHref(job.id)} title={job.ledger_disagrees ? `ledger ${job.ledger_status} · run ${phaseText(job.phase)}` : undefined}><span class="job-title" title={job.title ?? job.id}>{job.title ?? job.id}</span><span class="job-row-heading"><span class="job-row-id"><PhaseDot phase={job.phase}/><code title={job.id}>{job.id}</code>{job.ledger_disagrees && <span class="job-ledger">ledger {job.ledger_status}</span>}</span><span class="job-phase">{phaseText(job.phase)}<span class="job-project"> · {job.project}</span></span></span></a>
- {flight ? <div class="job-signals"><JobSignals job={job}/></div> : finished ? <div class="job-finished"><span class="job-outcome">{job.pr_url && <a href={job.pr_url} target="_blank" rel="noopener noreferrer">{prNumber(job.pr_url)} ↗</a>} {merged ? "merged" : job.phase === "failed" ? "failed" : job.pr_url ? `PR ${job.pr_status ?? "status not recorded"}` : "closed · no PR"}</span><code class="job-commit" title={job.merge_sha ?? job.head ?? undefined}>{shortSha(job.merge_sha ?? job.head) ?? "no commits"}</code>
-  <JobRole job={job}/><JobModel job={job}/><span class="job-finished-at">{job.finished_at ? time(job.finished_at) : "not recorded"}</span><span class="job-cost">{money(job.cost_usd)}</span></div> : job.queue_wait ? <WaitingFor wait={job.queue_wait}/> : <span class="job-meta">not dispatched</span>}
- {job.failure && <span class="job-note" title={job.failure}>{job.failure}</span>}{job.note && <span class="job-note" title={job.note}>{job.note}</span>}
- {job.queue_wait ? <WaitReason wait={job.queue_wait} timed={job.phase !== "queued"}/>
-  : job.blockers.length>0 && <span class="job-note" title={`blocked by ${job.blockers.join(", ")}`}>
-   blocked by {job.blockers.join(", ")}</span>}
- {job.phase === "awaiting_merge" && <a class="job-guide-link" href={jobHref(job.id)}>Review guide</a>}
- </article>;
-}
-function JobColumns({finished=false}:{finished?:boolean}) {
- return <div class={`jobs-columns ${finished ? "jobs-columns-done" : "jobs-columns-flight"}`} aria-hidden="true">{(finished ? ["Job","Title","Outcome","Commit","Role","Model","Done","Cost"]
-  : ["Job","Title","Wall clock","Context","Review","CI","Role","Model","Cost"]).map(label=><span key={label}>{label}</span>)}</div>;
-}
-function projectList(projects: {name: string; paused: boolean}[]): string {
- const labels = projects.map(p => p.paused ? `${p.name} (paused)` : p.name);
- if (labels.length < 2) return labels[0] ?? "";
- return `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`;
-}
-function doneGroups(jobs: ViewerJob[], projects: JobsResponse["projects"]) {
- const sorted = [...jobs].sort((a, b) => (b.finished_at ?? "").localeCompare(a.finished_at ?? ""));
- const groups: {name: string; items: ViewerJob[]}[] = [];
- for (const job of sorted) {
-  const group = groups.find(g => g.name === job.project);
-  if (group) group.items.push(job); else groups.push({name: job.project, items: [job]});
- }
- return {groups, empty: projects.filter(p => !groups.some(g => g.name === p.name))};
-}
-function DoneGroup({name, items, open}: {name: string; items: ViewerJob[]; open: boolean}) {
- const shown = open ? items : items.slice(0, DONE_ROWS);
- const merged = items.filter(j => j.pr_status === "merged" || j.merge_sha !== null).length;
- const closed = items.filter(j => j.phase === "done" && j.pr_status !== "merged" && j.merge_sha === null).length;
- const costs = items.flatMap(j => j.cost_usd === null ? [] : [j.cost_usd]);
- return <section class="jobs-project"><h3><strong>{name}</strong><span> · {merged} merged · {closed} closed without PR</span><span class="jobs-project-cost">{money(costs.length ? costs.reduce((sum, c) => sum + c, 0) : null)}</span></h3><JobColumns finished/>{shown.map(job => <JobRow key={job.id} job={job}/>)}</section>;
-}
 /** jobs-view.ts's bucket for a job no fleet record or ledger label names: untagged, never a project. */
 const UNASSIGNED = "Unassigned";
 export const tagOf = (name: string) => name === UNASSIGNED ? null : name;
+/** Design screen 05's "10 min"; an hour or more keeps elapsed()'s "1h 5m". */
+const minutes = (seconds: number | null | undefined) => seconds === null || seconds === undefined ? "" : seconds < 3600 ? `${Math.floor(seconds/60)} min` : elapsed(seconds);
+const merged = (job: ViewerJob) => job.pr_status === "merged" || job.merge_sha !== null;
+const RUNNING: Record<string, string> = {working: "Running", launching: "Launching", idle: "Idle", waiting: "No run status", held: "Held"};
+type Tone = "run" | "held" | "team" | "queued" | "ask" | "merged" | "closed" | "failed";
+/** The status word, its time and the glyph tone of one row; `asked` is a job an open question names. */
+function status(job: ViewerJob, asked: boolean): [Tone, string, string] {
+ const at = job.finished_at ? time(job.finished_at) : "";
+ if (job.phase === "done") return merged(job) ? ["merged", "Merged", at] : ["closed", "Closed", at];
+ if (job.phase === "failed") return ["failed", "Failed", at];
+ if (job.phase === "queued") return [asked ? "ask" : "queued", asked ? "Needs answer" : "Queued", ""];
+ if (job.phase === "awaiting_merge") return ["team", "With the team", job.handed_at ? time(job.handed_at) : ""];
+ return [job.phase === "held" ? "held" : "run", RUNNING[job.phase] ?? job.phase, minutes(job.elapsed_seconds)];
+}
+/** The second line after the project: why it waits or failed, else a finished job's outcome, else its id. */
+function detail(job: ViewerJob): ComponentChildren {
+ const wait = job.queue_wait;
+ const why = job.failure ?? (job.blockers.length ? `blocked by ${job.blockers.join(", ")}` : null) ?? wait?.reason ?? job.note;
+ const stamp = wait && why === wait.reason ? ` · ${queuedText(wait.queued_at, wait.queued_at_source)}` : "";
+ if (why) return <span class="job-note" title={why + stamp}>{why}</span>;
+ if (job.phase === "done") return job.pr_url ? `${prNumber(job.pr_url)} ${merged(job) ? "merged" : `PR ${job.pr_status ?? "status not recorded"}`}` : job.summary ?? "closed · no PR";
+ return <code title={job.id}>{job.id}</code>;
+}
+function Glyph({tone}: {tone: Tone}) {
+ return <span class="jobs-st">{tone === "merged" || tone === "closed" ? <Icon name="check" size={16}/> : tone === "failed" ? <Icon name="close" size={14}/> : <span class={`jobs-glyph jobs-glyph-${tone}`}/>}</span>;
+}
+/**
+ * A waiting job's wait (queued, or a running job's parked review), ticking on the tab's own clock;
+ * its title says when and how it was queued.
+ */
+function Waited({wait}: {wait: QueueWait}) {
+ return <small class="job-wait-time" title={queuedText(wait.queued_at, wait.queued_at_source)}>{minutes(useLive(wait.waiting_seconds, `${wait.queued_at}|${wait.waiting_seconds}`))}</small>;
+}
+function Row({job, asked}: {job: ViewerJob; asked: boolean}) {
+ const [tone, word, at] = status(job, asked);
+ const wait = job.queue_wait;
+ return <a class={`jobs-li jobs-li-${tone}`} href={jobHref(job.id)} data-job={job.id}><Glyph tone={tone}/>
+  <span class="jobs-li-main"><b title={job.title ?? job.id}>{job.title ?? job.id}</b><span class="jobs-li-sub">{job.project} · {detail(job)}{job.ledger_disagrees && <span class="job-ledger">ledger {job.ledger_status}</span>}</span></span>
+  <span class="jobs-li-tr"><span class="jobs-li-word">{word}</span>{wait ? <Waited wait={wait}/> : at && <small>{at}</small>}</span><span class="jobs-li-cv"><Icon name="next" size={12}/></span></a>;
+}
+function Group({name, right, jobs, asked, empty}: {name: string; right: string; jobs: ViewerJob[]; asked: Set<string>; empty?: string}) {
+ if (!jobs.length && !empty) return null;
+ return <section class="jobs-ig" aria-label={name}><div class="jobs-ig-head"><h2>{name}</h2><span>{right}</span></div>
+  {jobs.length ? <div class="jobs-lst">{jobs.map(job => <Row key={job.id} job={job} asked={asked.has(job.id)}/>)}</div> : <p class="jobs-empty">{empty}</p>}</section>;
+}
+/** Design screen 05's Answer callout: open questions, answered from the chat's question dock. */
+function Callout({count, questions}: {count: number; questions: string[]}) {
+ return <a class="jobs-callout" href="#sessions"><Icon name="question" size={20}/><span class="jobs-callout-text"><b>{count} {count === 1 ? "question needs" : "questions need"} your answer</b>
+  {questions.length > 0 && <span title={questions.join(" · ")}>{questions.join(" · ")}</span>}</span><span class="jobs-callout-btn">Answer</span></a>;
+}
+const byNewest = (a: ViewerJob, b: ViewerJob) => (b.finished_at ?? "").localeCompare(a.finished_at ?? "");
 export function Jobs({data:all,selection=null}:{data:JobsResponse;selection?:ProjectSelection}) {
- const [filter,setFilter]=useState("all");
- const [open,setOpen]=useState<Record<string, boolean>>({});
+ const [query,setQuery]=useState("");
+ // Slots and open questions live in the Overview read only (JobsResponse has neither).
+ const overview = useScreenData<OverviewResponse>("/api/overview","/api/stream?view=overview").data;
+ const needle = query.trim().toLowerCase();
+ const found = (j: ViewerJob) => !needle || [j.title ?? "", j.id, j.project].some(s => s.toLowerCase().includes(needle));
  // The selection narrows the rows before every bucket, group and count; options come from every job.
- const data={...all,jobs:all.jobs.filter(j=>matchesProject(tagOf(j.project),selection)),projects:all.projects.filter(p=>matchesProject(tagOf(p.name),selection))};
+ const jobs=all.jobs.filter(j=>matchesProject(tagOf(j.project),selection)).filter(found);
  const names=[...all.jobs.map(j=>j.project),...all.projects.map(p=>p.name)].flatMap(p=>tagOf(p) ?? []);
- const live=data.jobs.filter(inFlight); const done=data.jobs.filter(j=>["done","failed"].includes(j.phase) && j.finished_today); const queued=data.jobs.filter(j=>j.phase==="queued");
- const team=data.jobs.filter(j=>j.phase==="awaiting_merge");
- const older=data.jobs.filter(j=>["done","failed"].includes(j.phase) && !j.finished_today).length;
- const {groups, empty} = doneGroups(done, data.projects);
- const more = groups.filter(g => g.items.length > DONE_ROWS && open[g.name] !== true);
- return <div class="jobs-screen"><header class="jobs-heading"><PageHeader title="Jobs"/><div class="jobs-toolbar"><JobsViews current="jobs"/>
- <div class="jobs-segments" role="group" aria-label="Filter jobs">{[["all","All",live.length+team.length+done.length+queued.length],["live","In flight",live.length],["done","Done today",done.length]].map(([key,label,count])=><button type="button" key={key} aria-pressed={filter===key} onClick={()=>setFilter(String(key))}>{label}<span>{count}</span></button>)}</div><ProjectFilter names={names} selection={selection} onChange={pickSelection}/><a class="jobs-history-link" href={jobsHistoryHref()}>History</a></div></header>
- {selection && !data.jobs.length && <p class="jobs-empty" role="status">{"project" in selection ? `No jobs for ${selection.project}` : "No untagged jobs"}</p>}
- {filter!=="done" && <section class="jobs-group"><header><h2>In flight · {live.length}</h2><p>held = waiting on CI or review, normal for hours</p></header>{live.length>0 && <JobColumns/>}{live.map(job=><JobRow key={job.id} job={job}/>)}{!live.length && <p class="jobs-empty">Nothing in flight.</p>}</section>}
- {filter==="all" && team.length>0 && <section class="jobs-group"><header><h2>With the team · {team.length}</h2><p>handed off; waiting on a human merge, no worker or slot</p></header><JobColumns/>{team.map(job=><JobRow key={job.id} job={job}/>)}</section>}
- {filter==="all" && queued.length>0 && <section class="jobs-group"><header><h2>Queued · {queued.length}</h2></header>{queued.map(job=><JobRow key={job.id} job={job}/>)}</section>}
- {filter!=="live" && <section class="jobs-group"><header><h2>Done today · {done.length}</h2><p>newest first</p></header>{groups.map(group => <DoneGroup key={group.name} name={group.name} items={group.items} open={open[group.name] === true}/>)}{(more.length > 0 || empty.length > 0) && <div class="jobs-done-foot">{more.map(g => <button type="button" class="jobs-more" key={g.name} onClick={() => setOpen(s => ({...s, [g.name]: true}))}>Show {g.items.length - DONE_ROWS} more from {g.name}</button>)}{empty.length > 0 && <p class="jobs-empty">Nothing done today in {projectList(empty)}.</p>}</div>}{!done.length && !data.projects.length && <p class="jobs-empty">No finished jobs today.</p>}{older>0 && <p class="jobs-older"><a href={jobsHistoryHref()}>{older} older finished jobs in History →</a></p>}</section>}
+ const live=jobs.filter(j=>inFlight(j) && j.phase!=="held"), held=jobs.filter(j=>j.phase==="held"), team=jobs.filter(j=>j.phase==="awaiting_merge");
+ const queued=jobs.filter(j=>j.phase==="queued"), today=jobs.filter(j=>j.finished_today).sort(byNewest);
+ const done=today.filter(j=>j.phase==="done"), failed=today.filter(j=>j.phase==="failed");
+ const older=jobs.filter(j=>["done","failed"].includes(j.phase) && !j.finished_today).length;
+ const asks = overview?.awaiting.items ?? [];
+ const asked = new Set(asks.flatMap(a => a.job_ids));
+ const slots = overview ? dispatchSlots(overview) : null;
+ const costs = done.flatMap(j => j.cost_usd === null ? [] : [j.cost_usd]);
+ const awaiting = all.awaiting_count ?? 0;
+ return <div class="jobs-screen jobs-v2"><header class="jobs-heading"><PageHeader title="Jobs"/>
+  <p class="jobs-summary">{live.length+held.length} running · {queued.length} queued · {done.length} done today</p>
+  <div class="jobs-toolbar"><JobsViews current="jobs"/><ProjectFilter names={names} selection={selection} onChange={pickSelection}/>
+   <label class="jobs-search"><Icon name="search" size={14}/><input type="search" placeholder="Search jobs" aria-label="Search jobs" value={query} onInput={e=>setQuery(e.currentTarget.value)}/></label>
+   <a class="jobs-history-link" href={jobsHistoryHref()}>History</a></div></header>
+  {awaiting>0 && <Callout count={awaiting} questions={asks.map(a=>a.question)}/>}
+  {selection && !jobs.length && !needle && <p class="jobs-empty" role="status">{"project" in selection ? `No jobs for ${selection.project}` : "No untagged jobs"}</p>}
+  {needle && !jobs.length && <p class="jobs-empty" role="status">No jobs match “{query.trim()}”</p>}
+  <Group name="Running" right={slots === null ? String(live.length) : `${live.length} of ${slots} slots`} jobs={live} asked={asked} empty="Nothing running."/>
+  <Group name="Held" right="waiting on CI or review, normal for hours" jobs={held} asked={asked}/>
+  <Group name="With the team" right="waiting on a human merge" jobs={team} asked={asked}/>
+  <Group name="Queued" right={String(queued.length)} jobs={queued} asked={asked}/>
+  <Group name="Done today" right={money(costs.length ? costs.reduce((sum, c) => sum + c, 0) : null)} jobs={done} asked={asked} empty="No finished jobs today."/>
+  <Group name="Failed today" right={String(failed.length)} jobs={failed} asked={asked}/>
+  {!held.length && !failed.length && <p class="jobs-foot">No held or failed jobs.</p>}
+  {older>0 && <p class="jobs-foot"><a href={jobsHistoryHref()}>{older} older finished jobs in History →</a></p>}
  </div>;
 }

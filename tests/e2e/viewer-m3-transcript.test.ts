@@ -21,13 +21,13 @@ const DESIGN = { win: "#1c1c1e", side: "#232325", grp: "#28282b", grp2: "#313135
 	amber: "#ff9f0a", blue: "var(--acc)", focus: "var(--acc)" };
 /** The light overrides (the design's `.light`): the window turns white and the accent darkens. */
 const LIGHT = { win: "#ffffff", side: "#f5f5f7", l1: "#1d1d1f", acc: "#0068d9", amber: "#a85600", coral: "#d70015" };
-/** Each screen: its root class, the nav item it lights (desktop, phone) and its desktop section order on an empty home. */
+/** Each screen: its root class, the item it lights (desktop sidebar, phone tab bar) and its desktop section order. */
 const SCREENS: Array<[string, string, string, string, string[]]> = [
 	// Full match S1: the current operator chat opens its inspector by default from 900 px.
-	["#sessions", "sessions", "Chat", "Chat", ["Fleet · 0 live", "This conversation"]],
-	["#overview", "overview", "More", "More", ["In flight · 0", "Lined up · -", "Landed today · 0 merged"]],
-	["#decisions", "decisions", "More", "More", ["Awaiting you · Nothing needs you", "Worth a look", "What comes to you"]],
-	["#jobs", "jobs-screen", "Jobs", "Jobs", ["In flight · 0", "Done today · 0"]],
+	["#sessions", "sessions", "Operator", "Chat", ["Fleet · 0 live", "This conversation"]],
+	["#overview", "overview", "Overview", "More", ["In flight · 0", "Lined up · -", "Landed today · 0 merged"]],
+	["#decisions", "decisions", "Decisions", "More", ["Awaiting you · Nothing needs you", "Worth a look", "What comes to you"]],
+	["#jobs", "jobs-screen", "Jobs", "Jobs", ["Running", "Done today"]],
 	["#stats", "stats", "More", "More", ["Jobs finished", "Spend", "Tokens", "Merge rate", "Median wall clock", "Decisions", "Jobs finishedper hour",
 		"Median time per phasefinished jobs", "Tokens by modelper hour, millions", "Spend by model", "Parentresponsiveness and waste · all projects",
 		"Mandatesspend and tokens against each grant, in this range"]],
@@ -59,7 +59,7 @@ test("M3-transcript-theme: one token set on Sessions and all eight other screens
 		assert.equal(tab.$(".shell")!.getAttribute("class"), hash === "#sessions" ? "shell shell-sessions" : "shell", `${hash}: no theme variant on the shell`);
 		// Count screen roots only: Shell's transient .page-header-fallback sibling is chrome, not a second screen.
 		assert.equal(tab.$$(".shell-main > :not(.page-header-fallback)").length, 1, `${hash}: one screen root`);
-		assert.deepEqual(tab.$$(`${wide ? ".shell-sidebar-nav > a" : ".shell-tabs a"}[aria-current=page]`).map((a) => a.textContent), [wide ? desktop : phone], `${hash}: nav owner`);
+		assert.deepEqual(tab.$$(`${wide ? ".shell-sidebar-nav > a" : ".shell-tabs a"}[aria-current=page] .shell-nav-label`).map((a) => a.textContent), [wide ? desktop : phone], `${hash}: nav owner`);
 		if (wide) assert.deepEqual(tab.$$("h2").map((h) => h.textContent), sections, `${hash}: section order`);
 		// The composer's auto-height is set through CSSOM (OperatorComposer), not markup; nothing else carries a style.
 		assert.deepEqual(tab.$$("[style]").filter((el) => !el.matches(".operator-composer textarea")).map((el) => el.tagName), [], `${hash}: no inline style`);
@@ -100,7 +100,7 @@ test("M3-transcript-chat: the operator chat keeps its steps pill and cards in a 
 	}
 	const answers = await openTab(t, d.port, "#answers", activityOn(), undefined, {}, true);
 	await answers.find("h2", (h) => h.textContent === "Published · 0");
-	assert.deepEqual(answers.$$(".shell-sidebar-nav > a[aria-current=page]").map((a) => a.textContent), ["More"], "#answers opens Reports, under More");
+	assert.deepEqual(answers.$$(".shell-sidebar-nav > a[aria-current=page] .shell-nav-label").map((a) => a.textContent), ["More"], "#answers opens Reports, under More");
 	assert.doesNotMatch(answers.text(), /acknowledg/i);
 });
 
@@ -189,17 +189,22 @@ test("full-match-transcript: time-first step rows behind \"N earlier\", a compac
 		"C1: an unknown CI slot is the neutral hollow glyph, named in its title, never ✓");
 });
 
-/** Chat, Jobs, More and every page reached through them: [hash, the screen's marker, the primary item it lights]. */
-const TRAVERSE: Array<[string, string, string]> = [
-	["#sessions", ".shell-main > .sessions", "Chat"], ["#jobs", '.shell-main > .jobs-screen nav[aria-label="Jobs view"]', "Jobs"],
-	["#jobs?view=history", '.jobs-history-link[href="#jobs"]', "Jobs"], ["#board", ".shell-main > .board-screen", "Jobs"],
-	["#map", ".shell-main > .map-screen", "Jobs"], ["#more", ".shell-main > .more", "More"], ["#overview", ".shell-main > .overview", "More"],
-	["#decisions", ".shell-main > .decisions", "More"], ["#stats", ".shell-main > .stats", "More"],
-	["#reports", 'section[aria-label="Published reports"]', "More"], ["#schedules", ".shell-main > .schedule-screen", "More"],
-	["#files", ".shell-main > .files", "More"], ["#settings", ".shell-main > .settings-screen", "More"],
+/** Every page: [hash, the screen's marker, the desktop sidebar item it lights, the phone tab it lights]. */
+const TRAVERSE: Array<[string, string, string, string]> = [
+	["#sessions", ".shell-main > .sessions", "Operator", "Chat"], ["#jobs", '.shell-main > .jobs-screen nav[aria-label="Jobs view"]', "Jobs", "Jobs"],
+	["#jobs?view=history", '.jobs-history-link[href="#jobs"]', "Jobs", "Jobs"], ["#board", ".shell-main > .board-screen", "Jobs", "Jobs"],
+	["#map", ".shell-main > .map-screen", "Jobs", "Jobs"], ["#more", ".shell-main > .more", "More", "More"], ["#overview", ".shell-main > .overview", "Overview", "More"],
+	["#decisions", ".shell-main > .decisions", "Decisions", "More"], ["#stats", ".shell-main > .stats", "More", "More"],
+	["#reports", 'section[aria-label="Published reports"]', "More", "More"], ["#schedules", ".shell-main > .schedule-screen", "More", "More"],
+	["#files", ".shell-main > .files", "More", "More"], ["#settings", ".shell-main > .settings-screen", "More", "More"],
 ];
+/** Apple v2: the desktop sidebar's Operator, Overview, Decisions, Jobs, More; the phone tabs keep Chat, Jobs, More. */
+const NAVS: Record<string, string[][]> = {
+	"Desktop primary": [["#sessions", "Operator"], ["#overview", "Overview"], ["#decisions", "Decisions"], ["#jobs", "Jobs"], ["#more", "More"]],
+	Primary: [["#sessions", "Chat"], ["#jobs", "Jobs"], ["#more", "More"]],
+};
 
-test("M3-nav: Chat, Jobs and More are the primary items on phone and desktop; every More, search and Jobs view keeps its URL", { timeout: 180_000 }, async (t) => {
+test("M3-nav: the desktop sidebar adds Overview and Decisions; the phone keeps Chat, Jobs and More; every view keeps its URL", { timeout: 180_000 }, async (t) => {
 	const d = await viewer(t, { seed: (stateDir, home) => {
 		write(join(home, ".pi-command-post", "jobs.json"), { jobs: [{ id: "cp-nav", title: "NAV-JOB", status: "closed", labels: ["project:picp", "kind:ship"], blocked_by: [] }] });
 		write(join(stateDir, "artifacts", "cp-nav", "report.md"), "# NAV-REPORT\n");
@@ -209,23 +214,23 @@ test("M3-nav: Chat, Jobs and More are the primary items on phone and desktop; ev
 	assert.match(css, /@media\(min-width:900px\)\{[^@]*\.shell-header,\.shell-tabs\{display:none\}/, "the 900 px switch");
 	assert.doesNotMatch(css, /more-phone/, "More lists the same rows below and from 900 px");
 	const lit = (tab: Awaited<ReturnType<typeof openTab>>) => ["Desktop primary", "Primary"].map((nav) =>
-		tab.$$(`nav[aria-label="${nav}"] a[aria-current=page]`).map((a) => a.textContent).join());
+		tab.$$(`nav[aria-label="${nav}"] a[aria-current=page] .shell-nav-label`).map((a) => a.textContent).join());
 	for (const wide of [false, true]) {
 		const tab = await openTab(t, d.port, "#sessions", activityOn(), undefined, {}, wide);
 		await tab.find(TRAVERSE[0]![1]);
-		// Negative control: the old width-dependent primaryNav (Overview, Decisions, … on both) fails here.
-		for (const nav of ["Desktop primary", "Primary"]) {
-			assert.deepEqual(tab.$$(`nav[aria-label="${nav}"] a`).map((a) => [a.getAttribute("href"), a.textContent]), [["#sessions", "Chat"], ["#jobs", "Jobs"], ["#more", "More"]], `${nav}: primary nav`);
+		// Negative control: Overview or Decisions in the phone tab bar, or the old three-item desktop nav, fails here.
+		for (const [nav, want] of Object.entries(NAVS)) {
+			assert.deepEqual(tab.$$(`nav[aria-label="${nav}"] a`).map((a) => [a.getAttribute("href"), a.querySelector(".shell-nav-label")?.textContent]), want, `${nav}: primary nav`);
 		}
-		for (const [hash, marker, owner] of TRAVERSE) {
+		for (const [hash, marker, desktop, phone] of TRAVERSE) {
 			tab.go(hash);
 			await tab.find(marker);
-			assert.deepEqual(lit(tab), [owner, owner], `${hash} lights ${owner} (wide: ${wide})`);
+			assert.deepEqual(lit(tab), [desktop, phone], `${hash} lights ${desktop} / ${phone} (wide: ${wide})`);
 		}
 		tab.go("#more");
 		await tab.find(".more-menu");
 		assert.deepEqual(tab.$$(".more-menu > a").map((a) => [a.getAttribute("href"), a.getAttribute("class") || null]),
-			["#overview", "#decisions", "#stats", "#reports", "#schedules", "#files", "#settings"].map((href) => [href, null]), "More: seven rows on both widths");
+			["#overview", "#decisions", "#stats", "#reports", "#schedules", "#files", "#settings"].map((href) => [href, null]), "More: seven rows on both widths (desktop CSS hides Overview and Decisions, apple-v2-more)");
 		const proto = tab.window.HTMLElement.prototype as { showModal?: () => void; close?: () => void };
 		proto.showModal ??= function (this: Element) { this.setAttribute("open", ""); };
 		proto.close ??= function (this: Element) { this.removeAttribute("open"); };
@@ -244,34 +249,35 @@ test("M3-nav: Chat, Jobs and More are the primary items on phone and desktop; ev
 	}
 });
 
-test("M3-shell: desktop Chat is one 261 px column of the shared sidebar head (search, Chat/Jobs/More), chats and status; other screens keep the 208 px rail; selects use the system sans", { timeout: 180_000 }, async (t) => {
+test("M3-shell: desktop Chat is one 248 px column of the shared sidebar (search, Operator row and nav), chats and the status foot; every rail is 248 px; selects use the system sans", { timeout: 180_000 }, async (t) => {
 	const d = await viewer(t);
 	const css = await servedCss(d);
-	// Combine: negative control — the old 208 px rail beside a 281 px Chats column (56 px title row) fails here.
+	// Apple v2 `.sb`: negative control — the old 261 px Chat column or 208 px rail fails here.
 	const wide = css.indexOf(".sessions{position:relative;display:grid"), split = css.lastIndexOf("@media(min-width:900px)", wide);
 	assert.ok(split > 0 && wide > split, "the combined column is desktop only");
-	assert.match(rules(css.slice(split), ".sessions"), /grid-template-columns:var\(--sidebar-width,261px\) minmax\(0,1fr\);grid-template-rows:minmax\(0,1fr\)/, "one 261 px column");
-	assert.match(rules(css.slice(split), ".session-sidebar"), /grid-row:1 \/ -1;.*padding:14px 10px;.*background:var\(--nav\)/, "full height on the rail's surface");
+	assert.match(rules(css.slice(split), ".sessions"), /grid-template-columns:var\(--sidebar-width,248px\) minmax\(0,1fr\);grid-template-rows:minmax\(0,1fr\)/, "one 248 px column");
+	assert.match(rules(css.slice(split), ".session-sidebar"), /grid-row:1 \/ -1;.*padding:14px 10px 12px;.*background:var\(--nav\)/, "full height on the rail's surface");
 	assert.match(rules(css, ".shell .sessions>.page-header>h1"), /clip-path:inset\(50%\)/, "no title row of its own; the <h1> stays");
-	assert.match(rules(css, ".shell-sessions>.shell-sidebar"), /width:var\(--sidebar-width,261px\)/, "while Chat loads the shell's rail is the same column");
-	assert.match(rules(css, ".shell-sidebar"), /width:var\(--sidebar-width,208px\)/, "other screens keep the 208 px rail");
+	assert.match(rules(css, ".shell-sidebar"), /width:var\(--sidebar-width,248px\)/, "every screen's rail is the same 248 px column");
+	assert.doesNotMatch(css, /--sidebar-width,(?!248px)/, "no other default width");
 	assert.doesNotMatch(css, /281px/, "no second Chats column anywhere, open surfaces included");
 	assert.equal(rules(css, "select"), "font-family:var(--font-sans)", "Stats selects: the family only, sizes untouched");
 	const tab = await openTab(t, d.port, "#sessions", activityOn(), undefined, {}, true);
 	await tab.find(".shell-main > .sessions");
 	assert.equal(await until(() => tab.$(".shell-sidebar"), (rail) => rail === null, "the rail claim"), null, "Chat drops the shell's rail");
 	const column = tab.$(".session-sidebar")!;
-	// cp-unify-sidebar: the other pages' head (brand, Search ⌘K, Chat/Jobs/More) sits above Operator, projects, Fleet.
-	// Negative control: the old icon-only rail (`shell-rail-head`, search icon, icon nav at the foot) fails here.
-	assert.deepEqual([...column.children].map((el) => el.getAttribute("class") ?? el.tagName), ["shell-brand", "shell-desktop-search", "shell-sidebar-nav", "session-sidebar-chats", "shell-sidebar-status"],
-		"sidebar head, chats, status in one column");
+	// Apple v2 `.sb`: Search ⌘K, the nav (Operator row first), projects, Fleet, then the status foot; no brand.
+	// Negative control: the old brand row, icon-only rail or a second Operator row in the chats fails here.
+	assert.deepEqual([...column.children].map((el) => el.getAttribute("class") ?? el.tagName), ["shell-desktop-search", "shell-sidebar-nav", "session-sidebar-chats", "workspace-status"],
+		"search, nav, chats and the foot in one column");
 	assert.deepEqual([...column.querySelectorAll(".session-sidebar-chats > section")].map((s) => s.getAttribute("aria-label") ?? s.querySelector("h2")?.textContent?.split(" ·")[0]), ["Operator", "Fleet"],
-		"Operator (with its project rows) and Fleet below the nav");
+		"the Operator section (project rows only) and Fleet below the nav");
+	assert.equal(column.querySelectorAll(".session-sidebar-chats .session-choice-head strong[title=Operator]").length, 0, "the nav draws the one Operator row");
 	assert.ok(column.querySelector('.session-sidebar-chats [aria-label="Projects"]'), "project filters below the nav");
-	assert.deepEqual(column.querySelectorAll(".shell-icon-nav, .shell-rail-head, .shell-rail-search").length, 0, "no bottom-left icon buttons");
+	assert.deepEqual(column.querySelectorAll(".shell-brand, .shell-icon-nav, .shell-rail-head, .shell-rail-search").length, 0, "no brand, no bottom-left icon buttons");
 	const search = column.querySelector(".shell-desktop-search")!;
-	assert.deepEqual([search.textContent, column.querySelectorAll('nav[aria-label="Desktop primary"]').length, tab.$$('.session-sidebar nav[aria-label="Desktop primary"] a').map((a) => [a.getAttribute("href"), a.textContent])],
-		["Search⌘K", 1, [["#sessions", "Chat"], ["#jobs", "Jobs"], ["#more", "More"]]], "one labelled nav block, as on other pages");
+	assert.deepEqual([search.textContent, column.querySelectorAll('nav[aria-label="Desktop primary"]').length, tab.$$('.session-sidebar nav[aria-label="Desktop primary"] a').map((a) => [a.getAttribute("href"), a.querySelector(".shell-nav-label")?.textContent])],
+		["Search⌘K", 1, NAVS["Desktop primary"]], "one labelled nav block, as on other pages");
 	const proto = tab.window.HTMLElement.prototype as { showModal?: () => void; close?: () => void };
 	proto.showModal ??= function (this: Element) { this.setAttribute("open", ""); };
 	proto.close ??= function (this: Element) { this.removeAttribute("open"); };
@@ -279,11 +285,12 @@ test("M3-shell: desktop Chat is one 261 px column of the shared sidebar head (se
 	await tab.find("dialog[open] .search-shortcuts a");
 	assert.equal(tab.$(".sessions > .page-header > h1")?.textContent, "Chats");
 	// Each nav link's own href opens its screen and lights itself; Chat brings the unified column back.
-	for (const [label, marker] of [["Jobs", ".shell-main > .jobs-screen"], ["More", ".shell-main > .more"], ["Chat", ".shell-main > .sessions"]] as const) {
-		const link = tab.$$('nav[aria-label="Desktop primary"] a').find((a) => a.textContent === label)!;
+	const label = (a: Element | null) => a?.querySelector(".shell-nav-label")?.textContent;
+	for (const [name, marker] of [["Jobs", ".shell-main > .jobs-screen"], ["More", ".shell-main > .more"], ["Overview", ".shell-main > .overview"], ["Operator", ".shell-main > .sessions"]] as const) {
+		const link = tab.$$('nav[aria-label="Desktop primary"] a').find((a) => label(a) === name)!;
 		tab.go(link.getAttribute("href")!);
 		await tab.find(marker);
-		assert.equal(await until(() => tab.$('nav[aria-label="Desktop primary"] a[aria-current=page]')?.textContent, (lit) => lit === label, `${label} lit`), label);
+		assert.equal(await until(() => label(tab.$('nav[aria-label="Desktop primary"] a[aria-current=page]')), (lit) => lit === name, `${name} lit`), name);
 	}
 	assert.ok(await until(() => tab.$(".session-sidebar > .shell-sidebar-nav"), (nav) => nav !== null, "the column back"), "Chat keeps the shared nav block");
 	tab.go("#stats");

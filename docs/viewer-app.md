@@ -89,8 +89,11 @@ There is no catch-all SPA route across APIs, published boards or files. The
 Mandates page is removed: Map lanes carry every grant, and `#mandates` and
 `#overview/mandates` fall back to Overview like any unknown fragment.
 
-Navigation (dashboard simplification, cp-dash-nav-simplify-gpkh): the desktop sidebar and the phone tab bar carry the same
-three items — Chat (the `#sessions` route), Jobs and More — and the awaiting badge rides on More, which holds Decisions.
+Navigation (Apple v2 shell, cp-design-pr2-shell; it reverses cp-dash-nav-simplify-gpkh's one three-item list, design
+decision 5): the desktop sidebar (`desktopNav`) lists the Operator row (the `#sessions` route: avatar, "Operator" and
+"N things need your answer" with the amber awaiting badge; with nothing awaiting, Chat's newest message and its time), Overview, Decisions, Jobs ("N running", the status read's working
+count) and More; the phone tab bar (`primaryNav`) stays Chat, Jobs, More with the badge on Chat. Overview and Decisions
+light their own desktop item and More on the phone (`navOwner(screen, desktop)`).
 Every page keeps its URL, aliases, query behaviour and search entry (search labels Sessions as Chat). Jobs carries a List | Board | Map toggle on all
 three views (History is a Jobs view too), and Board, Map and a job page light the Jobs item. More holds Overview, Decisions, Stats, Reports, Schedules, Files, Settings and Notifications, the same rows on both layouts, and every one of those pages (a report page too) lights More. The Stats screen (`screens/Stats.tsx`) has one filter row (range segment, Project, Mandate; From/To only for Custom, and the caption of the two range instants in the browser zone, no zone suffix, then `· compared with the <window> before`), six KPI cards in this order — Jobs finished (merged · closed; null when either is unknown), Spend (vs prior period, plus **Spend includes reviewers**: worker + reviewer `cost_usd`, as Jobs shows it), Tokens (in · out), Merge rate (CI green first try is its subline), Median wall clock (queue wait), Decisions (for you · by you) — then four charts each with a quiet Table link, and the per-mandate rows with an Export CSV (client-side). Its empty state is `Nothing finished in this range`. A missing figure shows `-`, never 0. Decisions is one page (`/api/decisions`, the Awaiting asks as `items` plus the Decided log
 as `decided`): the one-click Awaiting you cards on top, then "Being handled · N (oldest Xm)" — the
@@ -134,7 +137,7 @@ Carried from PR1 review, unchanged on purpose: Sessions ask cards and own messag
 `projects`, so they show under *All* and *Untagged* only.
 With *All*, messages, notices, system entries and ask cards are never hidden. A
 result truncated behind one *show all*, `cp-bridge` messages marked `bridge`,
-compaction markers, timestamps). A bridge notice is one line, `bridge <verb> <job> · <receipt>` (`wake` reads `woke`; underscores in a receipt become spaces), and a body of more than one line stays in a collapsed disclosure. A say line in this transcript that starts `[<project>] ` drops that prefix when `<project>` is a directory under `projects/`; the name shows as a chip, and any other bracket stays in the text. The session file picker labels each file with its date and time, marks the newest `current`, and puts the file id on the option title. From 900px the Sessions screen is two flush columns (**Combine**, M3 fidelity slice A): one full-height 261 px column (hairline included) holding the shared sidebar head (brand, Search ⌘K, Chat/Jobs/More), then *Chats*, and the live status at its end (Full match shell, below), and a transcript that fills the rest edge to edge (Chats, below). Sessions claims the rail through `ShellContext` (`rail`, `claimRail`), so the shell drops its separate 208 px rail only while the chat is drawn; loading and unavailable states keep a 261 px shell rail, and every other screen keeps its 208 px rail and layout. The *Chats* `<h1>` stays for screen readers but takes no title row; Context (340 px) and a picked job (520 px) sit beside it from 1280 px. Below 900 px the phone keeps its top bar (53 px since Full match S1), tab bar and Conversations drawer (its own chrome, below). The transcript heading is one 54px row, not sticky (Apple v2 `.tb`): name over `● state · model · driver`, a context ring reading `N% context` (the compaction share, else the window share; hidden on a phone, where the ⋯ sheet keeps it) and, on the operator's Full transcript, `Jobs ⌘J` and the Context icon (its project filter is the sidebar's Project rows) (Full match shell, below); the session picker and *Tools N* live in the page's ⋮ menu. Sessions chat v2 (PR 1, `screens/sessions.css`, `session-rows.ts`): the session's messages are unboxed text (transparent, no radius; 15/23 px on a phone, M3 fidelity B) under an initials avatar (22 px from 900 px with the text 34 px in; none on a phone, where replies run full width, Apple v2 screen 13) and `Name · HH:MM` once per group (the operator transcript calls you *You*, visually hidden, and the session *Operator* with the identity avatar, the design's orange gradient since Apple v2); your own messages, and a parent brief in a worker view, are right-hand `--session-you` bubbles (the `--acc` blue with white ink since Apple v2), a 19 px pill (80% at 16/21 on a phone, 76% at 14/20 from 900 px; Apple v2) with their time below; the transcript is a 720 px centred column (32 px sides, Apple v2 `.col`; 14 px on a phone, M3) with 670 px cards on desktop; markdown tables are full width with hairline rows; a browser-local 11 px day stamp with no fill (`Wed, Oct 15`, year only outside the current one) opens each new calendar day in source order, splitting a tool run and a bubble group, and an unparseable time opens none; a collapsed run of tool calls is one 24 px `≡ N steps · detail ▸` pill (unfilled until opened, Apple v2 `.steps`), a project chip an 18 px tag, and its open run is an unboxed inline rail (a 2 px left rule, 12 px inset) listing one 28 px row per step whose name column fits names up to 120 px (`cp_integrate`, `fetch_content`), a longer one ellipsized with the full name in its title. **Chats** (PR 3): the *Operator* row has the identity avatar and, on the latest file of the Full transcript, the newest loaded message as a two-line preview with its time (`You: ` for yours); on an older file it reads *Historical transcript*, and on Decisions or another tier it keeps the model line. *Fleet · N live* (held-idle counts as live) holds CP parent (`recent activity` / `no recent activity`: transcript mtime, not process health) with the workers nested under it, each with its run phase or `no run status` and its last recorded time. The first message keeps scroll padding so its header is never clipped. The cp-bridge appends each `PI_SESSION_FILE` it
+compaction markers, timestamps). A bridge notice is one line, `bridge <verb> <job> · <receipt>` (`wake` reads `woke`; underscores in a receipt become spaces), and a body of more than one line stays in a collapsed disclosure. A say line in this transcript that starts `[<project>] ` drops that prefix when `<project>` is a directory under `projects/`; the name shows as a chip, and any other bracket stays in the text. The session file picker labels each file with its date and time, marks the newest `current`, and puts the file id on the option title. From 900px the Sessions screen is two flush columns (**Combine**, M3 fidelity slice A): one full-height 248 px column (hairline included) holding the shared sidebar head (Search ⌘K, the Operator row and nav), then *Chats* (no second Operator row), and the status foot at its end (Full match shell, below), and a transcript that fills the rest edge to edge (Chats, below). Sessions claims the rail through `ShellContext` (`rail`, `claimRail`), so the shell drops its separate rail only while the chat is drawn; loading and unavailable states and every other screen keep the 248 px shell rail. The *Chats* `<h1>` stays for screen readers but takes no title row; Context (340 px) and a picked job (520 px) sit beside it from 1280 px. Below 900 px the phone keeps its top bar (53 px since Full match S1), tab bar and Conversations drawer (its own chrome, below). The transcript heading is one 54px row, not sticky (Apple v2 `.tb`): name over `● state · model · driver`, a context ring reading `N% context` (the compaction share, else the window share; hidden on a phone, where the ⋯ sheet keeps it) and, on the operator's Full transcript, `Jobs ⌘J` and the Context icon (its project filter is the sidebar's Project rows) (Full match shell, below); the session picker and *Tools N* live in the page's ⋮ menu. Sessions chat v2 (PR 1, `screens/sessions.css`, `session-rows.ts`): the session's messages are unboxed text (transparent, no radius; 15/23 px on a phone, M3 fidelity B) under an initials avatar (22 px from 900 px with the text 34 px in; none on a phone, where replies run full width, Apple v2 screen 13) and `Name · HH:MM` once per group (the operator transcript calls you *You*, visually hidden, and the session *Operator* with the identity avatar, the design's orange gradient since Apple v2); your own messages, and a parent brief in a worker view, are right-hand `--session-you` bubbles (the `--acc` blue with white ink since Apple v2), a 19 px pill (80% at 16/21 on a phone, 76% at 14/20 from 900 px; Apple v2) with their time below; the transcript is a 720 px centred column (32 px sides, Apple v2 `.col`; 14 px on a phone, M3) with 670 px cards on desktop; markdown tables are full width with hairline rows; a browser-local 11 px day stamp with no fill (`Wed, Oct 15`, year only outside the current one) opens each new calendar day in source order, splitting a tool run and a bubble group, and an unparseable time opens none; a collapsed run of tool calls is one 24 px `≡ N steps · detail ▸` pill (unfilled until opened, Apple v2 `.steps`), a project chip an 18 px tag, and its open run is an unboxed inline rail (a 2 px left rule, 12 px inset) listing one 28 px row per step whose name column fits names up to 120 px (`cp_integrate`, `fetch_content`), a longer one ellipsized with the full name in its title. **Chats** (PR 3): the *Operator* row has the identity avatar and, on the latest file of the Full transcript, the newest loaded message as a two-line preview with its time (`You: ` for yours); on an older file it reads *Historical transcript*, and on Decisions or another tier it keeps the model line. *Fleet · N live* (held-idle counts as live) holds CP parent (`recent activity` / `no recent activity`: transcript mtime, not process health) with the workers nested under it, each with its run phase or `no run status` and its last recorded time. The first message keeps scroll padding so its header is never clipped. The cp-bridge appends each `PI_SESSION_FILE` it
 runs under to `state/sessions/operator-sessions.jsonl` on `cp_parent start`,
 `cp_parent send` and (with dashboard control on) `session_start`, so a relaunch is a new file and the older ones stay
 selectable, newest first. Read-only: a recorded file that is missing or is not a
@@ -159,7 +162,7 @@ than importing `src/main-ci.ts`; workers live / slots summed from active grants'
 `dispatch_parallelism`; quota tightness only once a quota was observed), one line with the
 watchdog's last run (Start session beside it while the operator is offline, Restart session while it runs; one flat strip with this line at its end from 900px up, a 2×2 tile grid on a phone), Blocked & failed (dependency blocks plus every
 `failed` fleet job with its failure headline in 80 chars; hidden when empty), In flight (one line
-per job: the columns Job, Title, Wall clock, Context, Review, CI, Model and Cost, each clock and context a value over a 2px bar, with the hint "held = waiting on CI or review, normal for hours"; a held row leads with the one fact that matters — CI red, CI running, review N/5, or CI green — and a project tag once more than one project has work). Paused projects are `<project> · paused` pills in the title row. A blocker names that job's in-flight phase, or "no run status" instead of waiting. Needs you, when empty, links N decided today · X for you, Y by you. Landed today rows read `#<n> ↗ merged <sha7>` plus the cost (N merged · M closed without PR, the same total as the Board's Landed today column; the heading carries the merged jobs' total cost — worker plus reviewer, as its title says — capped at five rows with "N more merged in Jobs →"). Jobs filters are All / In flight / Done today, one line. Done today is newest first, grouped by project in the order of each project's newest job (`<project> · N merged · M closed without PR`, the bare cost flush right, five rows). Columns: In flight `Job, Title, Wall clock, Context, Review, CI, Model, Cost`; Done `Job, Title, Outcome, Commit, Model, Done, Cost`. The held hint sits on the In flight header, not the toolbar. A foot row holds "Show N more from <project>" and the projects with nothing done today. Finished rows have no context chip. The shell shows one time, the data's `generated_at` in the browser's own zone: on a phone, a dot + `HH:MM` inside the header on main screens (`stale · HH:MM` / `offline · HH:MM` otherwise; the full time with zone is its title) and `HH:MM <zone>` on a subpage or job page; on a desktop, the 48px header row reads `updated HH:MM` beside ⋮. There is no second clock and no fixed overlay.
+per job: the columns Job, Title, Wall clock, Context, Review, CI, Model and Cost, each clock and context a value over a 2px bar, with the hint "held = waiting on CI or review, normal for hours"; a held row leads with the one fact that matters — CI red, CI running, review N/5, or CI green — and a project tag once more than one project has work). Paused projects are `<project> · paused` pills in the title row. A blocker names that job's in-flight phase, or "no run status" instead of waiting. Needs you, when empty, links N decided today · X for you, Y by you. Landed today rows read `#<n> ↗ merged <sha7>` plus the cost (N merged · M closed without PR, the same total as the Board's Landed today column; the heading carries the merged jobs' total cost — worker plus reviewer, as its title says — capped at five rows with "N more merged in Jobs →"). Jobs (Apple v2 screens 05/17) is a 780 px column of grouped lists: Running (`N of M slots` from `/api/overview`'s active grants), Held, With the team, Queued, Done today (newest first, the cost sum on its head) and Failed today; each row is a status glyph, the title, `project · reason or outcome or id`, the status word with its time and a chevron (no chevron, 60 px rows on a phone). Open questions show an Answer callout to `#sessions`, and a queued job one names reads Needs answer. List | Board | Map, the project select, Search jobs (title, id or project) and History sit in one toolbar. CI, review, role, model, cost and context live on Job detail only. The shell shows one time, the data's `generated_at` in the browser's own zone: on a phone, a dot + `HH:MM` inside the header on main screens (`stale · HH:MM` / `offline · HH:MM` otherwise; the full time with zone is its title) and `HH:MM <zone>` on a subpage or job page; on a desktop, the 48px header row reads `updated HH:MM` beside ⋮. There is no second clock and no fixed overlay.
 
 **Lined up** (#323), between In flight and Landed today, is the parent's last `cp_next` answer as `state/next-snapshot.json` (`schema_version: 2`) holds it — the viewer never runs `cp_next`. Rows are ready jobs with their grant's verdict and reason (`dispatch`, `wait`, `paused`, …), blocked jobs, spawn-queued jobs and ready jobs no grant covers; every row opens its job. The heading always says `snapshot from HH:MM, <age>`. "Nothing queued since HH:MM" appears only when every source was read and nothing was lined up; a source that was not read, or a draining parent, is shown instead as a short muted `not read` note with the full reason as its tooltip. With no snapshot, or an older-version one (external rows) that the next `cp_next` rewrites, the card reads "Refreshes on next scheduling pass"; a malformed snapshot reads as unavailable. Neither is ever nothing queued.
 
@@ -308,11 +311,12 @@ shows the observation date/time and source job, not a current gateway claim.
 
 ## Web Push
 
-More → **Notifications** turns Web Push on or off for this device; a push opens
+More → **Notifications** has a switch (`role="switch"`, Apple v2 `.sw`) that turns Web Push on or off for this
+device, and once on a **Send** row for one test push; a push opens
 Awaiting you. The parent sends (docs/contracts.md §Web Push); the viewer only
 stores subscriptions and serves the worker. The control states exactly why it
-cannot offer Turn on: needs the HTTPS address (with a link), add to Home Screen
-first (iPhone/iPad: Share → Add to Home Screen; Turn on appears only when
+cannot offer the switch: needs the HTTPS address (with a link), add to Home Screen
+first (iPhone/iPad: Share → Add to Home Screen; the switch appears only when
 `navigator.standalone` or `display-mode: standalone`), no Web Push in this
 browser, not set up on this home, or blocked in browser settings. It also shows
 the device count and pushes undelivered in the last 24 h from `/api/push`.
@@ -440,7 +444,7 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
   `@name` chip each (`components/TranscriptSkills.tsx`, `SessionEntry.skills`, reusing `.session-files`). Job detail
   shows a **Skills** fact (`ViewerJob.skills` from the fleet record, "none" when absent) as one wrapping `<code>` line.
 - **Mobile layout** (below 900 px, every Sessions view; chat v2 PR 5): the global header and the bottom nav give way
-  to one 48 px top bar — a 44 px back to Overview, the 28 px avatar, the name over an 11 px line (the state dot, then
+  to one 48 px top bar — a 44 px back to the Sessions list, the 28 px avatar, the name over an 11 px line (the state dot, then
   the state text, then the ctx %), the live dot and a 44 px ⊙ (with the attention dot). ⊙ opens the **Session menu**
   as a bottom sheet (below). The session streams and Search live in the Conversations drawer. Escape or a tap outside
   closes it, Escape returns focus to ⊙. The composer is one row — attach, the 46 px auto-growing 16 px field, ⋯ steer/abort while busy, round
@@ -458,6 +462,14 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
   Versions as its second page. Versions shows a card per outdated page or stale process, Running now, and
   Deployed/Upstream/Updater. Orange (attention, Stale/Outdated, the dot) and red (Restart clean) follow the design.
   `--stage apple-v2-menu` captures all four screens.
+- **Phone Sessions list** (Apple v2 screen 15, cp-design-pr10-phone-list-0ztg): below 900 px `#sessions?list=1`
+  (`withList`: the top bar's back over the chat's own hash, view and selection kept) shows `components/SessionsList.tsx` in place of
+  the chat panel, with the tab bar back: a large "Sessions" title and search, the Operator card (open-ask count and
+  badge, else the preview; from the Operator chat it returns to that chat), "Show messages from" (All projects and each project; a pick keeps the list and checks the
+  row), and the Fleet ("N running": the parent, then each in-flight worker by its job title, id and recorded elapsed).
+  `list` is view-only: `screenDataUrl` and the screen's key drop it, so the chat never refetches or remounts. From
+  900 px it is ignored; the Conversations drawer stays. `--stage apple-v2-phone-list` measures it
+  (`tests/e2e/viewer-apple-v2-phone-list.test.ts`, local only).
 - **Question dock** (Apple v2, cp-design-pr4-dock-nkl2; reverses "No inline decisions panel",
   cp-dashboard-no-inline-decisions-58on): the open asks sit in one dock above the composer (`QuestionDock.tsx`, below);
   the transcript still carries no option chips (cp-dashboard-no-ask-chips-lkq9) and Context no longer lists asks.
@@ -683,7 +695,7 @@ Playwright entirely. Search now uses those same icons; no icon package was added
 Palette literals live only in `styles/tokens.css`; `tests/viewer-palette.test.ts`
 has an independently evidenced fixed palette and rejects functional-color and
 inline-style bypasses. All type sizes are fixed; letter spacing is zero.
-Phone is below 900px; desktop has a 208px sidebar (Chat: the 261px combined column). Native selects take the system sans family (`shell.css`), sizes unchanged. Dense job tracks scroll inside
+Phone is below 900px; desktop has a 248px sidebar on every page (Chat: the combined column). Native selects take the system sans family (`shell.css`), sizes unchanged. Dense job tracks scroll inside
 the table, not the page. More remains a centered max-width 390px column. At
 900px and up Jobs is a column table (job, title, phase, model, CI, cost, time;
 model and time fold into the detail line below 1200px), Job detail splits into
@@ -713,7 +725,7 @@ light-preference and dark-preference captures and `manifest.json`; `pr1` adds an
 notice opened alone, tools shown, and a done job's Transcript tab reached through the card's link. From `pr2` on, an
 open card fails the run if a `cp_integrate` or `fetch_content` name is clipped, or if its summaries start at more than
 one x. `pr3` adds Chats with an empty Fleet. `pr4` adds an open ask (one bubble and no option chips in the chat,
-history, offline). `m3-shell` fails unless Chat is one 261 px column at 1440 (Context open) and 900 px, the phone layout at 899 and 390 px, More and Stats keep the 208 px rail, and a Stats select computes the body's family. `m3-fidelity-transcript` (1440×1000 and 390×844, a run closed and open) fails unless a reply computes transparent with no radius or padding, the own bubble `#0a84ff`/`#ffffff` at a 19 px radius, an open run a transparent 2 px rail with 28 px rows, and the queued, failed and open-ask boxes keep their surface and borders. `m3-fidelity-surfaces` fails unless a real click on a reply's "Open job transcript →" keeps `.sessions` and the hash and opens `.job-detail-embedded` on Transcript (a 521 px pane at 1440, full screen at 390), the desktop Jobs drawer is 860 px of `rgb(40, 40, 43)`, the phone Jobs and Context sheets start at y96, and the Conversations drawer is 317 px. `m3-fidelity-composer` (1440×1000 and 390×844) fails unless the composer box spans the transcript column's content edges (656 px with 14/12/10/16 padding at 1440), the reply avatar is 22 px with text 34 px in at 1440 (none on a phone, text full width), the `/` menu starts at the box's edge on `rgb(49, 49, 53)` with 6 px padding (534 px at 1440), and the open-ask card computes `rgb(40, 40, 43)`. `m3-jobs` adds the operator chat's Jobs drawer (Ctrl/Cmd+J, desktop and the phone sheet) and a
+history, offline). `m3-shell` fails unless Chat is one 248 px column at 1440 (Context open) and 900 px, the phone layout at 899 and 390 px, More and Stats keep the 248 px rail, and a Stats select computes the body's family. `m3-fidelity-transcript` (1440×1000 and 390×844, a run closed and open) fails unless a reply computes transparent with no radius or padding, the own bubble `#0a84ff`/`#ffffff` at a 19 px radius, an open run a transparent 2 px rail with 28 px rows, and the queued, failed and open-ask boxes keep their surface and borders. `m3-fidelity-surfaces` fails unless a real click on a reply's "Open job transcript →" keeps `.sessions` and the hash and opens `.job-detail-embedded` on Transcript (a 521 px pane at 1440, full screen at 390), the desktop Jobs drawer is 860 px of `rgb(40, 40, 43)`, the phone Jobs and Context sheets start at y96, and the Conversations drawer is 317 px. `m3-fidelity-composer` (1440×1000 and 390×844) fails unless the composer box spans the transcript column's content edges (656 px with 14/12/10/16 padding at 1440), the reply avatar is 22 px with text 34 px in at 1440 (none on a phone, text full width), the `/` menu starts at the box's edge on `rgb(49, 49, 53)` with 6 px padding (534 px at 1440), and the open-ask card computes `rgb(40, 40, 43)`. `m3-jobs` adds the operator chat's Jobs drawer (Ctrl/Cmd+J, desktop and the phone sheet) and a
 picked job beside the chat at 1440 px, over it at 900 px and full screen at 390 px, failing on sideways scroll.
 `apple-v2-tokens` captures the chat at 1440×900 and 390×844, dark and light, and records the body's computed background,
 text and font and the own bubble's colors; `tests/e2e/viewer-apple-v2-tokens.test.ts` runs it locally (skipped on CI and
@@ -724,6 +736,14 @@ without Chrome) and fails unless they are the design's `#1c1c1e`/`#ffffff` windo
 (none on a phone), 11 px stamp, 18 px tag, 24 px steps pill, `From dashboard` label, grouped 12 px ask rows, amber
 `Waiting for you` only while open, `Answered` pills, `Nothing needs you` only with none open, the 54 px bar's
 `Idle · model · driver` and the context ring match design screens 01, 02 and 13, with no POST and no sideways scroll.
+`apple-v2-more` captures More at 1440×900 and 390×844, dark and light, with push on (the browser's push service is
+the one fake), plus a long push error; `tests/e2e/viewer-apple-v2-more.test.ts` runs it locally and fails unless the
+grouped lists, tiles, switch, `Send` and `Updated` match design screens 06 and 18, with no POST and no sideways scroll.
+`apple-v2-working` captures a busy turn after your message (three recorded steps, a running tool, a streaming reply) at
+1440×900 and 390×844, steps closed and open; `tests/e2e/viewer-apple-v2-working.test.ts` runs it locally and fails
+unless the block's 22 px avatar (none on a phone), 24/26 px line at 14/16 px, 14/16 px spinner, reply line, turn clock,
+`4 steps so far` and the 40/70 px rail with a spinning current step match design screens 11, 12 and 22, the composer
+has no working line of its own, the turn's steps show in no transcript pill, and nothing POSTs or scrolls sideways.
 `reports-cards` captures Reports at 1440×1000, 1000×800 and 390×844 and Jobs at 1440×1000 (dark) and records each card's
 title, card and date rects; `tests/e2e/viewer-reports-card-titles.test.ts` runs it and fails unless every title stays
 inside its card, at most two lines, apart from its date, with no sideways scroll and Jobs rows at 40/36 px. Report cards
@@ -802,22 +822,25 @@ with pi's trailing `[Showing lines A-B of N …]` notice reads "Read lines A–B
 `tests/e2e/viewer-full-match-diff.test.ts` and `--stage full-match-diff` pin it; the captures are under
 `docs/tui-verification/full-match-diff/`.
 
-**Full match S5 (status footer).** At 900 px and wider the operator chat ends in a 37 px footer
-(`WorkspaceStatus.tsx`, frames 1 and 2) that the Jobs drawer, the job pane and Context stop above. Left: each
-provider's name, a neutral 64 px bar and `N% 5h · M% wk` from the newest recorded routing observation (utilization
-used, not remaining; an unreported 5h window reads "— 5h" and draws no bar), then "observed <age> ago", titled as
-recorded at routing, not a live feed; none recorded reads "quota not recorded". Right: "today" with the worker and
-reviewer spend of jobs finished in the browser's local calendar day, `N working · M done`, and "viewer connected"
-(also connecting, reconnecting or offline): the event stream proves this viewer's link, not cp-daemon's, so the label
-never names it. A phone has no footer and asks for nothing. The footer reads `GET
+**Full match S5 (status footer).** At 900 px and wider every page's sidebar ends in the 11 px status foot
+(`WorkspaceStatus.tsx`, Apple v2 `.sfoot`; the old 37 px chat-wide row is gone, so the Jobs drawer, the job pane and
+Context run full height). Line one: the Claude and Codex items, then "viewer connected" (also connecting, reconnecting
+or offline): the event stream proves this viewer's link, not cp-daemon's, so the label never names it. Line two: the
+worker and reviewer spend of jobs finished in the browser's local calendar day, "today · M done"; the working count is
+Jobs' "N running" in the nav. Line three, only when recorded: each provider's name, a neutral 40 px bar and
+`N% 5h · M% wk` from the newest routing observation (utilization used, not remaining; an unreported 5h window reads
+"— 5h" and draws no bar), then "observed <age> ago", titled as recorded at routing, not a live feed. A phone has no
+footer and asks for nothing. The footer reads `GET
 /api/workspace/status?from=&to=&tz=<IANA zone>` (read-only; `from`/`to` are UTC instants spanning exactly one local
 day in `tz`, else 400 `{error}`), built in `src/viewer/workspace-status.ts` from the overview's quota and worker counts
 and the Stats custom range; the footer also shows the separate Claude and Codex items from `src/viewer/native-quota.ts`
 while their switches are on. It re-reads on each `overview` stream refresh; a 60 s tick only re-renders the age, and
 refetches only when the local day changes (a new range URL). `--stage full-match-status`
-fails unless the footer is 37 px, the drawer, pane and Context end at its top, a stale observation shows "— 5h" with
-no bar, and nothing overflows at 1440, 1100, 900 and 390 px; the committed captures are `desktop`, `desktop-log`,
-`stale` and `footer` `.png` under `docs/tui-verification/full-match-status/`.
+fails unless the foot sits at the sidebar's bottom, the drawer, pane and Context run full height, a stale observation
+shows "— 5h" with no bar, and nothing overflows at 1440, 1100, 900 and 390 px; the committed captures under
+`docs/tui-verification/full-match-status/` predate the Apple v2 shell. `--stage apple-v2-shell`
+(`tests/e2e/viewer-apple-v2-shell.test.ts`) pins the 248 px rail with no brand, 28 px search and nav rows, 26 px group
+headers, the 18 px badge on Operator, the two foot lines and the phone tab bar's badge on Chat.
 
 **Full match S4 (embedded job pane).** The chat's job pane (`WorkspaceLog.tsx`, frames 2 and 8) heads with the job's
 title, id and phase (a neutral pill). At 900 px and wider the tab row is report.md, Files, Diff and Details, with
@@ -872,12 +895,14 @@ sends, Enter adds a line; Escape, the backdrop and Cancel confirm before droppin
 re-enables the dock and the modal reopens with the text. The stage's
 `other-answer` captures (1440 and 390 px) fail unless the modal is centered at 720 and 390 px.
 
-**Full match shell (Design full match S1).** Every desktop page shares one sidebar head (`ShellContext.rail`: `head`,
-`status`): the brand, the Search field (⌘K) and the labelled Chat/Jobs/More nav with the awaiting count on More. Chat's
-261 px column puts the Chats (Operator, project rows, Fleet) below that head and the live status at the end; it has no
+**Full match shell (Design full match S1, Apple v2 `.sb`).** Every desktop page shares one 248 px sidebar
+(`ShellContext.rail`: `head`, `nav`, `status`): the 28 px Search field (⌘K, no brand), the Operator row and the 28 px
+Overview/Decisions/Jobs/More rows, then (off Chat) the Projects and Fleet group headers — Fleet expands to the in-flight
+jobs from `/api/overview`, read only on expand — and the status foot. Chat's column puts the Chats (project rows, Fleet)
+below that head and the status foot at the end; it has no
 icon nav at the foot (cp-unify-sidebar). The phone's Conversations drawer (`ShellContext.drawer`: `head`, `nav`) keeps
 the brand with a search icon on top (design `.cvh`) and Chat/Jobs/More as icons at its foot (design `.inav`), each link
-keeping its href, label (visually hidden, also its title) and the awaiting count on More.
+keeping its href, label (visually hidden, also its title) and the awaiting count on Chat.
 Context sits alone at the end of the Full transcript heading's one 48 px row (its project filter moved to the sidebar's
 Project rows with cp-2tf2), and Context is an icon toggle with the ask count. On a phone the top bar is 53 px and the heading becomes a 45 px live/ask strip (a
 neutral run ring, *N working · first id* counting only a recorded `working` run, *none working* when there is none, then
@@ -993,13 +1018,19 @@ The conversation header (chat v2) shows the avatar, the name and one state line 
 transcript reads `GET /api/operator/control` (`busy` true/false is Working/Idle; a queued bubble adds `Working · cp_parent send · 0:42
 · lands after this turn` — a missing `busy` is "Status unknown",
 an unreadable status says so, an older file is "Historical transcript"), then the session's recorded model and ctx;
-While busy, one muted line directly above the composer field shows three animated dots, `Using <tool>: <action>` from
-the status `activity` (`Working` between tools) and its elapsed `9s` or `1m 5s`, ticking on its own; the header keeps
-only the Working dot and word.
-the parent and workers keep their recorded phase. The Operator transcript shows the session's `reply` as a provisional
-Operator bubble, pushed as `event: reply` on its `/api/stream`. It re-reads `/api/operator/control` every second only
+While busy, the Operator transcript ends in one working block (Apple v2 screens 11, 12, 22;
+`components/WorkingBlock.tsx`): the OP avatar (none on a phone), a spinner, `Working…` and the turn clock (`42s`,
+`1m 5s`, ticking on its own), then the last line of the session's streaming `reply` or, with none, `Using <tool>:
+<action>` from the status `activity`, and `N steps so far ›`. That toggle opens this turn's steps as a 2 px rail of
+time, tool and summary, the running `activity` last with a spinner. The turn and its clock start at the later of your last
+message and the status `turn_since` (the bridge's stamp of this busy turn's start; with neither, `reply.since`, then
+`activity.since`), so a turn after earlier turns never spans them, and its steps are the tool entries after that start
+(design gap G-N4), shown in the block only. The composer's own working line shows only where the block does not (a historical
+file), and the header keeps only the Working dot and word;
+the parent and workers keep their recorded phase. The streaming `reply` is pushed as `event: reply` on the page's
+`/api/stream`. It re-reads `/api/operator/control` every second only
 while no reply frame has arrived on an open stream (a quick tunnel, a lost stream, an older bridge), and once after
-each cleared reply. The bubble goes once the recorded reply carries the same text or the session is idle. The file
+each cleared reply. The reply line goes once the recorded reply carries the same text, and the block once the session is idle. The file
 picker and *Tool calls N* sit in the ⊙ Session menu. The composer is
 one rounded box at 900 px and up: the field over the paperclip (disabled, its title saying why, while the session
 takes no attachments), `Options ▾` (the session file) and the round send; below 900 px one row. The chat offers no

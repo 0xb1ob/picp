@@ -102,6 +102,8 @@ export interface ControlStatusResponse {
  activity?: {tool: string; action?: string; since: string};
  /** Running, non-`?sends=0` reads only: the busy operator's assistant text so far (last 16,000 chars) and since when. */
  reply?: {text: string; since: string};
+ /** Running and busy only: when the current turn started (first pi `agent_start` since the last settle). */
+ turn_since?: string;
  /** Running only: how a busy-time Enter goes (data/operator.json `busy_delivery`); an older bridge omits it (queue). */
  busy_delivery?: "steer" | "queue";
 }

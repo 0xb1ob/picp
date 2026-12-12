@@ -336,7 +336,7 @@ export default function (pi: ExtensionAPI): void {
 	// Channel gateway: per settled turn, the dc- ids it consumed and what it produced (src/operator-turn-binding.ts).
 	const turnBinding = new OperatorTurnBinding();
 	// mz0: relays raised during the operator's own turn wait for it to settle, then go out as one message.
-	pi.on("agent_start", async (_event, ctx) => { sessionCtx = ctx ?? sessionCtx; consumer.started(); });
+	pi.on("agent_start", async (_event, ctx) => { sessionCtx = ctx ?? sessionCtx; consumer.started(); control?.turnStarted(); });
 	pi.on("tool_execution_start", async (event) => { control?.toolStarted(event); });
 	pi.on("tool_execution_end", async (event) => { control?.toolEnded(event.toolCallId); askGuard.toolEnded(event as never); guarded("turn binding", () => turnBinding.toolEnded(event as never)); });
 	pi.on("agent_end", async (event) => { guarded("turn binding", () => turnBinding.agentEnd((event as { messages?: unknown }).messages)); });

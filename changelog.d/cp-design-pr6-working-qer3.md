@@ -1,0 +1,1 @@
+- Viewer (Apple v2 PR6): a busy operator turn ends the chat in one working block — spinner, `Working…` with the turn clock, the streaming reply's last line and `N steps so far`, which opens this turn's steps with the running tool spinning — replacing the line above the composer and the provisional reply bubble.

@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -69,24 +69,35 @@ async function viewer(t: TestContext, prepare: ((s: Seed, home: string) => void)
 	const clockFile = join(home.path, "clock-offset-ms");
 	const clock = (shift = 0) => writeFileSync(clockFile, String(live ? shift : NOON + shift - Date.now()));
 	clock();
-	const port = await freePort();
-	const view: ChildProcess = spawn(join(REPO_ROOT, "bin/cp-view"), ["--home", home.path, "--host", "127.0.0.1", "--port", String(port)], {
-		env: { PATH: process.env.PATH ?? "", HOME: home.path, CP_HOME: home.path, TZ: "UTC", CP_TEST_CLOCK_FILE: clockFile, NODE_OPTIONS: `--import ${CLOCK}`, ...env },
-		stdio: ["ignore", "pipe", "pipe"],
-	});
-	let output = "";
-	view.stdout!.on("data", (chunk) => (output += chunk));
-	view.stderr!.on("data", (chunk) => (output += chunk));
-	const exited = new Promise<void>((done) => view.once("exit", () => done()));
+	const views: Array<{ view: ChildProcess; exited: Promise<void> }> = [];
 	t.after(async () => {
-		if (view.exitCode === null) view.kill("SIGTERM");
-		await exited;
+		for (const { view } of views) if (view.exitCode === null && view.signalCode === null) view.kill("SIGTERM");
+		await Promise.all(views.map((v) => v.exited));
 		home.cleanup();
 	});
-	const base = `http://127.0.0.1:${port}`;
-	for (const end = Date.now() + 60_000; ; await new Promise((done) => setTimeout(done, 100))) {
-		if ((await http(`${base}/healthz`).then((r) => r.status, () => 0)) === 200) break;
-		if (Date.now() > end) throw new Error(`cp-view never answered on ${port}\n${output}`);
+	let base = "";
+	for (let attempt = 1; !base; attempt++) {
+		const port = await freePort();
+		const view: ChildProcess = spawn(join(REPO_ROOT, "bin/cp-view"), ["--home", home.path, "--host", "127.0.0.1", "--port", String(port)], {
+			env: { PATH: process.env.PATH ?? "", HOME: home.path, CP_HOME: home.path, TZ: "UTC", CP_TEST_CLOCK_FILE: clockFile, NODE_OPTIONS: `--import ${CLOCK}`, ...env },
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+		let output = "";
+		view.stdout!.on("data", (chunk) => (output += chunk));
+		view.stderr!.on("data", (chunk) => (output += chunk));
+		views.push({ view, exited: new Promise<void>((done) => view.once("exit", () => done())) });
+		// Another server can take the freed port first (as in tests/harness/dashboard.ts): only this home's identity
+		// counts, and our EADDRINUSE exit retries on a new port.
+		const ours = () => http(`http://127.0.0.1:${port}/api/identity`, { signal: AbortSignal.timeout(5_000) }).then((r) => r.json() as Promise<{ home?: string }>)
+			.then((b) => { try { return !!b.home && realpathSync(b.home) === realpathSync(home.path); } catch { return false; } }, () => false);
+		for (const end = Date.now() + 60_000; ; await new Promise((done) => setTimeout(done, 100))) {
+			if (view.exitCode !== null || view.signalCode !== null) {
+				if (attempt < 3) break;
+				throw new Error(`cp-view exited before serving, ${attempt} ports tried\n${output}`);
+			}
+			if (await ours()) { base = `http://127.0.0.1:${port}`; break; }
+			if (Date.now() > end) throw new Error(`cp-view never answered on ${port}\n${output}`);
+		}
 	}
 	const get = (path: string, init?: RequestInit) => http(`${base}${path}`, init);
 	const json = async <T>(path: string): Promise<T> => {
@@ -691,17 +702,21 @@ test("P18-jobs-ui: the served Jobs, Job detail, Board and Overview tabs show not
 	const note = (await view.get("/api/jobs").then((r) => JSON.parse(r.text) as JobsResponse)).jobs.find((j) => j.id === "cp-recorded")!.note;
 
 	const jobs = await view.open("#jobs");
-	await jobs.find(".job-ci-red");
+	await jobs.find('a.jobs-li[data-job="cp-recorded"]');
 	assert.doesNotMatch(jobs.root.innerHTML, /md-original|md-revoked|github\.com/, "the routing and mandate line left the list rows");
 	assert.match(jobs.text(), /Final-fix approval open/);
 	assert.deepEqual(jobs.$$(".job-note").map((el) => el.getAttribute("title")), ["blocked by cp-idle", note]);
-	for (const color of ["red", "green", "running"]) assert.match(jobs.$(`.job-ci-${color} > .job-ci-dot`)?.parentElement?.textContent ?? `no ${color} glyph`, new RegExp(`CI ${color}`));
-	assert.equal(jobs.$$(".job-pr").length, 0);
-	assert.match(jobs.text(), /With the team · 2/);
-	assert.match(jobs.text(), /In flight · \d/);
+	assert.equal(jobs.$$(".job-ci, .job-pr").length, 0, "CI and PR left the list for Job detail");
+	assert.equal(jobs.$$('section[aria-label="With the team"] a.jobs-li').length, 2);
+	assert.ok(jobs.$$('section[aria-label="Running"] a.jobs-li').length > 0);
+	// The CI glyph moved from the list to Job detail: red, green and running each read there.
+	for (const [id, color] of [["cp-run", "green"], ["cp-legacy", "running"]] as const) {
+		const tab = await view.open(`#job/${id}`);
+		assert.match((await tab.find(`.job-badges .job-ci-${color} > .job-ci-dot`)).parentElement!.textContent!, new RegExp(`CI ${color}`));
+	}
 
 	const detail = await view.open("#job/cp-recorded");
-	await detail.find(".job-ci-red");
+	assert.match((await detail.find(".job-badges .job-ci-red > .job-ci-dot")).parentElement!.textContent!, /CI red/);
 	assert.match(detail.text(), /md-original/, "Job detail still names the recorded grant");
 	assert.doesNotMatch(detail.text(), /Running here/, "no merge, no running fact");
 	const running = async (id: string) => (await (await view.open(`#job/${id}`)).find(".job-fact-running dd")).textContent;
