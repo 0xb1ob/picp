@@ -99,7 +99,8 @@ export function createResource<T>(url: string, streamUrl: string, deps: Dependen
    }
   }
  };
- const open = () => { connected = true; clearTimeout(freshness); state.status = state.data ? "stale" : "connecting"; publish(); void refresh(); };
+ // A `joined` open (live-stream.ts) was subscribed before this mount's own read began: that read misses nothing.
+ const open = (event?: Event) => { connected = true; clearTimeout(freshness); state.status = state.data ? "stale" : "connecting"; publish(); if (!request || !(event as {joined?: boolean} | undefined)?.joined) void refresh(); };
  const update = () => { void refresh(); };
  const error = () => { connected = false; clearTimeout(freshness); state.status = state.data ? "stale" : "offline"; publish(); };
  const disconnect = () => {

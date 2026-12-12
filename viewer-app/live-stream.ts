@@ -6,12 +6,15 @@ import type { Stream } from "./resource.ts";
 
 export const BACKOFF_MS = [1000, 2000, 4000, 8000, 16000, 30000] as const;
 const REOPEN_MS = 100;
+/** The server's opening frame follows its headers at once; only a frame this soon after "open" is that one. */
+const OPEN_FRAME_MS = 1000;
 const CLOSED = 2, OPEN = 1;
 
 type Subscriber = { views: readonly string[]; target: EventTarget };
 const subscribers = new Set<Subscriber>();
-let source: EventSource | null = null, key = "", attempt = 0;
-let reopen: ReturnType<typeof setTimeout> | undefined;
+let source: EventSource | null = null, key = "", attempt = 0, opening = 0;
+let reopen: ReturnType<typeof setTimeout> | undefined, closing: ReturnType<typeof setTimeout> | undefined;
+const wantedViews = () => [...new Set([...key.split(",").filter(Boolean), ...[...subscribers].flatMap((s) => s.views)])].sort();
 
 /** The views a resource's legacy stream URL names (`?view=a` or `?views=a,b`); none for a URL that names none. */
 function viewsOf(streamUrl: string): string[] {
@@ -27,6 +30,10 @@ const fire = (type: string, only?: ReadonlySet<string>, data?: string) => {
 };
 
 function onRefresh(event: Event): void {
+	// The server's first frame after an open names every view; each subscriber's "open" already re-reads.
+	const first = Date.now() - opening < OPEN_FRAME_MS;
+	opening = 0;
+	if (first) return;
 	let named: ReadonlySet<string> | undefined;
 	try {
 		const views = (JSON.parse(String((event as MessageEvent).data)) as { views?: unknown }).views;
@@ -35,7 +42,7 @@ function onRefresh(event: Event): void {
 	fire("refresh", named);
 }
 const onReply = (event: Event) => fire("reply", undefined, String((event as MessageEvent).data));
-const onOpen = () => { attempt = 0; fire("open"); };
+const onOpen = () => { attempt = 0; opening = Date.now(); fire("open"); };
 function onError(): void {
 	fire("error");
 	// A CONNECTING source is the browser's own retry; a CLOSED one (a non-200 from a proxy mid-restart) never retries.
@@ -48,7 +55,7 @@ function close(): void {
 	source?.removeEventListener("reply", onReply);
 	source?.removeEventListener("error", onError);
 	source?.close();
-	source = null; key = "";
+	source = null; key = ""; opening = 0;
 }
 
 function schedule(ms: number): void {
@@ -58,7 +65,7 @@ function schedule(ms: number): void {
 
 function connect(): void {
 	reopen = undefined;
-	const views = [...new Set([...subscribers].flatMap((subscriber) => subscriber.views))].sort();
+	const views = subscribers.size ? wantedViews() : [];
 	close();
 	if (views.length === 0) return;
 	key = views.join(",");
@@ -74,13 +81,20 @@ function connect(): void {
 	source.addEventListener("error", onError);
 }
 
-/** Reopens once the subscribed view set settles, or closes the source when nobody reads it. */
+/**
+ * Reopens once a new view is subscribed; closes the source REOPEN_MS after its last reader leaves (a route change
+ * remounts its readers in that gap). Views a route left stay subscribed, so moving between routes never reconnects.
+ */
 function sync(): void {
-	if (subscribers.size === 0) { clearTimeout(reopen); reopen = undefined; attempt = 0; close(); return; }
-	const wanted = [...new Set([...subscribers].flatMap((subscriber) => subscriber.views))].sort().join(",");
-	// The first open waits only for the mounts of the same turn; a later change in the view set waits REOPEN_MS.
+	if (subscribers.size === 0) {
+		clearTimeout(reopen); reopen = undefined;
+		closing ??= setTimeout(() => { closing = undefined; attempt = 0; close(); }, REOPEN_MS);
+		return;
+	}
+	clearTimeout(closing); closing = undefined;
+	// The first open waits only for the mounts of the same turn; a new view waits REOPEN_MS.
 	if (!source && reopen === undefined) schedule(0);
-	else if (wanted !== key && source) schedule(REOPEN_MS);
+	else if (source && wantedViews().join(",") !== key) schedule(REOPEN_MS);
 }
 
 /**
@@ -91,8 +105,8 @@ export function liveStreamFor(streamUrl: string): Stream {
 	const target = new EventTarget();
 	const subscriber: Subscriber = { views: viewsOf(streamUrl), target };
 	subscribers.add(subscriber);
-	// Joining a source that is already open: say so, as a fresh EventSource would.
-	if (source?.readyState === OPEN && subscriber.views.every((view) => key.split(",").includes(view))) setTimeout(() => { if (subscribers.has(subscriber)) target.dispatchEvent(new Event("open")); }, 0);
+	// Joining a source that is already open: say so, as a fresh EventSource would; `joined`: no gap to re-read.
+	if (source?.readyState === OPEN && subscriber.views.every((view) => key.split(",").includes(view))) setTimeout(() => { if (subscribers.has(subscriber)) target.dispatchEvent(Object.assign(new Event("open"), { joined: true })); }, 0);
 	sync();
 	return Object.assign(target, { close() { if (subscribers.delete(subscriber)) sync(); } });
 }
