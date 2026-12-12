@@ -942,6 +942,16 @@ test("P17-wake-quiet: a wake turn is a Woken header dot, its relays and NO-NEWS 
 	assert.ok(!tab.$$(".session-bubble .session-body").some((b) => b.textContent?.trim() === "NO-NEWS"), "NO-NEWS hidden");
 	const desk = await openTab(t, d.port, OPERATOR, new Map(), undefined, {}, true);
 	await desk.find(".session-heading-state .session-dot-woken");
+	// The wake's streaming reply stays (no steps, no Working… line); a reply that is NO-NEWS hides again.
+	session.control.replyUpdated("[alpha] cp-wq3 **CI** red, needs you");
+	const quiet = await tab.find(".session-working", (b) => b.querySelector(".session-live-reply")?.textContent === "[alpha] cp-wq3 CI red, needs you", 10_000);
+	assert.deepEqual([quiet.querySelector(".session-working-label"), quiet.querySelector(".session-working-steps")], [null, null], "only the reply");
+	assert.ok(tab.$(".session-bar-sub .session-dot-woken"), "still Woken while it streams");
+	session.control.replyUpdated("NO-NEWS");
+	await until(() => tab.$(".session-working"), (el) => el === null, "a NO-NEWS reply never streams into the chat");
+	const css = cssRules((await d.get(/<link[^>]*href="([^"]+\.css)"/.exec((await d.get("/")).text)![1]!)).text).filter((r) => r.selector.includes(".session-dot-woken"));
+	assert.match(css.filter((r) => !r.media).map((r) => r.body).join(";"), /animation:session-woken /, "the dot pulses");
+	assert.match(css.filter((r) => /prefers-reduced-motion:\s*reduce/.test(r.media)).map((r) => r.body).join(";"), /animation:none/, "steady under reduced motion");
 	tab.click(await tab.find(".session-activity-toggle", (b) => b.getAttribute("aria-pressed") === "false"));
 	await tab.find(".session-working");
 	await tab.waitText(/WAKE-THREE/);
@@ -950,6 +960,25 @@ test("P17-wake-quiet: a wake turn is a Woken header dot, its relays and NO-NEWS 
 	busy = false;
 	session.control.settled();
 	await until(() => desk.$(".session-dot-woken"), (el) => el === null, "the indicator goes when the wake settles");
+});
+
+// Scenario: only a turn a wake started is Woken. Given a relay minutes before a busy turn and none at its start, When
+//   the chat opens, Then the full working block and Working header show. Regression: any relay after your last
+//   message, however old, used to make a later turn read as Woken and hide its block.
+test("P17-wake-stale: a relay older than the turn's start never makes it Woken", { timeout: 120_000 }, async (t) => {
+	const d = await dashboard(t);
+	const transcript = join(d.home, "operator-transcript.jsonl");
+	const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+	write(transcript, [JSON.stringify({ type: "message", timestamp: ago(600), message: { role: "user", content: [{ type: "text", text: "Check the queue" }] } }),
+		JSON.stringify({ type: "custom_message", timestamp: ago(200), customType: "cp-bridge", content: "[cp-bridge wake job=cp-old]\nOLD relay", display: true })].join("\n") + "\n");
+	write(operatorSessionsFile(join(d.stateDir, "sessions")), `${JSON.stringify({ at: AT, session_file: transcript })}\n`);
+	const session = await operatorSession(t, d.stateDir, () => false);
+	session.control.turnStarted();
+	session.control.toolStarted({ toolCallId: "call-s", toolName: "bash", args: { command: "ls" } });
+	const tab = await d.open(OPERATOR);
+	await tab.find(".session-working .session-working-label");
+	assert.equal(tab.$(".session-dot-woken"), null, "no Woken dot");
+	assert.match(tab.$(".session-bar-state")?.textContent ?? "", /^Working/);
 });
 
 // Scenario: the operator's reply as it is written
