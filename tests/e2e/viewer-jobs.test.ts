@@ -667,6 +667,9 @@ test("P18-with-team: With the team reads this cycle's approvals, the head's curr
 	ciRow("failed", b);
 	assert.deepEqual((await ci())["cp-park"], ["green", null], "a row for another head says nothing about this head");
 	assert.deepEqual((await ci())["cp-bare"], ["unreadable", "green"], "a forwarded green stays separate and never hides a denial");
+	// A refused read records no head; In flight still shows it (control P21-S12, moved here from the Overview render).
+	v.put(LAYOUT.ciWatchFile, { schema_version: 1, updated_at: at, jobs: [{ job_id: "cp-pend", announced: [], last_ci: "unreadable" }] });
+	assert.equal(pick((await v.json<OverviewResponse>("/api/overview")).in_flight, "cp-pend").ci, "unreadable", "a headless refused read is passed through");
 });
 
 test("P18-jobs-ui: the served Jobs, Job detail, Board and Overview tabs show notes, CI glyphs, grants, folds and parked PRs", { timeout: 120_000 }, async (t) => {
