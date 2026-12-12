@@ -96,7 +96,7 @@ type HeaderState = {text: string; dot: string; short?: string; since?: string | 
 /** The state line; a busy turn's clock ticks after its first word (screens 12/22: "Working · 42s · Opus 5.5"). */
 function StateText({state,short=false}: {state:HeaderState;short?:boolean}) {
  const [now,setNow]=useState(Date.now);
- useEffect(()=>{ if(!state.since) return; const timer=setInterval(()=>setNow(Date.now()),1_000); return ()=>clearInterval(timer); },[state.since]);
+ useEffect(()=>{ if(!state.since) return; setNow(Date.now()); const timer=setInterval(()=>setNow(Date.now()),1_000); return ()=>clearInterval(timer); },[state.since]);
  const text=short ? state.short ?? state.text : state.text, clock=state.since ? shortClock(state.since,now) : null;
  if (!clock) return <>{text}</>;
  const [head,...rest]=text.split(" · ");
@@ -279,7 +279,7 @@ function Notice({entry:e,clock}: {entry:SessionEntry;clock:ComponentChild}) {
 }
 /** A dashboard click on an ask: the chosen label, else null. */
 const answerOf = (e: SessionEntry): string | null => e.dashboard_id && e.ask_id && e.text.startsWith(`${e.ask_id}: `) ? e.text.slice(e.ask_id.length+2) : null;
-/** Answer pills that share one "Answered 14:12" row (design `.me.ans`): consecutive, within a group's gap, same day. */
+/** Answer pills that share one "Answered 14:12" row (design `.me.ans`): consecutive, within a group's gap of the first, same day. */
 const joinsAnswers = (a: Row, b: Row, days: Map<string,string>): boolean => a.kind === "entry" && b.kind === "entry" && answerOf(a.entry) !== null
  && answerOf(b.entry) !== null && !days.has(b.entry.id) && Date.parse(b.entry.at)-Date.parse(a.entry.at) <= GROUP_GAP_MS;
 /** A message bubble: your side a right-hand pill, time below; the session a card under avatar, name and time. */
@@ -407,7 +407,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const renderRows=(list:SessionEntry[],prev:string | null)=>{const days=dayStarts(list,prev), base=rows(list,days,order), rl=data.transcript === true && !showTools ? rollups(base,days,order,data.pr_chips ?? {}) : base, st=groupStarts(rl,days,brief,data.transcript === true);
  const node=(row:Row,first?:boolean):ComponentChild=>row.kind === "entry" && row.entry.id === brief ? <BriefCard key={row.entry.id} entry={row.entry}/> : row.kind === "entry" ? <Entry key={row.entry.id} entry={row.entry} first={first ?? st.has(row.entry.id)} you={data.selected === "you"} chat={data.transcript === true}/> : row.kind === "steps" ? <Steps key={row.key} row={row} open={showTools || openRuns.includes(row.key)} onToggle={showTools ? undefined : ()=>toggleRun(row.key)} onTranscript={toTranscript}/> : <RelayRollup key={row.key} row={row} render={r=>node(r)} onTranscript={toTranscript}/>;
  const runs:Row[][]=[];
- for (const row of rl) { const run=runs.at(-1); if (run && joinsAnswers(run.at(-1)!,row,days)) run.push(row); else runs.push([row]); }
+ for (const row of rl) { const run=runs.at(-1); if (run && joinsAnswers(run[0]!,row,days)) run.push(row); else runs.push([row]); }
  return runs.flatMap(run=>{
   const head=rowHead(run[0]!), label=days.get(head.id), answers=run[0]!.kind === "entry" && answerOf(run[0]!.entry) !== null;
   const body=run.length > 1 ? <div key={`answers-${head.id}`} class="session-answers">{run.map((row,i)=>node(row,i === 0))}</div> : node(run[0]!,answers || undefined);
