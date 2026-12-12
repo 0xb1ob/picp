@@ -358,10 +358,11 @@ test("P19-sessions-transcript-ui: the Full transcript offers a file picker, rend
 	const label = (at: string) => new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at));
 	const options = [...picker.querySelectorAll("option")].map((o) => [o.getAttribute("title"), o.textContent]);
 	assert.deepEqual(options, [["newest.jsonl", `${label("2026-09-27T08:24:05Z")} · current`], ["older.jsonl", label("2026-09-26T18:00:00Z")]], "dated labels, the file name only as a title");
-	await tab.waitText(/260000 tokens before/);
+	await tab.waitText(/260k before/);
 	assert.equal(tab.$$('a[href*="transcript="]:not([aria-label="Back to Sessions"]), .session-views').length, 0, "no view toggle; the phone back to the list is none");
 	const notices = tab.$$(".session-message.session-notice.session-system").map((n) => n.textContent ?? "");
-	assert.deepEqual(notices.map((n) => n.replace(/^\d\d:\d\d/, "")), ["bridgesendapproved", "compactionContext compacted (260000 tokens before)"], "the bridge notice and the compaction marker");
+	assert.deepEqual(notices.map((n) => n.replace(/^\d\d:\d\d/, "")), ["bridgesendapproved"], "the bridge notice");
+	assert.match(tab.$(".session-event")?.textContent ?? "", /^Context compacted · 260k before · \d\d:\d\d$/, "the compaction marker is a slim divider");
 	assert.match(tab.text(), /Tool calls1/, "the Session menu offers the hidden count");
 	assert.match(tab.text(), /1 step/, "the long tool call collapses to its one-line run");
 	assert.doesNotMatch(tab.text(), /show all|-TAIL-MARKER/, "its text and its show-all link both stay hidden until shown");
