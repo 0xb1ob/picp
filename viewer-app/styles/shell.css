@@ -116,6 +116,11 @@ h3 { font-size: 12px; font-weight: 600; color: var(--dim); }
 .shell-icon-nav .shell-nav-icon { padding: 0; }
 .shell-sidebar-nav.shell-icon-nav .shell-count { top: -6px; left: auto; right: -8px; }
 .shell-icon-nav .shell-nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.overview-error { color: var(--secondary); font-size: 13px; }
+progress { appearance: none; display: block; border: 0; height: 3px; width: 100%; border-radius: 2px; overflow: hidden; background: var(--border); color: var(--secondary); }
+progress::-webkit-progress-bar { background: var(--border); }
+progress::-webkit-progress-value { background: var(--secondary); }
+progress::-moz-progress-bar { background: var(--secondary); }
 @media (min-width: 900px) {
  .shell { flex-direction: row; }
  .shell-header, .shell-tabs { display: none; }

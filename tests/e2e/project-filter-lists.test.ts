@@ -83,7 +83,7 @@ test("M1-lists-api: reports carry M2 project/source with a legacy fallback; deci
 	assert.deepEqual([overview.shipped_today.map((j) => [j.id, j.project]), overview.blocked.items.map((j) => [j.id, j.project])], [[["cp-merged", "picp"]], [["cp-wait", "atlas"]]]);
 });
 
-test("M1-lists-reports-decisions: Reports and Decisions narrow their lists and counts; Handoffs keeps its own filter", { timeout: 120_000 }, async (t) => {
+test("M1-lists-reports-decisions: Reports narrows its lists and counts; Handoffs keeps its own filter", { timeout: 120_000 }, async (t) => {
 	const d = await start(t);
 	const tab = await d.open("#reports?project=picp");
 	await tab.waitText(/Board legacy-pa/);
@@ -109,42 +109,10 @@ test("M1-lists-reports-decisions: Reports and Decisions narrow their lists and c
 	await until(() => reads(tab, "/api/handoffs"), (r) => r.includes("/api/handoffs?project=picp"), "Handoffs reads its own project filter");
 	assert.equal(tab.$(FILTER), null, "and shows no list filter");
 
-	const decisions = await d.open("#decisions?project=atlas");
-	await decisions.find(".awaiting-card");
-	const page = () => decisions.$(".decisions")?.textContent ?? "";
-	assert.deepEqual(decisions.$$(".awaiting-card").map((c) => c.textContent?.includes("ask-a1")), [true], "only the atlas ask, its id intact");
-	assert.match(page(), /1 of 1/);
-	assert.match(page(), /Decided for you 1/);
-	assert.ok(!page().includes("Being handled"), "the picp parent question is hidden");
-	assert.equal(decisions.$(".shell-count")?.textContent, "2", "the Decisions badge stays global");
-	await choose(decisions, "picp");
-	await until(page, (s) => s.includes("Being handled") && s.includes("Decided for you 0"), "the picp decisions");
-	assert.ok(decisions.$$(".awaiting-card").every((c) => c.textContent?.includes("ask-b2")));
-	await choose(decisions, "/untagged");
-	// es-n (delegated) and es-s (schedule run) are untagged: the log lists both, decided_today counts es-n as the API does.
-	await until(page, (s) => s.includes("Decided for you 2") && s.includes("1 decided today · 1 for you, 0 by you"), "untagged decisions");
 });
 
-test("M1-lists-overview-jobs: Overview and Jobs filter before counts, keep global health, job groups and job links", { timeout: 120_000 }, async (t) => {
+test("M1-lists-overview-jobs: Jobs filters before counts, keeps job groups and job links", { timeout: 120_000 }, async (t) => {
 	const d = await start(t);
-	const overview = await d.open("#overview");
-	await overview.waitText(/In flight · 2/);
-	const health = overview.$('[aria-label="Health"]')?.textContent;
-	assert.match(overview.text(), /closed without PR/, "All keeps the global closed count");
-	overview.go("#overview?project=atlas");
-	await overview.waitText(/In flight · 1/);
-	const ov = () => overview.$(".overview")?.textContent ?? "";
-	assert.equal(chosen(overview), "atlas");
-	const options = [...(overview.$(FILTER)?.querySelectorAll("option") ?? [])].map((o) => o.textContent);
-	assert.deepEqual(options, ["All", "Untagged", "atlas", "picp"], "every Landed/Blocked row names a real project, never \"undefined\"");
-	assert.match(ov(), /Needs you · 1/);
-	assert.match(ov(), /Blocked & failed · 2/);
-	assert.match(ov(), /Landed today · 0 merged/);
-	assert.ok(!ov().includes("closed without PR"), "a global closed count is never shown as the project's");
-	assert.ok(ov().includes("Title cp-wait") && !ov().includes("Title cp-pa") && !ov().includes("Merge picp?"));
-	assert.equal(overview.$('[aria-label="Health"]')?.textContent, health, "health stays global");
-	assert.deepEqual(reads(overview, "/api/overview"), ["/api/overview"], "one read for both selections");
-
 	const jobs = await d.open("#jobs?project=picp");
 	await jobs.find('a[href="#job/cp-pa"]');
 	const list = () => jobs.$(".jobs-screen")?.textContent ?? "";

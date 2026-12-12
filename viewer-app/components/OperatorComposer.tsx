@@ -244,7 +244,8 @@ export function OperatorComposer({control, draft, reference, chat, working = tru
   {/* Phone (design 13): a + circle shows attach, @ job and / command in the pill; from 900 px it is hidden. */}
   {ready && <div class={tools ? "operator-composer-row operator-composer-tools-open" : "operator-composer-row"}>
   <button type="button" class="operator-composer-plus" aria-label="Attach, @ job, / command" aria-expanded={tools} onClick={() => setTools(open => !open)}><Icon name="plus" size={20}/></button>
-  <div class="operator-composer-box">
+  {/* Typed text hides the `@ job`/`/ command` hints from 900 px, unless a prepared /stop still needs its job. */}
+  <div class={text && !(command?.name === "stop" && !command.job) ? "operator-composer-box operator-composer-typed" : "operator-composer-box"}>
    <div class="operator-composer-field">
    {listOpen && <ul role="listbox" id="operator-composer-skills" class="operator-composer-skills" aria-label={commands.length ? "Commands" : "Installed skills"}>
     {options.map((s, i) => <li key={s.name} id={`operator-composer-skill-${i}`} role="option" aria-selected={i === highlighted} onMouseDown={e => { e.preventDefault(); choose(i); }}>

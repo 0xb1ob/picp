@@ -10,10 +10,12 @@ import { dirname, join, relative, resolve } from "node:path";
 import { type Role, terminatingToolForRole } from "./contracts.ts";
 
 export const APPLY_PATCH_TOOL = "apply_patch";
+export const WRITE_ARTIFACT_TOOL = "write_artifact";
 
 /** The tools the worker-reporter extension registers for `role`. */
 export function reporterTools(role: Role): string[] {
-	return [terminatingToolForRole(role), ...(role === "implementer" ? [APPLY_PATCH_TOOL] : [])];
+	const extra = role === "implementer" ? [APPLY_PATCH_TOOL] : role === "planner" ? [WRITE_ARTIFACT_TOOL] : [];
+	return [terminatingToolForRole(role), ...extra];
 }
 
 /** `clean` is false only when a rollback could not restore every entry. */

@@ -213,6 +213,46 @@ test("M3-dock-min-persist: the minimized dock survives a reload; only a new ask'
 	assert.deepEqual(await until(state, (s) => s[0] !== undefined, "the dock after the removal"), ["1 question", true], "a removed ask never expands it");
 });
 
+// Scenario: a chat with no recorded session id minimizes its dock for this view only (cp-v4-findings-yshm)
+//   Given an open ask and no operator session file   When the dock is minimized   Then no `cp-dock-min:` key is stored
+//   Negative control: keying on the missing id writes `cp-dock-min:undefined`, shared by every id-less chat.
+test("M3-dock-min-idless: an id-less chat's minimized dock writes no storage key", { timeout: 180_000 }, async (t) => {
+	const d = await dashboard(t, { at: new Date(NOON).toISOString(), seed: (stateDir: string, home: string) => {
+		seed(stateDir, home);
+		writeFileSync(operatorSessionsFile(join(stateDir, "sessions")), "");
+	} });
+	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
+	const min = () => tab.$(".question-dock")?.classList.contains("question-dock-min");
+	await until(() => tab.$("[aria-label='Minimize questions']"), (b) => !!b, "the dock");
+	tab.click(tab.$("[aria-label='Minimize questions']")!);
+	await until(min, (m) => m === true, "minimized");
+	assert.deepEqual([...tab.storage.keys()].filter((k) => k.startsWith("cp-dock-min:")), [], "no per-session key without a session id");
+});
+
+// Scenario: the dock's title is the sentence that asks; the rest is the muted description (cp-v4-findings-yshm)
+//   Given asks with two questions, none, and a lowercase abbreviation   When each is paged to
+//   Then the first "?" sentence titles a multi-question ask, the first sentence titles a "?"-less one, and "e.g."
+//   before a lowercase word never splits the title
+test("M3-dock-split: title and description split on the asking sentence", { timeout: 180_000 }, async (t) => {
+	const d = await start(t);
+	const asks = new OperatorAsks(join(d.stateDir, "operator", "asks.jsonl"));
+	const options = [{ label: "Yes", consequence: "Goes ahead" }, { label: "No", consequence: "Stops" }];
+	for (const question of ["Merge now? Or hold it? CI is green.", "Pick the release branch. CI is green on both.", "Ship the fix e.g. today? The review is done."]) {
+		asks.open({ project: "picp", question, recommendation: "Yes", options });
+	}
+	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
+	const shown = () => [tab.$(".question-dock-question")?.textContent, tab.$(".question-dock-card .question-dock-description")?.textContent ?? null];
+	assert.deepEqual(await until(shown, (s) => s[0] === QUESTION, "the first ask"), [QUESTION, null], "one sentence: a title, no description");
+	const seen = [];
+	for (let i = 0; i < 3; i++) {
+		const before = shown()[0];
+		tab.click(tab.$("[aria-label='Next question']")!);
+		seen.push(await until(shown, (s) => s[0] !== before, "the next ask"));
+	}
+	assert.deepEqual(seen, [["Merge now?", "Or hold it? CI is green."], ["Pick the release branch.", "CI is green on both."],
+		["Ship the fix e.g. today?", "The review is done."]], "multi-?, no-? and abbreviation splits");
+});
+
 // Scenario: collapsing the dock never strands focus on the strip's "?" count (the blue square around it)
 //   Given a focused Minimize   When it is clicked   Then focus moves to the strip's expand twin, and back again
 //   Given an unfocused Minimize (a mouse click)   When it is clicked   Then focus stays where it was
@@ -460,6 +500,15 @@ test("M3-context-phone: the context sheet and the Conversations drawer are modal
 	await until(() => tab.$("dialog.workspace-sessions"), (el) => el === null, "Escape to close Conversations");
 	// The v2 bar is ‹ and ⊙ only (X6): Conversations is a ⊙ sheet row, so focus returns to ⊙.
 	assert.ok(focused() === tab.$(".session-bar details.session-menu-sheet > summary"));
+	// The ⊙ sheet's Context row opens the context sheet; Escape hands focus back to ⊙ (control: no fromSheet fails).
+	const contextRow = await tab.find(".session-bar .workspace-context-row");
+	(contextRow as HTMLElement).focus(); // a real tap focuses the row first
+	tab.click(contextRow);
+	await tab.find("dialog.workspace-context-sheet[open]");
+	assert.equal(contextRow.getAttribute("aria-expanded"), "true", "the row reports its open sheet");
+	assert.equal(escape(tab), true);
+	await until(() => tab.$("dialog.workspace-context"), (el) => el === null, "Escape to close the row's sheet");
+	assert.ok(focused() === tab.$(".session-bar details.session-menu-sheet > summary"), "focus returns to ⊙");
 	tab.click(conversations);
 	const worker = await tab.find(".workspace-sessions .session-choice", (a) => a.textContent!.includes("cp-live-t7ah"));
 	tab.click(worker);

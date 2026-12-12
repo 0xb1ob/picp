@@ -3,10 +3,10 @@
  * clicks the Chat screen's ⊙ and Versions, and reads design screens 03 and 10 (1440×900), 20 and 21 (390×844).
  */
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { controlRecordFile } from "../../src/viewer/control-files.ts";
@@ -76,16 +76,24 @@ async function servedRule(d: { get(path: string): Promise<{ text: string }> }) {
 
 // Scenario: the stale Operator card on the desktop Versions page (#972/#980 regressions), in CI without Chrome
 //   Given a restartable Operator session on an older commit, with a long session file   When ⊙, Versions, Restart
-//   Then Versions replaces the menu with a ‹ Session back, the armed button is the card's ellipsised filled button
-//   beside Cancel, and the served CSS never lets the card grow (negative controls: each rule reverted fails)
+//   Then ‹ Session replaces the menu, the armed button ellipsises beside Cancel, the served CSS never grows the card,
+//   and V5 copy reads `1d 0h ago`, `Up to date`, `At origin/main` (mono) with 20 px sheet icons
 test("apple-v2-menu-versions-card: Versions yields the menu; the stale card hugs its content; the armed Restart is constrained",
 	{ timeout: 120_000 }, async (t) => {
-	const d = await dashboard(t);
+	// A checkout at this HEAD with origin/main beside it, so Upstream reads `current` whatever CI's clone holds.
+	const repo = mkdtempSync(join(tmpdir(), "cp-apple-v2-menu-repo-"));
+	t.after(() => rmSync(repo, { recursive: true, force: true }));
+	const git = (dir: string, ...args: string[]) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
+	git(repo, "init", "-q", "-b", "main");
+	writeFileSync(join(repo, ".git", "objects", "info", "alternates"), `${resolve(REPO_ROOT, git(REPO_ROOT, "rev-parse", "--git-common-dir"), "objects")}\n`);
+	for (const ref of ["refs/heads/main", "refs/remotes/origin/main"]) git(repo, "update-ref", ref, git(REPO_ROOT, "rev-parse", "HEAD"));
+	const d = await dashboard(t, { env: { CP_VERSION_REPO: repo } });
+	writeFileSync(join(d.stateDir, "update.json"), JSON.stringify({ last_result: "ok", last_run_at: new Date(Date.now() - 300_000).toISOString() }));
 	const file = join(d.stateDir, FILE);
 	writeFileSync(file, "");
 	await operatorSession(t, d.stateDir, () => true, { sessionFile: () => file, shutdown: () => {}, relaunchFile: () => join(d.stateDir, "operator", "relaunch.json"), parentSends: () => ({ ids: [], error: null }) });
 	const record = JSON.parse(readFileSync(controlRecordFile(d.stateDir), "utf8")) as Record<string, unknown>;
-	writeFileSync(controlRecordFile(d.stateDir), JSON.stringify({ ...record, commit: "1".repeat(40) }));
+	writeFileSync(controlRecordFile(d.stateDir), JSON.stringify({ ...record, commit: "1".repeat(40), started_at: new Date(Date.now() - (24 * 3600 + 300) * 1000).toISOString() }));
 	const tab = await openTab(t, d.port, "#sessions?view=you", new Map(), undefined, {}, true);
 	const menu = await tab.find(".page-header-end details.session-menu") as Element & { open: boolean };
 	menu.open = true;
@@ -100,12 +108,17 @@ test("apple-v2-menu-versions-card: Versions yields the menu; the stale card hugs
 	assert.deepEqual([card.contains(armed), armed.textContent, armed.getAttribute("title"), armed.nextElementSibling?.className, armed.parentElement!.parentElement!.className],
 		[true, text, text, "operator-restart-cancel", "session-versions-ar"], "the armed button and Cancel share the card's action row; the full text is its title");
 	assert.equal(tab.requests.some((r) => r.path === "/api/operator/restart"), false, "one tap sends nothing");
+	assert.match(card.querySelector("p")!.textContent!, /^It started 1d 0h ago on 1111111\./, "past a day the age rolls up to days, never `24h 5m ago`");
+	const key = (name: string) => tab.$$(".session-versions-keys dt").find((dt) => dt.textContent === name)?.nextElementSibling;
+	assert.deepEqual([key("Updater")?.textContent, key("Upstream")?.textContent?.split(" · ")[0], key("Upstream")?.querySelector("code")?.textContent],
+		["auto-update off · Up to date · last run 5m ago", "At origin/main", "origin/main"], "an ok updater reads Up to date; Upstream names origin/main in mono");
 	const rule = await servedRule(d);
 	assert.match(rule(".session-versions>*"), /^flex:none$/, "every Versions block hugs its content");
 	assert.match(rule(".session-menu .session-versions-ar"), /flex-wrap:wrap/, "the note wraps below a wide button instead of squeezing to one column");
 	assert.match(rule(".session-menu-pop .session-versions-ar>span"), /min-width:0/);
 	assert.match(rule(".session-menu .session-versions-ar .operator-restart"), /^flex:0 1 auto;.*min-width:0;max-width:100%/, "the Restart group may shrink to the card");
 	assert.match(rule(".session-menu .session-versions-ar .operator-restart-button"), /min-width:0;.*white-space:nowrap;overflow:hidden;text-overflow:ellipsis/, "the filled button ellipsises");
+	assert.match(rule(".session-menu-sheet :is(.session-menu-row,.operator-restart-button)>svg"), /^width:20px;height:20px$/, "screen 20's 20 px sheet icons");
 	tab.click(tab.$(".session-menu-pop .session-menu-back")!);
 	await tab.find(".session-menu-pop .session-menu-row", (b) => b.textContent!.startsWith("Versions"));
 });

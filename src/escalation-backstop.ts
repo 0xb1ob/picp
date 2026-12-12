@@ -22,7 +22,7 @@ import { atomicWriteJson } from "./json-store.ts";
 import type { OperatorAsk } from "./operator-asks.ts";
 import { escalationProjects, homeMandateProjects, homeProjectResolver, projectTag, withProjectTag } from "./project-report.ts";
 
-/** The dashboard's amber threshold: `src/viewer/overview-decisions.ts` `parent_questions`, `viewer-app/screens/{Overview,Decisions,DecisionContext}.tsx`. */
+/** The dashboard's amber threshold: `src/viewer/overview-decisions.ts` `parent_questions`. */
 export const ESCALATION_BACKSTOP_SECONDS = 600;
 export const ESCALATION_BACKSTOP_TICK_MS = 60_000;
 export const ESCALATION_RELAY_LEDGER_KEEP = 512;

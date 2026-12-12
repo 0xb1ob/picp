@@ -233,8 +233,8 @@ test("FG-7: a capped job that passed, or is held for the operator, is never Stuc
 
 // Scenario FG-8: Given a reported planner (pipeline) and a reported research job (local), both held with an idle
 //   session and no integration record, When the parent view loads, Then both wait under Waiting for team as
-//   `reported, awaiting close`, not Automated review, even past STUCK_PICP_STEP_HOURS; a research job whose gate is
-//   running and a held ship with no record still read Automated review. Regression: cp-pkx6 and cp-operator-wake-stall-4pl9.
+//   `reported, awaiting close`, not Automated review, even past STUCK_PICP_STEP_HOURS; a gate-running research job
+//   and a held ship with no record still read Automated review. Regression: cp-pkx6, cp-operator-wake-stall-4pl9.
 test("FG-8: a reported research or plan job awaiting close is never Automated review", { timeout: 120_000 }, async (t) => {
 	const research = (id: string, delivery: string) =>
 		job(id, "held", { kind: "research", delivery, reported_at: ago(8 * HOUR), worker: { profile: "planner", role: "planner", model: "acme/x" } });
@@ -350,6 +350,26 @@ test("FG-5: 300 parked jobs count 300 and a collapsed group renders none of them
 	assert.equal(tab.$$(".session-sidebar .fleet-group .shell-fleet-row").length, 300);
 	tab.click(tab.$(".session-sidebar .fleet-group-waiting_for_team .fleet-group-head")!);
 	await until(() => tab.$$(".session-sidebar .fleet-group .shell-fleet-row").length, (n) => n === 0, "the collapsed group's rows gone");
+});
+
+// Scenario FG-9: Given a ledger-titled worker 2 h 5 m into its run and an untitled one with no recorded start, When a
+//   worker route opens, Then the rail rows read the job title (else the id) and the elapsed (else the last activity's
+//   time), and the Projects fold starts collapsed. Controls: `w.id` as title, `""` as time or no worker fold fail it.
+test("FG-9: on a worker route the rail rows read the job title and elapsed, and Projects starts folded", { timeout: 120_000 }, async (t) => {
+	const d = await viewer(t, { at: PINNED, seed: (stateDir, home) => {
+		write(join(home, ".pi-command-post", "jobs.json"), { jobs: [{ id: "cp-titled-a1b2", title: "Rail title demo", status: "in_progress",
+			labels: ["project:demo", "kind:ship"], blocked_by: [] }] });
+		write(join(stateDir, "fleet.json"), { jobs: [job("cp-titled-a1b2", "waiting"), { ...job("cp-bare-c3d4", "waiting"), dispatched_at: undefined }] });
+		status(stateDir, "cp-titled-a1b2", "working", { started_at: ago(2 * HOUR + 300), last_activity_at: ago(60) });
+		write(run(stateDir, "cp-bare-c3d4", "status.json"), { job_id: "cp-bare-c3d4", phase: "working", last_activity_at: ago(120) });
+	} });
+	const tab = await d.open("#sessions?view=workers&id=cp-titled-a1b2");
+	await tab.find('.session-sidebar .shell-fleet-row[title="cp-titled-a1b2"] .shell-fleet-title', (s) => s.textContent === "Rail title demo");
+	const at = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" }).format(new Date(ago(120)));
+	const rows = Object.fromEntries(tab.$$(".session-sidebar .fleet-group .shell-fleet-row").map((a) =>
+		[a.getAttribute("title"), [a.querySelector(".shell-fleet-title")?.textContent, a.querySelector(".shell-fleet-time")?.textContent]]));
+	assert.deepEqual(rows, { "cp-titled-a1b2": ["Rail title demo", "2h 5m"], "cp-bare-c3d4": ["cp-bare-c3d4", at] }, "title else id; elapsed else time");
+	assert.equal(tab.$(".session-sidebar .project-rows-head")?.getAttribute("aria-expanded"), "false", "a worker's rail starts with Projects folded");
 });
 
 // Scenario FG-6: Given an unparseable integration.json, no escalations.json, a native-wait.json that is an array and a

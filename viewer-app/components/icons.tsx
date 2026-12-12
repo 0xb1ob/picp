@@ -5,9 +5,7 @@ export function Icon({name, size = 20}: {name:NavId | "awaiting" | "copy" | "che
  | "session" | "terminal" | "activity" | "link" | "restart" | "bell" | "layers" | "alert" | "filter"; size?:number}) {
  let content: ComponentChildren;
  switch (name) {
-  case "overview": content = <><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></>; break;
   case "awaiting": content = <><path d="M4 4h16v12H8l-4 4z" stroke-linejoin="round"/><path d="M9 10h6" stroke-linecap="round"/></>; break;
-  case "decisions": content = <><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 12.5l2 2 4-4.5" stroke-linecap="round" stroke-linejoin="round"/></>; break;
   case "sessions": content = <path d="M4 5.5h16v11H9.5L4 20.5z" stroke-linejoin="round"/>; break;
   case "jobs": content = <><path d="M9 6.5h11M9 12h11M9 17.5h11" stroke-linecap="round"/><circle cx="4.5" cy="6.5" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="17.5" r="1"/></>; break;
   case "board": content = <><rect x="3.5" y="4" width="5" height="16" rx="1.5"/><rect x="9.5" y="4" width="5" height="11" rx="1.5"/><rect x="15.5" y="4" width="5" height="7" rx="1.5"/></>; break;

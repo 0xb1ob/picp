@@ -1,11 +1,10 @@
 import { useContext, useEffect, useState } from "preact/hooks";
-import type { DecisionsResponse, OverviewResponse, BoardResponse, HandoffsResponse, JobResponse, JobReportResponse, JobsHistoryResponse, JobsResponse, SessionsResponse, FilesResponse, MapResponse, ReportsResponse, SchedulesResponse, StatsResponse } from "../src/viewer/api-types.ts";
+import type { OverviewResponse, BoardResponse, HandoffsResponse, JobResponse, JobReportResponse, JobsHistoryResponse, JobsResponse, SessionsResponse, FilesResponse, MapResponse, ReportsResponse, SchedulesResponse, StatsResponse } from "../src/viewer/api-types.ts";
 import { Stats, statsApiUrl } from "./screens/Stats.tsx";
 import { type Route, decisionsFallback, screenDataUrl, withoutList } from "./routes.ts";
 import { readSelection, withoutSelection } from "./project-filter.ts";
 import { useControl } from "./use-control.ts";
 import { useScheduleControl } from "./use-schedule-control.ts";
-import { Decisions } from "./screens/Decisions.tsx";
 import { Sessions } from "./screens/Sessions.tsx";
 import { Files } from "./screens/Files.tsx";
 import { Jobs } from "./screens/Jobs.tsx";
@@ -21,7 +20,6 @@ import { useRoute } from "./use-route.ts";
 import { useScreenData } from "./use-screen-data.ts";
 import { Shell, ShellContext } from "./components/Shell.tsx";
 import { NotFound, notFoundFor } from "./components/NotFound.tsx";
-import { Overview } from "./screens/Overview.tsx";
 import { More } from "./screens/More.tsx";
 import { DependencyMap } from "./screens/DependencyMap.tsx";
 import { usePush } from "./use-push.ts";
@@ -53,27 +51,11 @@ export function DetailScreen({current:asked, workers}: {current:Route; workers?:
 }
 export function App() {
  const current = useRoute();
- if (current.screen === "decisions") return <DecisionPage current={current}/>;
  if (current.screen === "settings") return <SettingsPage current={current}/>;
  if (current.screen === "stats") return <StatsPage current={current}/>;
  // A list's project selection never remounts it (Jobs keeps its phase tab); History and Handoffs key on their filters.
  const listed = (current.screen === "jobs" || current.screen === "reports") && !new URLSearchParams(current.query).has("view");
  return ["jobs","job","report","board","reports","schedules"].includes(current.screen) ? <JobsRoute key={`${current.screen}/${current.jobId ?? ""}?${listed ? withoutSelection(current.query) : current.query ?? ""}`} current={current}/> : <OverviewPage current={current}/>;
-}
-/** Scroll a page's `#awaiting`/`#decided` section into view once its data has loaded. */
-function useSection(current: Route, loaded: boolean) {
- useEffect(() => {
-  if (current.section && loaded) { const section = document.getElementById(current.section); section?.scrollIntoView(); section?.focus({preventScroll:true}); }
- },[current.screen,current.section,loaded]);
-}
-function DecisionPage({current}: {current:Route}) {
- const resource = useScreenData<DecisionsResponse>("/api/decisions","/api/stream?view=decisions");
- const control = useControl(true,resource.data?.generated_at ?? null,[]);
- useSection(current,resource.data !== null);
- return <Shell current={current} awaiting={resource.data?.awaiting_count ?? null} status={resource.status} updatedAt={resource.data?.generated_at ?? null}>
-  {resource.error && <p role="alert" class="overview-error">{resource.error}{resource.data && " · showing last recorded data"}</p>}
-  {resource.data ? <Decisions data={resource.data} control={control} selection={readSelection(current.query)}/> : <p role="status">{resource.error ? "Recorded data unavailable" : "Loading"}</p>}
- </Shell>;
 }
 /** Settings (under More): its own GET and writes, no stream; once read it reloads only after a write, so the shell says stale, never live. */
 function SettingsPage({current}: {current:Route}) {
@@ -115,12 +97,9 @@ function OverviewPage({current}: {current:Route}) {
  const resource = useScreenData<OverviewResponse | MapResponse>(`/api/${screen}`,`/api/stream?view=${screen}`);
  const loaded = resource.data !== null;
  const push = usePush(current.screen === "more");
- // Start session on the Overview's "operator session offline" line needs the control status (and its inbox token).
- const control = useControl(current.screen === "overview",resource.data?.generated_at ?? null,[]);
- useSection(current,loaded);
  const workers = !resource.error && resource.data && "in_flight" in resource.data && resource.data.availability.fleet === "ok" && resource.data.availability.ledger !== "unavailable" ? resource.data.in_flight : undefined;
  return <Shell current={current} awaiting={resource.data && "awaiting" in resource.data ? resource.data.awaiting.count : null} status={resource.status} updatedAt={resource.data?.generated_at ?? null}>
   {resource.error && <p role="alert" class="overview-error">{resource.error}{loaded && " · showing last recorded data"}</p>}
-  {current.screen === "sessions" || current.screen === "files" ? <DetailScreen key={`${current.screen}?${current.screen === "sessions" ? withoutList(withoutSelection(current.query)) : current.query ?? ""}`} current={current} workers={workers}/> : resource.data ? "awaiting" in resource.data ? current.screen === "more" ? <More data={resource.data} push={push}/> : <Overview data={resource.data} control={control} selection={readSelection(current.query)}/> : <DependencyMap data={resource.data}/> : <p role="status">{resource.error ? "View unavailable" : "Loading"}</p>}
+  {current.screen === "sessions" || current.screen === "files" ? <DetailScreen key={`${current.screen}?${current.screen === "sessions" ? withoutList(withoutSelection(current.query)) : current.query ?? ""}`} current={current} workers={workers}/> : resource.data ? "awaiting" in resource.data ? <More data={resource.data} push={push}/> : <DependencyMap data={resource.data}/> : <p role="status">{resource.error ? "View unavailable" : "Loading"}</p>}
  </Shell>;
 }
