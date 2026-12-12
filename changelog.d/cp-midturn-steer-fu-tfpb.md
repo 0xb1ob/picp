@@ -1,0 +1,1 @@
+- A busy native auto `cp_send` that meets a just-filed report now queues a new turn instead of failing as a refused steer: the parent counts the envelope on disk as filed, and when the worker itself refuses the steer as after its report, the auto send falls back to a queued follow-up (A1w, A1r, A1x); freeze and spent-budget steer refusals are pinned (A3, J6 checkpoint).

@@ -41,6 +41,7 @@ import {
 	returnClaim,
 	settleClaim,
 	slotForQueuedTurn,
+	STEER_AFTER_REPORT,
 	writeNativeSession,
 } from "./claude-followup.ts";
 
@@ -442,7 +443,7 @@ function steer(message: string, reply: (body: Record<string, unknown>) => void):
 	} catch (error) {
 		return reply({ success: false, error: `${jobId}: the steer was refused (${(error as Error).message}); nothing was queued` });
 	}
-	if (reportedNow) return reply({ success: false, error: `${jobId}: the turn ended after its report; the steer was not delivered or queued. Send it again to start a new turn.` });
+	if (reportedNow) return reply({ success: false, error: `${jobId}: ${STEER_AFTER_REPORT}. Send it again to start a new turn.` });
 	if (stopping || freezing) return reply({ success: false, error: `${jobId}: the worker is ${stopping ? "stopping" : "checkpointing"}; the steer was not delivered or queued` });
 	if (live.push?.(message)) return reply({ success: true, data: { disposition: "steer_pending" } });
 	try {

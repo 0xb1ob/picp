@@ -27,6 +27,8 @@ export const NATIVE_CODEX_SCRATCH_PREFIX = "cp-codex-native-";
 /** C7b (C1), C8 (c): the file of the revive's unreviewed paths; the revived worker's checkpoint never commits them. */
 export const NATIVE_UNREVIEWED_FILE_ENV = "CP_NATIVE_UNREVIEWED_FILE";
 export const NATIVE_UNREVIEWED_FILE = "native-unreviewed.json";
+/** Both native workers' refusal of a steer after this busy period's report; cp_send queues an auto send on it. */
+export const STEER_AFTER_REPORT = "the turn ended after its report; the steer was not delivered or queued";
 
 /** Writes the whole list (0600, tmp + rename) and returns its path; with no list, a stale file is removed. */
 export function writeNativeUnreviewed(runDir: string, list: readonly string[] | undefined): string | undefined {

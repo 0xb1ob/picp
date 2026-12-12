@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { CommandPost } from "../../src/command-post.ts";
@@ -261,6 +261,215 @@ test("A2: a steer with no eligible tool batch falls back to the queue once and w
 	assert.ok(messages(calls.find((request) => messages(request).includes(body))).includes("Reported."), "it reached the model before the turn ended");
 	assert.equal(messages(calls.at(-1)).split(body).length - 1, 1, "the fallback reached the model once");
 	assert.equal(JSON.parse(readFileSync(join(h.b.home, paths.envelopeFile(id)), "utf8")).envelope.summary, "FALLBACK_DONE");
+	assert.equal(h.claude.overrun(), 0);
+});
+
+/** A research job whose artifact exists up front, so each turn's only tool call is its report. */
+async function reportingJob(h: Awaited<ReturnType<typeof nativeHome>>): Promise<string> {
+	const id = (await h.job()).id;
+	mkdirSync(dirname(join(h.b.home, paths.artifactFile(id))), { recursive: true });
+	writeFileSync(join(h.b.home, paths.artifactFile(id)), "# native\n");
+	return id;
+}
+const sentMarker = (home: string, id: string) => () => readRunEvents(home, id).some((event) => event.type === "steer_sent" || event.type === "follow_up_sent");
+
+// Scenario (slice A, report before intake): Given a busy Claude worker whose report is filed but not yet stamped by
+// intake, When an auto cp_send arrives, Then it queues as a follow_up and runs as the next generation once. The old
+// sender resolved auto to steer from reported_at alone, and the worker's post-report refusal failed the send.
+test("A1w: an auto send after the worker's report but before its intake queues a new turn, never fails", { skip, timeout: 420_000 }, async (t) => {
+	let id = "";
+	const h = await nativeHome(t, [
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(id, h.b.home) }] },
+		// Held after the report until the send's marker: the worker is still busy and has reported.
+		{ kind: "text", text: "Reported.", beforeAnswer: () => waitFor(sentMarker(h.b.home, id), Boolean, { timeoutMs: 120_000, what: "the send marker" }).then(() => undefined) },
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => ({ ...report(id, h.b.home), summary: "PENDING_INTAKE_DONE" }) }] },
+		{ kind: "text", text: "Reported the queued send." },
+	]);
+	id = await reportingJob(h);
+	// Intake already stamped generation 1: dropping reported_at restores the instant before it, the worker still held.
+	const unstamp = { kind: "tool_calls" as const, calls: [{ name: "bash", args: () => {
+		const fleetFile = join(h.b.home, LAYOUT.fleetFile);
+		const fleet = JSON.parse(readFileSync(fleetFile, "utf8")) as { jobs: Array<{ job_id: string; phase: string; reported_at?: string }> };
+		const job = fleet.jobs.find((each) => each.job_id === id)!;
+		delete job.reported_at;
+		job.phase = "waiting";
+		writeFileSync(fleetFile, JSON.stringify(fleet, null, 2));
+		return { command: "true" };
+	} }] };
+	const body = "Pending-intake auto: also note the license.";
+	const ends = (await h.b.run([
+		h.dispatch(id),
+		h.wait(id, "envelope_received", 1),
+		unstamp,
+		tool("cp_send", { job_id: id, message: body }),
+		h.wait(id, "agent_settled", 1),
+	], h.env)) as Tool[];
+	const send = ends.find((end) => end.toolName === "cp_send");
+	assert.notEqual(send?.isError, true, text(send));
+	assert.deepEqual([send?.result.details?.receipt, send?.result.details?.mode], ["queued", "follow_up"], text(send));
+	const events = readRunEvents(h.b.home, id);
+	assert.equal(events.some((event) => event.type === "steer_sent"), false, "the auto send was tried as a steer");
+	assert.equal(events.filter((event) => event.type === "native_followup_delivered").length, 1);
+	assert.equal(generations(events).at(-1), 2);
+	assert.equal(messages(modelCalls(h.claude.requests).at(-1)).split(body).length - 1, 1, "the queued send reached the model once");
+	assert.equal(JSON.parse(readFileSync(join(h.b.home, paths.envelopeFile(id)), "utf8")).envelope.summary, "PENDING_INTAKE_DONE");
+	assert.equal(h.claude.overrun(), 0);
+});
+
+// Scenario (slice A, report during admission): Given a busy Claude worker and an auto cp_send whose native admission is
+// held (its `claude --version` probe blocks), When the worker files its report meanwhile, Then the send re-checks after
+// admission and queues a follow_up. Without the re-check it stays a steer the reported worker refuses.
+test("A1r: a report filed during a held send admission turns the auto steer into a queued follow-up", { skip, timeout: 420_000 }, async (t) => {
+	let id = "";
+	const dir = mkdtempSync(join(tmpdir(), "cp-a1r-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const [gate, atModel] = [join(dir, "gate"), join(dir, "at-model")];
+	// One-shot: the first `--version` after the gate appears (the send's admission) waits for the release file.
+	const bin = join(dir, "bin");
+	mkdirSync(bin);
+	writeFileSync(join(bin, "claude"), [
+		"#!/bin/sh",
+		`if [ "$1" = "--version" ] && mv "${gate}" "${gate}.taken" 2>/dev/null; then`,
+		`  : > "${gate}.waiting"; while [ ! -e "${gate}.release" ]; do sleep 0.1; done`,
+		"fi",
+		`exec "${whichAll("claude", process.env)[0]}" "$@"`,
+	].join("\n"), { mode: 0o755 });
+	const h = await nativeHome(t, [
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(id, h.b.home) }], beforeAnswer: async () => {
+			writeFileSync(atModel, "");
+			await waitFor(() => existsSync(`${gate}.waiting`), Boolean, { timeoutMs: 120_000, what: "the held admission" });
+		} },
+		{ kind: "text", text: "Reported.", beforeAnswer: async () => {
+			await waitFor(() => readRunEvents(h.b.home, id).some((event) => event.type === "envelope_received"), Boolean, { timeoutMs: 120_000, what: "the intake" });
+			writeFileSync(`${gate}.release`, "");
+			await waitFor(sentMarker(h.b.home, id), Boolean, { timeoutMs: 120_000, what: "the send marker" });
+		} },
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => ({ ...report(id, h.b.home), summary: "HELD_ADMISSION_DONE" }) }] },
+		{ kind: "text", text: "Reported the queued send." },
+	]);
+	id = await reportingJob(h);
+	const body = "Held-admission auto: also note the license.";
+	const ends = (await h.b.run([
+		h.dispatch(id),
+		h.sh(`for i in $(seq 600); do [ -e "${atModel}" ] && break; sleep 0.2; done; : > "${gate}"`),
+		tool("cp_send", { job_id: id, message: body }),
+		h.wait(id, "agent_settled", 1),
+	], { ...h.env, PATH: [bin, process.env.PATH ?? ""].join(delimiter) })) as Tool[];
+	assert.equal(existsSync(`${gate}.taken`), true, "the send's admission was never held");
+	const send = ends.find((end) => end.toolName === "cp_send");
+	assert.notEqual(send?.isError, true, text(send));
+	assert.deepEqual([send?.result.details?.receipt, send?.result.details?.mode], ["queued", "follow_up"], text(send));
+	const events = readRunEvents(h.b.home, id);
+	assert.equal(events.some((event) => event.type === "steer_sent"), false, "the send stayed a steer after the report");
+	assert.deepEqual(generations(events), [1, 2]);
+	assert.equal(messages(modelCalls(h.claude.requests).at(-1)).split(body).length - 1, 1, "the queued send reached the model once");
+	assert.equal(JSON.parse(readFileSync(join(h.b.home, paths.envelopeFile(id)), "utf8")).envelope.summary, "HELD_ADMISSION_DONE");
+	assert.equal(h.claude.overrun(), 0);
+});
+
+// Scenario (slice A, report after the recheck): Given a busy Claude worker that reported while the parent still sees no
+// report (envelope hidden, reported_at unset), When an auto cp_send steers it and the worker refuses the steer, Then
+// the send falls back to a queued follow_up that runs as the next generation once. Before, the auto send failed.
+test("A1x: a worker-side after-report steer refusal makes an auto send queue a new turn, never fail", { skip, timeout: 420_000 }, async (t) => {
+	let id = "";
+	const envelope = () => join(h.b.home, paths.envelopeFile(id));
+	const h = await nativeHome(t, [
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(id, h.b.home) }] },
+		// Held after the report until the send's marker, then the hidden envelope is put back before the turn ends.
+		{ kind: "text", text: "Reported.", beforeAnswer: async () => {
+			await waitFor(sentMarker(h.b.home, id), Boolean, { timeoutMs: 120_000, what: "the send marker" });
+			renameSync(`${envelope()}.hidden`, envelope());
+		} },
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => ({ ...report(id, h.b.home), summary: "AFTER_RECHECK_DONE" }) }] },
+		{ kind: "text", text: "Reported the queued send." },
+	]);
+	id = await reportingJob(h);
+	// The parent's view from before the report: no envelope on disk and no reported_at, while the worker has reported.
+	const unfile = { kind: "tool_calls" as const, calls: [{ name: "bash", args: () => {
+		renameSync(envelope(), `${envelope()}.hidden`);
+		const fleetFile = join(h.b.home, LAYOUT.fleetFile);
+		const fleet = JSON.parse(readFileSync(fleetFile, "utf8")) as { jobs: Array<{ job_id: string; phase: string; reported_at?: string }> };
+		const job = fleet.jobs.find((each) => each.job_id === id)!;
+		delete job.reported_at;
+		job.phase = "waiting";
+		writeFileSync(fleetFile, JSON.stringify(fleet, null, 2));
+		return { command: "true" };
+	} }] };
+	const body = "After-recheck auto: also note the license.";
+	const ends = (await h.b.run([
+		h.dispatch(id),
+		h.wait(id, "envelope_received", 1),
+		unfile,
+		tool("cp_send", { job_id: id, message: body }),
+		h.wait(id, "agent_settled", 1),
+	], h.env)) as Tool[];
+	const send = ends.find((end) => end.toolName === "cp_send");
+	assert.notEqual(send?.isError, true, text(send));
+	assert.deepEqual([send?.result.details?.receipt, send?.result.details?.mode], ["queued", "follow_up"], text(send));
+	const events = readRunEvents(h.b.home, id);
+	assert.equal(events.filter((event) => event.type === "follow_up_sent").length, 1);
+	assert.equal(events.filter((event) => event.type === "native_followup_delivered").length, 1);
+	assert.equal(generations(events).at(-1), 2);
+	assert.equal(messages(modelCalls(h.claude.requests).at(-1)).split(body).length - 1, 1, "the queued send reached the model once");
+	assert.equal(JSON.parse(readFileSync(envelope(), "utf8")).envelope.summary, "AFTER_RECHECK_DONE");
+	assert.equal(h.claude.overrun(), 0);
+});
+
+// Scenario (slice A, denied steers): Given a busy resumed Claude worker, When a freeze drain is on disk, Then an
+// explicit steer and an auto send are refused by name; When its per-job budget is spent, Then an explicit steer is
+// refused by name. No refused send leaves a steer or follow-up marker, and none reaches the model.
+test("A3: a freeze drain or a spent budget refuses a busy Claude steer through cp_send", { skip, timeout: 420_000 }, async (t) => {
+	let id = "";
+	const dir = mkdtempSync(join(tmpdir(), "cp-a3-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const [atModel, release] = [join(dir, "at-model"), join(dir, "release")];
+	const h = await nativeHome(t, [
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(id, h.b.home) }] },
+		{ kind: "text", text: "Reported." },
+		// The resumed turn is held at the model until every refused send has returned.
+		{ kind: "tool_use", calls: [{ name: REPORT_TOOL, input: () => report(id, h.b.home) }], beforeAnswer: async () => {
+			writeFileSync(atModel, "");
+			await waitFor(() => existsSync(release), Boolean, { timeoutMs: 180_000, what: "the release" });
+		} },
+		{ kind: "text", text: "Reported again." },
+	]);
+	id = await reportingJob(h);
+	const budget = (value: { tokens: number; cost_usd: number } | undefined) => ({ kind: "tool_calls" as const, calls: [{ name: "bash", args: () => {
+		const fleetFile = join(h.b.home, LAYOUT.fleetFile);
+		const fleet = JSON.parse(readFileSync(fleetFile, "utf8")) as { jobs: Array<{ job_id: string; budget?: unknown }> };
+		const job = fleet.jobs.find((each) => each.job_id === id)!;
+		if (value) job.budget = value;
+		else delete job.budget;
+		writeFileSync(fleetFile, JSON.stringify(fleet, null, 2));
+		return { command: "true" };
+	} }] });
+	const ends = (await h.b.run([
+		h.dispatch(id),
+		h.wait(id, "agent_settled", 1),
+		tool("cp_send", { job_id: id, message: "Second turn." }),
+		h.sh(`for i in $(seq 600); do [ -e "${atModel}" ] && break; sleep 0.2; done`),
+		h.frozen,
+		tool("cp_send", { job_id: id, message: "Frozen steer.", mode: "steer" }),
+		tool("cp_send", { job_id: id, message: "Frozen auto." }),
+		h.thawed,
+		budget({ tokens: 1, cost_usd: 1_000 }),
+		tool("cp_send", { job_id: id, message: "Over-budget steer.", mode: "steer" }),
+		budget(undefined),
+		h.sh(`: > "${release}"`),
+		h.wait(id, "agent_settled", 2),
+	], h.env)) as Tool[];
+	const [resumed, frozenSteer, frozenAuto, overBudget] = ends.filter((end) => end.toolName === "cp_send");
+	assert.match(String(resumed?.result.details?.native), /^resuming:/, text(resumed));
+	for (const send of [frozenSteer, frozenAuto]) {
+		assert.equal(send?.isError, true, text(send));
+		assert.match(text(send), /draining/);
+	}
+	assert.equal(overBudget?.isError, true, text(overBudget));
+	assert.match(text(overBudget), /refused: steer of native .*per-job budget is spent/);
+	const events = readRunEvents(h.b.home, id);
+	assert.equal(events.some((event) => event.type === "steer_sent" || event.type === "follow_up_sent"), false, "a refused send left a marker");
+	assert.equal(modelCalls(h.claude.requests).some((request) => /Frozen|Over-budget/.test(messages(request))), false, "a refused send reached the model");
+	assert.deepEqual(generations(events), [1, 2]);
 	assert.equal(h.claude.overrun(), 0);
 });
 

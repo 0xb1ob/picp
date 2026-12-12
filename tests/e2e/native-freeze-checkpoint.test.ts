@@ -99,8 +99,8 @@ test("J6 throw: a checkpoint pending when the turn throws is answered with the e
 	assert.equal(worker.status, 1, worker.stderr);
 });
 
-// Scenario: Given a mid-turn native ship implementer with an uncommitted file, When the parent checkpoints it, Then
-//   claude exits, `WIP: freeze checkpoint` holds the file and agent_settled follows native_checkpoint's head. The WIP
+// Scenario: Given a mid-turn native ship implementer with an uncommitted file, When the parent checkpoints it, Then a
+//   steer is refused, claude exits, `WIP: freeze checkpoint` holds the file and agent_settled follows the head. The WIP
 //   goes unbound to origin/<job id>; bound (S5) only to PR #7's head, and a prompt during that held push queues; with
 //   the binding gone mid-turn it is committed locally and nothing is pushed.
 for (const mode of ["unbound", "bound", "missing"] as const) test(`J6 checkpoint${mode === "unbound" ? "" : ` ${mode}`}: a mid-turn native implementer commits its WIP, reports the head and settles idle`, { skip, timeout: 120_000 }, async (t) => {
@@ -165,6 +165,10 @@ for (const mode of ["unbound", "bound", "missing"] as const) test(`J6 checkpoint
 	if (mode === "missing") rmSync(join(runDir, "repair-binding.json"));
 
 	send({ id: 2, type: "checkpoint" });
+	// The worker's own freeze guard (cp_send's drain guard refuses first): a steer during the checkpoint is refused.
+	send({ id: 6, type: "steer", message: "Steer during the checkpoint." });
+	await waitFor(() => reply(6), Boolean, { timeoutMs: 10_000, what: "the checkpointing worker answers the steer" });
+	assert.deepEqual([reply(6)?.success, reply(6)?.error], [false, "cp-j6: the worker is checkpointing; the steer was not delivered or queued"]);
 	const starts = () => out.filter((line) => line.type === "agent_start").length;
 	if (bound) {
 		await waitFor(() => existsSync(`${gate}.waiting`), Boolean, { timeoutMs: 60_000, what: "the checkpoint push is held" });
