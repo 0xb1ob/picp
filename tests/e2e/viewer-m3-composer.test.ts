@@ -188,15 +188,19 @@ test("M3-composer-menu: the `/ command` and `@ job` chips prepare commands and a
 	// Full match S1 (design frame 6): the phone composer's sides are 10 px, inside the transcript's 14 px.
 	assert.match(rule(".operator-composer"), /padding-left:10px;padding-right:10px;padding:12px max\(32px,calc\(\(100% - 656px\) ?\/ ?2\)\) 16px$/,
 		"10 px phone sides; from 900 px the 720 px column's 32 px sides (Apple v2 `.col`)");
-	assert.match(rule(".operator-composer-box"), /gap:12px;padding:14px 12px 10px 16px;background:var\(--surface\)/, "the design box's 14/12/10/16 padding");
-	// One focus ring (dc-20261104054137-77cdca05): the box's --focus border, never the global outline on its field too.
-	assert.deepEqual([rule(".operator-composer-box textarea:focus-visible"), rule(".operator-composer-box:focus-within")], ["outline:none", "border-color:var(--focus);border-color:var(--focus)"],
-		"the focused field draws no outline; the box border is --focus on phone and desktop");
-	// Full match S1 (frames 6, 10): below 900 px the field takes the card's whole top row and the controls a row below.
-	// Negative control: restoring the single phone row (row box, `display:contents` footer, `order`) fails this.
-	assert.match(rule(".operator-composer-box"), /;flex-direction:column;align-items:stretch;[^;]*;padding:8px 6px 6px 14px;.*border-radius:18px;flex-direction:column;/,
-		"phone: a rounded card stacking the field over its footer");
-	assert.match(rule(".operator-composer-footer"), /^display:contents;display:flex;align-items:center;/, "phone: the footer is its own row");
+	// X12 (design 07 `.cbx`): from 900 px one 46 px pill of +, the field, the hints and send; no toolbar row.
+	assert.match(rule(".operator-composer-box"), /align-items:center;gap:6px;min-height:46px;padding:6px 7px 6px 10px;background:var\(--surface\);border:0;border-radius:23px;/,
+		"desktop: the design's one-row pill");
+	// One focus ring (dc-20261104054137-77cdca05): the box's --focus inset, never the global outline on its field too.
+	assert.deepEqual([rule(".operator-composer-box textarea:focus-visible"), rule(".operator-composer-box:focus-within")],
+		["outline:none", "box-shadow:inset 0 0 0 1px var(--focus);box-shadow:inset 0 0 0 1px var(--focus)"], "the focused field draws no outline; the box's inset is --focus");
+	// X12 (design 13 `.pcmp`): below 900 px a 40 px + circle, then a 40 px pill; the + shows attach, @ job and / command.
+	// Negative control: restoring the stacked phone card (column box, footer row) fails these.
+	assert.match(rule(".operator-composer-box"), /;flex:1;align-items:center;gap:0;min-height:40px;padding:0 4px 0 14px;.*border-radius:20px;/, "phone: the pill");
+	assert.match(rule(".operator-composer-plus"), /display:flex;.*width:40px;height:40px;.*background:var\(--fill2\);/, "phone: the + circle");
+	assert.match(rule(".operator-composer-row:not(.operator-composer-tools-open) :is(.operator-composer-attach,.operator-composer-commands)"), /^display:none$/,
+		"phone: the tools wait behind the +");
+	assert.doesNotMatch(css, /\.operator-composer-footer\{display:flex/, "the footer is never its own row");
 	assert.doesNotMatch(css, /\.operator-composer-field\{order:/, "the field is never reordered into the buttons' row");
 });
 

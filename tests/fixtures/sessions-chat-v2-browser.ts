@@ -1433,12 +1433,19 @@ try {
 				corners: all(".session-ask-row > .session-body").map(b => getComputedStyle(b).borderRadius), waiting: cs(".session-ask-pointer")?.color ?? null,
 				clear: q(".session-clear")?.textContent ?? null, state: q(".session-heading-state")?.textContent ?? null, ring: q(".session-ctx-ring")?.textContent ?? null,
 				arc: q(".session-ctx-arc")?.getAttribute("stroke-dasharray") ?? null, bar: n(r(".session-heading").height), bar_shown: !!q(".session-ctx-ring")?.getClientRects().length,
-				top: innerWidth < 900 ? ${TOPBAR} : null }; })()`;
+				top: innerWidth < 900 ? ${TOPBAR} : null, composer: [n(r(".operator-composer-box").width) + "x" + n(r(".operator-composer-box").height), cs(".operator-composer-box").borderRadius,
+					cs(".operator-composer-box").backgroundColor, q(".operator-composer-plus").getClientRects().length ? n(r(".operator-composer-plus").height) + " +" : "no +",
+					all(".operator-composer-box button").filter(b => b.getClientRects().length).map(b => n(b.getBoundingClientRect().height)).join()].join(" | ") }; })()`;
+		// Design 07 `.cbx` (one 46 px pill, no toolbar row) and 13 `.pcmp` (a 40 px + circle, then a 40 px pill).
+		const pill = { desktop: "656x46 | 23px | ", phone: "322x40 | 20px | rgba(0, 0, 0, 0) | 40 + | 30" };
 		const openSteps: Step = [`document.querySelector(".session-steps > .session-tools").click()`, `!!document.querySelector(".session-steps-open")`];
-		for (const [name, width, height, open] of [["answered-desktop", 1440, 900, false], ["answered-phone", 390, 844, false], ["open-desktop", 1440, 900, true], ["open-phone", 390, 844, true]] as const) {
+		for (const [name, width, height, open, theme] of [["answered-desktop", 1440, 900, false, "dark"], ["answered-desktop", 1440, 900, false, "light"], ["answered-phone", 390, 844, false, "dark"],
+			["open-desktop", 1440, 900, true, "dark"], ["open-phone", 390, 844, true, "dark"]] as const) {
 			appleChat(open);
-			await capture(`apple-v2-chat-${name}-dark-${width}x${height}`, transcript, width, height, "dark", open ? ".session-ask-row" : ".session-clear", "bottom", open && width > 900 ? [openSteps] : []);
-			Object.assign(shots.at(-1)!, { chat: await evaluate(look) });
+			await capture(`apple-v2-chat-${name}-${theme}-${width}x${height}`, transcript, width, height, theme, open ? ".session-ask-row" : ".session-clear", "bottom", open && width > 900 ? [openSteps] : []);
+			const got = await evaluate(look);
+			Object.assign(shots.at(-1)!, { chat: got });
+			if (!open && !got.composer.startsWith(pill[width > 900 ? "desktop" : "phone"])) throw new Error(`apple-v2-chat-${name}-${theme}: composer ${got.composer}`);
 		}
 		if (posts.length) throw new Error(`apple-v2-chat sent ${posts.join(", ")}: the chat only reads`);
 	}
@@ -1629,7 +1636,7 @@ try {
 		const clicked = await evaluate(ring);
 		await evaluate(`document.querySelector(".question-dock-expand").focus()`);
 		await press({ key: "Enter", code: "Enter", text: "\r", windowsVirtualKeyCode: 13 });
-		await until("the expanded dock", `!document.querySelector(".question-dock-min")`);
+		await until("focus on Minimize", `document.activeElement?.getAttribute("aria-label") === "Minimize questions"`);
 		const keyed = await evaluate(ring);
 		if (clicked !== "" || keyed !== "Minimize questions") throw new Error(`apple-v2-dock-min-focus: mouse ring ${JSON.stringify(clicked)}, keyboard ring ${JSON.stringify(keyed)}`);
 		if (posts.length) throw new Error(`apple-v2-dock-min sent ${posts.join(", ")}: collapsing only reads`);

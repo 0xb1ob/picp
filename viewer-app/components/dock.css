@@ -62,7 +62,6 @@
 .question-dock-open { margin-left: auto; height: 30px; border-radius: 15px; }
 .question-dock-expand { display: none; width: 28px; height: 28px; border-radius: 8px; color: var(--muted); }
 .question-dock-count svg, .question-dock-expand svg { stroke-width: 2; }
-.operator-composer-attach > svg + svg { display: none; }
 @media (min-width: 900px) {
  .question-dock { padding: 12px max(32px, calc((100% - 656px) / 2)) 0; }
  .question-dock:not(.question-dock-min) > .question-dock-strip { display: none; }
@@ -76,24 +75,10 @@
  .session-dock:has(> .question-dock-min) > .question-dock { padding: 0; background: none; }
  .session-dock:has(> .question-dock-min) .question-dock-strip { background: none; box-shadow: none; border-radius: 0; }
  .session-dock:has(> .question-dock-min) .question-dock-open { height: 28px; border-radius: 8px; }
- /* `.dock .cbx`: one row of +, the field, the `@ job`/`/ command` hints and the round send. */
  .session-dock:has(> .question-dock-min) > .operator-composer { padding: 0; border-top: 0; background: none; }
- .session-dock:has(> .question-dock-min) .operator-composer-box { flex-direction: row; align-items: center; gap: 6px; min-height: 44px;
-  padding: 6px 7px 6px 10px; background: var(--raised); border: 0; border-radius: 16px; }
+ /* `.dock .cbx`: the composer's one-row pill on the raised fill, 44 px, inside the card. */
+ .session-dock:has(> .question-dock-min) .operator-composer-box { min-height: 44px; background: var(--raised); border-radius: 16px; box-shadow: none; }
  .session-dock:has(> .question-dock-min) .operator-composer-box:focus-within { box-shadow: inset 0 0 0 1px var(--focus); }
- .session-dock:has(> .question-dock-min) .operator-composer-footer { display: contents; }
- .session-dock:has(> .question-dock-min) .operator-composer-options { display: none; }
- .session-dock:has(> .question-dock-min) .operator-composer-attach { order: -1; width: 28px; height: 28px; }
- .session-dock:has(> .question-dock-min) .operator-composer-attach > svg:first-child { display: none; }
- .session-dock:has(> .question-dock-min) .operator-composer-attach > svg + svg { display: block; stroke-width: 1.7; }
- .session-dock:has(> .question-dock-min) .operator-composer-box textarea { padding: 0 0 0 4px; font-size: 14px; line-height: 18px; }
- .session-dock:has(> .question-dock-min) .operator-composer-box textarea::placeholder { color: var(--dim); }
- .session-dock:has(> .question-dock-min) .operator-composer-at, .session-dock:has(> .question-dock-min) .operator-composer-slash {
-  height: 28px; padding: 0 4px; border: 0; font-size: 14px; color: var(--dim); opacity: 0.75; }
- .session-dock:has(> .question-dock-min) .operator-composer-send, .session-dock:has(> .question-dock-min) .operator-composer-more > summary { width: 32px; height: 32px; }
- .session-dock:has(> .question-dock-min) .operator-composer-send { background: var(--blue); color: var(--on-accent); }
- .session-dock:has(> .question-dock-min) .operator-composer-send:disabled { background: var(--fill2); color: var(--dim); opacity: 1; }
- .session-dock:has(> .question-dock-min) .operator-composer-send svg { width: 16px; height: 16px; stroke-width: 2.2; }
 }
 /* Screens 14 and 19: the phone's question sheet, stacked options and a full-width Answer. */
 .question-sheet { display: flex; flex-direction: column; inset: auto 0 0; width: 100%; max-width: none; height: calc(100dvh - 58px); max-height: none; margin: 0; padding: 0; background: var(--background); color: var(--text); border: 0; border-radius: 12px 12px 0 0; overflow-wrap: anywhere; }

@@ -223,7 +223,7 @@ test("M3-dock-focus: collapse and expand hand focus to their twin; the phone she
 	const focused = browserShims(t, tab);
 	const min = () => tab.$(".question-dock")?.classList.contains("question-dock-min");
 	await until(() => tab.$("[aria-label='Minimize questions']"), (b) => !!b, "the dock");
-	tab.$<HTMLElement>("[aria-label='Minimize questions']")!.focus();
+	(tab.$("[aria-label='Minimize questions']") as unknown as HTMLElement).focus();
 	tab.click(tab.$("[aria-label='Minimize questions']")!);
 	await until(() => focused(), (f) => f === tab.$(".question-dock-expand"), "focus on the expand button");
 	tab.click(tab.$(".question-dock-expand")!);
