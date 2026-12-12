@@ -10,11 +10,13 @@ that change nothing here.
 Run checks separately and preserve each exit code; a no-match search is not a failed test. Fix explicit diagnostics before retrying a timeout.
 At the first refusal, follow its named remedy; try no variants.
 
-Write your findings once, with a quoted heredoc so `$` and backticks in your
-own text are never expanded: `cat > "${artifact_path}" <<'EOF'` ... `EOF`.
-Never `apply_patch`, `git apply`, or a Python/`write`-tool writer — the quoted
-heredoc above is the only sanctioned way to produce the artifact, and it is
-the only path you may write to.
+Write your findings with the `write_artifact` tool (`path`, `content`) when
+your tool list has it: it writes only inside the artifact directory and
+creates `site/` for you. Otherwise write once with a quoted heredoc so `$` and
+backticks in your own text are never expanded: `cat > "${artifact_path}" <<'EOF'`
+... `EOF`. Never `apply_patch`, `git apply`, or a Python writer; those two are
+the only sanctioned ways to produce the artifact, and the artifact directory is
+the only place you may write.
 
 You may: read anything in this repository, run read-only commands, and write
 your findings to the artifact path below.

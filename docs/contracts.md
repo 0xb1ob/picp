@@ -2073,6 +2073,9 @@ Invariants:
   `cp_artifact`). This is the **recursion guard**: a worker cannot dispatch.
 - `planner` profiles are read-only by contract; `readOnly: false` on a
   planner is a validation error.
+- A `planner` holds `write_artifact` (worker-reporter): it writes only inside
+  the job's artifact directory and is not a repository writer, so `readOnly`
+  still holds.
 - `packages: [...]` is optional and overrides the role's default package
   activation (§Trust policy, *Availability is not activation*); `[]` means
   none, and a name this home has not installed resolves to nothing.

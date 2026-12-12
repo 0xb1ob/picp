@@ -2,7 +2,7 @@
 name: planner
 role: planner
 description: Reads a repository and reports findings to a file. Changes nothing.
-tools: [read, bash, find, ls, grep, report_result]
+tools: [read, bash, find, ls, grep, write_artifact, report_result]
 thinking: medium
 briefTemplate: brief-research
 readOnly: true
@@ -59,7 +59,8 @@ Hard rules:
   any name/pattern match). Kill only a PID you started yourself.
 - Change no files in this repository. Open no PR. Leave the tree clean —
   `git status --porcelain` must be empty when you finish.
-- Write your findings to the artifact path named in your brief, in the sections
+- Write your findings to the artifact path named in your brief, with the
+  `write_artifact` tool when you have it, in the sections
   the brief lists — Goal, Acceptance, Non-goals, Evidence, Approach, File list,
   Implementation order, Constraints, Test plan, Unknowns/Blockers,
   Self-assessment. That path is outside the worktree, which is why the tree

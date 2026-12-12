@@ -49,8 +49,9 @@ import {
 import { webEgressRefusal } from "../../src/web-egress.ts";
 import { workflowScopeRefusal } from "../../src/workflow-scope.ts";
 import { workerHostGuard } from "../../src/worker-host-guard.ts";
-import { APPLY_PATCH_TOOL, reporterTools } from "../../src/apply-patch.ts";
+import { APPLY_PATCH_TOOL, reporterTools, WRITE_ARTIFACT_TOOL } from "../../src/apply-patch.ts";
 import { registerApplyPatch } from "./apply-patch-tool.ts";
+import { registerWriteArtifact } from "./write-artifact-tool.ts";
 import { createEditResultEnricher, enrichSilentBashFailure } from "./edit-failures.ts";
 import { registerWorkerCompactionGuard } from "./compaction.ts";
 import { headShaErrors, type ObservedHead, worktreeHead } from "./head.ts";
@@ -519,6 +520,7 @@ export default function (pi: ExtensionAPI): void {
 	const enrichEdits = createEditResultEnricher((path) => readFileSync(resolve(process.cwd(), path), "utf8"));
 	const patchTool = reporterTools(context.role).includes(APPLY_PATCH_TOOL);
 	if (patchTool) registerApplyPatch(pi, context);
+	if (reporterTools(context.role).includes(WRITE_ARTIFACT_TOOL)) registerWriteArtifact(pi, context);
 
 	// Recursion guard: a worker never dispatches, gates, or tears down.
 	// Same hook, second guard (cp-kzc): a worker never waits for CI either. The
