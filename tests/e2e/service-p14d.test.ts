@@ -246,11 +246,11 @@ test("P14-health-viewer: a remote-only viewer (no tailnet, cp-tunnel on) is heal
 
 test("P14-health-drift: an unqualified newer pi is a host.pi.drift warning in the log, hourly, never a failed check", { timeout: 300_000 }, async (t) => {
 	const h = healthHome(t);
-	h.answer("pi.out", "pi 1.9.9\n");
-	h.answer("npm.out", `${JSON.stringify({ "1.9.9": new Date(T0 - 20 * 86_400_000).toISOString() })}\n`);
+	h.answer("pi.out", "pi 1.99.9\n");
+	h.answer("npm.out", `${JSON.stringify({ "1.99.9": new Date(T0 - 20 * 86_400_000).toISOString() })}\n`);
 	const probes = () => h.calls().filter((line) => line === "pi --version").length;
 	const first = await h.run(T0 + 30 * MIN);
-	assert.match(first.out, /^health: warn host\.pi\.drift: .*qualify pi 1\.9\.9/m);
+	assert.match(first.out, /^health: warn host\.pi\.drift: .*qualify pi 1\.99\.9/m);
 	assert.deepEqual(Object.keys(first.record.checks).filter((name) => /drift|pi/.test(name) && name !== "parent"), [], "no drift check");
 	assert.equal(first.record.checks.gh?.status, "ok", "the same gh answers the login check");
 	const once = probes();
@@ -258,7 +258,7 @@ test("P14-health-drift: an unqualified newer pi is a host.pi.drift warning in th
 	assert.doesNotMatch((await h.run(T0 + 50 * MIN)).out, /host\.pi\.drift/);
 	assert.equal(probes(), once, "within the hour: no second probe");
 	// An hour on, probed again: an open qualify PR silences it, and so does an unreadable gh.
-	h.answer("gh.out", `${JSON.stringify([{ title: "qualify pi 1.9.9", url: "u" }])}\n`);
+	h.answer("gh.out", `${JSON.stringify([{ title: "qualify pi 1.99.9", url: "u" }])}\n`);
 	assert.doesNotMatch((await h.run(T0 + 91 * MIN)).out, /host\.pi\.drift/);
 	assert.ok(probes() > once, "an hour later: probed again");
 	h.answer("gh.status", "1");
