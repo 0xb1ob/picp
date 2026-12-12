@@ -1448,9 +1448,9 @@ try {
 				// The stale Operator card: its height, and the armed button inside it (ellipsised) with Cancel on its row.
 				card_h: n(all(".session-versions-act:has(.operator-restart)")[0]?.getBoundingClientRect().height ?? 0), armed: (() => {
 					const c = q(".session-versions-act:has(.operator-restart)")?.getBoundingClientRect(), b = q(".session-versions-act .operator-restart-confirm"), x = q(".session-versions-act .operator-restart-cancel");
-					if (!c || !b || !x) return null; const br = b.getBoundingClientRect(), xr = x.getBoundingClientRect();
-					return { inside: br.left >= c.left - 0.5 && Math.max(br.right, xr.right) <= c.right + 0.5 && xr.bottom <= c.bottom + 0.5,
-						row: Math.abs(br.top + br.bottom - xr.top - xr.bottom) < 4, ellipsis: b.scrollWidth > b.clientWidth && getComputedStyle(b).textOverflow === "ellipsis" }; })() }; })()`;
+					if (!c || !b || !x) return null; const boxRect = b.getBoundingClientRect(), closeRect = x.getBoundingClientRect();
+					return { inside: boxRect.left >= c.left - 0.5 && Math.max(boxRect.right, closeRect.right) <= c.right + 0.5 && closeRect.bottom <= c.bottom + 0.5,
+						row: Math.abs(boxRect.top + boxRect.bottom - closeRect.top - closeRect.bottom) < 4, ellipsis: b.scrollWidth > b.clientWidth && getComputedStyle(b).textOverflow === "ellipsis" }; })() }; })()`;
 		const pop = `document.querySelector(".page-header .session-menu > summary").click()`, popped = `!!document.querySelector(".session-menu-pop[open] .session-menu-restart")`;
 		const sheet = `document.querySelector(".session-menu-sheet > summary").click()`, sheeted = `!!document.querySelector(".session-menu-sheet[open] .session-menu-restart")`;
 		const versions = `[...document.querySelectorAll(".session-menu[open] .session-menu-row")].find(b => b.textContent.startsWith("Versions")).click()`;
