@@ -116,10 +116,9 @@ h3 { font-size: 12px; font-weight: 600; color: var(--dim); }
 .shell-icon-nav .shell-nav-icon { padding: 0; }
 .shell-sidebar-nav.shell-icon-nav .shell-count { top: -6px; left: auto; right: -8px; }
 .shell-icon-nav .shell-nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.overview-error { color: var(--secondary); font-size: 13px; }
 @media (min-width: 900px) {
  .shell { flex-direction: row; }
- /* The sidebar carries Reports and Schedules, so desktop More hides them. */
- .more-menu > a:is([href="#reports"], [href="#schedules"]) { display: none; }
  .shell-header, .shell-tabs { display: none; }
  /* Apple v2 `.sb`, the design's final cascade: 260 px wide, 30 px search and nav rows, 24 px groups. */
  .shell-sidebar { display: flex; flex-direction: column; padding: 12px 10px; width: var(--sidebar-width,260px); flex-shrink: 0; border-right: 1px solid var(--divider); background: var(--nav); overflow-y: auto; }

@@ -21,8 +21,6 @@ export const newTab = (href: string): {target?: "_blank"; rel?: string} =>
  /^https?:\/\/[^/?#]+(?:\/[^?#]*)?\/boards\/[A-Za-z0-9][A-Za-z0-9_-]*\//i.test(href)
   ? {target:"_blank", rel:"noopener noreferrer"} : {};
 export type NavId = typeof navigation[number]["id"];
-/** Unused here; GlossaryLink.tsx keeps it until the follow-up PR deletes the Overview leftovers. */
-export const GLOSSARY_HREF = "https://github.com/0xb1ob/picp#words-you-will-see";
 /** The phone tab bar: Chat, Jobs, More. */
 export const primaryNav: readonly NavId[] = ["sessions","jobs","more"];
 /** The desktop sidebar (Apple v2 `.sb`): the Operator row, then Jobs, Reports, Schedules and More. */
