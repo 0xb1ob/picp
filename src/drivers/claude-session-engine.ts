@@ -336,7 +336,8 @@ export async function startClaudeSession(config: ClaudeSessionConfig): Promise<v
 		try {
 			q = query({ prompt: input(), options: sdkOptions(claude.path, abort) });
 			for await (const message of q) {
-				log.relay(message);
+				const at = new Date().toISOString();
+				log.relay(message, at);
 				if (message.type === "stream_event") { partial = streamReply(host, partial, message); continue; }
 				if (message.type === "system" && message.subtype === "init") {
 					if (message.session_id !== sessionId) record.setSessionId((sessionId = message.session_id));
@@ -350,7 +351,7 @@ export async function startClaudeSession(config: ClaudeSessionConfig): Promise<v
 						abort.abort();
 					});
 				} else if (message.type === "assistant" && message.parent_tool_use_id === null) {
-					emit(piAssistant(message));
+					emit(piAssistant(message, Date.parse(at)));
 				} else if (message.type === "user" && "isReplay" in message && message.isReplay) {
 					const steer = steers.get(message.uuid);
 					if (steer && steers.delete(message.uuid)) await land(steer);
@@ -412,7 +413,7 @@ export async function startClaudeSession(config: ClaudeSessionConfig): Promise<v
 	const STOP_REASONS: Record<string, string> = { end_turn: "stop", stop_sequence: "stop", pause_turn: "stop", refusal: "stop", tool_use: "toolUse", max_tokens: "length", model_context_window_exceeded: "length" };
 
 	/** An SDK assistant message as pi's: text, thinking and tool calls (cp names unprefixed), stop reason, usage. */
-	function piAssistant(message: SDKAssistantMessage): Assistant {
+	function piAssistant(message: SDKAssistantMessage, timestamp = Date.now()): Assistant {
 		const body = message.message as unknown as { content?: unknown; stop_reason?: string | null; usage?: Record<string, number | undefined>; model?: string };
 		const blocks = Array.isArray(body.content) ? (body.content as Array<Record<string, unknown>>) : [];
 		const content = blocks.flatMap((block): Array<Record<string, unknown>> => block.type === "text" ? [{ type: "text", text: String(block.text ?? "") }]
@@ -426,7 +427,8 @@ export async function startClaudeSession(config: ClaudeSessionConfig): Promise<v
 			role: "assistant", content, stopReason: message.error ? "error" : stop,
 			...(message.error ? { errorMessage: text || message.error } : {}),
 			usage: { input, output, cacheRead, cacheWrite, totalTokens: input + output + cacheRead + cacheWrite },
-			provider: "anthropic", model: body.model ?? modelId, timestamp: Date.now(),
+			// The log line and the guard's context share one timestamp: the reply-splits sidecar keys on it.
+			provider: "anthropic", model: body.model ?? modelId, timestamp,
 		};
 	}
 

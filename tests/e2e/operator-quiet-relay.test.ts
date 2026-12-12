@@ -215,8 +215,11 @@ test("QR-3: an aged first escalation triggers; exactly NO-NEWS is never nudged a
 	const tab = await viewer.open(OPERATOR);
 	await until(() => others(tab).map(bodyText).join("|"), (text) => text.includes("handled by the next job"), "the re-sent reply");
 	assert.ok(!others(tab).some((b) => bodyText(b) === "NO-NEWS"), "(a) the NO-NEWS reply is hidden with Activity off");
+	// (b) The header-blocked draft leaves the chat: only the re-send shows; Activity keeps it as the collapsed fold.
+	assert.ok(!others(tab).some((b) => bodyText(b) === "NO-NEWS cp-b1 handled" || b.querySelector(".session-collapsed")), "(b) no draft bubble");
 	const activity = await viewer.open(OPERATOR, undefined, activityOn());
 	await until(() => others(activity).filter((b) => bodyText(b) === "NO-NEWS").length, (n) => n === 1, "(a) shown with Activity on");
+	assert.equal(activity.$$(".session-collapsed").length, 1, "(b) the draft's fold in Activity");
 });
 
 test("QR-5: with the kill switch off, informational and routine flags set at enqueue are ignored: every entry triggers", { timeout: 240_000 }, async (t) => {

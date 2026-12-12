@@ -9,7 +9,7 @@ import { askDetails, evidenceLink } from "./decision-views.ts";
 import { localPaths } from "./linkify.ts";
 import { attachPrChips, projectRepos } from "./pr-chips.ts";
 import { parseChangeRequestUrl } from "../forge-url.ts";
-import { projectByRefs, splitReply } from "./reply-split.ts";
+import { ASK_GUARD_TYPE, HEADER_GUARD_TYPE, NO_ASK, NO_PROJECT, projectByRefs, splitReply } from "./reply-split.ts";
 import { applyReplySplits, readReplySplits, replyKey } from "./reply-splits.ts";
 import { decisions } from "./overview-decisions.ts";
 import { parseObject, source, timestamp } from "./overview-read.ts";
@@ -113,6 +113,7 @@ function parseTranscript(state: ViewerState, file: string, sides: {user:string;a
  const keys = new Map<SessionEntry,string>(); // assistant text block → its reply-splits key
  const calls = new Map<string,SessionEntry>();
  const askCalls = new Set<string>(); // cp_parent ask calls: their result names the ask id
+ let lastSay: SessionEntry | undefined, blocked: SessionEntry | undefined;
  for (const line of lines.lines) {
   const record = parseObject(line.text);
   const at = stamp(record?.timestamp);
@@ -124,6 +125,8 @@ function parseTranscript(state: ViewerState, file: string, sides: {user:string;a
    continue;
   }
   if (record.type === "custom_message") {
+   // A guard's Stop-hook nudge, logged right after the reply it blocked.
+   if (sides === SIDES.you && (record.customType === HEADER_GUARD_TYPE || record.customType === ASK_GUARD_TYPE)) { blocked = lastSay ?? blocked; lastSay = undefined; }
    // `display: false` is a message the CLI never showed; skip it for the same reason.
    if (record.display === false) continue;
    const custom = str(record.customType) ?? "custom";
@@ -142,7 +145,10 @@ function parseTranscript(state: ViewerState, file: string, sides: {user:string;a
    const first = entries.length, cost = num(obj(obj(message.usage)?.cost)?.total);
    for (const [i,block] of (Array.isArray(message.content) ? message.content : []).entries()) {
     const b = obj(block); if (!b) continue;
-    if (b.type === "text" && str(b.text)) { const e=entry(`${base}-${i}`,at,"say",sides.assistant,String(b.text)); keys.set(e,replyKey(message.timestamp,i)); entries.push(e); }
+    if (b.type === "text" && str(b.text)) { const e=entry(`${base}-${i}`,at,"say",sides.assistant,String(b.text)); keys.set(e,replyKey(message.timestamp,i)); entries.push(e);
+     if (blocked) { const t=e.text.trim().toUpperCase(); if (t.startsWith(NO_ASK) || t.startsWith(NO_PROJECT)) e.collapsed="hidden"; else blocked.collapsed="superseded"; blocked=undefined; }
+     lastSay=e;
+    }
     if (b.type === "toolCall" || b.type === "thinking") {
      const e = entry(`${base}-${i}`,at,"tool",role,b.type === "thinking" ? String(b.thinking ?? "") : `Arguments\n${JSON.stringify(b.arguments ?? {},null,2)}`);
      e.name = b.type === "thinking" ? "thinking" : str(b.name) ?? "tool";
@@ -162,6 +168,7 @@ function parseTranscript(state: ViewerState, file: string, sides: {user:string;a
    if (!call) entries.push(e);
    if (callId) calls.delete(callId);
   } else {
+   lastSay=blocked=undefined;
    const text=textOf(message.content);
    if (!text.trim()) continue; // an empty system/prompt record is nothing the CLI showed
    // Image parts follow the text, so the end-anchored marker is read from the text parts alone. The marker's upload ids

@@ -8,15 +8,20 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
 import { saveOperatorTarget } from "../../extensions/cp-bridge/index.ts";
 import { layoutForHome } from "../../src/contracts.ts";
 import type { BridgeRelay } from "../../src/cp-bridge.ts";
+import { MandateStore } from "../../src/mandate.ts";
 import { OperatorAsks } from "../../src/operator-asks.ts";
 import { recordOperatorSession } from "../../src/operator-session-log.ts";
 import { OperatorRelayOutbox, operatorRelayAcksFile, operatorRelayOutboxFile } from "../../src/operator-outbox.ts";
 import { modelApplyFile } from "../../src/session-model-apply.ts";
 import { OPERATOR_BUILTIN_EXTENSIONS, runOperator } from "../../src/viewer/operator.ts";
+import { nativeParentLogFile } from "../../src/viewer/native-parent-log.ts";
 import { readOperatorSessions } from "../../src/viewer/operator-sessions.ts";
+import { replySplitsFile } from "../../src/viewer/reply-splits.ts";
+import { runtimeRoot } from "../../src/viewer/sessions.ts";
 import { newUploadId, writeUpload } from "../../src/viewer/uploads.ts";
 import { type ClaudeStep, FAKE_CLAUDE_CLI, FAKE_NATIVE_MODEL, toolResults } from "../harness/claude-mock-provider.ts";
 import { syntheticPng } from "../harness/images.ts";
@@ -165,6 +170,73 @@ test("NO-4: a prose question gets one Stop-hook continuation, then a card", { ti
 	assert.match(JSON.stringify(card), /Should I merge cp-abcd now\?/);
 	assert.equal(op.calls().length, 2, "one continuation, never a loop");
 	assert.match(userTexts(op.calls()[1]).at(-1)!, /^Stop hook feedback:\nYour reply asks the human a question but opened no cp_parent ask/);
+	const view = await op.view("/api/sessions?view=you&transcript=1", (v) => says(v, QUESTION).length === 2, "both questions");
+	assert.deepEqual(says(view, QUESTION).map((e) => e.collapsed), ["superseded", undefined], "only the re-sent question stays in the chat");
+});
+
+/** The operator transcript's assistant replies whose shown text is `text`. */
+const says = (view: Record<string, any>, text: string): Array<Record<string, any>> =>
+	(view.entries as Array<Record<string, any>>).filter((e) => e.kind === "say" && e.who === "Assistant" && e.text === text);
+
+// Scenario (A3): Given an ask-guard nudge, When the model re-sends NO-ASK, Then the original reply stays and the NO-ASK
+// acknowledgement folds as hidden, read from the transcript's own nudge line.
+test("NO-4c: a NO-ASK re-send after the ask guard hides; the question stays", { timeout: 180_000 }, async (t) => {
+	const op = await nativeOperator(t, [{ kind: "text", text: QUESTION }, { kind: "text", text: "NO-ASK" }]);
+	assert.equal((await op.send("send", { kind: "message", text: "NO4C-GO" })).ok, true);
+	const view = await op.view("/api/sessions?view=you&transcript=1", (v) => says(v, "NO-ASK").length === 1, "the NO-ASK re-send");
+	assert.equal(op.calls().length, 2);
+	assert.deepEqual([says(view, QUESTION).map((e) => e.collapsed), says(view, "NO-ASK").map((e) => e.collapsed)], [[undefined], ["hidden"]]);
+});
+
+/** A home with projects demo-app and other-app, ledger jobs cp-1234/cp-5678 in each, and a mandate on demo-app. */
+const projectSeed = (home: string): void => {
+	const layout = layoutForHome("multi", home);
+	for (const name of ["demo-app", "other-app"]) mkdirSync(join(home, layout.projects, name), { recursive: true });
+	const jobs = [["cp-1234", "demo-app"], ["cp-5678", "other-app"]].map(([id, project]) => ({ id, labels: [`project:${project}`] }));
+	mkdirSync(runtimeRoot(home), { recursive: true });
+	writeFileSync(join(runtimeRoot(home), "jobs.json"), JSON.stringify({ jobs }));
+	new MandateStore(home).issue({ projects: ["demo-app"], objective: "NO-17", expiry: "2099-01-01T00:00:00Z", spend_cap: { usd: 10, tokens: 100_000 }, job_cap: 5 });
+};
+
+// Scenario (A2, driver claude): Given a reply naming cp-1234 with no [project] header, When the Stop hook forces the
+// re-send with one, Then the chat keeps only the re-send (tagged demo-app) and the draft folds as superseded.
+test("NO-17: a header-guard re-send on the Claude CLI operator folds the blocked draft", { timeout: 180_000 }, async (t) => {
+	const op = await nativeOperator(t, [{ kind: "text", text: "cp-1234 landed." }, { kind: "text", text: "[demo-app] cp-1234 landed." }], { seed: projectSeed });
+	assert.equal((await op.send("send", { kind: "message", text: "NO17-GO" })).ok, true);
+	const view = await op.view("/api/sessions?view=you&transcript=1", (v) => says(v, "cp-1234 landed.").length === 2, "draft and re-send");
+	assert.equal(op.calls().length, 2, "one Stop-hook continuation");
+	const [draft, resent] = says(view, "cp-1234 landed.");
+	assert.deepEqual([draft!.collapsed, resent!.collapsed, resent!.project], ["superseded", undefined, "demo-app"]);
+});
+
+// Scenario (A1, driver claude): a `**[demo-app]**` header is a header: no Stop-hook block, and the chip is demo-app.
+// Negative control: NO-17 above, whose headerless draft is blocked once.
+test("NO-17b: an emphasised project header passes the Stop hook and tags the reply", { timeout: 180_000 }, async (t) => {
+	const op = await nativeOperator(t, [{ kind: "text", text: "**[demo-app]** cp-1234 landed." }, { kind: "text", text: "NO17B never sent" }], { seed: projectSeed });
+	assert.equal((await op.send("send", { kind: "message", text: "NO17B-GO" })).ok, true);
+	const view = await op.view("/api/sessions?view=you&transcript=1", (v) => says(v, "cp-1234 landed.").length === 1, "the reply");
+	await new Promise((done) => setTimeout(done, 1_000)); // a Stop-hook continuation would show by now
+	assert.equal(op.calls().length, 1, "no Stop-hook block");
+	assert.equal(says(view, "cp-1234 landed.")[0]!.project, "demo-app");
+});
+
+// Scenario (A4): with a clock that ticks on every read, the guard's sidecar `split` key still equals the log's
+// assistant `message.timestamp`, so the re-send takes the mandate's project. Without one shared timestamp in the
+// claude engine the two reads differ by at least 1 ms, the split record never applies and `project` is unset.
+test("NO-17c: the sidecar split key equals the native log's assistant timestamp under a ticking clock", { timeout: 180_000 }, async (t) => {
+	const [mixed, still] = ["cp-1234 and cp-5678 merged.", "cp-1234 and cp-5678 are both merged."];
+	const op = await nativeOperator(t, [{ kind: "text", text: mixed }, { kind: "text", text: still }], {
+		seed: projectSeed, env: { NODE_OPTIONS: `--import ${pathToFileURL(join(REPO_ROOT, "tests/fixtures/tick-clock.ts")).href}` },
+	});
+	assert.equal((await op.send("send", { kind: "message", text: "NO17C-GO" })).ok, true);
+	const file = replySplitsFile(op.state);
+	const split = await waitFor(() => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { type: string; ts: number }) : []).find((r) => r.type === "split"), Boolean, { timeoutMs: 60_000, what: "the split record" });
+	const [recorded] = readOperatorSessions(join(op.state, "sessions"));
+	const logged = readFileSync(nativeParentLogFile(recorded!.file), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
+		.filter((l) => l.type === "message" && l.message.role === "assistant" && JSON.stringify(l.message.content).includes(still));
+	assert.deepEqual(logged.map((l) => l.message.timestamp), [split!.ts], "one log line, keyed by the guard's timestamp");
+	const view = await op.view("/api/sessions?view=you&transcript=1", (v) => says(v, still).length === 1, "the re-send");
+	assert.equal(says(view, still)[0]!.project, "demo-app", "the split record applied");
 });
 
 // Negative control: with fake-claude's hook callbacks off no Stop hook runs: one model call, no nudge, no card.

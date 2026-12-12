@@ -42,8 +42,12 @@ export type Row = {kind:"entry";entry:SessionEntry} | {kind:"steps";key:string;n
 /** The prompting side of a transcript (sessions-view.ts SIDES: the user turns); everything the session says is not. */
 const OWN = new Set(["Operator","Operator → parent","Parent"]);
 export const isOwn = (e: SessionEntry) => e.kind === "via" || OWN.has(e.who);
-/** Activity: tool steps, every cp-bridge relay row and a NO-NEWS reply, hidden by default behind the Activity toggle. */
-export const isActivity = (e: SessionEntry) => e.kind === "tool" || (e.kind === "system" && !!e.bridge) || (e.kind === "say" && !isOwn(e) && isNoNewsReply(e.text));
+/**
+ * Activity: tool steps, every cp-bridge relay row, a NO-NEWS reply and a folded reply (a guard-blocked draft or a
+ * NO-ASK/NO-PROJECT acknowledgement), hidden by default behind the Activity toggle.
+ */
+export const isActivity = (e: SessionEntry) => e.kind === "tool" || (e.kind === "system" && !!e.bridge) || (e.kind === "say" && !isOwn(e) && isNoNewsReply(e.text))
+ || (e.kind === "say" && !!e.collapsed);
 /** A row's entries in source order. */
 const entriesOf = (row: Row): SessionEntry[] => row.kind === "entry" ? [row.entry] : row.kind === "steps" ? [...(row.notice ? [row.notice] : []), ...row.entries] : row.turns.flat().flatMap(entriesOf);
 /** The entry a row opens with: where its day pill goes. */

@@ -17,7 +17,8 @@ export interface SplitContext {
 	fallback?: string;
 }
 
-const HEADER = /^\[([^\]\n]+)\](?: |$)/gm;
+/** `[p]`, or `**[p]**`, `__[p]__`, `*[p]*`: the backreference requires the same emphasis on both sides. */
+const HEADER = /^(\*\*|__|\*)?\[([^\]\n]+)\]\1(?: |$)/gm;
 const REFS = /\bcp-[a-z0-9][a-z0-9-]*\b|\bask-[a-f0-9]{12}\b|\bes-[a-f0-9]{6}\b|https?:\/\/\S+?\/(?:pull|-\/merge_requests)\/\d+/g;
 
 /** A header's projects when every bracketed name is known, else undefined (the line stays text). */
@@ -38,6 +39,11 @@ export function projectByRefs(text: string, ctx: Pick<SplitContext, "projects" |
 }
 
 export const NO_NEWS = "NO-NEWS";
+/** Guard names the viewer shares; they live here because viewer modules import nothing outside src/viewer. */
+export const NO_PROJECT = "NO-PROJECT";
+export const HEADER_GUARD_TYPE = "cp-header-guard";
+export const NO_ASK = "NO-ASK";
+export const ASK_GUARD_TYPE = "cp-ask-guard";
 /** The operator's routine reply: exactly `NO-NEWS` once trimmed, case-sensitive; the header guard and viewer share it. */
 export const isNoNewsReply = (text: string): boolean => text.trim() === NO_NEWS;
 
@@ -45,12 +51,12 @@ export const isNoNewsReply = (text: string): boolean => text.trim() === NO_NEWS;
 export const hasRefs = (text: string): boolean => text.search(REFS) >= 0;
 
 /**
- * One segment per `[project]` section; text before the first header is `general`. A reply with no header is one
+ * One segment per `[project]` section (emphasised headers count); text before the first header is `general`. A reply with no header is one
  * section: the project its ids resolve to, else `ctx.fallback`, else `general`.
  */
 export function splitReply(text: string, ctx: SplitContext): ReplySegment[] {
 	const heads = [...text.matchAll(HEADER)].flatMap((m) => {
-		const projects = headerProjects(m[1]!, ctx.projects);
+		const projects = headerProjects(m[2]!, ctx.projects);
 		return projects ? [{ at: m.index, body: m.index + m[0].length, projects }] : [];
 	});
 	if (heads.length === 0) {
