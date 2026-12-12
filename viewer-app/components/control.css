@@ -141,7 +141,8 @@
 .overview-services-line { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 899px) {
  /* Design 13 `.pcmp`: a 40 px + circle, then a 40 px `Message` pill holding the field and send; the + shows attach,
-    @ job and / command in the pill. Options is desktop-only (the file is in the top bar's ⋯ sheet). Sides are 10 px. */
+    @ job and / command in the pill. Options is hidden at every width: its session file is the ⊙ Session menu's
+    Transcript row. Sides are 10 px. */
  .operator-composer { padding-left: 10px; padding-right: 10px; }
  .operator-composer-row { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
  /* 44 px targets drawn at the design's 40 px (+) and 30 px (send): a transparent border outside the fill. */
@@ -184,3 +185,6 @@
  .decision-card-question h2 { font-size: 26px; line-height: 1.3; max-width: 760px; }
  .awaiting-card .decision-card-dl { grid-template-columns: minmax(0,1fr) minmax(0,3fr); }
 }
+/* Without field-sizing the desktop textarea keeps its fixed cols width, so the field fills the pill (phone: unchanged).
+   Top level, not nested in @media: the served-CSS tests parse one level of at-rule. */
+@supports not (field-sizing: content) { .operator-composer-box .operator-composer-field { flex: 1; } }
