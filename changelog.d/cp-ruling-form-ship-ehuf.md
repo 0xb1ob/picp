@@ -1,0 +1,1 @@
+- `cp_parent ruling`: a structured escalation answer (es id, one of its own option ids, addenda, note), checked by the bridge and sent as an ordinary send; cp_decide still records it.

@@ -328,7 +328,7 @@ function Entry({entry:e,first=true,you=false,chat=false}: {entry:SessionEntry;fi
  * The phone top bar (design `.nav`, screens 13/16): ‹ back, the centred name over its state line, then the ⊙ Session
  * menu as a sheet, or a worker's ⓘ About. It replaces the shell header and the heading below 900 px.
  */
-const sessionWhen = new Intl.DateTimeFormat("en",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+const sessionWhen = new Intl.DateTimeFormat("en",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
 function sessionOptionLabel(at: string, current: boolean): string {
  const date = new Date(at), when = Number.isNaN(date.getTime()) ? at : sessionWhen.format(date);
  return current ? `${when} · current` : when;
@@ -423,7 +423,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   * restart. Tools on shows every activity row and ignores a stored Activity on; Tools off brings it back, clearable.
   */
  const sessionRows=()=>(files.length > 0 && data.transcript === true) || toolCalls > 0 || activity > 0 || data.selected === "parent" ? <>
-  {data.transcript === true && files.length > 0 && <label class="session-menu-row session-file-picker"><Icon name="schedules" size={15}/><span>Transcript</span><select aria-label="Operator session file" value={data.operator_session ?? ""} onChange={e=>openFile(e.currentTarget.value)}>{fileOptions(files)}</select></label>}
+  {data.transcript === true && files.length > 0 && <label class="session-menu-row session-file-picker"><Icon name="schedules" size={15}/><span>Transcript</span><span class="session-menu-r"><select aria-label="Operator session file" value={data.operator_session ?? ""} onChange={e=>openFile(e.currentTarget.value)}>{fileOptions(files)}</select><Icon name="next" size={10}/></span></label>}
   {toolCalls > 0 && <button type="button" class="session-menu-row session-tools-toggle" aria-pressed={showTools} aria-label={showTools ? "Hide tool calls" : `Show tool calls (${hiddenTools})`} title={showTools ? "Hide tool calls" : `Show tool calls (${hiddenTools})`} onClick={toggleTools}><Icon name="terminal" size={15}/><span>Tool calls</span><span class="session-menu-r">{toolCalls}</span></button>}
   {activity > 0 && !showTools && <button type="button" class="session-menu-row session-activity-toggle" aria-pressed={showActivity} aria-label={showActivity ? "Hide activity" : `Show activity (${activity})`} title={showActivity ? "Hide activity" : `Show activity (${activity})`} onClick={toggleActivity}><Icon name="activity" size={15}/><span>Activity</span><span class="session-menu-r">{activity}</span></button>}
   {data.selected === "parent" && <ParentRestart status={shell.control?.status}/>}
@@ -503,7 +503,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   </aside>
   {shell.resizer?.(260)}
   <div class="session-panel">
-   <SessionBar context={context} state={state} menu={<SessionMenu sheet session={workspace.conversations ? <>{sessionRows()}{workspace.conversations}</> : sessionRows()} delivers={filterable && !history && control?.status && !("error" in control.status) && control.status.running ? control.status.session_file : null}/>} back={withList(location.hash)} name={name}
+   <SessionBar context={context} state={state} menu={<SessionMenu sheet session={workspace.conversations ? <>{sessionRows()}{workspace.conversations}</> : sessionRows()}/>} back={withList(location.hash)} name={name}
     about={worker && <button type="button" class="session-bar-icon session-about-info" aria-haspopup="dialog" aria-label="About this job" title="About this job" onClick={()=>setAbout("sheet")}><Icon name="info"/></button>}/>
    {/* One compact row: identity and actions from 900 px; on a phone the live/ask strip and the same actions. */}
    <header class="session-heading">{data.selected !== "workers" ? <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>

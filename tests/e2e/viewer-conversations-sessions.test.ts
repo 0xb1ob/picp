@@ -355,7 +355,7 @@ test("P19-sessions-transcript-ui: the Full transcript offers a file picker, rend
 	record(d.stateDir, [["2026-09-26T18:00:00Z", older], ["2026-09-27T08:24:05Z", newest]]);
 	const tab = await d.open("#sessions?view=you&transcript=1", undefined, activityOn());
 	const picker = await tab.find('[aria-label="Operator session file"]');
-	const label = (at: string) => new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(at));
+	const label = (at: string) => new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at));
 	const options = [...picker.querySelectorAll("option")].map((o) => [o.getAttribute("title"), o.textContent]);
 	assert.deepEqual(options, [["newest.jsonl", `${label("2026-09-27T08:24:05Z")} · current`], ["older.jsonl", label("2026-09-26T18:00:00Z")]], "dated labels, the file name only as a title");
 	await tab.waitText(/260000 tokens before/);

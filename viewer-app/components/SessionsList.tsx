@@ -7,6 +7,7 @@ import { type ProjectSelection, selectionHash, selectionValue } from "../project
 import { sessionHref, withoutList } from "../routes.ts";
 import { Icon } from "./icons.tsx";
 import { ShellContext } from "./Shell.tsx";
+import { needs } from "./Navigation.tsx";
 import "./sessions-list.css";
 
 type Worker = SessionsResponse["workers"][number];
@@ -30,7 +31,7 @@ export function SessionsList({data,workers,selection,preview,flight,dot,phase}: 
   <div class="sessions-list-page">
    <div class="sessions-list-group"><a class="sessions-list-row sessions-list-op" href={operator}>
     <span class="session-avatar session-avatar-bot" aria-hidden="true">OP</span>
-    <span class="sessions-list-id"><b>Operator</b><span class="sessions-list-sub">{asks ? `${asks === 1 ? "One thing needs" : `${asks} things need`} your answer` : preview}</span></span>
+    <span class="sessions-list-id"><b>Operator</b><span class="sessions-list-sub">{asks ? needs(asks) : preview}</span></span>
     {asks > 0 && <span class="workspace-badge workspace-badge-ask" aria-label={`${asks} open`}>{asks}</span>}</a></div>
    <section class="sessions-list-section"><h2>Show messages from</h2><div class="sessions-list-group">
     {values.map(v => <a key={v || "all"} class="sessions-list-row sessions-list-project" href={selectionHash(location.hash,v)} aria-current={v === current ? "true" : undefined}>

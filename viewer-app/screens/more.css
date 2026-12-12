@@ -43,6 +43,8 @@
  .more h1 { margin-bottom: 0; }
  .more > :not(.page-header) { width: 100%; max-width: 556px; margin: 0 auto; }
  .more-menu > a, .more-row { min-height: 54px; }
+ /* Screen 06's 54 px test row: a 44 px Send plus the row's 18 px padding grew it to 62 px. */
+ .more-send { min-height: 36px; }
  .more-menu b, .more-label > b { display: block; font-size: 13.5px; line-height: 18px; }
  .more-meta { font-size: 12px; }
  .more-head { font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: normal; }

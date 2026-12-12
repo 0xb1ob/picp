@@ -331,12 +331,12 @@ test("P22-push-ui-phases: More's Notifications says why it cannot turn on, with 
 	assert.doesNotMatch(insecure.html(), /<button/);
 	const install = await phase({ ios: true, supported: false }, /add this dashboard to the Home Screen first/);
 	assert.match(install.html(), /<li>Choose Add to Home Screen<\/li>/);
-	const ready = await phase({ ios: true, standalone: true }, /^Off for this device · 0 devices on this home$/);
+	const ready = await phase({ ios: true, standalone: true }, /^Off for this device · 0 devices$/);
 	assert.deepEqual(ready.html().match(/<button[^>]*>[^<]*<\/button>/g), ['<button aria-labelledby="more-push-label" aria-checked="false" class="more-switch" role="switch" type="button"></button>'], "off: the switch, no Send");
 	const recent = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString().replace(/\.\d+Z$/, "Z");
 	const failed = (id: string, at: string, last_error: string) => ({ id, source: "ask", kind: "operator_ask", status: "failed", attempts: 5, delivered: 0, created_at: at, settled_at: at, last_error });
 	writeFileSync(pushDeliveriesFile(s.stateDir), JSON.stringify({ schema_version: 1, baseline_at: recent(60), items: [failed("ask-0000000000a1", recent(50), "stale"), failed("ask-0000000000a2", recent(2), "abcd1234 retry: HTTP 500"), failed("ask-0000000000a3", recent(1), "abcd1234 rejected: HTTP 403")] }));
-	const pushed = /^Off for this device · 0 devices on this home · 2 undelivered in 24 h \(last: abcd1234 rejected: HTTP 403\)$/;
+	const pushed = /^Off for this device · 0 devices · 2 undelivered in 24 h \(last: abcd1234 rejected: HTTP 403\)$/;
 	assert.match((await phase({}, pushed)).meta(), pushed, "a failed push in 24 h is counted with its last error");
 	rmSync(pushDeliveriesFile(s.stateDir));
 	assert.doesNotMatch((await phase({ supported: false }, /^This browser has no Web Push$/)).html(), /<button/);
@@ -366,7 +366,7 @@ test("P22-push-ui-toggle: Turn on asks first and stores this browser's subscript
 	tab.click(await toggle(tab, false));
 	assert.deepEqual([(await tab.find("section.more-push button[role=switch][disabled]")).getAttribute("aria-checked"), page.meta()], ["false", "Waiting for this browser and the home"], "busy while the home stores it");
 	tab.release();
-	await until(page.meta, (text) => text === "On for this device · 1 device on this home", "on");
+	await until(page.meta, (text) => text === "On for this device · 1 device", "on");
 	assert.deepEqual(tab.$$("section.more-push button").map((el) => el.getAttribute("aria-checked") ?? el.textContent), ["true", "Send"]);
 	assert.deepEqual(page.calls, [["requestPermission"], ["register", "/sw.js", "/"], ["subscribe", config.public_key]], "permission first, then the worker, then the VAPID key");
 	assert.deepEqual(s.stored(mine.endpoint).keys, mine.keys, "this browser's subscription, stored as the browser gave it");
@@ -386,7 +386,7 @@ test("P22-push-ui-toggle: Turn on asks first and stores this browser's subscript
 	assert.doesNotMatch(page.html(), /style=/);
 	await s.post("/api/push/subscription", wire(mine));
 	tab.click(await toggle(tab, true));
-	await until(page.meta, (text) => text === "Off for this device · 0 devices on this home", "off");
+	await until(page.meta, (text) => text === "Off for this device · 0 devices", "off");
 	assert.deepEqual([page.calls.at(-1), listSubscriptions(s.dataDir).items.length], [["unsubscribe"], 0], "the home first, then the browser");
 });
 
