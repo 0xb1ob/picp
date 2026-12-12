@@ -97,3 +97,9 @@
 .session-menu-sheet .session-versions-name > small { font-size: 13px; }
 .session-menu-sheet .session-versions-word { font-size: 14px; }
 .session-menu-sheet .session-versions-keys { grid-template-columns: 84px minmax(0,1fr); gap: 6px 10px; padding: 0 6px; font-size: 13px; }
+/* The stale Operator card's own Restart (screens 10, 21): the card's filled button; clean and the line stay in the menu. */
+.session-menu .session-versions-ar .operator-restart { flex: none; }
+.session-menu .session-versions-ar .operator-restart-button { justify-content: center; height: 28px; min-height: 0; padding: 0 14px; border-radius: 8px; background: var(--acc); color: var(--on-accent); font-weight: 500; white-space: nowrap; }
+.session-menu .session-versions-ar .operator-restart-cancel { color: var(--muted); }
+.session-menu .session-versions-ar :is(.operator-restart-clean, .operator-restart-line) { display: none; }
+.session-menu-sheet .session-versions-ar .operator-restart > .operator-restart-button { height: 44px; border-radius: 12px; box-shadow: none; font-size: 16px; }

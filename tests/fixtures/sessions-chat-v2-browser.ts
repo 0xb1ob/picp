@@ -1565,7 +1565,7 @@ try {
 				facts: box ? [...box.querySelectorAll(".about-job-facts > div")].map(d => d.querySelector("dt").textContent + "=" + d.querySelector("dd").textContent).join(" | ") : null,
 				brief: b && [b.borderRadius, b.padding].join(" "), clamped: brief ? brief.querySelector(".session-brief-body").scrollHeight > brief.querySelector(".session-brief-body").clientHeight + 1 : null,
 				more: txt(".session-brief-more"), avatar: /linear-gradient/.test(cs(".session-heading > .session-avatar-worker, .session-other .session-avatar-worker")?.backgroundImage ?? ""),
-				heading: q(".session-heading-id") ? txt(".session-heading-id strong") + " | " + txt(".session-heading-state > span:nth-child(2)") : txt(".session-bar-id strong") + " | " + txt(".session-bar-sub > span:last-child"),
+				heading: q(".session-heading-id") ? txt(".session-heading-id strong") + " | " + txt(".session-heading-state > span:nth-child(2)") : txt(".session-bar-id strong") + " | " + txt(".session-bar-sub > span:nth-child(2)"),
 				watch: h(".session-watch > a, .session-watch > span") + " " + cs(".session-watch > a, .session-watch > span")?.borderRadius + (q(".session-watch > p") ? " bar " + h(".session-watch") : ""),
 				card: q(".about-card") ? txt(".about-card-now") : null, sheet: sheet ? Math.round(sheet.getBoundingClientRect().top) + " | " + h("dialog.about-job-sheet .about-job-head") : null,
 				inside: box ? [...box.querySelectorAll("*")].filter(e => e.getClientRects().length && e.getBoundingClientRect().right > right + 0.5).map(e => e.className || e.tagName).join() : "" }; })()`;
