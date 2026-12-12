@@ -1545,7 +1545,9 @@ try {
 			return { animation: getComputedStyle(dot).animationName, opacity, dot: Math.round(dot.getBoundingClientRect().width),
 				state: innerWidth < 900 ? q(".session-bar-state")?.textContent ?? null : q(".session-heading-state > span:not(.session-dot)")?.textContent ?? null,
 				label: !!q(".session-working-label"), steps: !!q(".session-working-steps"), relay: document.body.innerText.includes("RELAY BODY"),
-				reply: reply?.textContent ?? null, reply_inside: !!reply && reply.getBoundingClientRect().right <= innerWidth }; })()`;
+				reply: reply?.textContent ?? null, reply_inside: !!reply && reply.getBoundingClientRect().right <= innerWidth,
+				hint: (h => h?.getClientRects().length ? h.textContent + " " + Math.round(h.getBoundingClientRect().height) + "px" : null)(q(".session-wake-hint")),
+				nav: [...document.querySelectorAll(".shell-nav-operator small")].find(e => e.getClientRects().length)?.textContent ?? null }; })()`;
 		const reduce: Step = [{ cdp: "Emulation.setEmulatedMedia", params: { features: [{ name: "prefers-color-scheme", value: "dark" }, { name: "prefers-reduced-motion", value: "reduce" }] } }, "true"];
 		for (const [name, width, height, reduced] of [["desktop", 1440, 900, false], ["phone", 390, 844, false], ["reduced-desktop", 1440, 900, true], ["reduced-phone", 390, 844, true]] as const) {
 			await capture(`apple-v2-wake-${name}-dark-${width}x${height}`, transcript, width, height, "dark", ".session-dot-woken", "bottom", reduced ? [reduce] : []);

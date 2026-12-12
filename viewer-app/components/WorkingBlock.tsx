@@ -23,12 +23,12 @@ export function turnSteps(entries: readonly SessionEntry[], turnSince?: string):
 const TURN_SKEW_MS = 5_000;
 const near = (at: string, turnSince: string) => Math.abs(Date.parse(at) - Date.parse(turnSince)) <= TURN_SKEW_MS;
 /**
- * The busy turn is a fleet wake: a cp-bridge row after your last message lands at the turn's start, and your message
- * does not. Unsure (no `turn_since`, your message near its start, only older relays) reads as yours: the full block.
+ * The busy turn is a fleet wake: a cp-bridge row after your last message lands at the turn's start (or, before
+ * `agent_start` stamps `turn_since`, is the newest row), and your message does not. Unsure reads as yours.
  */
 export function wakeTurn(entries: readonly SessionEntry[], turnSince?: string): boolean {
- if (!turnSince) return false;
  const from = entries.findLastIndex(e => (e.kind === "say" || e.kind === "via") && isOwn(e)), own = entries[from]?.at;
+ if (!turnSince) return from < entries.length - 1 && entries.at(-1)!.kind === "system" && entries.at(-1)!.tag === "bridge";
  if (own && Date.parse(own) >= Date.parse(turnSince) - TURN_SKEW_MS) return false;
  return entries.slice(from + 1).some(e => e.kind === "system" && e.tag === "bridge" && !!e.at && near(e.at, turnSince));
 }

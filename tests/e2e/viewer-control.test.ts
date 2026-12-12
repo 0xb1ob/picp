@@ -914,9 +914,9 @@ test("P17-working-window: a turn after earlier turns shows only the current turn
 
 // Scenario: fleet wake-ups stay out of the operator chat (cp-hide-wakeups)
 //   Given an earlier wake's NO-NEWS and human-facing reply, then a busy turn woken by a cp-bridge relay (one parsed head,
-//   one unparsed), When the phone chat opens, Then only the human-facing reply shows and the header pulses "Woken";
-//   Activity on brings the relays, NO-NEWS and the working block back. Regression: an unparsed relay used to show.
-test("P17-wake-quiet: a wake turn is a Woken header dot, its relays and NO-NEWS hidden until Activity is on", { timeout: 120_000 }, async (t) => {
+//   one unparsed), When the chat opens, Then only the human-facing reply shows, the header and desktop sidebar say Woken
+//   and a phone hint names the hidden rows; it (or Show wake-ups) brings them back. Regression: an unparsed relay showed.
+test("P17-wake-quiet: a wake turn is a Woken header dot, its relays and NO-NEWS hidden until Show wake-ups is on", { timeout: 120_000 }, async (t) => {
 	const d = await dashboard(t);
 	const transcript = join(d.home, "operator-transcript.jsonl");
 	const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString();
@@ -940,8 +940,14 @@ test("P17-wake-quiet: a wake turn is a Woken header dot, its relays and NO-NEWS 
 	assert.match(tab.text(), /cp-wq2 merged, PR ready for you/, "the wake's human-facing reply stays");
 	assert.doesNotMatch(tab.text(), /WAKE-ONE|WAKE-TWO|WAKE-THREE/, "every relay hidden, the unparsed one too");
 	assert.ok(!tab.$$(".session-bubble .session-body").some((b) => b.textContent?.trim() === "NO-NEWS"), "NO-NEWS hidden");
+	assert.match(tab.$(".session-wake-hint")?.textContent ?? "", /^\d+ wake-ups hidden · Show$/, "the phone hint names what hides");
+	const menu = tab.$(".session-activity-toggle")!;
+	assert.deepEqual([menu.querySelector("span")?.textContent, /^Show wake-ups \(\d+\)$/.test(menu.getAttribute("aria-label") ?? "")], ["Show wake-ups", true], "the menu row's name");
 	const desk = await openTab(t, d.port, OPERATOR, new Map(), undefined, {}, true);
 	await desk.find(".session-heading-state .session-dot-woken");
+	const nav = await desk.find(".shell-nav-operator .shell-nav-woken");
+	assert.deepEqual([nav.textContent, nav.querySelector(".session-dot-woken") !== null, /Working/.test(desk.$(".shell-nav-operator")?.textContent ?? "")],
+		["Woken", true, false], "the sidebar preview is Woken, never Working…");
 	// The wake's streaming reply stays (no steps, no Working… line); a reply that is NO-NEWS hides again.
 	session.control.replyUpdated("[alpha] cp-wq3 **CI** red, needs you");
 	const quiet = await tab.find(".session-working", (b) => b.querySelector(".session-live-reply")?.textContent === "[alpha] cp-wq3 CI red, needs you", 10_000);
@@ -952,11 +958,13 @@ test("P17-wake-quiet: a wake turn is a Woken header dot, its relays and NO-NEWS 
 	const css = cssRules((await d.get(/<link[^>]*href="([^"]+\.css)"/.exec((await d.get("/")).text)![1]!)).text).filter((r) => r.selector.includes(".session-dot-woken"));
 	assert.match(css.filter((r) => !r.media).map((r) => r.body).join(";"), /animation:session-woken /, "the dot pulses");
 	assert.match(css.filter((r) => /prefers-reduced-motion:\s*reduce/.test(r.media)).map((r) => r.body).join(";"), /animation:none/, "steady under reduced motion");
-	tab.click(await tab.find(".session-activity-toggle", (b) => b.getAttribute("aria-pressed") === "false"));
+	tab.click(await tab.find(".session-wake-hint"));
 	await tab.find(".session-working");
 	await tab.waitText(/WAKE-THREE/);
-	assert.ok(tab.$$(".session-bubble .session-body").some((b) => b.textContent?.trim() === "NO-NEWS"), "Activity on: NO-NEWS shows");
-	assert.match(tab.$(".session-bar-state")?.textContent ?? "", /^Working/, "Activity on: the full working state");
+	assert.deepEqual([tab.$(".session-wake-hint"), tab.$(".session-activity-toggle")?.getAttribute("aria-pressed"), tab.window.localStorage.getItem("cp-sessions-activity")],
+		[null, "true", "1"], "the hint turned Show wake-ups on, remembered");
+	assert.ok(tab.$$(".session-bubble .session-body").some((b) => b.textContent?.trim() === "NO-NEWS"), "wake-ups on: NO-NEWS shows");
+	assert.match(tab.$(".session-bar-state")?.textContent ?? "", /^Working/, "wake-ups on: the full working state");
 	busy = false;
 	session.control.settled();
 	await until(() => desk.$(".session-dot-woken"), (el) => el === null, "the indicator goes when the wake settles");
@@ -979,6 +987,26 @@ test("P17-wake-stale: a relay older than the turn's start never makes it Woken",
 	await tab.find(".session-working .session-working-label");
 	assert.equal(tab.$(".session-dot-woken"), null, "no Woken dot");
 	assert.match(tab.$(".session-bar-state")?.textContent ?? "", /^Working/);
+	const desk = await openTab(t, d.port, OPERATOR, new Map(), undefined, {}, true);
+	assert.equal((await desk.find(".shell-nav-operator .shell-nav-working")).textContent, "Working…", "the sidebar says Working… for this turn");
+	assert.equal(desk.$(".shell-nav-woken"), null);
+});
+
+// Scenario: a wake waiting before its turn starts
+//   Given the session reads busy with a fresh relay as its newest row and no turn_since yet   When the desktop chat opens
+//   Then the sidebar preview reads Woken, never Working…
+test("P17-wake-pending: a wake queued before agent_start keeps the sidebar quiet", { timeout: 120_000 }, async (t) => {
+	const d = await dashboard(t);
+	const transcript = join(d.home, "operator-transcript.jsonl");
+	const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+	write(transcript, [JSON.stringify({ type: "message", timestamp: ago(600), message: { role: "user", content: [{ type: "text", text: "Check the queue" }] } }),
+		JSON.stringify({ type: "custom_message", timestamp: ago(1), customType: "cp-bridge", content: "[cp-bridge wake job=cp-new]\nNEW relay", display: true })].join("\n") + "\n");
+	write(operatorSessionsFile(join(d.stateDir, "sessions")), `${JSON.stringify({ at: AT, session_file: transcript })}\n`);
+	await operatorSession(t, d.stateDir, () => false);
+	const desk = await openTab(t, d.port, OPERATOR, new Map(), undefined, {}, true);
+	assert.equal((await desk.find(".shell-nav-operator .shell-nav-woken")).textContent, "Woken");
+	assert.doesNotMatch(desk.$(".shell-nav-operator")?.textContent ?? "", /Working/, "no Working… in the sidebar");
+	assert.equal(desk.$(".session-working-label"), null, "no Working… line in the chat");
 });
 
 // Scenario: the operator's reply as it is written

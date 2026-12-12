@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 import { REPO_ROOT } from "../harness/index.ts";
 
 const CHROME = "/usr/bin/google-chrome";
-type Wake = { animation: string; opacity: string[]; dot: number; state: string; label: boolean; steps: boolean; relay: boolean; reply: string | null; reply_inside: boolean };
+type Wake = { animation: string; opacity: string[]; dot: number; state: string; label: boolean; steps: boolean; relay: boolean; reply: string | null; reply_inside: boolean; hint: string | null; nav: string | null };
 type Shot = { file: string; overflow: number; wake: Wake };
 
 test("apple-v2-wake: the Woken dot pulses, holds under reduced motion, and the wake's reply fits at 390 and 1440 px",
@@ -34,6 +34,9 @@ test("apple-v2-wake: the Woken dot pulses, holds under reduced motion, and the w
 		assert.deepEqual([w.label, w.steps, w.relay], [false, false, false], `${name(shot)}: no Working… line, steps or relay body`);
 		assert.match(w.reply ?? "", /^\[picp\] cp-wake-ku4s CI failed/, `${name(shot)}: the streaming human-facing reply stays`);
 		assert.ok(w.reply_inside, `${name(shot)}: the reply stays inside the viewport`);
+		const phone = name(shot).includes("-phone-");
+		if (phone) assert.match(w.hint ?? "", /^\d+ wake-ups hidden · Show 44px$/, `${name(shot)}: the phone hint, a 44 px target`);
+		else assert.deepEqual([w.hint, w.nav], [null, "Woken"], `${name(shot)}: no hint on desktop; the sidebar reads Woken`);
 		if (reduced) assert.deepEqual([w.animation, new Set(w.opacity).size], ["none", 1], `${name(shot)}: steady under reduced motion`);
 		else assert.deepEqual([w.animation, new Set(w.opacity).size > 1], ["session-woken", true], `${name(shot)}: the dot pulses`);
 	}
