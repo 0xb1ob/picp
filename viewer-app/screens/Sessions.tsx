@@ -91,15 +91,16 @@ const selectedDriver = (data: SessionsResponse) => data.selected === "you" ? dat
  * The conversation header's state line and dot, from recorded facts only: missing busy is unknown (never Idle),
  * an older file names no model, and a parent's recorded activity is not liveness.
  */
-function headerState(data: SessionsResponse, status: ControlView["status"] | undefined, history: boolean, w?: Worker, job?: JobResponse["job"]): {text: string; dot: string} {
- if (data.selected === "parent") return {text: `${data.parent.live ? "Recorded activity" : "No recent recorded activity"} · ${modelText(data.parent.context ?? {})}`, dot: data.parent.live ? "working" : "unknown"};
+function headerState(data: SessionsResponse, status: ControlView["status"] | undefined, history: boolean, w?: Worker, job?: JobResponse["job"]): {text: string; dot: string; short?: string} {
+ const live = data.parent.live ? "Recorded activity" : "No recent recorded activity";
+ if (data.selected === "parent") return {text: `${live} · ${modelText(data.parent.context ?? {})}`, short: live, dot: data.parent.live ? "working" : "unknown"};
  // Apple v2 screens 04/16: "Running · 14 min · picp" (a done worker included); the model moved to About's Details.
  if (w) return {text: [aboutState(w, job), w.project].filter(Boolean).join(" · "), dot: workerDot(w)};
  if (data.selected !== "you" || data.transcript !== true) return {text: data.subtitle, dot: "unknown"};
  if (history) return {text: "Historical transcript", dot: "unknown"};
  const state = !status ? "Checking status" : "error" in status ? "Status unavailable" : !status.enabled ? "Dashboard control off" : status.offline ? "Offline"
   : !status.running ? "Not running" : status.busy === true ? "Working" : status.busy === false ? "Idle" : "Status unknown";
- return {text: `${state} · ${modelText(data.operator_context ?? {})}`, dot: state === "Working" ? "working" : state === "Idle" ? "idle" : "unknown"};
+ return {text: `${state} · ${modelText(data.operator_context ?? {})}`, short: state, dot: state === "Working" ? "working" : state === "Idle" ? "idle" : "unknown"};
 }
 function readStored(key: string): string | null {
  if (typeof window === "undefined") return null;
@@ -304,8 +305,8 @@ function Entry({entry:e,first=true,you=false,chat=false}: {entry:SessionEntry;fi
  </div>;
 }
 /**
- * The phone top bar (chat v2): back, avatar, the name (a menu with every session) over the state line and context,
- * and the ⊙ Session menu as a sheet. It replaces the shell header and the heading below 900 px.
+ * The phone top bar (design `.nav`, screens 13/16): ‹ back, the centred name over its state line, then the ⊙ Session
+ * menu as a sheet, or a worker's ⓘ About. It replaces the shell header and the heading below 900 px.
  */
 const sessionWhen = new Intl.DateTimeFormat("en",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
 function sessionOptionLabel(at: string, current: boolean): string {
@@ -319,19 +320,16 @@ function openFile(id: string) {
  query.set("view","you"); query.set("transcript","1"); query.set("session",id);
  window.location.hash=`#sessions?${query}`;
 }
-function SessionBar({data,context,state,conversations,menu,back,name,about}: {data:SessionsResponse;context:ContextUsage | null | undefined;state:{text:string;dot:string};conversations:ComponentChild;menu:ComponentChild;back:string;name:string;about:ComponentChild}) {
- const shell = useContext(ShellContext);
+function SessionBar({context,state,menu,back,name,about}: {context:ContextUsage | null | undefined;state:{text:string;dot:string;short?:string};menu:ComponentChild;back:string;name:string;about:ComponentChild}) {
+ // Screen 13 `Idle · 36% context` (no model, no dot); screen 16 `● Running · 14 min · picp` (no context).
+ const text = state.short ?? state.text;
  return <header class="session-bar">
   <a class="session-bar-icon" href={back} aria-label="Back to Sessions"><Icon name="back"/></a>
-  {conversations}
-  {data.selected !== "workers" && <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>}
   <div class="session-bar-id">
    <strong>{name}</strong>
-   <span class="session-bar-sub"><span class={`session-dot session-dot-${state.dot}`} role="img" aria-label={state.text} title={state.text}/><span aria-hidden="true">{state.text}</span><CtxPct usage={context} label/></span>
+   <span class="session-bar-sub">{about && <span class={`session-dot session-dot-${state.dot}`} aria-hidden="true"/>}<span class="session-bar-state">{text}</span>{!about && <CtxPct usage={context} label/>}</span>
   </div>
-  <span class={`shell-live shell-live-${shell.status}`} role="status" aria-label={`Data ${shell.status}`} title={shell.status}><span/></span>
-  {about}
-  {menu}
+  {about ?? menu}
  </header>;
 }
 export function Sessions({data,control,draft,reference,selection:asked=null,list=false}: {data:SessionsResponse;control?:ControlView;draft?:string;reference?:string;selection?:ProjectSelection;list?:boolean}) {
@@ -463,7 +461,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   </aside>
   {shell.resizer?.(260)}
   <div class="session-panel">
-   <SessionBar data={data} context={context} state={state} conversations={workspace.conversations} menu={<SessionMenu sheet session={sessionRows()}/>} back={withList(location.hash)} name={name}
+   <SessionBar context={context} state={state} menu={<SessionMenu sheet session={workspace.conversations ? <>{sessionRows()}{workspace.conversations}</> : sessionRows()}/>} back={withList(location.hash)} name={name}
     about={worker && <button type="button" class="session-bar-icon session-about-info" aria-haspopup="dialog" aria-label="About this job" title="About this job" onClick={()=>setAbout("sheet")}><Icon name="info"/></button>}/>
    {/* One compact row: identity and actions from 900 px; on a phone the live/ask strip and the same actions. */}
    <header class="session-heading">{data.selected !== "workers" ? <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>

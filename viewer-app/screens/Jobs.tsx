@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { JobsResponse, OverviewResponse, QueueWait, ViewerJob } from "../../src/viewer/api-types.ts";
 import { queuedText, useLive } from "../components/QueueWait.tsx";
 import { elapsed, money, prNumber, time } from "../format.ts";
@@ -76,6 +76,9 @@ function Callout({count, questions}: {count: number; questions: string[]}) {
 const byNewest = (a: ViewerJob, b: ViewerJob) => (b.finished_at ?? "").localeCompare(a.finished_at ?? "");
 export function Jobs({data:all,selection=null}:{data:JobsResponse;selection?:ProjectSelection}) {
  const [query,setQuery]=useState("");
+ // Phone (design screen 17): Search jobs is a nav icon that unfolds the field; desktop always shows it.
+ const [finding,setFinding]=useState(false), field=useRef<HTMLInputElement>(null);
+ useEffect(()=>{ if(finding) field.current?.focus(); },[finding]);
  // Slots and open questions live in the Overview read only (JobsResponse has neither).
  const overview = useScreenData<OverviewResponse>("/api/overview","/api/stream?view=overview").data;
  const needle = query.trim().toLowerCase();
@@ -92,10 +95,13 @@ export function Jobs({data:all,selection=null}:{data:JobsResponse;selection?:Pro
  const slots = overview ? dispatchSlots(overview) : null;
  const costs = done.flatMap(j => j.cost_usd === null ? [] : [j.cost_usd]);
  const awaiting = all.awaiting_count ?? 0;
- return <div class="jobs-screen jobs-v2"><header class="jobs-heading"><PageHeader title="Jobs"/>
+ return <div class="jobs-screen jobs-v2"><header class="jobs-heading"><PageHeader title="Jobs" bare/>
   <p class="jobs-summary">{live.length+held.length} running · {queued.length} queued · {done.length} done today</p>
-  <div class="jobs-toolbar"><JobsViews current="jobs"/><ProjectFilter names={names} selection={selection} onChange={pickSelection}/>
-   <label class="jobs-search"><Icon name="search" size={14}/><input type="search" placeholder="Search jobs" aria-label="Search jobs" value={query} onInput={e=>setQuery(e.currentTarget.value)}/></label>
+  <div class="jobs-toolbar"><JobsViews current="jobs"/>
+   {/* Design `.tbb`/`.nb` Filter: the native select sits invisible over the funnel, so the picker stays native. */}
+   <span class={selection ? "jobs-filter jobs-filter-on" : "jobs-filter"}><Icon name="filter" size={18}/><ProjectFilter names={names} selection={selection} onChange={pickSelection}/></span>
+   <button type="button" class="jobs-find" aria-label="Search jobs" aria-expanded={finding} onClick={()=>setFinding(!finding)}><Icon name="search" size={20}/></button>
+   <label class={finding || needle ? "jobs-search" : "jobs-search jobs-search-folded"}><Icon name="search" size={14}/><input ref={field} type="search" placeholder="Search jobs" aria-label="Search jobs" value={query} onInput={e=>setQuery(e.currentTarget.value)}/></label>
    <a class="jobs-history-link" href={jobsHistoryHref()}>History</a></div></header>
   {awaiting>0 && <Callout count={awaiting} questions={asks.map(a=>a.question)}/>}
   {selection && !jobs.length && !needle && <p class="jobs-empty" role="status">{"project" in selection ? `No jobs for ${selection.project}` : "No untagged jobs"}</p>}

@@ -65,7 +65,7 @@
 .session-versions-keys dt { color: var(--dim); }
 .session-versions-keys dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 /* Phone sheet (screens 20, 21): a 44 px ⊙, then a bottom sheet over a dim scrim with inset grouped lists. */
-.session-menu-sheet > summary { width: 44px; height: 44px; border-radius: 10px; color: var(--text); }
+.session-menu-sheet > summary { width: 44px; height: 44px; border-radius: 10px; color: var(--acc); }
 .session-menu-scrim { position: fixed; inset: 0; z-index: 40; background: var(--shade); opacity: 0.45; }
 .session-menu-sheet > .session-menu-panel { position: fixed; top: calc(64px + env(safe-area-inset-top)); right: 0; bottom: 0; left: 0; z-index: 41; display: flex; flex-direction: column; gap: 18px; padding: 0 16px 24px; overflow-y: auto; border-radius: 16px 16px 0 0; background: var(--win); }
 .session-menu-sheet .session-menu-panel > * { flex-shrink: 0; }

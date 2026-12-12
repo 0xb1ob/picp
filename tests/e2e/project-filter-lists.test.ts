@@ -184,15 +184,14 @@ test("M1-lists-overview-jobs: Overview and Jobs filter before counts, keep globa
 test("M1-lists-jobs-a11y: the Jobs project select keeps its name in the one-row heading; unknown children are hidden", { timeout: 120_000 }, async (t) => {
 	const d = await start(t);
 	const jobs = await d.open("#jobs");
-	const select = await jobs.find(`.jobs-v2 .jobs-heading .jobs-toolbar > label.project-filter > ${FILTER}`);
+	// Design screens 05/17 (X9): the select sits invisibly over the funnel icon at every width.
+	const select = await jobs.find(`.jobs-v2 .jobs-heading .jobs-toolbar > .jobs-filter > label.project-filter > ${FILTER}`);
 	assert.equal(select.parentElement?.querySelector("span")?.textContent, "Project", "the visible-label text stays in the DOM");
 	const css = (await d.get(String(/<link rel="stylesheet" href="([^"]+)"/.exec((await d.get("/")).text)?.[1]))).text;
 	const media = (q: string) => [...css.matchAll(new RegExp(`@media\\s*\\(${q}\\)\\s*\\{((?:[^{}]*\\{[^}]*\\})*)\\}`, "g"))].map((m) => m[1]).join("");
-	for (const q of ["min-width:\\s*1280px", "max-width:\\s*899px"]) {
-		const label = /\.jobs-v2 \.project-filter ?> ?span\{([^}]*)\}/.exec(media(q))?.[1] ?? "";
-		assert.match(label, /clip-path:inset\(50%\)/, `${q}: the Project label is visually hidden`);
-		assert.doesNotMatch(label, /display:none/, `${q}: never removed from the accessibility tree`);
-	}
+	const label = /\.jobs-filter \.project-filter ?> ?span\{([^}]*)\}/.exec(css)?.[1] ?? "";
+	assert.match(label, /clip-path:inset\(50%\)/, "the Project label is visually hidden");
+	assert.doesNotMatch(label, /display:none/, "never removed from the accessibility tree");
 	assert.match(media("min-width:\\s*1280px"), /\.jobs-v2 \.jobs-toolbar ?> ?:not\([^)]*\.board-view[^)]*\)[^{]*\{display:none\}/, "unknown toolbar children are hidden");
 	assert.match(media("min-width:\\s*1280px"), /\.jobs-v2 \.jobs-heading ?> ?:not\([^)]*\.jobs-summary[^)]*\)/, "unknown heading children are hidden");
 });

@@ -16,11 +16,17 @@ type Shot = { file: string; overflow: number; more: Record<string, unknown> };
 const NAV = ["#stats", "#reports", "#schedules", "#files", "#settings"];
 /** Design `.tile` fills (fixed in both themes): Stats, Reports, Schedules, Files, Settings, then Push and Send. */
 const TILES = ["rgb(10, 132, 255)", "rgb(142, 142, 147)", "rgb(255, 159, 10)", "rgb(100, 210, 255)", "rgb(99, 99, 102)", "rgb(255, 69, 58)", "rgb(142, 142, 147)"].map((c) => `28 7px ${c}`);
-/** Design `.lst`/`.li.mli`/`.ig .hd` final cascade: 620px page less 32px padding, rows 54px, 13.5px labels. */
-const DESKTOP = { rows: NAV, list: 556, row: 54, tiles: TILES, chevrons: 5, label: "13.5px 500", head: "12px 600 none", count: null };
-/** Screen 18: Overview and Decisions (badge 2) lead the list; 60px rows, 16px labels, uppercase head, 32/38 title. */
+/**
+ * Design `.lst`/`.li.mli`/`.ig .hd` final cascade: 620px page less 32px padding, rows 54px, 13.5px labels. Its `.tb`
+ * (X9): the title at 280 over a hairline from the 260 px sidebar, no status or ⋮.
+ */
+const DESKTOP = { rows: NAV, list: 556, row: 54, tiles: TILES, chevrons: 5, label: "13.5px 500", head: "12px 600 none", count: null, chrome: "none", title_x: 280, hairline: 260 };
+/**
+ * Screen 18: Overview and Decisions (badge 2) lead the list; 60px rows, 16px labels, uppercase head, 32/38 title under
+ * the `.lt` 6 px inset and empty 32 px nav row, with no shell bar above it (X8).
+ */
 const PHONE = { rows: ["#overview", "#decisions", ...NAV], list: 358, row: 60, tiles: ["28 7px rgb(94, 92, 230)", "28 7px rgb(255, 159, 10)", ...TILES], chevrons: 7,
-	label: "16px 500", head: "13px 400 uppercase", title: "32px/38px 700", count: "2" };
+	label: "16px 500", head: "13px 400 uppercase", title: "32px/38px 700", count: "2", chrome: "none", title_x: 16, title_y: 38 };
 const THEME = {
 	dark: { toggle: "42x25 rgb(48, 209, 88) true", send: "Send rgb(10, 132, 255)", fill: "rgb(255, 159, 10)", phone: "rgb(0, 0, 0)" },
 	light: { toggle: "42x25 rgb(26, 127, 55) true", send: "Send rgb(0, 104, 217)", fill: "rgb(168, 86, 0)", phone: "rgb(242, 242, 247)" },

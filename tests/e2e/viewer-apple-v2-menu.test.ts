@@ -48,7 +48,9 @@ test("apple-v2-menu: the ⊙ Session menu, its Versions panel and the phone shee
 		// Negative control: the old desktop panel floated beside a still-open menu with no back.
 		assert.deepEqual([menu.rows.length === 0, menu.back], [versions, versions ? 1 : 0], `${n}: Versions replaces the menu, with ‹ Session back (screens 10, 21)`);
 		if (!versions) {
-			assert.deepEqual(menu.rows, ROWS.map((r) => `${r} ${phone ? 48 : 30}`), `${n}: the design's rows, ${phone ? "48 px on a phone" : "30 px on a desktop"}`);
+			// The phone sheet adds Conversations and Context: screen 13's bar dropped their buttons (X6).
+			const rows = phone ? [...ROWS.slice(0, 3), "Conversations", "Context", ...ROWS.slice(3)] : ROWS;
+			assert.deepEqual(menu.rows, rows.map((r) => `${r} ${phone ? 48 : 30}`), `${n}: the design's rows, ${phone ? "48 px on a phone" : "30 px on a desktop"}`);
 			assert.equal(menu.right.at(-1), stale ? "2 need attention" : "Up to date", `${n}: the Versions summary`);
 			continue;
 		}
