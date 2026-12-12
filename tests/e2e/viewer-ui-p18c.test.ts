@@ -604,10 +604,10 @@ test("P18-map-render: Map renders lanes, history, legend, selection, done folds,
 	for (const phase of ["working", "not dispatched", "held", "done"]) assert.ok(map.$$(".map-graph small").some((s) => s.textContent === phase), phase);
 	assert.ok(map.$(".map-selection-empty svg"));
 
-	// Map is a Jobs view: List | Board | Map, Map current; the sidebar (Apple v2, five items) and tabs light Jobs.
+	// Map is a Jobs view: List | Board | Map, Map current; the sidebar (five items) and tabs light Jobs.
 	assert.deepEqual(map.$$('nav[aria-label="Jobs view"] a').map((a) => [a.getAttribute("href"), a.textContent, a.getAttribute("aria-current")]), [["#jobs", "List", null], ["#board", "Board", null], ["#map", "Map", "page"]]);
 	const nav = (label: string) => map.document.querySelectorAll(`nav[aria-label="${label}"] a`) as unknown as Element[];
-	assert.deepEqual([...nav("Desktop primary")].map((a) => a.getAttribute("href")), ["#sessions", "#overview", "#decisions", "#jobs", "#more"]);
+	assert.deepEqual([...nav("Desktop primary")].map((a) => a.getAttribute("href")), ["#sessions", "#jobs", "#reports", "#schedules", "#more"]);
 	assert.deepEqual([...nav("Primary")].map((a) => a.getAttribute("href")), ["#sessions", "#jobs", "#more"]);
 	for (const label of ["Desktop primary", "Primary"]) assert.deepEqual([...nav(label)].filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.getAttribute("href")), ["#jobs"], label);
 	assert.equal(map.root.querySelectorAll("script, [style], [onclick]").length, 0);
@@ -693,14 +693,14 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 		ledger(put, [{ id: "cp-one", title: "One", status: "in_progress", labels: ["project:demo", "kind:ship"] }]);
 		fleet(put, [{ job_id: "cp-one", project: "demo", kind: "ship", phase: "held", dispatched_at: iso(10) }]);
 	}, { tailnet: true });
-	const tab = await v.open("#overview", true, ".overview-heading h1", /^\/api\/sessions/);
+	const tab = await v.open("#reports", true, ".jobs-heading h1", /^\/api\/sessions/);
 	const menus = () => tab.$$(".shell-main details.shell-more");
 	// One header row per page: the <h1>, then live status, then ⋮ as its last item; a short updated time.
-	assert.deepEqual(texts(tab.$$("h1")), ["Overview"]);
-	assert.ok(tab.$(".overview-heading .page-header:not(.page-header-fallback) h1 + .page-header-end > .shell-live + .shell-more:last-child"), "title, then status, then ⋮");
+	assert.deepEqual(texts(tab.$$("h1")), ["Reports"]);
+	assert.ok(tab.$(".jobs-heading .page-header:not(.page-header-fallback) h1 + .page-header-end > .shell-live + .shell-more:last-child"), "title, then status, then ⋮");
 	assert.ok(tab.$(".page-header-fallback") === null, "no second header");
 	assert.equal(menus().length, 1, "no second ⋮");
-	const clock = await tab.find(".overview-heading .page-header-end time");
+	const clock = await tab.find(".jobs-heading .page-header-end time");
 	assert.match(clock.textContent!, /^updated \d\d:\d\d$/, "no seconds, no zone");
 	assert.match(clock.getAttribute("title")!, /^Updated \d\d:\d\d:\d\d/, "the full time is its title");
 	assert.ok(!Number.isNaN(Date.parse(clock.getAttribute("datetime")!)));
@@ -761,8 +761,8 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 	assert.equal((await v.open("#settings", true, ".settings-heading h1")).$(".page-header > h1 + .page-header-context")?.textContent, "This machine");
 	assert.ok((await v.open("#jobs", true, ".jobs-heading h1")).$(".page-header-context") === null, "no context, no pill");
 
-	// Phone header: More's views back out to More with the data time and search, no live status; Jobs views and
-	// Decisions keep the live status; a job shows the time only.
+	// Phone header: More's views back out to More with the data time and search, no live status; Jobs views keep the
+	// live status; a job shows the time only.
 	const phoneHeader = async (hash: string) => {
 		const phone = await v.open(hash, false);
 		await phone.find(".shell-header time.shell-clock");
@@ -782,14 +782,14 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 		assert.doesNotMatch(header.textContent!, /read-only/);
 		assert.match(header.querySelector("time.shell-clock")!.textContent!, /^\d\d:\d\d\b/, "the data time sits in the phone header");
 	}
-	for (const hash of ["#map", "#board", "#decisions"]) {
+	for (const hash of ["#map", "#board"]) {
 		const header = await phoneHeader(hash);
 		assert.deepEqual([!!header.querySelector('[aria-label="Back to More"]'), !!header.querySelector(".shell-live")], [false, true], hash);
 	}
 	assert.ok((await phoneHeader("#job/cp-one")).querySelector(".shell-live") === null, "a job's header has no live status");
 	// The phone clock: stale until the stream opens, live (HH:MM, the full stamp its title), stale on loss,
 	// offline hidden.
-	const phone = await v.open("#overview", false, ".overview-heading h1");
+	const phone = await v.open("#board", false, ".board-heading h1");
 	const live = () => phone.$(".shell-header .shell-live")!.textContent!;
 	assert.ok(await until(live, (s) => /^stale · \d\d:\d\d$/.test(s), "stale before the stream opens"));
 	phone.signal("open");
@@ -810,7 +810,6 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 	const control = await startDashboardControl({ stateDir: v.stateDir, ports, log: () => {} }) as DashboardControl;
 	t.after(() => control.stop());
 	// Chat carries it in its ⊙ Session menu (cp-design-pr5): the desktop popover in the page header.
-	assert.equal((await v.open("#overview", true, ".overview-heading h1")).$$(".operator-restart-button").length, 0, "Restart session no longer renders inline on Overview");
 	const session = await v.open("#sessions?view=you", true, ".page-header-end details.session-menu");
 	const menu = session.$(".page-header-end details.session-menu")! as Element & { open: boolean };	menu.open = true;
 	// Open render first: it remounts Restart.
@@ -830,9 +829,9 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 	const next = await startDashboardControl({ stateDir: v.stateDir, ports, log: () => {} }) as DashboardControl;
 	t.after(() => next.stop());
 	assert.ok(await until(() => session.$(".session-menu-pop .session-menu-dot"), (dot) => dot === null, "restarted: the dot clears") === null);
-	// Overview's ⋮ keeps the same Restart row: one tap asks to confirm, Cancel posts nothing.
-	const over = await v.open("#overview", true, ".overview-heading .shell-more");
-	const more = over.$(".overview-heading .shell-more")! as Element & { open: boolean };
+	// Reports' ⋮ keeps the same Restart row: one tap asks to confirm, Cancel posts nothing.
+	const over = await v.open("#reports", true, ".jobs-heading .shell-more");
+	const more = over.$(".jobs-heading .shell-more")! as Element & { open: boolean };
 	more.open = true;
 	more.dispatchEvent(new over.window.Event("toggle"));
 	const overRestart = (b: Element) => !b.hasAttribute("disabled") && b.textContent === "Restart session";
@@ -844,7 +843,7 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 
 	// A version alert puts the dot on ⋮ with no session, and Restart stays hidden.
 	const alert = await served(t, (put) => put(join(LAYOUT.state, "update.json"), { schema_version: 1, phase: "idle", last_result: "failed", last_run_at: iso(5), fetch_failures: 0 }));
-	const alerted = await alert.open("#overview", true, ".overview-heading h1");
+	const alerted = await alert.open("#reports", true, ".jobs-heading h1");
 	assert.ok(await alerted.find('.shell-main .shell-more-dot[aria-label="Version alert"]'), "a version alert dots the menu");
 	assert.doesNotMatch(alerted.text(), /Restart session/);
 

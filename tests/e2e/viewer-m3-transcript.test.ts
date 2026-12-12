@@ -25,19 +25,17 @@ const LIGHT = { win: "#ffffff", side: "#f5f5f7", l1: "#1d1d1f", acc: "#0068d9", 
 const SCREENS: Array<[string, string, string, string, string[]]> = [
 	// Apple v2 X1/X2: no inspector opens by default and the rail's groups are buttons, so Chat has no section heading.
 	["#sessions", "sessions", "Operator", "Chat", []],
-	["#overview", "overview", "Overview", "More", ["In flight · 0", "Lined up · -", "Landed today · 0 merged"]],
-	["#decisions", "decisions", "Decisions", "More", ["Awaiting you · Nothing needs you", "Worth a look", "What comes to you"]],
 	["#jobs", "jobs-screen", "Jobs", "Jobs", ["Running", "Done today"]],
 	["#stats", "stats", "More", "More", ["Jobs finished", "Spend", "Tokens", "Merge rate", "Median wall clock", "Decisions", "Jobs finishedper hour",
 		"Median time per phasefinished jobs", "Tokens by modelper hour, millions", "Spend by model", "Parentresponsiveness and waste · all projects",
 		"Mandatesspend and tokens against each grant, in this range"]],
 	["#settings", "settings-screen", "More", "More", ["Devices", "Notifications"]],
-	["#reports", "jobs-screen", "More", "More", ["Published · 0", "Job reports · 0", "Handoffs"]],
+	["#reports", "jobs-screen", "Reports", "More", ["Published · 0", "Job reports · 0", "Handoffs"]],
 	["#files", "files", "More", "More", ["Projects", "Live worktrees · 0"]],
 	["#map", "map-screen", "Jobs", "Jobs", ["Select a job or mandate"]],
 ];
 
-test("M3-transcript-theme: one token set on Sessions and all eight other screens, dark with a light-scheme block; layouts and section order kept", { timeout: 180_000 }, async (t) => {
+test("M3-transcript-theme: one token set on Sessions and all six other screens, dark with a light-scheme block; layouts and section order kept", { timeout: 180_000 }, async (t) => {
 	const d = await viewer(t);
 	const css = await servedCss(d);
 	const root = rules(css, ":root");
@@ -193,18 +191,17 @@ test("full-match-transcript: time-first step rows behind \"N earlier\", a compac
 const TRAVERSE: Array<[string, string, string, string]> = [
 	["#sessions", ".shell-main > .sessions", "Operator", "Chat"], ["#jobs", '.shell-main > .jobs-screen nav[aria-label="Jobs view"]', "Jobs", "Jobs"],
 	["#jobs?view=history", '.jobs-history-link[href="#jobs"]', "Jobs", "Jobs"], ["#board", ".shell-main > .board-screen", "Jobs", "Jobs"],
-	["#map", ".shell-main > .map-screen", "Jobs", "Jobs"], ["#more", ".shell-main > .more", "More", "More"], ["#overview", ".shell-main > .overview", "Overview", "More"],
-	["#decisions", ".shell-main > .decisions", "Decisions", "More"], ["#stats", ".shell-main > .stats", "More", "More"],
-	["#reports", 'section[aria-label="Published reports"]', "More", "More"], ["#schedules", ".shell-main > .schedule-screen", "More", "More"],
+	["#map", ".shell-main > .map-screen", "Jobs", "Jobs"], ["#more", ".shell-main > .more", "More", "More"], ["#stats", ".shell-main > .stats", "More", "More"],
+	["#reports", 'section[aria-label="Published reports"]', "Reports", "More"], ["#schedules", ".shell-main > .schedule-screen", "Schedules", "More"],
 	["#files", ".shell-main > .files", "More", "More"], ["#settings", ".shell-main > .settings-screen", "More", "More"],
 ];
-/** Apple v2: the desktop sidebar's Operator, Overview, Decisions, Jobs, More; the phone tabs keep Chat, Jobs, More. */
+/** The desktop sidebar's Operator, Jobs, Reports, Schedules, More; the phone tabs keep Chat, Jobs, More. */
 const NAVS: Record<string, string[][]> = {
-	"Desktop primary": [["#sessions", "Operator"], ["#overview", "Overview"], ["#decisions", "Decisions"], ["#jobs", "Jobs"], ["#more", "More"]],
+	"Desktop primary": [["#sessions", "Operator"], ["#jobs", "Jobs"], ["#reports", "Reports"], ["#schedules", "Schedules"], ["#more", "More"]],
 	Primary: [["#sessions", "Chat"], ["#jobs", "Jobs"], ["#more", "More"]],
 };
 
-test("M3-nav: the desktop sidebar adds Overview and Decisions; the phone keeps Chat, Jobs and More; every view keeps its URL", { timeout: 180_000 }, async (t) => {
+test("M3-nav: the desktop sidebar adds Reports and Schedules; the phone keeps Chat, Jobs and More; every view keeps its URL", { timeout: 180_000 }, async (t) => {
 	const d = await viewer(t, { seed: (stateDir, home) => {
 		write(join(home, ".pi-command-post", "jobs.json"), { jobs: [{ id: "cp-nav", title: "NAV-JOB", status: "closed", labels: ["project:picp", "kind:ship"], blocked_by: [] }] });
 		write(join(stateDir, "artifacts", "cp-nav", "report.md"), "# NAV-REPORT\n");
@@ -218,7 +215,7 @@ test("M3-nav: the desktop sidebar adds Overview and Decisions; the phone keeps C
 	for (const wide of [false, true]) {
 		const tab = await openTab(t, d.port, "#sessions", activityOn(), undefined, {}, wide);
 		await tab.find(TRAVERSE[0]![1]);
-		// Negative control: Overview or Decisions in the phone tab bar, or the old three-item desktop nav, fails here.
+		// Negative control: Reports or Schedules in the phone tab bar, or the old Overview/Decisions desktop nav, fails here.
 		for (const [nav, want] of Object.entries(NAVS)) {
 			assert.deepEqual(tab.$$(`nav[aria-label="${nav}"] a`).map((a) => [a.getAttribute("href"), a.querySelector(".shell-nav-label")?.textContent]), want, `${nav}: primary nav`);
 		}
@@ -230,7 +227,7 @@ test("M3-nav: the desktop sidebar adds Overview and Decisions; the phone keeps C
 		tab.go("#more");
 		await tab.find(".more-menu");
 		assert.deepEqual(tab.$$(".more-menu > a").map((a) => [a.getAttribute("href"), a.getAttribute("class") || null]),
-			["#overview", "#decisions", "#stats", "#reports", "#schedules", "#files", "#settings"].map((href) => [href, null]), "More: seven rows on both widths (desktop CSS hides Overview and Decisions, apple-v2-more)");
+			["#stats", "#reports", "#schedules", "#files", "#settings"].map((href) => [href, null]), "More: five rows on both widths (desktop CSS hides Reports and Schedules, apple-v2-more)");
 		const proto = tab.window.HTMLElement.prototype as { showModal?: () => void; close?: () => void };
 		proto.showModal ??= function (this: Element) { this.setAttribute("open", ""); };
 		proto.close ??= function (this: Element) { this.removeAttribute("open"); };
@@ -240,10 +237,10 @@ test("M3-nav: the desktop sidebar adds Overview and Decisions; the phone keeps C
 		assert.deepEqual(go.find(([href]) => href === "#sessions"), ["#sessions", "Chat"], "search labels Sessions Chat");
 		assert.deepEqual(go.map(([href]) => href).toSorted(), TRAVERSE.map(([hash]) => hash).filter((h) => !h.includes("?")).toSorted(), "every search page is traversed");
 		tab.close();
-		for (const [hash, marker, owner] of [["#job/cp-nav", ".job-detail", "Jobs"], ["#report/cp-nav", ".report-page", "More"]] as const) {
+		for (const [hash, marker, owner] of [["#job/cp-nav", ".job-detail", ["Jobs", "Jobs"]], ["#report/cp-nav", ".report-page", ["Reports", "More"]]] as const) {
 			const fresh = await openTab(t, d.port, hash, activityOn(), undefined, {}, wide);
 			await fresh.find(marker);
-			assert.deepEqual(lit(fresh), [owner, owner], `fresh ${hash} lights ${owner}`);
+			assert.deepEqual(lit(fresh), owner, `fresh ${hash} lights ${owner}`);
 			fresh.close();
 		}
 	}
@@ -287,7 +284,7 @@ test("M3-shell: desktop Chat is one 260 px column of the shared sidebar (search,
 	assert.equal(tab.$(".sessions > .page-header > h1")?.textContent, "Chats");
 	// Each nav link's own href opens its screen and lights itself; Chat brings the unified column back.
 	const label = (a: Element | null) => a?.querySelector(".shell-nav-label")?.textContent;
-	for (const [name, marker] of [["Jobs", ".shell-main > .jobs-screen"], ["More", ".shell-main > .more"], ["Overview", ".shell-main > .overview"], ["Operator", ".shell-main > .sessions"]] as const) {
+	for (const [name, marker] of [["Jobs", ".shell-main > .jobs-screen"], ["More", ".shell-main > .more"], ["Schedules", ".shell-main > .schedule-screen"], ["Operator", ".shell-main > .sessions"]] as const) {
 		const link = tab.$$('nav[aria-label="Desktop primary"] a').find((a) => label(a) === name)!;
 		tab.go(link.getAttribute("href")!);
 		await tab.find(marker);

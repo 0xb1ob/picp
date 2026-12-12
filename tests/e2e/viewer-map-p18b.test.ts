@@ -149,24 +149,20 @@ test("P18-nav: every hash, old or unknown, lands on one screen's data and lights
 		tab.close();
 		return seen;
 	};
-	const home = await visit("#overview", "/api/overview");
-	assert.deepEqual(home.sidebar, ["#sessions", "#overview", "#decisions", "#jobs", "#more"], "Apple v2 desktop items: Operator, Overview, Decisions, Jobs, More");
+	const home = await visit("", "/api/sessions?view=you");
+	assert.deepEqual(home.sidebar, ["#sessions", "#jobs", "#reports", "#schedules", "#more"], "desktop items: Operator, Jobs, Reports, Schedules, More");
 	assert.deepEqual(home.tabs, ["#sessions", "#jobs", "#more"], "three phone tabs: Chat, Jobs, More");
 	assert.ok(!home.sidebar.includes("#mandates") && !home.sidebar.includes("#map"), "nothing links to the gone Mandates page");
-	// [hash, the screen's data read, lit on desktop, lit on phone]
+	// [hash, the screen's data read, lit on desktop, lit on phone]; bare, unknown and retired page hashes open Chat.
+	const chat = "/api/sessions?view=you";
 	const cases: Array<[string, string, string, string]> = [
-		["", "/api/overview", "#overview", "#more"], ["#%E0", "/api/overview", "#overview", "#more"],
-		["#unknown", "/api/overview", "#overview", "#more"], ["#overview/missing", "/api/overview", "#overview", "#more"],
-		["#mandates", "/api/overview", "#overview", "#more"], ["#overview/mandates", "/api/overview", "#overview", "#more"],
-		["#overview/awaiting", "/api/overview", "#overview", "#more"],
-		["#job/..%2Fbad", "/api/overview", "#overview", "#more"], ["#job/cp-a?tab=timeline", "/api/overview", "#overview", "#more"], ["#job/..%2Fbad?tab=transcript", "/api/overview", "#overview", "#more"], ["#job/cp-a/..?tab=transcript", "/api/overview", "#overview", "#more"],
-		["#job/cp-a?tab=transcript&x=1", "/api/overview", "#overview", "#more"], ["#job/?tab=transcript", "/api/overview", "#overview", "#more"],
+		...["", "#%E0", "#unknown", "#overview", "#overview/missing", "#mandates", "#overview/mandates", "#overview/awaiting", "#overview/decided",
+			"#decisions", "#awaiting", "#decided", "#job/..%2Fbad", "#job/cp-a?tab=timeline", "#job/..%2Fbad?tab=transcript", "#job/cp-a/..?tab=transcript",
+			"#job/cp-a?tab=transcript&x=1", "#job/?tab=transcript"].map((hash): [string, string, string, string] => [hash, chat, "#sessions", "#sessions"]),
 		["#more", "/api/overview", "#more", "#more"],
-		["#decisions", "/api/decisions", "#decisions", "#more"], ["#awaiting", "/api/decisions", "#decisions", "#more"],
-		["#decided", "/api/decisions", "#decisions", "#more"],
 		["#jobs", "/api/jobs", "#jobs", "#jobs"], ["#dashboard", "/api/jobs", "#jobs", "#jobs"], ["#board", "/api/board", "#jobs", "#jobs"],
 		["#map", "/api/map", "#jobs", "#jobs"], ["#job/cp-a", "/api/job/cp-a", "#jobs", "#jobs"], ["#job/cp-a?tab=transcript", "/api/job/cp-a", "#jobs", "#jobs"],
-		["#reports", "/api/reports", "#more", "#more"], ["#schedules", "/api/schedules", "#more", "#more"],
+		["#reports", "/api/reports", "#reports", "#more"], ["#report/cp-a", "/api/report/cp-a", "#reports", "#more"], ["#schedules", "/api/schedules", "#schedules", "#more"],
 		["#settings", "/api/settings", "#more", "#more"], ["#stats?range=7d&project=a", "/api/stats?range=7d&project=a", "#more", "#more"],
 		["#session/cp-parent", "/api/sessions?view=parent", "#sessions", "#sessions"], ["#session/cp-a", "/api/sessions?view=workers&id=cp-a", "#sessions", "#sessions"],
 		["#cp-a", "/api/sessions?view=workers&id=cp-a", "#sessions", "#sessions"], ["#sessions?view=workers&id=cp-a", "/api/sessions?view=workers&id=cp-a", "#sessions", "#sessions"],

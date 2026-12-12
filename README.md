@@ -190,7 +190,7 @@ the `cp-parent`/`cp-view` units moves to cp-daemon when you rerun the installer
 
 3. **Watch the dashboard.** Open `http://<dashboard-address>:8766/` (the
    address you pinned, usually your Tailscale IP) from any device on your
-   tailnet. Overview, Awaiting you, Jobs, Board and Sessions show jobs,
+   tailnet. Chat, Jobs, Board, Reports and Schedules show jobs,
    pull requests, CI, reviews and the agents' transcripts. You can also send
    messages to the operator session from there and, with tmux or herdr,
    start one.
@@ -228,7 +228,7 @@ ask in words. The parent's own commands (`/status`, `/watch <job-id>`,
 | **review** | a fresh reviewer that checks a pull request's diff for its current head. A PR merges only with a passing review and green CI, and only when GitHub allows the merge. |
 | **final_fix** | after a PR's fifth and last review still has findings: one last fix you approve by quoting it; only the next fix head may merge. |
 | **human_handoff** | a project setting (`merge_policy`) under which picp never merges: a reviewed, green PR is handed to the team to merge. |
-| **parked** / **awaiting_merge** | a `human_handoff` PR waiting on a human merge. Its worker is closed and it holds no slot; Overview lists it under "With the team". |
+| **parked** / **awaiting_merge** | a `human_handoff` PR waiting on a human merge. Its worker is closed and it holds no slot; Jobs lists it under "With the team". |
 | **escalation** | the one question the parent raises when a decision is outside the mandate: risk, scope, budget, a refused merge, the end of a mission. |
 | **ask** | a question the operator session puts to you and records until you answer. Separately, a *small question* about a project can be answered by a read-only worker as an answer card (`cp_ask`), with no code change. |
 

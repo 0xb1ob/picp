@@ -737,18 +737,8 @@ test("P18-jobs-ui: the served Jobs, Job detail, Board and Overview tabs show not
 	assert.ok(cut > 0 && kinds.slice(cut).every((k) => k === "strip"), `strips follow the columns with cards: ${kinds}`);
 	assert.match(board.$('a[href="#job/cp-idle"]')?.textContent ?? "", /blocks cp-work/, "a blocker's card names what it blocks");
 
-	const overview = await view.open("#overview");
-	const text = await overview.waitText(/With the team · 2/);
-	const team = text.slice(text.indexOf("With the team"));
-	assert.match(team, /approvals unknown/);
-	assert.match(team, /1\/\? approvals/, "this cycle's watch row: one approval, the rule unknown");
-	assert.match(team, /CI green/);
-	assert.match(team, /\(forwarded\)/);
 	const flying = (await view.get("/api/overview").then((r) => JSON.parse(r.text) as OverviewResponse)).in_flight;
-	assert.match(text, new RegExp(`In flight · ${flying.length}(?!\\d)`), "the In flight count is the served in_flight list");
 	assert.ok(flying.some((j) => j.id === "cp-pend") && !flying.some((j) => j.id === "cp-park" || j.id === "cp-team"), "parked PRs are never In flight");
-	assert.doesNotMatch(team.slice(0, team.indexOf("Landed today")), /no CI yet/);
-	assert.match(text, /head moved: review and CI again/, "a pending parked job is In flight on its moved head");
 
 	// With no waiting or idle job left, Waiting folds to a strip too.
 	s.fleet(all.filter((j) => j.job_id !== "cp-idle"));

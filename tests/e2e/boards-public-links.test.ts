@@ -95,15 +95,13 @@ test("boards-public-links: Reports, Schedules, decision and session read links f
 			reports: [`${origin}/boards/alpha/`, `${origin}${report}`].sort(),
 			board_href: `${origin}/boards/alpha/`, card: `${origin}${report}`, read: `${origin}/boards/alpha/`,
 		});
-		/** The rendered `read` links: the decision card's, then the session notice's, as [href, target, rel]. */
+		/** The session notice's rendered `read` link, as [href, target, rel]. */
 		const readLinks = async () => {
 			const attrs = (a: Element) => [a.getAttribute("href"), a.getAttribute("target"), a.getAttribute("rel")];
-			const decisions = await d.open("#decisions");
-			const decision = await decisions.find(".decision-card-evidence a", (a) => a.textContent === "read");
 			const chat = await d.open(OPERATOR, undefined, activityOn());
 			chat.click(await chat.find(".session-notice-line"));
 			const session = await chat.find(".session-notice-paths a", (a) => a.textContent === "read");
-			return [attrs(decision), attrs(session)];
+			return attrs(session);
 		};
 		const set = (value: string | null) => applySettings(d.home, {
 			request: { mode: "set", changes: { "boards.public_url": value } }, dry_run: false,
@@ -114,12 +112,12 @@ test("boards-public-links: Reports, Schedules, decision and session read links f
 
 		assert.deepEqual(await links(), on(""), "unset: every board link stays relative");
 		const relative = ["/boards/alpha/", null, null];
-		assert.deepEqual(await readLinks(), [relative, relative], "a relative board read link keeps today's same tab");
+		assert.deepEqual(await readLinks(), relative, "a relative board read link keeps today's same tab");
 
 		assert.equal(set("https://boards.example.test").state, "applied");
 		assert.deepEqual(await links(), on("https://boards.example.test"), "no trailing slash: one slash joins");
 		const away = ["https://boards.example.test/boards/alpha/", "_blank", "noopener noreferrer"];
-		assert.deepEqual(await readLinks(), [away, away], "a read link on the boards origin opens a new tab");
+		assert.deepEqual(await readLinks(), away, "a read link on the boards origin opens a new tab");
 
 		assert.equal(set("https://boards2.example.test/x/").state, "applied");
 		assert.deepEqual(await links(), on("https://boards2.example.test/x"), "trailing slash and a path: one slash");

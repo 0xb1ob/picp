@@ -1,7 +1,7 @@
 /**
- * Behavior 17 (P17a): the dashboard's Decisions page — Awaiting, Being handled and the Decided log — as
- * `bin/cp-view` serves it on a scratch home: its HTTP routes, and the served app run in a tab (tests/harness/dashboard)
- * whose clicks reach the viewer and, for a decision card, the operator session's own dashboard-control server.
+ * Behavior 17 (P17a): the dashboard's decision APIs (Awaiting, the Decided log) and operator control as
+ * `bin/cp-view` serves them on a scratch home: its HTTP routes, and the served app run in a tab (tests/harness/dashboard)
+ * whose clicks reach the viewer and the operator session's own dashboard-control server.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -160,151 +160,6 @@ test("P17-decided: /api/decided keeps delegated and your answers with their basi
 	assert.deepEqual(row("es-quote").basis, { kind: "words", ref: "“do the listed work”" }, "a quote absent from standing orders is your words");
 });
 
-test("P17-decisions-page: the served Decisions page stacks Awaiting, Being handled and the Decided log, truthfully in every state", { timeout: 180_000 }, async (t) => {
-	const NOW = "2026-09-26T12:00:00Z";
-	const d = await dashboard(t, { at: NOW, env: UTC });
-	const put = (file: string, value: unknown) => write(join(d.stateDir, file), value);
-	const open = async () => { d.pin(NOW); const tab = await d.open("#decisions"); await tab.find("#decided"); await tab.find("#awaiting"); return tab; };
-	const inside = (tab: Tab, id: string) => tab.$(`#${id}`)!.textContent ?? "";
-
-	let tab = await open();
-	await tab.waitText(/Nothing needs you/);
-	assert.equal(tab.$$("h1").length, 1, "one page title");
-	assert.equal(tab.$("h1")?.getAttribute("title"), "Decisions");
-	assert.match(inside(tab, "awaiting"), /0 decided today · 0 for you, 0 by you/);
-	assert.equal(tab.text().match(/decided today/gi)?.length, 1);
-	assert.doesNotMatch(inside(tab, "awaiting"), /What comes here|worth a look|Handled without you/i);
-	assert.match(inside(tab, "decided"), /Nothing here for this filter/);
-	assert.doesNotMatch(tab.text(), /Being handled|Always asks you about/);
-	assert.ok(tab.root.innerHTML.indexOf('id="awaiting"') < tab.root.innerHTML.indexOf('id="decided"'), "Awaiting sits above the Decided log");
-	assert.equal(tab.$("#answers") === null, true, "no answers journal: no Answers section");
-	assert.ok(tab.$(".decisions-log #decided"));
-	assert.match(tab.$(".decisions-log-aside")?.textContent ?? "", /own judgement/);
-	assert.equal(tab.$(".shell-count") === null, true, "no badge at zero");
-
-	put("operator/asks.jsonl", "bad\n");
-	put("escalations.json", "{bad");
-	tab = await tab.reopen();
-	await tab.waitText(/Questions unavailable/);
-	assert.doesNotMatch(tab.text(), /Nothing needs you|Nothing here for this filter/);
-	assert.match(inside(tab, "decided"), /Decisions unavailable/);
-	assert.match(inside(tab, "decided"), /Today · counts unavailable/);
-	assert.match(tab.text(), /Being handled · -/);
-	assert.match(tab.text(), /Parent questions unavailable/);
-
-	// Three open asks (one hostile, tied to an open escalation), two parent questions, today's delegated decision
-	// with three mission-end closes, an older answer of yours and a leftover legacy answers journal.
-	const ago = (seconds: number) => new Date(Date.parse(NOW) - seconds * 1000).toISOString().replace(".000Z", "Z");
-	const today = (id: string, extra: Json = {}) => escalation(id, { answered_at: ago(600), job_ids: [], ...extra });
-	put("operator/asks.jsonl", jsonl([
-		ask("ask-aa", { question: "<script>Raise cap?</script>", created_at: "2026-09-26T10:00:00Z" }), { ...ask("ask-bb"), source_escalation: undefined }, { ...ask("ask-cc"), source_escalation: undefined },
-		{ ...ask("ask-dd", { question: "Older human answer", created_at: "2026-09-25T09:00:00Z" }), source_escalation: undefined }, { type: "answer", id: "ask-dd", answer: "Keep", answered_at: "2026-09-25T10:00:00Z" },
-	]));
-	put("escalations.json", { items: [
-		escalation("es-open", { status: "open", mandate_clause: "Not delegated", answered_at: undefined }),
-		escalation("es-a", { status: "open", kind: "mission_end", question: "Close md-x?", created_at: ago(3470), job_ids: ["cp-a"] }), escalation("es-b", { status: "open", kind: "mission_end", question: "q", created_at: ago(60), job_ids: [] }),
-		today("es-risk", { kind: "risk_high_irreversible", question: "cp-demo: Risk?", job_ids: ["cp-demo"], delegation_rule: "Evidence clears it", basis: { operator_quote: "Remove it with a normal revert commit." } }),
-		...["md-aaaa", "md-bbbb", "md-cccc"].map((id) => today(`es-${id}`, { kind: "mission_end", question: `${id}: every job it names is closed`, delegation_rule: "see ask-0123456789ab" })),
-	] });
-	put("operator/answers.jsonl", jsonl([{ type: "posted", by: "bridge", id: "ans-aaaaaaaaaaaa", at: ago(30), project: "demo", question: "What?", answer: "Because.", evidence_paths: [], job_id: null }]));
-	tab = await tab.reopen();
-	await tab.find(".decided-row");
-	const awaitingHtml = tab.$("#awaiting")!.innerHTML;
-	assert.match(awaitingHtml, /&lt;script&gt;Raise cap\?&lt;\/script&gt;/, "a hostile question is text");
-	assert.doesNotMatch(awaitingHtml, /<script>|style=|onclick=|ask-aa: Keep|Copy a reply|\/classic/i);
-	assert.match(inside(tab, "awaiting"), /Where it came from/);
-	assert.match(inside(tab, "awaiting"), /Not delegated/);
-	assert.ok(tab.$('#awaiting a[href="#sessions?view=parent"]'));
-	const html = tab.root.innerHTML;
-	const order = ['id="awaiting"', "Being handled", 'id="decided"'].map((needle) => html.indexOf(needle));
-	assert.deepEqual(order.toSorted((a, b) => a - b), order, "Awaiting, Being handled, then the Decided log");
-	assert.deepEqual([tab.$("#answers"), /Because\.|ans-aaaaaaaaaaaa/.test(tab.text())], [null, false], "M2 PR3: a leftover journal renders no Answers");
-	assert.ok(order.every((at) => at >= 0));
-	assert.equal(tab.$("details.decisions-handled.decisions-handled-overdue")?.hasAttribute("open"), false, "collapsed, amber past 10 minutes");
-	assert.equal(tab.$("details.decisions-handled > summary")?.textContent, "Being handled · 2 (oldest 57m)");
-	assert.match(tab.text(), /Close md-x\?/);
-	for (const [label, lit] of [["Desktop primary", "#decisions"], ["Primary", "#more"]]) {
-		const links = tab.$$(`nav[aria-label="${label}"] a`);
-		assert.deepEqual(links.filter((a) => a.querySelector(".shell-count")).map((a) => [a.getAttribute("href"), a.querySelector(".shell-count")!.textContent]), [["#sessions", "3"]], label);
-		assert.deepEqual(links.filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.getAttribute("href")), [lit], label);
-	}
-
-	// The Decided log: today on the for-you tab, the closes folded, the job id leading once, the quote clamped.
-	const button = (label: string) => tab.$$("#decided button").find((b) => b.textContent === label)!;
-	const tabNamed = (name: string) => tab.$$("#decided [role=tab]").find((b) => b.textContent?.startsWith(name))!;
-	const decidedText = () => inside(tab, "decided");
-	assert.equal(tab.$(".decided-toolbar .decided-summary")?.textContent, "Today · 4 decided for you · 0 answered by you");
-	assert.ok(tab.$('.decided-toolbar [role="tablist"]') && tab.$('.decided-toolbar [aria-label="Range"]') && tab.$(".decided-toolbar .decided-worth"));
-	assert.match(decidedText(), /Decided for you 4/);
-	assert.match(decidedText(), /3 mandate closes/);
-	assert.doesNotMatch(decidedText(), /md-aaaa|md-bbbb|md-cccc|Older human answer/);
-	const risk = tab.$$(".decided-row").find((row) => row.querySelector(".decided-question")?.getAttribute("title") === "cp-demo: Risk?")!;
-	assert.equal(risk.querySelector(".decided-question")?.textContent, "Risk?");
-	assert.equal(risk.querySelector(".decided-question")?.getAttribute("title"), "cp-demo: Risk?");
-	assert.equal(risk.textContent!.match(/cp-demo/g)?.length, 1, "the job id leads the row once");
-	assert.equal(risk.querySelector(".decided-answer span")?.textContent, "“Remove it with a normal revert commit.”");
-	assert.match(risk.innerHTML, /<a href="#job\/cp-demo"><span class="decision-phone">evidence/);
-	assert.equal(risk.querySelector(".decided-quote")?.getAttribute("aria-expanded"), "false");
-	tab.click(risk.querySelector(".decided-quote")!);
-	await tab.find(".decided-quote", (q) => q.getAttribute("aria-expanded") === "true");
-	tab.click(button("show"));
-	await tab.waitText(/md-aaaa/);
-	assert.match(decidedText(), /md-bbbb.*md-cccc|md-cccc.*md-bbbb/s);
-	assert.doesNotMatch(decidedText(), /mandate closes/);
-
-	tab.click(button("All"));
-	await tab.find("#decided button", (b) => b.textContent === "All" && b.getAttribute("aria-pressed") === "true");
-	assert.equal(tab.$(".decided-summary")?.textContent, "All time · 4 decided for you · 1 answered by you");
-	assert.doesNotMatch(decidedText(), /Older human answer/, "All stays on the for-you tab");
-	assert.deepEqual([tabNamed("Decided for you").getAttribute("aria-selected"), tabNamed("Decided for you").getAttribute("tabIndex"), tabNamed("Answered by you").getAttribute("tabIndex")], ["true", "0", "-1"]);
-	assert.equal(tabNamed("Decided for you").getAttribute("aria-controls"), tab.$("#decided [role=tabpanel]")?.id);
-	tab.key(tabNamed("Decided for you"), "ArrowRight");
-	await tab.find("#decided [role=tab]", (b) => b.textContent!.startsWith("Answered by you") && b.getAttribute("aria-selected") === "true");
-	assert.equal(tabNamed("Answered by you").getAttribute("tabIndex"), "0");
-	assert.match(decidedText(), /Older human answer/);
-	assert.match(decidedText(), /your reply/);
-	assert.match(decidedText(), /answered by you/);
-	tab.click(tab.$$("#decided button").find((b) => b.textContent?.startsWith("Worth a look only"))!);
-	await tab.find("#decided button", (b) => b.textContent!.startsWith("Worth a look only") && b.getAttribute("aria-pressed") === "true");
-	assert.match(decidedText(), /Older human answer/, "worth applies only to the for-you tab");
-	tab.key(tabNamed("Answered by you"), "ArrowLeft");
-	await tab.find("#decided [role=tab]", (b) => b.textContent!.startsWith("Decided for you") && b.getAttribute("aria-selected") === "true");
-	assert.doesNotMatch(decidedText(), /Older human answer/);
-	assert.match(decidedText(), /Risk\?/);
-	assert.doesNotMatch(decidedText(), /md-aaaa/, "worth hides the closes resting on your words");
-
-	// Six rows resting on your words: no worth, five shown, a fold for the sixth that re-closes on a view change.
-	const words = (n: number, extra: Json = {}) => today(`es-r${n}`, { question: `Q${n}?`, delegation_rule: "see ask-0123456789ab", ...extra });
-	put("operator/asks.jsonl", "");
-	put("escalations.json", { items: Array.from({ length: 6 }, (_, n) => words(n)) });
-	tab = await tab.reopen();
-	await tab.find(".decided-row");
-	assert.equal(tab.$$(".decided-row").length, 5);
-	assert.match(tab.$(".decided-evidence-jobless a")?.getAttribute("href") ?? "", /#sessions\?view=parent/, "a jobless row's evidence is the parent transcript");
-	tab.click(button("1 more decided for you today"));
-	await tab.find(".decided-row", () => tab.$$(".decided-row").length === 6);
-	tab.click(tabNamed("Answered by you"));
-	await tab.find("#decided [role=tab]", (b) => b.textContent!.startsWith("Answered by you") && b.getAttribute("aria-selected") === "true");
-	tab.click(tabNamed("Decided for you"));
-	await tab.find(".decided-row");
-	assert.equal(tab.$$(".decided-row").length, 5, "the fold re-closes after a view change");
-	tab.click(tab.$$("#decided button").find((b) => b.textContent?.startsWith("Worth a look only"))!);
-	await tab.waitText(/own judgement appear here/);
-	assert.match(decidedText(), /rests on your words or a standing order/);
-	assert.doesNotMatch(decidedText(), /Nothing here for this filter/);
-
-	// Only a leading "<id>: " prefix is stripped; one mission-end close alone stays a row; Space toggles a quote.
-	const solo = words(2, { kind: "mission_end", question: "md-solo: every job it names is closed" });
-	put("escalations.json", { items: [words(0, { question: "Close cp-demo? cp-demo is idle", job_ids: ["cp-demo"], basis: { operator_quote: "yes" } }), words(1, { question: "cp-demo: Close cp-demo?", job_ids: ["cp-demo"], basis: { operator_quote: "yes" } }), solo] });
-	tab = await tab.reopen();
-	await tab.find(".decided-question");
-	assert.deepEqual(tab.$$(".decided-question").map((q) => q.textContent), ["Close cp-demo? cp-demo is idle", "Close cp-demo?", "md-solo: every job it names is closed"]);
-	assert.doesNotMatch(decidedText(), /mandate closes/, "one close alone is not folded");
-	const space = tab.key(tab.$(".decided-quote")!, " ");
-	assert.equal(space.defaultPrevented, true);
-	await tab.find(".decided-quote", (q) => q.getAttribute("aria-expanded") === "true");
-});
-
 /** The decision card's surroundings: its escalation, mandate, fleet job with a PR, ledger title and project files. */
 function seedCard(stateDir: string, home: string, at: string) {
 	write(join(stateDir, "escalations.json"), { items: [{ id: "es-cap", created_at: at, question: "cp-demo hit its cap: raise or drop?", status: "open", kind: "budget_exhausted", job_ids: ["cp-demo"], mandate_id: "md-abcd", mandate_clause: "the USD cap is never the parent's", recommended: "drop", options: [{ id: "drop", label: "Drop the job" }, { id: "raise", label: "Raise" }] }] });
@@ -330,95 +185,6 @@ test("M2-answers-retired: the old acknowledgement routes are gone (GET 404, POST
 	const tab = await d.open("#answers");
 	assert.equal((await tab.find("h1")).getAttribute("title"), "Reports");
 	assert.equal(tab.$("#answers"), null, "no Answers section anywhere");
-});
-
-test("P17-decision-card: an Awaiting card answers through the operator session's control; down, it stays visible and disabled with the reason", { timeout: 180_000 }, async (t) => {
-	const NOW = "2026-09-27T12:00:00Z";
-	const d = await dashboard(t, { at: NOW, env: UTC });
-	const asks = new OperatorAsks(join(d.stateDir, "operator", "asks.jsonl"));
-	const context = "- Keep: nothing more is spent\n- Raise: $5 more, finishes today\n\nRisk: low.";
-	const first = asks.open({ project: "demo", question: "Raise the cap?", options: [{ label: "Keep", consequence: "Work stays paused" }, { label: "Raise", consequence: "Spends $5 more" }], recommendation: "Keep", source_escalation: "es-cap", job_ids: ["cp-demo"], evidence_paths: ["README.md", "/nowhere/else.md"], context });
-	seedCard(d.stateDir, d.home, NOW);
-	const card = (tab: Tab) => tab.find(`article[aria-labelledby="question-${first.id}"]`);
-	const buttons = (el: Element) => [...el.querySelectorAll("button.decision-card-option")];
-
-	let tab = await d.open("#decisions", /^\/api\/operator\/control$/);
-	let el = await card(tab);
-	await tab.find(".decision-card-disabled", (s) => s.textContent === "Checking dashboard control");
-	assert.ok(buttons(el).every((b) => b.hasAttribute("disabled")), "no control status yet: checking, disabled");
-	tab.release();
-	write(controlConfigFile(d.stateDir), '{"enabled": false}');
-	tab = await tab.reopen();
-	el = await card(tab);
-	await tab.find(".decision-card-disabled", (s) => /Dashboard control is off/.test(s.textContent ?? ""));
-	assert.ok(buttons(el).length === 2 && buttons(el).every((b) => b.hasAttribute("disabled")), "control off: buttons stay visible, disabled");
-	assert.doesNotMatch(tab.text(), /Copy reply|Copy a reply/);
-
-	// No session yet: a send is held in the dashboard inbox for the next session, never dropped.
-	rmSync(controlConfigFile(d.stateDir));
-	tab = await tab.reopen();
-	el = await card(tab);
-	tab.type(el.querySelector("input")!, "hold this for later");
-	tab.click(await tab.find(".decision-card-other button", (b) => b.textContent === "Send" && !b.hasAttribute("disabled")));
-	await until(() => lines(controlInboxFile(d.stateDir)), (rows) => rows.length === 1, "the held send");
-	assert.deepEqual(pick(lines(controlInboxFile(d.stateDir))[0]!, ["type", "text", "ask_id"]), { type: "held", text: `${first.id}: hold this for later`, ask_id: null });
-
-	// The control: the session's own server. Context, the job with its PR and project files ride on the card.
-	const session = await operatorSession(t, d.stateDir);
-	tab = await tab.reopen();
-	el = await card(tab);
-	await tab.find("button.decision-card-option", (b) => !b.hasAttribute("disabled"));
-	const html = el.innerHTML;
-	assert.equal(el.querySelector(".decision-card-recommended strong")?.textContent, "Keep");
-	assert.match(el.querySelector(".decision-card-recommended .overview-rec-badge")?.textContent ?? "", /recommended/);
-	assert.match(html, /<li>Keep: nothing more is spent<\/li><li>Raise: \$5 more, finishes today<\/li>/, "context bullets");
-	assert.match(html, /<p>Risk: low\.<\/p>/, "context paragraphs");
-	assert.equal(el.textContent?.match(/automatic default: Drop the job/g)?.length, 2, "the escalation's own default, in the note and the context");
-	assert.doesNotMatch(html, /parent recommends/);
-	assert.match(el.textContent ?? "", /Ship the demo dashboard/);
-	assert.match(html, /href="#job\/cp-demo"><code>cp-demo<\/code><\/a><span>Demo dashboard job<\/span><small>held · anthropic\/claude-demo · \$1\.50<\/small><a href="https:\/\/github\.com\/acme\/repo\/pull\/7">/);
-	assert.ok(el.querySelector('a[href="#files?root=project%3Ademo&path=README.md"]'));
-	assert.match(html, /<code>\/nowhere\/else\.md<\/code>/, "an unresolvable path stays plain text");
-
-	tab.click(buttons(el).find((b) => b.textContent?.startsWith("Raise"))!);
-	await until(() => tab.requests.filter((r) => r.method === "POST"), (posts) => posts.length === 1, "the answer post");
-	const sent = tab.requests.filter((r) => r.method === "POST").map((r) => [r.path, JSON.parse(r.body!), r.status]);
-	assert.deepEqual(sent, [["/api/operator/message", { kind: "answer", ask_id: first.id, label: "Raise" }, 202]]);
-	assert.ok(session.injected.some(([text]) => text.includes(first.id) && text.includes("Raise")), "the answer reached the session");
-	await tab.find(".decision-card-delivery", (p) => /Sent, queued — the card closes when the session records the answer/.test(p.textContent ?? ""));
-	assert.ok([...(await card(tab)).querySelectorAll("button, input")].every((b) => b.hasAttribute("disabled")), "one answer per card until the session records it");
-
-	// The session records the answer; an Other answer on the next card reaches the running session as `<ask>: text`.
-	asks.answer(first.id, "Raise");
-	const next = asks.open({ project: "demo", question: "Merge now?", options: [{ label: "Yes", consequence: "Merges" }], recommendation: "Yes" });
-	tab = await tab.reopen();
-	el = await tab.find(`article[aria-labelledby="question-${next.id}"]`);
-	tab.type(el.querySelector("input")!, "approve with changes: cap at $3");
-	tab.click(await tab.find(".decision-card-other button", (b) => b.textContent === "Send" && !b.hasAttribute("disabled")));
-	await until(() => tab.requests.filter((r) => r.method === "POST"), (posts) => posts.length === 1, "the other-answer post");
-	assert.deepEqual(pick(tab.requests.find((r) => r.method === "POST")!, ["path", "body", "status"]), { path: "/api/operator/message", body: JSON.stringify({ kind: "message", text: `${next.id}: approve with changes: cap at $3` }), status: 202 });
-	assert.ok(session.injected.some(([text]) => text.includes(`${next.id}: approve with changes: cap at $3`)), "delivered to the running session");
-	assert.equal(lines(controlInboxFile(d.stateDir)).filter((l) => l.type === "held").length, 1, "a running session's send is never held");
-
-	// A stale card answering a settled ask is refused and says so.
-	asks.answer(next.id, "approve with changes");
-	const last = asks.open({ project: "demo", question: "Tag the release?", options: [{ label: "Yes", consequence: "Tags" }], recommendation: "Yes" });
-	tab = await tab.reopen();
-	await tab.find(`article[aria-labelledby="question-${last.id}"]`);
-	asks.answer(last.id, "Yes");
-	tab.click(await tab.find("button.decision-card-option", (b) => !b.hasAttribute("disabled")));
-	await tab.find(".decision-card-failed", (p) => p.textContent === `Failed: ${last.id} is answered; nothing to answer` && p.getAttribute("role") === "alert");
-	assert.equal(tab.requests.filter((r) => r.method === "POST").at(-1)?.status, 409, "the stale card's refusal");
-
-	// A session that died leaving its record behind (its pid alive, its socket gone): disabled, saying so.
-	const record = readFileSync(controlRecordFile(d.stateDir), "utf8");
-	session.control.stop();
-	writeFileSync(controlRecordFile(d.stateDir), record);
-	const dead = asks.open({ project: "demo", question: "Retry the deploy?", options: [{ label: "Yes", consequence: "Retries" }], recommendation: "Yes" });
-	tab = await tab.reopen();
-	el = await tab.find(`article[aria-labelledby="question-${dead.id}"]`);
-	await tab.find(".decision-card-disabled", (s) => /^Session not running: .* refused the connection/.test(s.textContent ?? ""));
-	assert.ok(buttons(el).every((b) => b.hasAttribute("disabled")), "a dead session's card stays visible, disabled");
 });
 
 const MESSAGE = "/api/operator/message", QUEUE = "/api/operator/queue", START = "/api/operator/start";
@@ -1222,11 +988,6 @@ test("P17-composer-start: offline the composer holds a message and offers each l
 	assert.deepEqual(lines(controlInboxFile(d.stateDir)).map((l) => [l.type, l.text]), [["held", "deploy when green"]]);
 	tab = await tab.reopen();
 	assert.ok(await tab.waitText(/Operator session offline · 1 held — a message waits here until a session attaches/));
-	const overview = await d.open("#overview");
-	await overview.find(".overview-services .start-session-button");
-	assert.equal(overview.$$(".overview-chip strong").find((s) => /^offline/.test(s.textContent ?? ""))?.textContent, "offline · 1 held");
-	assert.deepEqual(overview.$$(".overview-services .start-session-button").map((b) => b.textContent), ["Start in herdr", "Start in tmux", "Resume last session in herdr", "Resume last session in tmux"]);
-	overview.close();
 
 	tab.click(await tab.find(".start-session-button", (b) => b.textContent === "Start in tmux"));
 	assert.equal(Boolean(await tab.find(".start-session-button", (b) => b.textContent === "Starting…" && b.hasAttribute("disabled"))), true, "starting disables Start");
@@ -1266,14 +1027,7 @@ test("P17-composer-start: offline the composer holds a message and offers each l
 	assert.ok(await tab.find("textarea", (f) => !f.hasAttribute("disabled"), 30_000), "running opens the composer");
 	assert.equal(tab.$(".start-session-button")?.outerHTML, undefined, "running: no Start session");
 
-	// The Overview alarm: a check failing 16 min and a relay unseen 11 min raise a line each; 14 min failing does not.
-	const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-	const none = await dashboard(t, { env: toolbox(t, [], { role: null }).env, seed: (stateDir) => {
-		write(join(stateDir, "health.json"), { schema_version: 1, last_run_at: ago(1), checks: { disk: { status: "fail", detail: "3 GiB", since: ago(16) }, gh: { status: "fail", detail: "401", since: ago(14) } } });
-		write(join(stateDir, "operator", "relay-outbox.json"), { schema_version: 1, updated_at: ago(1), entries: [{ id: "wake:a", relay: { kind: "wake", stale: false, text: "x", receipt: { level: null, reached: [] }, paths: [] }, queued_at: ago(11), producer: "1.1" }] });
-	} });
-	const alarm = await (await none.open("#overview")).find(".overview-alarm");
-	assert.deepEqual([...alarm.querySelectorAll("p")].map((p) => p.textContent), ["1 parent message not seen by the main session, oldest 11m (wake wake:a)", "health check disk failing 16m: 3 GiB"]);
+	const none = await dashboard(t, { env: toolbox(t, [], { role: null }).env });
 	const bare = await none.open(OPERATOR);
 	const only = await bare.find(".start-session-button");
 	assert.deepEqual([bare.$$(".start-session-button").length, only.textContent, only.hasAttribute("disabled")], [1, "Start session", true]);
@@ -1445,7 +1199,7 @@ test("P17-devices-remote: over the tunnel Full control lists and revokes but nev
 
 test("P17-device-notices: a pairing raises a notice above every screen; dismissed stays so; past three it folds; unreadable says so", { timeout: 180_000 }, async (t) => {
 	const d = await tunnelled(t);
-	let tab = await d.open("#overview");
+	let tab = await d.open("#reports");
 	await tab.find(".shell-main");
 	assert.equal(tab.$(".device-notices")?.outerHTML, undefined, "no pairing: nothing");
 	await d.pair(XSS, "full");
@@ -1465,7 +1219,7 @@ test("P17-device-notices: a pairing raises a notice above every screen; dismisse
 	assert.ok(dismiss.closest(".shell-main"), "#board shows it too");
 	tab.click(dismiss);
 	await until(() => tab.$(".device-notices"), (el) => el === null, "the dismissed notice");
-	tab = await tab.reopen("#overview");
+	tab = await tab.reopen("#reports");
 	await tab.find(".shell-main");
 	assert.equal(tab.$(".device-notices")?.outerHTML, undefined, "dismissed on this browser");
 	for (const name of ["A", "B", "C", "D", "E"]) await d.pair(`Phone ${name}`);
@@ -1496,21 +1250,16 @@ function cssRules(css: string): Array<{ media: string; selector: string; body: s
 }
 
 // Scenario: the served stylesheet holds the control blocks at 390 px and 1440 px
-//   Given the dashboard's served CSS   Then the cards, launchers, restart and device blocks wrap on a phone
-//   And widen from 900 px, and no inline decisions panel rule ships
+//   Given the dashboard's served CSS   Then the launchers, restart and device blocks wrap on a phone
+//   And no inline decisions panel rule ships
 test("P17-layout: the served stylesheet wraps the control blocks at 390 px and widens them at 1440 px", { timeout: 120_000 }, async (t) => {
 	const d = await dashboard(t);
 	const href = /<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"|<link[^>]*href="([^"]+\.css)"/.exec((await d.get("/")).text)!;
 	const all = cssRules((await d.get(href[1] ?? href[2]!)).text);
 	const rule = (selector: string, media = "") => all.filter((r) => r.selector === selector && r.media === media).map((r) => r.body).join(";");
-	const WIDE = "@media(min-width:900px)";
 	for (const [selector, media, want] of [
-		[".decision-card", "", /^display:flex;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere$/],
-		[".decision-card-options", "", /display:grid;grid-template-columns:minmax\(0,1fr\)/],
-		[".decision-card-options", WIDE, /grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/],
 		[".start-session", "", /display:flex;flex-wrap:wrap;.*min-width:0/],
 		[".start-session-line", "", /flex:1 1 220px;min-width:0;.*overflow-wrap:anywhere/],
-		[".overview-services-line", "", /overflow-wrap:anywhere/],
 		[".operator-restart", "", /flex-wrap:wrap;.*min-width:0/],
 		[".operator-restart-button", "", /max-width:100%;.*overflow-wrap:anywhere/],
 		[".operator-restart-line", "", /overflow-wrap:anywhere/],

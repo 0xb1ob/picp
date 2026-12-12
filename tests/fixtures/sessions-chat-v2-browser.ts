@@ -688,9 +688,9 @@ try {
 		}
 	}
 	if (stage === "pr1") {
-		await capture("pr1-overview-light-control-1440x1000", "#overview", 1440, 1000, "light", ".shell");
+		await capture("pr1-jobs-light-control-1440x1000", "#jobs", 1440, 1000, "light", ".shell");
 		const leak = shots.at(-1) as { background: string };
-		if (leak.background !== WIN.light) throw new Error(`Overview ignored the light scheme (${leak.background})`);
+		if (leak.background !== WIN.light) throw new Error(`Jobs ignored the light scheme (${leak.background})`);
 	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !DM && !AS && !AW && !PL && !MORE && !AJ && !WK && !AM) {
 		const wakeRun = ".session-steps:has(.session-bridge)";
 		const notice = `document.querySelector("${wakeRun} .session-notice-line").click()`, pill = `document.querySelector("${wakeRun} > .session-tools").click()`;
@@ -773,8 +773,8 @@ try {
 		if (posts.length) throw new Error(`pr5 sent ${posts.join(", ")}: menus, filters, edits and the keyboard must request nothing`);
 	}
 	if (stage === "m3-transcript") {
-		// All eight other screens on both devices and both scheme preferences: one dark palette, layouts unchanged.
-		const screens = [["overview", ".overview"], ["decisions", ".decisions"], ["jobs", ".jobs-screen"], ["stats", ".stats"], ["settings", ".settings-screen"],
+		// All six other screens on both devices and both scheme preferences: one dark palette, layouts unchanged.
+		const screens = [["jobs", ".jobs-screen"], ["stats", ".stats"], ["settings", ".settings-screen"],
 			["reports", ".jobs-screen"], ["files", ".files"], ["map", ".map-screen"]] as const;
 		for (const [device, width, height] of [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 			for (const theme of ["dark", "light"] as const) for (const [id, root] of screens) await capture(`m3-${id}-${device}-${theme}-${width}x${height}`, `#${id}`, width, height, theme, `.shell-main > ${root}`);
@@ -838,23 +838,23 @@ try {
 		if (posts.length) throw new Error(`m3-composer sent ${posts.join(", ")}: commands and references never send`);
 	}
 	if (stage === "nav-simplify") {
-		// The phone's Chat, Jobs, More; from 900 px the Apple v2 rail adds Overview and Decisions. More has seven rows.
+		// The phone's Chat, Jobs, More; from 900 px the rail adds Reports and Schedules, which leave More (five rows, then three).
 		const fits = (lit: string, rows: number, desk: string): Step => ["true", `(() => { const shown = [...document.querySelectorAll(".shell-sidebar-nav > a, .shell-tabs a")].filter(a => a.getClientRects().length);
 			const label = a => a.querySelector(".shell-nav-label").textContent;
-			return shown.map(label).join() === (innerWidth < 900 ? "Chat,Jobs,More" : "Operator,Overview,Decisions,Jobs,More")
+			return shown.map(label).join() === (innerWidth < 900 ? "Chat,Jobs,More" : "Operator,Jobs,Reports,Schedules,More")
 				&& label(shown.find(a => a.getAttribute("aria-current") === "page")) === (innerWidth < 900 ? "${lit}" : "${lit}".replace("Chat", "Operator").replace(/^More$/, "${desk}"))
-				&& [...document.querySelectorAll(".more-menu > a")].filter(a => a.getClientRects().length).length === ${rows}; })()`];
+				&& [...document.querySelectorAll(".more-menu > a")].filter(a => a.getClientRects().length).length === (innerWidth < 900 ? ${rows} : ${Math.min(rows, 3)}); })()`];
 		const shots5: [string, string, string, number, number, number][] = [
-			["more-phone-dark-390x844", "#more", ".more-menu", 390, 844, 7], ["more-phone-dark-899x1000", "#more", ".more-menu", 899, 1000, 7],
-			["more-desktop-dark-900x1000", "#more", ".more-menu", 900, 1000, 7], ["more-desktop-dark-1440x1000", "#more", ".more-menu", 1440, 1000, 7],
+			["more-phone-dark-390x844", "#more", ".more-menu", 390, 844, 5], ["more-phone-dark-899x1000", "#more", ".more-menu", 899, 1000, 5],
+			["more-desktop-dark-900x1000", "#more", ".more-menu", 900, 1000, 5], ["more-desktop-dark-1440x1000", "#more", ".more-menu", 1440, 1000, 5],
 			["jobs-phone-dark-390x844", "#jobs", ".jobs-heading", 390, 844, 0], ["jobs-desktop-dark-1440x1000", "#jobs", ".jobs-heading", 1440, 1000, 0],
 			["history-desktop-dark-1440x1000", "#jobs?view=history", ".jobs-history-link", 1440, 1000, 0], ["map-phone-dark-390x844", "#map", ".map-screen", 390, 844, 0],
-			["overview-phone-dark-390x844", "#overview", ".overview", 390, 844, 0], ["overview-desktop-dark-1440x1000", "#overview", ".overview", 1440, 1000, 0],
+			["reports-phone-dark-390x844", "#reports", ".jobs-screen", 390, 844, 0], ["reports-desktop-dark-1440x1000", "#reports", ".jobs-screen", 1440, 1000, 0],
 			["chat-desktop-dark-1440x1000", transcript, loaded, 1440, 1000, 0],
 		];
 		for (const [name, hash, ready, width, height, rows] of shots5) {
 			const lit = hash.startsWith("#sessions") ? "Chat" : hash.startsWith("#jobs") || hash === "#map" ? "Jobs" : "More";
-			await capture(`nav-${name}`, hash, width, height, "dark", ready, hash === transcript ? "bottom" : undefined, [fits(lit, rows, hash === "#overview" ? "Overview" : "More")]);
+			await capture(`nav-${name}`, hash, width, height, "dark", ready, hash === transcript ? "bottom" : undefined, [fits(lit, rows, hash === "#reports" ? "Reports" : "More")]);
 		}
 		if (posts.length) throw new Error(`nav-simplify sent ${posts.join(", ")}: navigation only reads`);
 	}
@@ -932,7 +932,7 @@ try {
 			if (got !== want) throw new Error(`m3-shell-${name}: rail, chat column and conversation are ${got} px, not ${want}`);
 		}
 		const lit = await evaluate(`[...document.querySelectorAll(".shell-sidebar-nav > a")].filter(a => a.getClientRects().length).map(a => a.querySelector(".shell-nav-label").textContent).join()`);
-		if (lit !== "Operator,Overview,Decisions,Jobs,More") throw new Error(`m3-shell: Stats shows ${lit} as navigation, not Operator,Overview,Decisions,Jobs,More`);
+		if (lit !== "Operator,Jobs,Reports,Schedules,More") throw new Error(`m3-shell: Stats shows ${lit} as navigation, not Operator,Jobs,Reports,Schedules,More`);
 		if (posts.length) throw new Error(`m3-shell sent ${posts.join(", ")}: layout and navigation only read`);
 	}
 	if (stage === "m3-fidelity-transcript") {
@@ -1032,7 +1032,7 @@ try {
 		const drawer: Step = [`document.querySelector(".workspace-sessions-open").click()`, `!!document.querySelector(".workspace-sessions[open] .shell-icon-nav")`];
 		// The committed five are desktop, phone, 899, 900 and drawer; 1279 stays in the artifacts.
 		const shotsS: [string, number, number, Step[], object][] = [
-			["desktop", 1440, 1000, [], { inspector: false, sheet: false, heading: 48, rail: "Operator,Overview,Decisions,Jobs,More", icons: 0, search: 1, jobs: 0, small: "" }],
+			["desktop", 1440, 1000, [], { inspector: false, sheet: false, heading: 48, rail: "Operator,Jobs,Reports,Schedules,More", icons: 0, search: 1, jobs: 0, small: "" }],
 			["1279", 1279, 1000, [], { inspector: false, sheet: false, heading: 48, small: "" }],
 			["900", 900, 1000, [], { inspector: false, sheet: false, heading: 48, small: "" }],
 			["phone", 390, 844, [], { inspector: false, sheet: false, heading: 45, bar: 53, sides: "10px 14px", field: "20px one row full width",

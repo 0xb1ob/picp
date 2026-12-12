@@ -21,7 +21,6 @@ const EXPECTED: Record<string, string> = {
 	"cp-custom": "—", "cp-bare": "—", "cp-done": "Implementer",
 };
 const LIVE = Object.fromEntries(Object.entries(EXPECTED).filter(([id]) => id !== "cp-done"));
-const COLUMNS = ["Job", "Title", "Wall clock", "Context", "Review", "CI", "Role", "Model", "Cost"];
 const labels = (rows: Json[], key: string) => Object.fromEntries(rows.map((row) => [row[key], row.worker_role?.label]));
 const title = (label: string) => (label === "—" ? "Role not recorded" : `Role: ${label}`);
 const titled = (shown: Record<string, string>) =>
@@ -81,12 +80,6 @@ test("Worker role: each payload and list names a worker's role, unknown as —",
 	const bare = (await read("/api/job/cp-bare")).job.worker_role;
 	assert.deepEqual(bare, { label: "—", short: "—" }, "a missing profile is never guessed");
 
-	const overview = await d.open("#overview");
-	await overview.find(".overview-flight .overview-role .role-badge");
-	assert.deepEqual(overview.$$(".overview-flight-columns > span").map((s) => s.textContent), COLUMNS);
-	const flight = overview.$$("article.overview-flight");
-	const flightIds = (row: Element) => row.getAttribute("aria-label");
-	assert.deepEqual(badges(flight, flightIds, ".overview-role .role-badge"), titled(LIVE), "Overview In flight");
 	// The Jobs list dropped its Role column (Apple v2); every job's detail header carries the badge instead.
 	const heads = new Map<string, Element>();
 	for (const id of Object.keys(EXPECTED)) heads.set(id, await (await d.open(`#job/${id}`)).find(".job-badges"));
@@ -106,9 +99,8 @@ test("Worker role: each payload and list names a worker's role, unknown as —",
 	const detail = await (await d.open("#job/cp-review")).find(".job-badges .role-badge");
 	assert.equal(detail.getAttribute("title"), "Role: Reviewer", "job detail header");
 
-	// Served CSS: the full label wraps on a phone, Role sits beside Model on stacked rows, short labels from 1200 px.
+	// Served CSS: the full label wraps on a phone, short labels from 1200 px.
 	const css = (await d.get(/<link rel="stylesheet" href="([^"]+)"/.exec((await d.get("/")).text)![1]!)).text;
 	assert.match(css, /\.role-badge\{[^}]*max-width:100%[^}]*overflow-wrap:anywhere/);
-	assert.match(css, /\.overview-flight\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\);[^}]*"role model"\}/);
-	assert.match(css, /@media ?\(min-width: ?1200px\) ?\{\.overview-role \.role-badge-short,\.job-role \.role-badge/);
+	assert.match(css, /@media ?\(min-width: ?1200px\) ?\{\.job-role \.role-badge-short/);
 });
