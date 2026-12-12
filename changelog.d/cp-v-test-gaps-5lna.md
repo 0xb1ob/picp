@@ -1,0 +1,1 @@
+- Viewer Jobs (phone): the 🔍 toggle is named `Show search`, so it no longer shares `Search jobs` with the field it opens; e2e pins added for the V-series rail rows, header-end anchor, worker Projects fold, ⊙ sheet Context row and Versions copy.
