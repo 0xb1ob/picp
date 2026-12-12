@@ -23,8 +23,8 @@ const DESIGN = { win: "#1c1c1e", side: "#232325", grp: "#28282b", grp2: "#313135
 const LIGHT = { win: "#ffffff", side: "#f5f5f7", l1: "#1d1d1f", acc: "#0068d9", amber: "#a85600", coral: "#d70015" };
 /** Each screen: its root class, the item it lights (desktop sidebar, phone tab bar) and its desktop section order. */
 const SCREENS: Array<[string, string, string, string, string[]]> = [
-	// Full match S1: the current operator chat opens its inspector by default from 900 px.
-	["#sessions", "sessions", "Operator", "Chat", ["Fleet0 running", "This conversation"]],
+	// Apple v2 X1/X2: no inspector opens by default and the rail's groups are buttons, so Chat has no section heading.
+	["#sessions", "sessions", "Operator", "Chat", []],
 	["#overview", "overview", "Overview", "More", ["In flight · 0", "Lined up · -", "Landed today · 0 merged"]],
 	["#decisions", "decisions", "Decisions", "More", ["Awaiting you · Nothing needs you", "Worth a look", "What comes to you"]],
 	["#jobs", "jobs-screen", "Jobs", "Jobs", ["Running", "Done today"]],
@@ -55,7 +55,7 @@ test("M3-transcript-theme: one token set on Sessions and all eight other screens
 	for (const wide of [false, true]) for (const [hash, screen, desktop, phone, sections] of SCREENS) {
 		const tab = await openTab(t, d.port, hash, activityOn(), undefined, {}, wide);
 		const main = await tab.find(`.shell-main > .${screen}`);
-		await tab.find("h2", (h) => h.textContent === sections[0]);
+		if (sections.length) await tab.find("h2", (h) => h.textContent === sections[0]);
 		assert.equal(tab.$(".shell")!.getAttribute("class"), hash === "#sessions" ? "shell shell-sessions" : "shell", `${hash}: no theme variant on the shell`);
 		// Count screen roots only: Shell's transient .page-header-fallback sibling is chrome, not a second screen.
 		assert.equal(tab.$$(".shell-main > :not(.page-header-fallback)").length, 1, `${hash}: one screen root`);
@@ -268,12 +268,13 @@ test("M3-shell: desktop Chat is one 260 px column of the shared sidebar (search,
 	const column = tab.$(".session-sidebar")!;
 	// Apple v2 `.sb`: Search ⌘K, the nav (Operator row first), projects, Fleet, then the status foot; no brand.
 	// Negative control: the old brand row, icon-only rail or a second Operator row in the chats fails here.
-	assert.deepEqual([...column.children].map((el) => el.getAttribute("class") ?? el.tagName), ["shell-desktop-search", "shell-sidebar-nav", "session-sidebar-chats", "workspace-status"],
-		"search, nav, chats and the foot in one column");
-	assert.deepEqual([...column.querySelectorAll(".session-sidebar-chats > section")].map((s) => s.getAttribute("aria-label") ?? s.querySelector("h2")?.firstChild?.textContent), ["Operator", "Fleet"],
-		"the Operator section (project rows only) and Fleet below the nav");
-	assert.equal(column.querySelectorAll(".session-sidebar-chats .session-choice-head strong[title=Operator]").length, 0, "the nav draws the one Operator row");
-	assert.ok(column.querySelector('.session-sidebar-chats [aria-label="Projects"]'), "project filters below the nav");
+	// Apple v2 X2: the groups are the other pages' `.shell-groups` (Projects, Fleet); negative control: the old Chats list.
+	assert.deepEqual([...column.children].map((el) => el.getAttribute("class") ?? el.tagName), ["shell-desktop-search", "shell-sidebar-nav", "shell-groups", "workspace-status"],
+		"search, nav, the rail's groups and the foot in one column");
+	assert.deepEqual([...column.querySelectorAll(".shell-groups > .shell-group")].map((s) => s.firstChild?.nextSibling?.textContent), ["Projects", "Fleet"],
+		"the Projects and Fleet headers below the nav");
+	assert.equal(column.querySelectorAll(".session-choice").length, 0, "the nav draws the one Operator row; no Chats rows");
+	assert.ok(column.querySelector('.shell-groups [aria-label="Projects"]'), "project filters below the nav");
 	assert.deepEqual(column.querySelectorAll(".shell-brand, .shell-icon-nav, .shell-rail-head, .shell-rail-search").length, 0, "no brand, no bottom-left icon buttons");
 	const search = column.querySelector(".shell-desktop-search")!;
 	assert.deepEqual([search.textContent, column.querySelectorAll('nav[aria-label="Desktop primary"]').length, tab.$$('.session-sidebar nav[aria-label="Desktop primary"] a').map((a) => [a.getAttribute("href"), a.querySelector(".shell-nav-label")?.textContent])],

@@ -2,7 +2,8 @@ import { ToolRunRow } from "../components/ToolRunRow.tsx";
 import { type ComponentChild, createContext } from "preact";
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { matchesSelection, type ProjectSelection, selectionHash, selectionValue } from "../project-filter.ts";
-import type { ContextUsage, JobResponse, SessionEntry, SessionsResponse } from "../../src/viewer/api-types.ts";
+import type { ContextUsage, JobResponse, JobsResponse, SessionEntry, SessionsResponse } from "../../src/viewer/api-types.ts";
+import { useScreenData } from "../use-screen-data.ts";
 import { AboutCard, AboutJob, aboutState, BriefCard, useAboutJob, WatchBar } from "../components/AboutJob.tsx";
 import { contextText } from "../components/ContextChip.tsx";
 import { modelText } from "../../src/viewer/model-text.ts";
@@ -124,18 +125,19 @@ const narrow = () => typeof matchMedia === "function" && !matchMedia("(min-width
  * The project rows under Operator (All, the session's projects, a selection outside them) behind one header naming
  * the active filter; a click moves the hash and, on a narrow screen, folds the list.
  */
-function ProjectRows({names,selection,filterable,you}: {names:readonly string[];selection:ProjectSelection;filterable:boolean;you:string}) {
+function ProjectRows({names,selection,filterable,you,rail=false}: {names:readonly string[];selection:ProjectSelection;filterable:boolean;you:string;rail?:boolean}) {
  const id=useId(), [stored,setStored]=useState(()=>readStored(PROJECTS_KEY));
  const current=selectionValue(selection), kept=selection && "project" in selection && !names.includes(current) ? [current] : [];
  const values=["",...[...names,...kept].sort()];
- const collapsed=stored === null ? values.length-1 > COLLAPSE_OVER : stored === "1";
+ // Apple v2 screen 04: a worker's rail starts folded (its rows only link back to Chat).
+ const collapsed=stored === null ? values.length-1 > COLLAPSE_OVER || (rail && !filterable) : stored === "1";
  const fold=(next:boolean)=>{const v=next ? "1" : "0"; setStored(v); remember(PROJECTS_KEY,v,"project list");};
  const label=!selection ? "All projects" : "project" in selection ? selection.project : "Untagged";
  return <>
-  <button type="button" class="project-rows-head" aria-expanded={!collapsed} aria-controls={id} aria-label={`Project filter: ${label}`} title={label} onClick={()=>fold(!collapsed)}>
-   <span class="project-rows-chevron" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>Projects
+  <button type="button" class={rail ? "shell-group project-rows-head" : "project-rows-head"} aria-expanded={!collapsed} aria-controls={id} aria-label={`Project filter: ${label}`} title={label} onClick={()=>fold(!collapsed)}>
+   {rail ? <span class="shell-group-chevron" aria-hidden="true"/> : <span class="project-rows-chevron" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>}Projects
    {/* Apple v2 `.sec`: an open list on All names nothing; folded or filtered, the header keeps the filter in view. */}
-   {(collapsed || selection) && <span class="project-rows-name">{label}</span>}</button>
+   {(collapsed || selection) && <span class={rail ? "shell-nav-count project-rows-name" : "project-rows-name"}>{label}</span>}</button>
   <ul id={id} class="project-rows" aria-label="Projects" hidden={collapsed}>{values.map(v=><li key={v || "all"}>
   <a href={rowHash(filterable ? location.hash : you,v)} onClick={e=>{if(filterable) pickRow(e,v); if(plainClick(e) && narrow()) fold(true);}} class="project-row" aria-current={filterable && v === current ? "page" : undefined} title={v || "All projects"}>
    <span aria-hidden="true">#</span><span class="project-row-name">{v || "All projects"}</span>{filterable && v === current && <Icon name="check" size={13}/>}</a></li>)}</ul>
@@ -438,13 +440,28 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  useLayoutEffect(()=>shell.claimRail?.(),[shell.claimRail]);
  // The Fleet count, the drawer's live set and the phone list read one filtered array.
  const fleetLive=data.workers.filter(countedLive);
- const projectRows=(you:string)=><ProjectRows names={data.projects ?? []} selection={selection} filterable={filterable} you={you}/>;
- /** Chats: the sidebar from 900 px (the nav draws Operator) and the phone drawer, whose href keeps the selection. */
- const chats=(you:string,operator=true)=><><section aria-label="Operator">{operator && row(you,"Operator",history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),data.selected === "you",{avatar:"OP",at:last?.at,context:preview ? null : data.operator_context,preview:!!preview})}{projectRows(you)}</section>
+ const projectRows=(you:string,rail=false)=><ProjectRows names={data.projects ?? []} selection={selection} filterable={filterable} you={you} rail={rail}/>;
+ /** Chats: the phone's Conversations drawer, whose href keeps the selection (the desktop draws `rail`). */
+ const chats=(you:string)=><><section aria-label="Operator">{row(you,"Operator",history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),data.selected === "you",{avatar:"OP",at:last?.at,context:preview ? null : data.operator_context,preview:!!preview})}{projectRows(you)}</section>
   <section><h2>Fleet<span>{fleetLive.length} running</span></h2>{row(sessionHref("parent"),"CP parent",`${modelText(data.parent.context ?? {})} · ${data.parent.live ? "recent activity" : "no recent activity"}`,data.selected === "parent",{avatar:"CP",phase:data.parent.live ? "working" : "unknown",at:data.parent.last_activity,context:data.parent.context})}<FleetGroups workers={data.workers} done={data.done_workers ?? []} selected={data.selected === "workers" ? data.session_id : null} row={(w,note,href)=>row(href ?? sessionHref("workers",w.id),w.id,`${modelText({model:w.context?.model ?? w.model,thinking:w.thinking})} · ${workerPhase(w)}`,data.session_id === w.id,
    {phase:workerDot(w),at:w.last_activity,context:w.context,role:w.worker_role ?? null,note})}/>
    {!data.workers.length && !data.done_workers?.length && <p>No workers</p>}</section></>;
- const workspace=useWorkspaceSurfaces(filterable,selection,{session:data.operator_session ?? null,current:!history,live:fleetLive,chats});
+ // One /api/jobs read feeds the rail's titles and elapsed times and the chat's Jobs/context surfaces.
+ const jobs=useScreenData<JobsResponse>("/api/jobs","/api/stream?view=jobs");
+ const titled=new Map((jobs.data?.jobs ?? []).map(j=>[j.id,j]));
+ const [fleetOpen,setFleetOpen]=useState(true), fleetId=useId();
+ /** A rail Fleet row (Apple v2 `.fi`, the off-Chat rail's row): dot, title, elapsed or state, the mono id below. */
+ const railRow=(href:string,title:string,right:string,dot:string,selected:boolean,id?:string,note?:string)=><a href={href} class="shell-fleet-row" aria-current={selected ? "page" : undefined} title={id ?? title}>
+  <span class={`session-dot session-dot-${dot}`} aria-hidden="true"/><span class="shell-fleet-title">{title}</span><span class="shell-fleet-time">{right}</span>
+  {id && <code class="shell-fleet-id">{id}</code>}{note && <small class="shell-fleet-id session-stuck-reason" title={note}>{note}</small>}</a>;
+ /** The desktop rail's groups on Chat and worker routes: the same Projects/Fleet headers as every other page. */
+ const rail=<section class="shell-groups" aria-label="Projects and fleet">{projectRows(sessionHref("you"),true)}
+  <button type="button" class="shell-group" aria-expanded={fleetOpen} aria-controls={fleetId} onClick={()=>setFleetOpen(!fleetOpen)}><span class="shell-group-chevron" aria-hidden="true"/>Fleet<span class="shell-nav-count">{fleetLive.length} running</span></button>
+  {fleetOpen && <div id={fleetId} class="shell-fleet">{railRow(sessionHref("parent"),"CP parent",data.parent.live ? "active" : "idle",data.parent.live ? "working" : "unknown",data.selected === "parent")}
+   <FleetGroups workers={data.workers} done={data.done_workers ?? []} selected={data.selected === "workers" ? data.session_id : null} row={(w,note,href)=>{const j=titled.get(w.id), at=j?.elapsed_seconds;
+    return railRow(href ?? sessionHref("workers",w.id),j?.title ?? w.id,at !== null && at !== undefined ? elapsed(at) : dayKey(w.last_activity) ? time(w.last_activity!) : "",workerDot(w),data.session_id === w.id,w.id,note);}}/>
+   {!data.workers.length && !data.done_workers?.length && <p class="shell-fleet-note">No workers</p>}</div>}</section>;
+ const workspace=useWorkspaceSurfaces(filterable,selection,{session:data.operator_session ?? null,live:fleetLive,chats,jobs});
  // Live counts held and idle workers too; the strip calls working only a recorded `working` run.
  const working=fleetLive.filter(w=>w.run_phase === "working");
  // C1: the first working job's elapsed, joined by exact id; unknown is omitted, never 0.
@@ -458,7 +475,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   <aside class="session-sidebar" aria-label="Session streams">
    {shell.rail?.head}
    {shell.rail?.nav({text:history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),at:last?.at})}
-   <div class="session-sidebar-chats">{chats(sessionHref("you"),false)}</div>
+   {rail}
    {shell.rail?.status}
   </aside>
   {shell.resizer?.(260)}

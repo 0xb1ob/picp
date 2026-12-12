@@ -283,10 +283,10 @@ test("P19-sessions-render: the operator helper, project and bridge chips, the �
 		assert.doesNotMatch(other.text(), /Trace a decision|entry for entry/, `no operator helper on ${view}`);
 	}
 
-	const css = await servedCss(d), desktop = css.search(/\.session-heading\{[^}]*min-height:54px;[^}]*padding:0 84px 0 20px/);
-	assert.ok(desktop > 0 && css.slice(css.lastIndexOf("@media", desktop)).startsWith("@media(min-width:900px)"), "the heading's 84px clearance is desktop only");
+	const css = await servedCss(d), desktop = css.search(/\.session-heading\{[^}]*min-height:54px;[^}]*padding:0 54px 0 20px/);
+	assert.ok(desktop > 0 && css.slice(css.lastIndexOf("@media", desktop)).startsWith("@media(min-width:900px)"), "the heading's 54px ⊙ clearance is desktop only");
 	assert.match(css.slice(0, desktop), /\.session-heading\{display:none;padding:0 16px 12px[;}]/, "audit P2 #15: the phone heading keeps its own 16px padding");
-	assert.match(css, /\.sessions \.page-header-end>\.shell-live\{font-size:0\}/, "only the status dot sits in the 84px, never a word over Tools N");
+	assert.match(css, /\.sessions \.page-header-end>\.shell-live\{display:none\}/, "Apple v2 X3: no live dot beside ⊙, so 54px clears only the ⊙");
 	assert.doesNotMatch(css, /\.session-heading\{[^}]*136px/, "the corner clock is gone, so the heading no longer dodges it");
 	assert.doesNotMatch(css, /\.session-tools-toggle[^{]*\{[^}]*display:none/, "the tool-call toggle is never display:none, including at 1440");
 
@@ -328,9 +328,14 @@ test("P19-sessions-render: the operator helper, project and bridge chips, the �
 	const fleet = await d.open("#sessions?view=workers&id=cp-run");
 	await fleet.waitText(/Fleet2 running/);
 	assert.ok(fleet.$(".session-dot-working") && fleet.$(".session-dot-held") && !fleet.$(".session-dot-waiting"), "audit P2 #14: held-idle is live; a running worker shows its run phase");
-	assert.ok(fleet.$$("small.session-model").some((s) => s.textContent === "m · working"), "S8: the short model with the observed run phase");
-	assert.doesNotMatch(fleet.text(), /waiting · m/);
-	assert.deepEqual(fleet.$$(".session-choice-nested small.session-model").map((s) => s.textContent?.split(" · ").at(-1)), ["working", "no run status", "idle", "exited"], "an unknown run phase reads 'no run status', never 'waiting'");
+	// Apple v2 X2: the desktop rail's rows carry no meta line; the chat's Conversations drawer keeps the Chats rows.
+	const drawer = await d.open("#sessions?view=you&transcript=1");
+	browserShims(t, drawer);
+	drawer.click(await drawer.find(".session-bar .workspace-sessions-open"));
+	await drawer.find("dialog.workspace-sessions[open] .session-choice-nested");
+	assert.ok(drawer.$$("small.session-model").some((s) => s.textContent === "m · working"), "S8: the short model with the observed run phase");
+	assert.doesNotMatch(drawer.text(), /waiting · m/);
+	assert.deepEqual(drawer.$$(".session-choice-nested small.session-model").map((s) => s.textContent?.split(" · ").at(-1)), ["working", "no run status", "idle", "exited"], "an unknown run phase reads 'no run status', never 'waiting'");
 });
 
 test("P19-render-states: an awaiting ask's markup is text, its untimestamped trace hidden; Files' empty, escaped, oversized and binary states", { timeout: 120_000 }, async (t) => {

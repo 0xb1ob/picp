@@ -57,6 +57,11 @@ const start = async (t: Context, context: string | null = CONTEXT) => {
 };
 const escape = (tab: Tab) => tab.key(tab.document.body as unknown as Element, "Escape").defaultPrevented;
 const texts = (tab: Tab, selector: string) => tab.$$(selector).map((el) => el.textContent);
+/** The inspector opens only from its toggle (Apple v2 X1: none is open by default). */
+async function openContext(tab: Tab) {
+	tab.click(await tab.find(".session-filter > .workspace-context-open[aria-expanded=false]"));
+	return tab.find(".sessions > aside.workspace-context");
+}
 /** M1: the selection lives in the hash; the sidebar's registered-project row marks it current. */
 async function pick(tab: Tab, project: string) {
 	tab.go(`${CHAT}&project=${project}`);
@@ -74,10 +79,11 @@ test("M3-context-inspector: Context opens the desktop inspector with the selecti
 	const field = await tab.find(".operator-composer textarea") as unknown as HTMLElement & { value: string };
 	tab.type(field as unknown as Element, "KEEP-DRAFT");
 	const toggle = await tab.find(".session-filter > .workspace-context-open", (b) => b.getAttribute("aria-label") === "Context");
-	// Full match S1: the current chat opens its inspector by default from 900 px (negative control: the old
-	// closed-until-asked default fails here); the phone test pins that 899 px never pops a sheet.
-	const panel = tab.$(".sessions > aside.workspace-context")!;
-	assert.deepEqual([toggle.getAttribute("aria-expanded"), !!panel, !!tab.$(".session-pinned-open"), toggle.querySelector("svg") !== null], ["true", true, false, true], "open by default, an icon toggle");
+	// Apple v2 (X1): the chat opens with no inspector from 900 px; only its toggle opens it. Negative control: the
+	// old open-by-default inspector fails the first check.
+	assert.deepEqual([toggle.getAttribute("aria-expanded"), !!tab.$(".workspace-context"), toggle.querySelector("svg") !== null], ["false", false, true], "closed by default, an icon toggle");
+	const panel = await openContext(tab);
+	assert.deepEqual([toggle.getAttribute("aria-expanded"), !!tab.$(".session-pinned-open")], ["true", false], "the toggle opens it");
 	// Apple v2 (screen 00): the ask count moved from the Context toggle to the dock; the inspector has no ask card.
 	assert.deepEqual([!!toggle.querySelector(".workspace-badge"), !!tab.$(".workspace-context [role=radio]"), texts(tab, ".question-dock-card .question-dock-count")],
 		[false, false, ["Question 1 of 1"]], "no ask badge or options in Context; the dock counts the ask");
@@ -114,8 +120,7 @@ test("M3-context-inspector: Context opens the desktop inspector with the selecti
 	assert.equal(escape(tab), true);
 	await until(() => tab.$(".workspace-context"), (el) => el === null, "Escape to close the inspector");
 	assert.deepEqual([focused() === toggle, field.value, tab.window.location.hash, escape(tab)], [true, "KEEP-DRAFT", `${CHAT}&project=atlas`, false], "focus, draft and filter kept");
-	// The user's close holds across a selection change and a new session file in the same chat (the dismissed ref; without
-	// it the new file re-applies the default); leaving and coming back opens it again.
+	// Closed stays closed across a selection change, a new session file and leaving the chat: nothing reopens it.
 	await pick(tab, "picp");
 	assert.equal(tab.$(".workspace-context"), null, "a closed inspector stays closed in the chat");
 	const next = join(d.home, "pi-sessions", "next.jsonl");
@@ -126,11 +131,13 @@ test("M3-context-inspector: Context opens the desktop inspector with the selecti
 	await tab.waitText(/11:59 AM · current/);
 	await new Promise((done) => setTimeout(done, 50));
 	// Booleans, not Elements: a failing deepEqual on a linkedom node inspects the whole DOM and runs out of memory.
-	assert.deepEqual([!!tab.$(".workspace-context"), toggle.getAttribute("aria-expanded")], [false, "false"], "a new session file keeps the user's close");
+	assert.deepEqual([!!tab.$(".workspace-context"), toggle.getAttribute("aria-expanded")], [false, "false"], "a new session file keeps it closed");
 	tab.go("#jobs");
 	await until(() => tab.$(".workspace-context-open"), (el) => el === null, "leaving the chat");
 	tab.go(`${CHAT}&project=atlas`);
-	await tab.find(".sessions > aside.workspace-context");
+	await tab.find(".workspace-context-open[aria-expanded=false]");
+	assert.equal(tab.$(".workspace-context"), null, "back in the chat: still closed");
+	await openContext(tab);
 	tab.click((await tab.find(".workspace-context-jobs")));
 	await tab.find("dialog.workspace-jobs[open]");
 	assert.ok(tab.$("aside.workspace-context"), "All jobs opens the Jobs drawer over the inspector");
@@ -233,7 +240,7 @@ test("M3-dock-sole-answer: the dock is the sole answer surface; the transcript h
 	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
 	browserShims(t, tab);
 	await tab.waitText(/REPLY-CARD/);
-	await tab.find("aside.workspace-context");
+	await openContext(tab);
 	assert.deepEqual(transcript(tab), [0, 0, ["Waiting for you"], 0], "desktop: one waiting line, no chips, no options in Context");
 	const card = tab.$(".question-dock-card")!;
 	assert.deepEqual([card.querySelector(".question-dock-question")!.textContent, /^picp · \d\d:\d\d$/.test(card.querySelector(".question-dock-meta")!.textContent!),
@@ -267,7 +274,7 @@ test("M3-dock-other: own answer opens a modal; blanks never send, Escape confirm
 	const [ask] = new OperatorAsks(join(d.stateDir, "operator", "asks.jsonl")).open();
 	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
 	const focused = browserShims(t, tab);
-	await tab.find("aside.workspace-context");
+	await openContext(tab);
 	tab.click(await tab.find(".question-dock-card .question-dock-own", (b) => !b.hasAttribute("disabled")));
 	const modal = await tab.find("dialog.ask-other[open]");
 	const field = modal.querySelector("textarea")!, send = () => modal.querySelector(".ask-other-send")!;
