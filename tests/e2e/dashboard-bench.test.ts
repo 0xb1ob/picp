@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { gate, METRICS, type MetricKey, report, runBench } from "../harness/dashboard-bench.ts";
 
 /** Metrics held to their 5x target. P0 records the baseline only; each phase appends the metric it improves. */
-const GATED: MetricKey[] = [];
+const GATED: MetricKey[] = ["route_board_ms"]; // P1: the client snapshot cache shows a revisited route at once
 const fromEnv = (process.env.CP_BENCH_GATE ?? "").split(",").filter(Boolean) as MetricKey[];
 
 test("dashboard bench: every plan metric is measured through bin/cp-view and the served app; gated ones meet target", { timeout: 240_000 }, async (t) => {

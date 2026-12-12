@@ -133,7 +133,8 @@ test("M3-jobs-drawer: chat Cmd+J opens the Jobs drawer; segments and the M1 filt
 	assert.deepEqual([headings(tab), tab.window.location.hash], [["In flight · 1"], `${CHAT}&project=picp-lab`], "M1: the hash carries the chat's selection");
 	assert.equal(tab.$(`${DRAWER} .workspace-full`)!.getAttribute("href"), "#jobs?project=picp-lab", "Full page keeps the selection");
 	assert.equal(tab.$('.session-sidebar .project-row[aria-current="page"]')?.textContent, "#picp-lab", "one selection for chat and drawer");
-	assert.equal(reads(tab), 4, "one read per opening plus the context's one; the selection never refetches");
+	// Perf plan P1: the drawer shares the context's live /api/jobs read instead of one more read per opening.
+	assert.equal(reads(tab), 1, "the context's one read serves every drawer opening; the selection never refetches");
 
 	assert.equal(escape(tab), true);
 	await until(() => tab.$(DRAWER), (el) => el === null, "Escape to close the drawer");
