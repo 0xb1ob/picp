@@ -524,7 +524,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
    </div>
    {/* One wrapper either way, so the composer keeps its mount when the dock comes and goes (screen 02's one card). */}
    <div class="session-dock">
-    {filterable && open.length > 0 && <QuestionDock asks={open} control={control} answering={answering} current={!history} session={data.session_id ?? ""}/>}
+    {filterable && open.length > 0 && <QuestionDock asks={open} control={control} answering={answering} current={!history} session={data.session_id ?? undefined}/>}
     {data.transcript === true && control && <OperatorComposer control={control} draft={draft} reference={reference} chat={workspace.composer} working={!turn}/>}
    </div>
    {jobId && <WatchBar id={jobId} data={job.data}/>}

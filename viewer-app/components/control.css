@@ -34,7 +34,7 @@
 .decision-card a { overflow-wrap: anywhere; }
 /* One row below 900 px (chat v2): attach, the auto-growing field, ⋯ steer/abort while busy, round send; 44 px targets,
    a 46 px field, above the safe area. */
-.operator-composer { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--divider); background: var(--background); min-width: 0; flex-shrink: 0; }
+.operator-composer { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); background: var(--background); min-width: 0; flex-shrink: 0; }
 .operator-composer-options { min-width: 0; max-width: 100%; }
 .operator-composer-options > summary { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 8px; font-size: 12px; color: var(--muted); cursor: pointer; overflow-wrap: anywhere; }
 .operator-composer-options-panel { position: absolute; bottom: calc(100% + 8px); right: 12px; z-index: 3; width: 320px; max-width: calc(100% - 24px); max-height: 45dvh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 32px var(--page); }
@@ -56,13 +56,16 @@
 .operator-composer-failed { color: var(--secondary); }
 .operator-composer-box { display: flex; align-items: flex-end; gap: 6px; min-width: 0; }
 .operator-composer-footer { display: contents; }
+.operator-composer-row { display: contents; }
+.operator-composer-plus { display: none; }
 .operator-composer textarea { flex: 1; min-width: 0; display: block; min-height: 42px; max-height: 122px; resize: none; overflow-y: auto; padding: 10px 12px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 21px; font: inherit; font-size: 15px; line-height: 20px; overflow-wrap: anywhere; }
 /* The box's focus-within border is the one focus ring (desktop and phone); a field outline would be a second. */
 .operator-composer-box textarea:focus-visible { outline: none; }
 .operator-composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .operator-composer-send, .operator-composer-more > summary { width: 42px; height: 42px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%; }
-.operator-composer-send { padding: 0; background: var(--text); color: var(--background); border: 0; }
-.operator-composer-send:disabled { opacity: 0.4; }
+.operator-composer-send { padding: 0; background-color: var(--blue); color: var(--on-accent); border: 0; }
+.operator-composer-send:disabled { background-color: var(--fill2); color: var(--dim); }
+.operator-composer-send svg { width: 16px; height: 16px; stroke-width: 2.2; }
 .operator-composer-more { position: relative; flex-shrink: 0; }
 .operator-composer-more > summary { list-style: none; cursor: pointer; color: var(--muted); }
 .operator-composer-more > summary::-webkit-details-marker { display: none; }
@@ -75,6 +78,7 @@
 .operator-composer-attach { position: relative; width: 42px; height: 42px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; padding: 0; background: none; color: var(--muted); border: 0; border-radius: 50%; cursor: pointer; }
 .operator-composer-attach::after, .operator-composer-thumb-remove::after { content: ""; position: absolute; inset: -1px; }
 .operator-composer-attach:disabled { opacity: 0.4; }
+.operator-composer-attach > svg + svg { display: none; }
 .operator-composer-attachments { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 4px 0 0; list-style: none; min-width: 0; }
 .operator-composer-attachments > li { position: relative; flex-shrink: 0; display: flex; align-items: center; min-height: 64px; min-width: 64px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .operator-composer-thumb { display: block; width: 62px; height: 62px; object-fit: cover; border-radius: 11px; }
@@ -136,17 +140,19 @@
 .overview-services { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0 0 16px; }
 .overview-services-line { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 899px) {
- /* Design frames 6 and 10: a rounded card, the full-width field over attach, / and ⋯, send at the row's end. Options
-    is desktop-only (the file name is in the top bar's ⋯ sheet). Sides are 10 px, inside the transcript's 14. */
+ /* Design 13 `.pcmp`: a 40 px + circle, then a 40 px `Message` pill holding the field and send; the + shows attach,
+    @ job and / command in the pill. Options is desktop-only (the file is in the top bar's ⋯ sheet). Sides are 10 px. */
  .operator-composer { padding-left: 10px; padding-right: 10px; }
- .operator-composer-box { flex-direction: column; align-items: stretch; gap: 2px; padding: 8px 6px 6px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; }
- .operator-composer-box:focus-within { border-color: var(--focus); }
- .operator-composer-footer { display: flex; align-items: center; gap: 2px; min-width: 0; }
- .operator-composer-footer > .operator-composer-more, .operator-composer-footer > .operator-composer-send { margin-left: auto; }
- .operator-composer-more + .operator-composer-send { margin-left: 0; }
+ .operator-composer-row { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
+ /* 44 px targets drawn at the design's 40 px (+) and 30 px (send): a transparent border outside the fill. */
+ .operator-composer-plus { display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 44px; height: 44px; margin: -2px; padding: 0; background: var(--fill2) padding-box; color: var(--muted); border: 2px solid transparent; border-radius: 50%; cursor: pointer; }
+ .operator-composer-box { flex: 1; align-items: center; gap: 0; min-height: 40px; padding: 0 4px 0 14px; background: none; border: 0; border-radius: 20px; box-shadow: inset 0 0 0 1px var(--border); }
+ .operator-composer-box:focus-within { box-shadow: inset 0 0 0 1px var(--focus); }
+ .operator-composer-row:not(.operator-composer-tools-open) :is(.operator-composer-attach, .operator-composer-commands) { display: none; }
  .operator-composer-options { display: none; }
- .operator-composer-attach, .operator-composer-send, .operator-composer-more > summary { width: 44px; height: 44px; }
- .operator-composer textarea { min-height: 44px; padding: 11px 8px 11px 0; background: none; border: 0; border-radius: 0; font-size: 16px; line-height: 22px; }
+ .operator-composer-attach, .operator-composer-more > summary { width: 44px; height: 44px; margin: -2px 0; }
+ .operator-composer-send { width: 44px; height: 44px; margin: -2px -7px -2px 0; border: 7px solid transparent; background-clip: padding-box; }
+ .operator-composer textarea { min-height: 40px; padding: 9px 8px 9px 0; background: none; border: 0; border-radius: 0; font-size: 16px; line-height: 22px; }
  /* The status and file name live in the top bar (dot and ⋯ sheet); only a failure or an unready session speaks here. */
  .operator-composer-delivery:not(.operator-composer-failed) { display: none; }
 }
@@ -154,20 +160,25 @@
  /* Apple v2 `.col`: the transcript's 720 px column with 32 px sides, so the box is at most 656 px and centred. */
  .operator-composer { padding: 12px max(32px, calc((100% - 656px) / 2)) 16px; }
  .operator-composer > * { max-width: none; }
- /* Chat v2: one rounded box, the field over a footer of attach, Options and (right) ⋯ and the round send. */
- .operator-composer-box { flex-direction: column; align-items: stretch; gap: 12px; padding: 14px 12px 10px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; }
- .operator-composer-box:focus-within { border-color: var(--focus); }
- .operator-composer-box textarea { min-height: 20px; padding: 0; background: none; border: 0; border-radius: 10px; }
- .operator-composer-footer { display: flex; align-items: center; gap: 4px; min-width: 0; }
- .operator-composer-footer > .operator-composer-more { margin-left: auto; }
- .operator-composer-footer > .operator-composer-send { margin-left: auto; }
- .operator-composer-more + .operator-composer-send { margin-left: 0; }
- .operator-composer-options > summary { border: 0; background: none; color: var(--muted); }
+ /* Design 07 `.cbx`: one 46 px pill of +, the field, the `@ job`/`/ command` hints and the send; no toolbar row. */
+ .operator-composer-box { align-items: center; gap: 6px; min-height: 46px; padding: 6px 7px 6px 10px; background: var(--surface); border: 0; border-radius: 23px; box-shadow: inset 0 0 0 1px var(--border); }
+ .operator-composer-box:focus-within { box-shadow: inset 0 0 0 1px var(--focus); }
+ .operator-composer-box textarea { min-height: 18px; padding: 0 0 0 4px; background: none; border: 0; border-radius: 10px; font-size: 14px; line-height: 18px; }
+ .operator-composer-box textarea::placeholder { color: var(--dim); }
+ /* The hints follow the placeholder as in the design; the field grows with its text, send stays at the end. */
+ .operator-composer-box .operator-composer-field { flex: 0 1 auto; }
+ .operator-composer-box textarea { field-sizing: content; min-width: 40px; }
+ .operator-composer-box .operator-composer-send { margin-left: auto; }
+ .operator-composer-options { display: none; }
+ .operator-composer-attach { order: -1; width: 28px; height: 28px; }
+ .operator-composer-attach > svg:first-child { display: none; }
+ .operator-composer-attach > svg + svg { display: block; stroke-width: 1.7; }
+ .operator-composer-send, .operator-composer-more > summary { width: 32px; height: 32px; }
  /* Frame 4: the menu and typed lists from the box's left edge, 534 px; 36 px rows, details in a column 250 px in. */
  .operator-composer-command-menu, .operator-composer-skills { left: max(32px, calc((100% - 656px) / 2)); right: auto; width: min(534px, calc(100% - 64px)); }
  .operator-composer-command-menu button, .operator-composer-skills > li { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; min-height: 36px; padding: 0 10px; }
  .operator-composer-command-menu code, .operator-composer-skills > li > span { flex: 0 0 230px; }
- .operator-composer-at, .operator-composer-slash { width: auto; height: 28px; padding: 0 8px; border: 1px solid var(--border); font-size: 12.5px; color: var(--muted); }
+ .operator-composer-at, .operator-composer-slash { width: auto; height: 28px; padding: 0 4px; border: 0; font-size: 14px; color: var(--dim); opacity: 0.75; }
  .operator-composer-chip-label { display: inline; white-space: pre; }
  .decision-card-options { grid-template-columns: repeat(2,minmax(0,1fr)); }
  .decision-card-question h2 { font-size: 26px; line-height: 1.3; max-width: 760px; }

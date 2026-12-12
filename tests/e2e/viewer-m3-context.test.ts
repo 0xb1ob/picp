@@ -213,6 +213,33 @@ test("M3-dock-min-persist: the minimized dock survives a reload; only a new ask'
 	assert.deepEqual(await until(state, (s) => s[0] !== undefined, "the dock after the removal"), ["1 question", true], "a removed ask never expands it");
 });
 
+// Scenario: collapsing the dock never strands focus on the strip's "?" count (the blue square around it)
+//   Given a focused Minimize   When it is clicked   Then focus moves to the strip's expand twin, and back again
+//   Given an unfocused Minimize (a mouse click)   When it is clicked   Then focus stays where it was
+//   Given a phone   When the strip's Answer opens the sheet   Then the sheet itself holds focus, not its Close button
+test("M3-dock-focus: collapse and expand hand focus to their twin; the phone sheet focuses itself", { timeout: 180_000 }, async (t) => {
+	const d = await start(t);
+	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
+	const focused = browserShims(t, tab);
+	const min = () => tab.$(".question-dock")?.classList.contains("question-dock-min");
+	await until(() => tab.$("[aria-label='Minimize questions']"), (b) => !!b, "the dock");
+	(tab.$("[aria-label='Minimize questions']") as unknown as HTMLElement).focus();
+	tab.click(tab.$("[aria-label='Minimize questions']")!);
+	await until(() => focused(), (f) => f === tab.$(".question-dock-expand"), "focus on the expand button");
+	tab.click(tab.$(".question-dock-expand")!);
+	await until(() => focused(), (f) => f === tab.$("[aria-label='Minimize questions']"), "focus back on Minimize");
+	tab.document.body.focus();
+	tab.click(tab.$("[aria-label='Minimize questions']")!);
+	await until(min, (m) => m === true, "minimized by a mouse click");
+	assert.equal(focused(), tab.document.body, "a mouse click moves no focus");
+	const phone = await openTab(t, d.port, CHAT);
+	const phoneFocused = browserShims(t, phone);
+	await until(() => phone.$(".question-dock-strip .question-dock-open"), (b) => !!b, "the phone strip");
+	phone.click(phone.$(".question-dock-strip .question-dock-open")!);
+	await until(() => phone.$("dialog.question-sheet[open]"), (s) => !!s, "the sheet");
+	assert.equal(phoneFocused(), phone.$("dialog.question-sheet"), "the sheet holds focus, so Close shows no ring");
+});
+
 // Scenario: the dock sends one answer, never two; number keys pick only inside the dock; Enter answers its own option
 //   Given an open ask in the dock   When "2" is pressed on an option   Then Hold is picked
 //   And a "1" typed in the composer picks nothing; "1" in the dock picks Merge now again
