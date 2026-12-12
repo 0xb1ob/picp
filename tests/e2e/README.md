@@ -20,6 +20,19 @@ m1 always runs. m2, m3 and the `tests/e2e/pipeline-run.test.ts` lease tests self
 unless `treehouse` is on `PATH`; CI installs it, and `tests/ci-host-tools.test.ts`
 fails the run if the install did not land on `PATH`.
 
+## Dashboard benchmark (perf plan P0)
+
+`npm run test:one -- tests/e2e/dashboard-bench.test.ts` seeds a scratch home (1300 jobs, 4 live workers writing
+an event a second, a 120-entry operator transcript), starts the real `bin/cp-view` and opens the served app in a
+linkedom tab. It records, among others, the time to cold load, open Chat, switch to Jobs or Board, the `/api/jobs`
+size and time, the fetches and SSE refreshes per minute of an idle Chat tab, and viewer CPU and RSS. One diagnostic
+line per metric shows its value, the harness baseline, the 5x target and the plan's live-viewer number
+(`METRICS` in `tests/harness/dashboard-bench.ts`).
+A later phase gates its metric by adding it to `GATED` in the test, or by running
+`CP_BENCH_GATE=<metric>[,<metric>]` with the same command. Timing and CPU targets are local numbers (CI gets 2x) and vary
+about 2x between runs on a shared machine, so rerun a near miss before reading it. Linkedom has no layout or
+paint, so browser parse and paint time are not measured here.
+
 ## Installer sandbox (#375)
 
 `npm run e2e:install -- --scenario fresh` (or `prerequisites`, `rerun`, `login`, `recovery`, `root`, `compat`, `onboarding`, `prompt`,
