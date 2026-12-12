@@ -433,7 +433,7 @@ test("update hold: a queued follow-up to a mid-turn native worker is delivered w
 	// The first turn holds its answer until the follow-up is queued, so cp_send always lands mid-turn.
 	const ends = (await h.b.run([
 		{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "Report the repo's package name.", model: FAKE_NATIVE_MODEL, queue: false, when_ready: false, driver: "claude" } }] },
-		{ kind: "tool_calls", calls: [{ name: "cp_send", args: { job_id: job.id, message: "Queued follow-up: also note the license." } }] },
+		{ kind: "tool_calls", calls: [{ name: "cp_send", args: { job_id: job.id, message: "Queued follow-up: also note the license.", mode: "follow_up" } }] },
 	], h.env)) as Tool[];
 	const queued = ends.find((end) => end.toolName === "cp_send");
 	assert.equal(queued?.result.details?.receipt, "queued", text(queued));

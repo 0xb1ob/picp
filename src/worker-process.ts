@@ -453,7 +453,7 @@ export class WorkerProcess {
 						: await this.prompt(message, streamingBehavior);
 			const disposition = (response.data as { disposition?: unknown } | undefined)?.disposition;
 			const receipt: SendReceipt =
-				disposition === "queued"
+				disposition === "queued" || disposition === "steer_pending"
 					? "queued"
 					: disposition === "started" || disposition === "handled" || disposition === "steered"
 						? "delivered"

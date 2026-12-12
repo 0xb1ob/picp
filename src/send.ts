@@ -9,6 +9,7 @@
  *  | `steer`     | mid-run, change course    | `queued` (or `delivered` if an input handler consumed it) |
  *  | `follow_up` | mid-run, queue for after  | `queued` (or `delivered` if an input handler consumed it) |
  *  | `steer` (Codex) | mid-turn, slot open | `delivered` (disposition `steered`) on the CLI's ack, else `queued` |
+ *  | `steer` (Claude CLI) | mid-turn, slot open | `queued` (disposition `steer_pending`: live input, echo not yet seen) |
  *
  * Receipts come from pi's per-input `disposition`, never from the busy flag.
  *
@@ -72,8 +73,9 @@ import { policyBlockedRefusal, sessionPolicyBlocked } from "./worker-session-pol
 export class SendError extends Error {}
 
 /** What a native send did, in its driver's words; none for a failed send. */
-function nativeAck(ack: { resumed: string; queued: string; steered?: string }, outcome: { receipt: SendReceipt; disposition?: string }): { native?: string } {
+function nativeAck(ack: { resumed: string; queued: string; steered?: string; pending?: string }, outcome: { receipt: SendReceipt; disposition?: string }): { native?: string } {
 	if (outcome.disposition === "steered" && ack.steered) return { native: ack.steered };
+	if (outcome.disposition === "steer_pending" && ack.pending) return { native: ack.pending };
 	if (outcome.disposition === "resuming") return { native: ack.resumed };
 	return outcome.receipt === "queued" ? { native: ack.queued } : {};
 }
@@ -384,7 +386,7 @@ export class Sender {
 			throw new SendError(`${request.jobId} has already reported: a steer cannot reopen its report slot; send with mode auto or follow_up to queue a new turn. Nothing was sent.`);
 		}
 		const nativeBusy = spec?.steers && !filed ? "steer" : "follow_up";
-		const mode: DeliveryMode = request.mode && request.mode !== "auto" ? request.mode : busy ? (native ? nativeBusy : "steer") : "prompt";
+		let mode: DeliveryMode = request.mode && request.mode !== "auto" ? request.mode : busy ? (native ? nativeBusy : "steer") : "prompt";
 
 		// cp-promote-task-record: a scope change only becomes the frozen task a
 		// reviewer scores against when it arrives through a genuine promotion of an
@@ -487,13 +489,21 @@ export class Sender {
 			} catch (error) {
 				return this.#wait(request, error);
 			}
+			// The admission awaited: a report filed or a drain begun meanwhile wins over a native steer.
+			if (mode === "steer") {
+				assertNotDraining(home, `steer to busy ${request.jobId}`);
+				if (fleet.get(request.jobId)?.reported_at !== undefined) {
+					if (request.mode === "steer") throw new SendError(`${request.jobId} has already reported: a steer cannot reopen its report slot; send with mode auto or follow_up to queue a new turn. Nothing was sent.`);
+					mode = "follow_up";
+				}
+			}
 		}
 
 		if (!request.finalFixOwner) voidInFlightFinalFix(home, request.jobId);
 		// Reopen BEFORE delivering: for the window between the two, the worker must
 		// never be holding work it cannot report (see supersede.ts for the ordering
-		// argument). A promote that changes nothing here returns undefined.
-		const superseded = await reopenEnvelopeSlot({
+		// argument). A promote that changes nothing here returns undefined. A native steer never reopens a slot.
+		const superseded = native && mode === "steer" ? undefined : await reopenEnvelopeSlot({
 			home: this.#options.home ?? fleet.home,
 			fleet,
 			runs,
