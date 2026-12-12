@@ -149,6 +149,9 @@
  .operator-composer-command-menu code, .operator-composer-skills > li > span { flex: 0 0 230px; }
  .operator-composer-at, .operator-composer-slash { width: auto; height: 28px; padding: 0 4px; border: 0; font-size: 14px; color: var(--dim); opacity: 0.75; }
  .operator-composer-chip-label { display: inline; white-space: pre; }
+ /* The hints read as the placeholder's tail (dc-20261212080744): typing hides them and the field takes the width. */
+ .operator-composer-typed :is(.operator-composer-at, .operator-composer-slash) { display: none; }
+ .operator-composer-box.operator-composer-typed .operator-composer-field { flex: 1; }
 }
 /* Without field-sizing the desktop textarea keeps its fixed cols width, so the field fills the pill (phone: unchanged).
    Top level, not nested in @media: the served-CSS tests parse one level of at-rule. */

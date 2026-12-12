@@ -204,6 +204,26 @@ test("M3-composer-menu: the `/ command` and `@ job` chips prepare commands and a
 	assert.doesNotMatch(css, /\.operator-composer-field\{order:/, "the field is never reordered into the buttons' row");
 });
 
+test("M3-composer-hints: the `@ job` and `/ command` hints show only while the field is empty; typed text hides them from 900 px", { timeout: 180_000 }, async (t) => {
+	const d = await start(t);
+	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
+	browserShims(t, tab);
+	await tab.waitText(/REPLY-CARD/);
+	await tab.find(".operator-composer textarea");
+	// dc-20261212080744: the hints sat beside typed text and cut it off; they are the placeholder's tail now.
+	assert.equal(n(tab, ".operator-composer-box.operator-composer-typed"), 0, "empty: the hints show");
+	await type(tab, "a long message");
+	assert.equal(n(tab, ".operator-composer-box.operator-composer-typed"), 1, "typed: the hints hide");
+	await type(tab, "");
+	assert.equal(n(tab, ".operator-composer-box.operator-composer-typed"), 0, "cleared: the hints return");
+	await type(tab, "/");
+	assert.deepEqual(options(tab).length, 3, "a typed `/` still opens the commands");
+	const css = (await d.get(String(/<link rel="stylesheet" href="([^"]+)"/.exec((await d.get("/")).text)?.[1]))).text;
+	const rule = (selector: string) => [...css.matchAll(/(?<=^|[{}])([^{}@]+)\{([^{}]*)\}/g)].filter((m) => m[1] === selector).map((m) => m[2]).join(";");
+	assert.equal(rule(".operator-composer-typed :is(.operator-composer-at,.operator-composer-slash)"), "display:none", "typed text hides the hints");
+	assert.equal(rule(".operator-composer-box.operator-composer-typed .operator-composer-field"), "flex:1", "the field takes the width");
+});
+
 test("M3-composer-attachments: an attached image and the draft survive a prepared /status and a job reference; a closed menu's late lookup attaches nothing", { timeout: 180_000 }, async (t) => {
 	const d = await viewer(t, { at: new Date(NOON).toISOString(), seed });
 	await operatorSession(t, d.stateDir, () => true, { prepareImage: async (bytes, mimeType) => ({ data: Buffer.from(bytes).toString("base64"), mimeType }) });
