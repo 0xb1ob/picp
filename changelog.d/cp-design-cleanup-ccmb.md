@@ -1,0 +1,1 @@
+- Viewer Jobs: from 1280 px (and on a phone) the project select's Project label is visually hidden instead of `display:none`, and any unknown child of the one-row Jobs heading is hidden rather than wrapping into a third row; docs now give the 30 px sidebar Search and nav rows. CSS and docs only. Migration: none. Rollback: revert.
