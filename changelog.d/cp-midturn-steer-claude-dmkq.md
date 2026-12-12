@@ -1,0 +1,1 @@
+- Claude CLI workers now take mid-turn steers: a busy auto or explicit `cp_send` is acked as pending live input, joins the running query after the next non-report tool batch (logged `native_steered` on the CLI's echo), and falls back to the durable follow-up queue when no tool batch takes it; a steer after the report is refused and auto queues a new turn (F3, A2).

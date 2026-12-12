@@ -17,7 +17,8 @@ import { estimatedRunUsage, liveUsageUpdate, NATIVE_REPORTED_GRACE_MS, NATIVE_RE
 import { checkpointCommit, commitIdentityEnv } from "./native-forge.ts";
 import { workerSigning } from "./worker-signing.ts";
 import { implementerArtifactPath, implementerExclusions, nativeRole, nativeWorkerChildEnv, plannerReadOwners } from "./claude-roles.ts";
-import { REPORT_TOOL, resolveClaude, runClaudeSpike } from "./claude-spike.ts";
+import { REPORT_TOOL, resolveClaude, runClaudeSpike, type SpikeLiveInput } from "./claude-spike.ts";
+import { assertBriefIsSafe } from "../worker-manager.ts";
 import { PONYTAIL_ENV, ponytailRuleset } from "./ponytail.ts";
 import { VERDICT_TOOL } from "./claude-verdict.ts";
 import { agentDirOf, type ClaudeMcpServers, claudeMcpSection, claudeMcpServers, readUserMcpServers } from "../worker-mcp.ts";
@@ -31,7 +32,6 @@ import {
 	NATIVE_SCRATCH_PREFIX,
 	NATIVE_SESSION_FILE,
 	type NativeSession,
-	nativeDoorRefusal,
 	nativeSessionMoved,
 	queuedFollowUps,
 	readNativeSession,
@@ -74,6 +74,15 @@ let finalResult: SDKResultMessage | undefined;
 let streamed: StreamedUsage = new Map();
 // Set once a report or verdict tool result is accepted: a stop then waits the longer grace for the result.
 let accepted = false;
+// A report was accepted in this busy period: a steer is then refused, never queued behind the filed report.
+let reportedNow = false;
+// The running query's live input (slice A): a steer joins it after a tool batch and lands on the CLI's echo.
+const live: SpikeLiveInput = {
+	onSteered: (text) => {
+		transcript?.prompt(text, false);
+		write({ type: "native_steered" });
+	},
+};
 // Set by the first stop: no queued follow-up starts a new turn after it.
 let stopping = false;
 // Set by a `checkpoint` (a freeze drain): the turn is aborted, its WIP committed, and the worker settles idle.
@@ -130,7 +139,7 @@ function relay(message: SDKMessage): void {
 			write({ type: "tool_execution_start", toolCallId: block.id, toolName: name, args: block.input });
 		} else if (block.type === "tool_result") {
 			const name = toolNames.get(String(block.tool_use_id)) ?? "unknown";
-			if ((name === "report_result" || name === "report_verdict") && block.is_error !== true) accepted = true;
+			if ((name === "report_result" || name === "report_verdict") && block.is_error !== true) accepted = reportedNow = true;
 			write({ type: "tool_execution_end", toolCallId: block.tool_use_id, toolName: name, isError: block.is_error === true });
 		}
 	}
@@ -246,6 +255,7 @@ async function turn(prompt: string): Promise<Turn> {
 		mcp: user.mcp,
 		signal: abort.signal,
 		onMessage: relay,
+		live,
 		maxTurns,
 		timeoutMs: 24 * 60 * 60_000,
 		scratchDir: current.scratch_dir,
@@ -254,6 +264,11 @@ async function turn(prompt: string): Promise<Turn> {
 		...(env.CP_NATIVE_THINKING ? { thinking: env.CP_NATIVE_THINKING } : {}),
 	});
 	resuming = current.session_id !== undefined;
+	// Live input the CLI never took joins the durable queue ahead of serve's turn-end claim; an unechoed one is not resent.
+	const fallback = result.unsubmitted ?? [];
+	for (const text of fallback) enqueueFollowUp(runDir, text);
+	if (fallback.length > 0) write({ type: "native_steer_fallback", count: fallback.length, reason: "no tool call took it before the query closed" });
+	if ((result.unconfirmed ?? 0) > 0) write({ type: "native_steer_unconfirmed", count: result.unconfirmed });
 	// The resumed process restores the session's cumulative modelUsage and cost: count only the growth over the baseline.
 	const measured = finalResult === undefined ? estimatedRunUsage(streamed, baseline) : nativeRunUsage(finalResult, baseline);
 	if (result.resultSubtype !== undefined || measured.status === "estimated") {
@@ -339,7 +354,7 @@ async function serve(first: string | undefined): Promise<number> {
 			// A queued turn owes its own report: the parent intakes the filed one and reopens the slot first.
 			const slot = await slotForQueuedTurn(reportSlot, { runDir, envelopeFile, claimed, halted: () => stopping || freezing, write });
 			claimed = slot.claimed;
-			if (slot.reopened && claimed.length > 0) reported = false;
+			if (slot.reopened && claimed.length > 0) reported = reportedNow = false;
 			// A checkpoint during the admission or slot await: the claim goes back and the freeze ends the loop.
 			if (freezing && claimed.length > 0) claimed = (returnClaim(runDir), []);
 			prompt = claimed.length > 0 ? claimed.join("\n\n") : undefined;
@@ -401,6 +416,7 @@ function lateQueuedTurn(): void {
 			admitting = false;
 			const count = !stopping && !freezing ? queuedFollowUps(runDir).length : 0;
 			if (count > 0) {
+				reportedNow = false;
 				write({ type: "native_report_slot_late", count });
 				return begin(undefined);
 			}
@@ -416,6 +432,26 @@ function lateQueuedTurn(): void {
 		busy = false;
 		write({ type: "native_followup_refused", count: 0, reason: (error as Error).message });
 	});
+}
+
+/** A busy steer: refused after a report, stop or freeze; joins the live query, else the durable queue. */
+function steer(message: string, reply: (body: Record<string, unknown>) => void): void {
+	const jobId = env.CP_JOB_ID ?? "this job";
+	try {
+		assertBriefIsSafe(message, "steer");
+	} catch (error) {
+		return reply({ success: false, error: `${jobId}: the steer was refused (${(error as Error).message}); nothing was queued` });
+	}
+	if (reportedNow) return reply({ success: false, error: `${jobId}: the turn ended after its report; the steer was not delivered or queued. Send it again to start a new turn.` });
+	if (stopping || freezing) return reply({ success: false, error: `${jobId}: the worker is ${stopping ? "stopping" : "checkpointing"}; the steer was not delivered or queued` });
+	if (live.push?.(message)) return reply({ success: true, data: { disposition: "steer_pending" } });
+	try {
+		enqueueFollowUp(env.CP_RUN_DIR ?? "", message);
+	} catch (error) {
+		return reply({ success: false, error: `${jobId}: the steer was not queued (${(error as Error).message})` });
+	}
+	write({ type: "native_steer_fallback", count: 1, reason: "no live input" });
+	reply({ success: true, data: { disposition: "queued" } });
 }
 
 function command(line: string): void {
@@ -443,6 +479,7 @@ function command(line: string): void {
 		return;
 	}
 	const message = typeof request.message === "string" ? request.message : undefined;
+	if (message !== undefined && busy && request.type === "steer") return steer(message, reply);
 	if (message !== undefined && busy && (request.type === "prompt" || request.type === "follow_up")) {
 		try {
 			enqueueFollowUp(env.CP_RUN_DIR ?? "", message);
@@ -455,6 +492,7 @@ function command(line: string): void {
 		// Admission holds the door: a prompt arriving meanwhile queues; a refusal is the reply and no turn starts.
 		busy = true;
 		admitting = true;
+		reportedNow = false;
 		const start = () => {
 			admitting = false;
 			// "resuming" is admitted and starting, not yet run: a resume that throws is journaled as native_resume_failed.
@@ -470,8 +508,7 @@ function command(line: string): void {
 		});
 		return;
 	}
-	const why = request.type === "steer" ? nativeDoorRefusal(jobId, "steer") : `${jobId}: the native worker takes no ${String(request.type)} while idle; send a prompt`;
-	reply({ success: false, error: why });
+	reply({ success: false, error: `${jobId}: the native worker takes no ${String(request.type)} while idle; send a prompt` });
 }
 
 /**

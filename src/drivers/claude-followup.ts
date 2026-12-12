@@ -74,6 +74,10 @@ export const NATIVE_ACK = {
 	queued:
 		"queued until the current turn ends: a resume after it delivers the message under the same admission and gates " +
 		"(run event native_followup_delivered), or native_followup_refused names why not; nothing was steered",
+	pending:
+		"queued for the running Claude query; replay not yet confirmed: it joins after the next non-report tool batch " +
+		"(run event native_steered on the CLI's echo), else waits for the turn end like a follow-up (native_steer_fallback); " +
+		"the report slot was not reopened",
 } as const;
 
 // `input` includes cache read and write; the split is optional so a pre-N4a record still parses.

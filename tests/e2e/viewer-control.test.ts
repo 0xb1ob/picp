@@ -913,9 +913,10 @@ test("P17-working-window: a turn after earlier turns shows only the current turn
 });
 
 // Scenario: fleet wake-ups stay out of the operator chat (cp-hide-wakeups)
-//   Given an earlier wake's NO-NEWS and human-facing reply, then a busy turn woken by a cp-bridge relay (one parsed head,
-//   one unparsed), When the chat opens, Then only the human-facing reply shows, the header and desktop sidebar say Woken
-//   and a phone hint names the hidden rows; it (or Show wake-ups) brings them back. Regression: an unparsed relay showed.
+//   Given an earlier wake's NO-NEWS and human-facing reply, then a busy turn woken by a cp-bridge relay
+//   (one parsed head, one unparsed), When the chat opens, Then only the human-facing reply shows, the header and
+//   desktop sidebar say Woken and a phone hint names the hidden rows; it (or Show wake-ups) brings them back.
+//   Regression: an unparsed relay showed.
 test("P17-wake-quiet: a wake turn is a Woken header dot, its relays and NO-NEWS hidden until Show wake-ups is on", { timeout: 120_000 }, async (t) => {
 	const d = await dashboard(t);
 	const transcript = join(d.home, "operator-transcript.jsonl");
@@ -993,8 +994,8 @@ test("P17-wake-stale: a relay older than the turn's start never makes it Woken",
 });
 
 // Scenario: a wake waiting before its turn starts
-//   Given the session reads busy with a fresh relay as its newest row and no turn_since yet   When the desktop chat opens
-//   Then the sidebar preview reads Woken, never Working…
+//   Given the session reads busy with a fresh relay as its newest row and no turn_since yet
+//   When the desktop chat opens   Then the sidebar preview reads Woken, never Working…
 test("P17-wake-pending: a wake queued before agent_start keeps the sidebar quiet", { timeout: 120_000 }, async (t) => {
 	const d = await dashboard(t);
 	const transcript = join(d.home, "operator-transcript.jsonl");
@@ -1007,6 +1008,25 @@ test("P17-wake-pending: a wake queued before agent_start keeps the sidebar quiet
 	assert.equal((await desk.find(".shell-nav-operator .shell-nav-woken")).textContent, "Woken");
 	assert.doesNotMatch(desk.$(".shell-nav-operator")?.textContent ?? "", /Working/, "no Working… in the sidebar");
 	assert.equal(desk.$(".session-working-label"), null, "no Working… line in the chat");
+});
+
+// Scenario: a stale relay before its turn starts is not a wake
+//   Given the session reads busy, no turn_since yet, and a relay minutes old as its newest row
+//   When the desktop chat opens   Then the sidebar says Working… and the chat shows the Working block, never Woken.
+//   Regression: any newest relay, however old, read as Woken and hid the block.
+test("P17-wake-pending-stale: an old relay as the newest row before agent_start never reads Woken", { timeout: 120_000 }, async (t) => {
+	const d = await dashboard(t);
+	const transcript = join(d.home, "operator-transcript.jsonl");
+	const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+	write(transcript, [JSON.stringify({ type: "message", timestamp: ago(600), message: { role: "user", content: [{ type: "text", text: "Check the queue" }] } }),
+		JSON.stringify({ type: "custom_message", timestamp: ago(200), customType: "cp-bridge", content: "[cp-bridge wake job=cp-old]\nOLD relay", display: true })].join("\n") + "\n");
+	write(operatorSessionsFile(join(d.stateDir, "sessions")), `${JSON.stringify({ at: AT, session_file: transcript })}\n`);
+	await operatorSession(t, d.stateDir, () => false);
+	const desk = await openTab(t, d.port, OPERATOR, new Map(), undefined, {}, true);
+	assert.equal((await desk.find(".shell-nav-operator .shell-nav-working")).textContent, "Working…", "the sidebar says Working…");
+	await desk.find(".session-working .session-working-label");
+	assert.equal(desk.$(".shell-nav-woken"), null, "no Woken in the sidebar");
+	assert.equal(desk.$(".session-dot-woken"), null, "no Woken dot");
 });
 
 // Scenario: the operator's reply as it is written

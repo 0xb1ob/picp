@@ -24,11 +24,12 @@ const TURN_SKEW_MS = 5_000;
 const near = (at: string, turnSince: string) => Math.abs(Date.parse(at) - Date.parse(turnSince)) <= TURN_SKEW_MS;
 /**
  * The busy turn is a fleet wake: a cp-bridge row after your last message lands at the turn's start (or, before
- * `agent_start` stamps `turn_since`, is the newest row), and your message does not. Unsure reads as yours.
+ * `agent_start` stamps `turn_since`, is the newest row, recorded just now), and your message does not. Unsure is yours.
  */
 export function wakeTurn(entries: readonly SessionEntry[], turnSince?: string): boolean {
  const from = entries.findLastIndex(e => (e.kind === "say" || e.kind === "via") && isOwn(e)), own = entries[from]?.at;
- if (!turnSince) return from < entries.length - 1 && entries.at(-1)!.kind === "system" && entries.at(-1)!.tag === "bridge";
+ const last = entries.at(-1);
+ if (!turnSince) return from < entries.length - 1 && last!.kind === "system" && last!.tag === "bridge" && !!last!.at && near(last!.at, new Date().toISOString());
  if (own && Date.parse(own) >= Date.parse(turnSince) - TURN_SKEW_MS) return false;
  return entries.slice(from + 1).some(e => e.kind === "system" && e.tag === "bridge" && !!e.at && near(e.at, turnSince));
 }
