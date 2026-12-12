@@ -330,6 +330,7 @@ export async function handleControlStatus(req: IncomingMessage, options: Control
 			...(parent ? { parent_restart: parent } : {}),
 			...(activityOf(status.activity) ?? {}),
 			...(statusOnly ? {} : replyOf(status.reply) ?? {}),
+			...(typeof status.turn_since === "string" && !Number.isNaN(Date.parse(status.turn_since)) ? { turn_since: status.turn_since } : {}),
 			...(status.busy_delivery === "steer" || status.busy_delivery === "queue" ? { busy_delivery: status.busy_delivery } : {}),
 		} satisfies ControlStatusResponse,
 	};

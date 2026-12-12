@@ -7,11 +7,15 @@ import { InlineText } from "./Markdown.tsx";
 
 /** The operator session is mid-turn: the block shows, and the composer drops its own working line. */
 export const turnBusy = (status: ControlView["status"] | undefined): boolean => usingLine(status) !== null;
-/** G-N4 default: the turn starts at your last message; its steps are the tool entries after it. */
-export function turnSteps(entries: readonly SessionEntry[]): {start: SessionEntry | undefined; steps: SessionEntry[]} {
+/** The turn starts at the later of your last message and the bridge's `turn_since`; its steps are tools after that. */
+export function turnSteps(entries: readonly SessionEntry[], turnSince?: string): {since: string | undefined; steps: SessionEntry[]} {
  const from = entries.findLastIndex(e => (e.kind === "say" || e.kind === "via") && isOwn(e));
- // No message of yours loaded: the turn's start is unknown, so no recorded entry is claimed as its step.
- return from < 0 ? {start: undefined, steps: []} : {start: entries[from], steps: entries.slice(from + 1).filter(e => e.kind === "tool")};
+ // Neither stamp: the turn's start is unknown, so no recorded entry is claimed as its step.
+ if (from < 0 && !turnSince) return {since: undefined, steps: []};
+ const own = entries[from]?.at ?? undefined;
+ const since = turnSince && !(own && Date.parse(own) >= Date.parse(turnSince)) ? turnSince : own;
+ const tools = entries.slice(from + 1).filter(e => e.kind === "tool");
+ return {since, steps: turnSince ? tools.filter(e => e.at && Date.parse(e.at) >= Date.parse(turnSince)) : tools};
 }
 const chevron = (open: boolean) => <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={open ? "M6 9.5l6 6 6-6" : "M9.5 6l6 6-6 6"}/></svg>;
 /**
@@ -24,8 +28,8 @@ export function WorkingBlock({status, entries, live}: {status: ControlView["stat
  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1_000); return () => clearInterval(timer); }, []);
  const using = usingLine(status, now);
  if (!using || !status || "error" in status) return null;
- const {start, steps} = turnSteps(entries);
- const since = start?.at ?? status.reply?.since ?? status.activity?.since;
+ const turn = turnSteps(entries, status.turn_since), steps = turn.steps;
+ const since = turn.since ?? status.reply?.since ?? status.activity?.since;
  const clock = since ? shortClock(since, now) : null;
  const a = status.activity, count = steps.length + (a ? 1 : 0);
  const reply = live?.trim().split("\n").findLast(line => line.trim())?.trim();

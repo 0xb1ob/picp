@@ -401,7 +401,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const history=data.transcript === true && !!data.operator_session && !!files[0] && data.operator_session !== files[0].id;
  // A busy turn's working block replaces the composer's working line and carries this turn's steps itself.
  const turn=filterable && !history && turnBusy(control?.status);
- const inBlock=new Set(turn ? turnSteps(data.entries).steps.map(e=>e.id) : []);
+ const inBlock=new Set(turn ? turnSteps(data.entries, control?.status && !("error" in control.status) ? control.status.turn_since : undefined).steps.map(e=>e.id) : []);
  const picked=selectEntries(turn ? data.entries.filter(e=>!inBlock.has(e.id)) : data.entries,selection), shown=picked.entries;
  const activity=shown.filter(isActivity).length;
  const visible=showTools || showActivity ? shown : shown.filter(e=>!isActivity(e));

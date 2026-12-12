@@ -106,10 +106,11 @@ test("P19-ctx-views: Sessions carries operator, parent and worker context; Jobs 
 	const you = await d.open("#sessions?view=you");
 	const heading = await you.find(".session-heading .session-ctx");
 	assert.deepEqual([heading.className, heading.getAttribute("title"), heading.textContent], ["session-ctx ctx-unknown", "context n/a", "ctx n/a"], "the heading shows ctx n/a, never 0");
-	const jobs = await d.open("#jobs");
-	const chip = await jobs.find(".job-context > .ctx-chip.ctx-warn.ctx-compact");
-	assert.match(chip.textContent ?? "", /ctx 204K \/ 272K · 75%/);
-	assert.match(jobs.$('progress[aria-label="Context window used"]')!.getAttribute("value") ?? "", /^75\./);
+	// The Jobs list dropped its Context column (Apple v2); Job detail's Context fact carries the chip.
+	const detail = await d.open("#job/cp-one");
+	const chip = await detail.find(".job-fact-context .ctx-chip.ctx-warn");
+	assert.match(chip.textContent ?? "", /204K \/ 272K · 75%/);
+	assert.match(chip.querySelector('progress[aria-label="Context window used"]')!.getAttribute("value") ?? "", /^75\./);
 });
 
 // Scenario: Given an operator at 6,000 tokens on a 100K-window model and data/operator.json compact_at_tokens 50,000,
