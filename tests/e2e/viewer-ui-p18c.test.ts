@@ -790,7 +790,7 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 	assert.equal((await v.open("#overview", true, ".overview-heading h1")).$$(".operator-restart-button").length, 0, "Restart session no longer renders inline on Overview");
 	const session = await v.open("#sessions?view=you", true, ".page-header-end details.session-menu");
 	const menu = session.$(".page-header-end details.session-menu")! as Element & { open: boolean };	menu.open = true;
-	menu.dispatchEvent(new session.window.Event("toggle"));
+	menu.dispatchEvent(new session.window.Event("toggle")); await session.find(".session-menu-pop .session-menu-row"); // open render first: it remounts Restart
 	const restart = await session.find(".session-menu-pop .operator-restart-button", (b) => !b.hasAttribute("disabled") && b.textContent === "Restart session");
 	session.click(restart);
 	const confirm = await session.find(".session-menu-pop .operator-restart-confirm");
