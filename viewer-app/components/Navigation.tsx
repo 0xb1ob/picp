@@ -4,7 +4,9 @@ import type { FlightJob, OverviewResponse } from "../../src/viewer/api-types.ts"
 import { elapsed, stamp, time } from "../format.ts";
 import { desktopNav, navOwner, navigation, primaryNav, sessionHref, type Route } from "../routes.ts";
 import { Icon } from "./icons.tsx";
-const needs = (n: number | null) => n === null ? null : n === 0 ? "Nothing needs you" : n === 1 ? "1 thing needs your answer" : `${n} things need your answer`;
+const WORDS = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
+/** The design's `Two things need your answer`: a count under ten in words, then digits. */
+export const needs = (n: number | null) => n === null ? null : n === 0 ? "Nothing needs you" : `${WORDS[n] ?? n} thing${n === 1 ? "" : "s"} need${n === 1 ? "s" : ""} your answer`;
 /**
  * Desktop: the sidebar list (Operator row, Overview, Decisions, Jobs "N running", More). Phone and `icons` (the
  * drawer's foot): Chat, Jobs, More. The awaiting badge rides on the Operator row or Chat; with nothing awaiting,

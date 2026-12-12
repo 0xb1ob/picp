@@ -401,7 +401,7 @@ try {
 		] };
 	}
 	if (AJ) {
-		const wait = (reason: string, seconds: number) => ({ kind: "worker_slot", reason, queued_at: GENERATED, queued_at_source: "dispatch_queue", waiting_seconds: seconds });
+		const wait = (reason: string, seconds: number) => ({ kind: "worker_slot", reason, queued_at: new Date(Date.parse(GENERATED) - seconds * 1000).toISOString(), queued_at_source: "dispatch_queue", waiting_seconds: seconds });
 		const list = routes["/api/jobs"] as { awaiting_count: number; jobs: object[] };
 		list.awaiting_count = 2;
 		list.jobs = list.jobs.map(j => (j as { phase: string }).phase === "queued" ? { ...j, queue_wait: wait("Waiting for a worker slot", 480) } : j);
@@ -650,8 +650,9 @@ try {
 		shots.push({ file, hash, width, height, theme, scroll: scroll ?? null, steps: steps.map(([run]) => typeof run === "string" ? run : `${run.cdp} ${JSON.stringify(run.params)}`), ...facts });
 		await evaluate(SEED);
 	};
-	// cp-b60y D: these shots show steps pills and wake rows, so every capture starts with the Activity toggle on.
-	const SEED = `localStorage.clear(); localStorage.setItem("cp-sessions-activity", "1")`;
+	// cp-b60y D: these shots show steps pills and wake rows, so every capture starts with the Activity toggle on;
+	// the menu stage starts it off, as design screens 03 and 20 show no pressed row.
+	const SEED = AM ? "localStorage.clear()" : `localStorage.clear(); localStorage.setItem("cp-sessions-activity", "1")`;
 	await cdp("Page.navigate", { url: `${origin}/favicon.ico` }); // any same-origin page; the app itself would fetch routes
 	await until("storage seed", `document.readyState === "complete"`);
 	await evaluate(SEED);
@@ -1580,7 +1581,7 @@ try {
 				card: q(".about-card") ? txt(".about-card-now") : null, sheet: sheet ? Math.round(sheet.getBoundingClientRect().top) + " | " + h("dialog.about-job-sheet .about-job-head") : null,
 				inside: box ? [...box.querySelectorAll("*")].filter(e => e.getClientRects().length && e.getBoundingClientRect().right > right + 0.5).map(e => e.className || e.tagName).join() : "" }; })()`;
 		const hash = `#sessions?view=workers&id=${WID}`, ready = ".session-brief .session-brief-k";
-		const facts = `Project=picp | Role=Implementer | Model=claude-opus-5-5 · high | Time=14 of 180 min | Context=18% of 1M | Pull request=None yet | Job ID=${WID}`;
+		const facts = `Project=picp | Role=Implementer | Model=Opus 5.5 · high | Time=14 of 180 min | Context=18% of 1M | Pull request=None yet | Job ID=${WID}`;
 		const GREEN = { dark: "rgb(48, 209, 88)", light: "rgb(26, 127, 55)" }, heading = "Show worker role on fleet rows | Running · 14 min · picp";
 		const desk = (theme: "dark" | "light") => ({ aside: 320, head: 54, toggle: "true", pill: `Running · 14 min 22 ${GREEN[theme]}`, title: "16px/21px 600", progress: "Progress · step 4 of 5",
 			now: "Update the grids and column testsChecking which tests pin the column lists", facts, brief: "14px 14px 16px", clamped: true, more: "Show the full brief", avatar: true, heading, watch: "30 15px bar 46", card: null, sheet: null, inside: "" });
@@ -1623,7 +1624,7 @@ try {
 		const groups = "Running 1 of 4 slots | Held waiting on CI or review, normal for hours | With the team waiting on a human merge | Queued 2 | Done today $16.93 | Failed today 1";
 		const base = { groups, rows: 12, list: "12px", callout: "14px 2 questions need your answer", wide: 0, summary: "2 running · 2 queued · 6 done today" };
 		// Screen 05's `.tb`: one 54 px heading row. Negative control: the stacked title, summary and toolbar are taller.
-		const desk = { ...base, row: "54px", head: "12px 600 none", seg: 24, search: 28, column: 780, chevron: true, ask: "Needs answer\n24h 0m", bar: 54, one_row: true };
+		const desk = { ...base, row: "54px", head: "12px 600 none", seg: 24, search: 28, column: 780, chevron: true, ask: "Needs answer\nOct 14", bar: 54, one_row: true };
 		const phone = { ...base, row: "60px", head: "13px 400 uppercase", seg: 28, search: 36, column: 358, chevron: false, title: "32px", ask: "Needs answer" };
 		const search: Step = [`(f => { f.value = "fonts"; f.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector(".jobs-search input"))`, `document.querySelectorAll(".jobs-li").length === 1`];
 		for (const [name, width, height, theme, steps, want] of [["05-desktop-dark", 1440, 900, "dark", [], desk], ["05-desktop-light", 1440, 900, "light", [], desk],

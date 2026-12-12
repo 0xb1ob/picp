@@ -82,7 +82,7 @@ export function pushPhase(env: PushEnv, state: {status: PushStatusResponse | nul
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export function pushMeta(phase: PushPhase, status: PushStatusResponse | null | undefined): string {
- const devices = typeof status?.devices === "number" ? ` · ${plural(status.devices, "device")} on this home` : "";
+ const devices = typeof status?.devices === "number" ? ` · ${plural(status.devices, "device")}` : "";
  const undelivered = status?.undelivered_24h ? ` · ${status.undelivered_24h} undelivered in 24 h${status.last_error ? ` (last: ${status.last_error})` : ""}` : "";
  switch (phase) {
   case "checking": return "Checking this browser";

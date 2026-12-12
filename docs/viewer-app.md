@@ -91,7 +91,7 @@ Mandates page is removed: Map lanes carry every grant, and `#mandates` and
 
 Navigation (Apple v2 shell, cp-design-pr2-shell; it reverses cp-dash-nav-simplify-gpkh's one three-item list, design
 decision 5): the desktop sidebar (`desktopNav`) lists the Operator row (the `#sessions` route: avatar, "Operator" and
-"N things need your answer" with the amber awaiting badge; with nothing awaiting, Chat's newest message and its time), Overview, Decisions, Jobs ("N running", the status read's working
+"Two things need your answer" (counts under ten in words) with the amber awaiting badge; with nothing awaiting, Chat's newest message and its time), Overview, Decisions, Jobs ("N running", the status read's working
 count) and More; the phone tab bar (`primaryNav`) stays Chat, Jobs, More with the badge on Chat. Overview and Decisions
 light their own desktop item and More on the phone (`navOwner(screen, desktop)`).
 Every page keeps its URL, aliases, query behaviour and search entry (search labels Sessions as Chat). Jobs carries a List | Board | Map toggle on all

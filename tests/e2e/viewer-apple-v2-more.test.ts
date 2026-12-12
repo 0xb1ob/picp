@@ -46,6 +46,6 @@ test("apple-v2-more: grouped lists, icon tiles, the push switch, Send and Update
 		assert.deepEqual(got, want, `${name(shot)}: the design's measured values`);
 		// Negative control: a long push error wraps inside its row rather than scrolling the page sideways.
 		assert.equal(shot.overflow, 0, `${name(shot)}: no sideways scroll`);
-		assert.match(String(shot.more.meta), name(shot).startsWith("apple-v2-more-long") ? /12 undelivered in 24 h \(last: abcd1234/ : /^On for this device · 2 devices on this home$/);
+		assert.match(String(shot.more.meta), name(shot).startsWith("apple-v2-more-long") ? /12 undelivered in 24 h \(last: abcd1234/ : /^On for this device · 2 devices$/);
 	}
 });

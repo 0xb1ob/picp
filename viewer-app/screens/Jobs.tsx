@@ -50,8 +50,12 @@ function Glyph({tone}: {tone: Tone}) {
  * its title says when and how it was queued.
  */
 function Waited({wait}: {wait: QueueWait}) {
- return <small class="job-wait-time" title={queuedText(wait.queued_at, wait.queued_at_source)}>{minutes(useLive(wait.waiting_seconds, `${wait.queued_at}|${wait.waiting_seconds}`))}</small>;
+ const seconds = useLive(wait.waiting_seconds, `${wait.queued_at}|${wait.waiting_seconds}`), since = new Date(wait.queued_at);
+ // Design screen 05: a wait past a day shows the day it was queued (`Nov 23`), not `24h 0m`.
+ const shown = seconds >= 86400 && !Number.isNaN(since.getTime()) ? queuedDay.format(since) : minutes(seconds);
+ return <small class="job-wait-time" title={queuedText(wait.queued_at, wait.queued_at_source)}>{shown}</small>;
 }
+const queuedDay = new Intl.DateTimeFormat("en",{month:"short",day:"numeric"});
 function Row({job, asked}: {job: ViewerJob; asked: boolean}) {
  const [tone, word, at] = status(job, asked);
  const wait = job.queue_wait;
