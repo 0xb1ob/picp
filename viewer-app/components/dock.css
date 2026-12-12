@@ -101,7 +101,7 @@
 .question-sheet .question-dock-option-more { left: 44px; bottom: 12px; font-size: 15px; line-height: 20px; }
 /* `.sf2`: Answer and the own-answer line under the content; pinned, with a hairline, when a long ask scrolls. */
 .question-sheet-foot { display: flex; flex-direction: column; flex-shrink: 0; gap: 8px; padding: 0 16px calc(16px + env(safe-area-inset-bottom)); }
-.question-sheet-foot-pinned { padding-top: 10px; border-top: 1px solid var(--border); }
+.question-sheet-foot-pinned { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); }
 .question-sheet-own { position: relative; padding: 0; background: none; color: var(--dim); border: 0; font: inherit; font-size: 13px; line-height: 18px; text-align: center; cursor: pointer; }
 .question-sheet-own::after { content: ""; position: absolute; inset: -13px 0; }
 .question-sheet-own:disabled { cursor: default; opacity: 0.6; }
