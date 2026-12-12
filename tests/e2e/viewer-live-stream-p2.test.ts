@@ -74,14 +74,17 @@ test("P2a-stream-opens: the bench's route loop on a real stream opens it at most
 	await sleep(1_500);
 	const reads = (path: string) => tab.started.filter((r) => r === `GET ${path}`).length; // aborted reads count too
 	// Each open re-reads each mounted screen once ("open"); the server's opening frame naming every view adds none.
-	for (const path of ["/api/sessions", "/api/overview"]) assert.equal(reads(path), 1 + tab.streams.length, `${path}: its mount read plus one per open`);
+	const clockFrames = tab.streams.reduce((n, s) => n + s.data.length, 0) - tab.streams.length; // past each opening frame
+	for (const path of ["/api/sessions", "/api/overview"]) assert.equal(reads(path), 1 + tab.streams.length + clockFrames, `${path}: its mount read plus one per open`);
 	const visits: number[] = []; // Board reads started per visit
+	const frames = () => tab.streams.reduce((n, s) => n + s.data.length, 0);
 	const round = async () => {
 		tab.go("#jobs"); await tab.waitText(/BENCH-LIVE-0/);
-		const from = tab.started.length;
+		const from = tab.started.length, framesFrom = frames();
 		tab.go("#board"); await tab.find(".board-columns");
 		await sleep(1_000); // the mount read answers; a second read queued behind it would start here
-		visits.push(tab.started.slice(from).filter((r) => r === "GET /api/board").length);
+		// The server's 30 s clock bucket refreshes every view: a frame in the visit explains one more read.
+		visits.push(tab.started.slice(from).filter((r) => r === "GET /api/board").length - (frames() > framesFrom ? 1 : 0));
 		tab.go("#jobs"); await tab.waitText(/BENCH-LIVE-0/);
 		tab.go("#sessions"); await tab.waitText(/BENCH-LAST-ENTRY/);
 		await sleep(300); // a reopen waits REOPEN_MS; let one show if it is coming
