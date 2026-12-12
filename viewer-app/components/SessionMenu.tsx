@@ -41,10 +41,11 @@ export function SessionMenu({sheet = false, session}: {sheet?: boolean; session?
  const switchable = push && (push.phase === "on" || push.phase === "off" || push.phase === "busy");
  const versionsPage = sheet && versions;
  // `session-bar-menu` keeps the phone sheet among the Escape owners and outside-tap closers of Chat's top bar.
- return <details class={`session-menu ${sheet ? "session-menu-sheet session-bar-menu" : "session-menu-pop"}`} ref={menu} onToggle={e => setOpen(e.currentTarget.open)}>
+ // The scrim sits outside <details> so a tap on it is an outside tap and closes the sheet.
+ return <>{open && sheet && <div class="session-menu-scrim" aria-hidden="true"/>}
+ <details class={`session-menu ${sheet ? "session-menu-sheet session-bar-menu" : "session-menu-pop"}`} ref={menu} onToggle={e => setOpen(e.currentTarget.open)}>
   <summary aria-label="Session menu" title="Session menu"><Icon name="session" size={sheet ? 22 : 18}/>
    {dot && <span class="session-menu-dot" role="status" aria-label={busy ? "Restart in progress" : "Version alert"}/>}</summary>
-  {open && sheet && <div class="session-menu-scrim" aria-hidden="true"/>}
   <div class="session-menu-panel" role="group" aria-label={versionsPage ? "Versions" : "Session"}>
    {sheet && <><span class="session-menu-grab" aria-hidden="true"/><div class="session-menu-head">
     {versionsPage ? <button type="button" class="session-menu-back" onClick={() => setVersions(false)}><Icon name="back" size={20}/>Session</button>
@@ -66,9 +67,10 @@ export function SessionMenu({sheet = false, session}: {sheet?: boolean; session?
        <span class={attention.count ? "session-menu-r session-menu-warn" : "session-menu-r"}>{attention.summary}<Icon name="next" size={10}/></span></button>
      </div>
     </>}
-    {control && restartShown(control) && <div class="session-menu-group session-menu-restart"><RestartSession control={control} icon={<Icon name="restart" size={15}/>}/></div>}
+    {/* Keyed on `open`: closing the menu remounts Restart, so an armed "Tap again" confirm never survives a close. */}
+    {control && restartShown(control) && <div class="session-menu-group session-menu-restart"><RestartSession key={String(open)} control={control} icon={<Icon name="restart" size={15}/>}/></div>}
    </>}
   </div>
   {open && versions && !sheet && <section class="session-menu-versions" aria-label="Versions"><h3>Versions</h3><VersionsPanel state={version}/></section>}
- </details>;
+ </details></>;
 }

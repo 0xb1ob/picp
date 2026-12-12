@@ -860,16 +860,32 @@ test("P18-shell-menu-clean: Restart clean in Chat's ⊙ Session menu confirms, t
 		relaunchFile: () => join(v.stateDir, "operator", "relaunch.json"), parentSends: () => ({ ids: [], error: null }) };
 	const control = await startDashboardControl({ stateDir: v.stateDir, ports, log: () => {} }) as DashboardControl;
 	t.after(() => control.stop());
+	// The phone sheet's scrim sits outside <details>, so a tap on it is an outside tap and closes the sheet.
+	const phone = await v.open("#sessions?view=you", false, ".session-menu-sheet > summary");
+	const sheet = phone.$(".session-menu-sheet")! as Element & { open: boolean };
+	sheet.open = true;
+	sheet.dispatchEvent(new phone.window.Event("toggle"));
+	const scrim = await phone.find(".session-menu-scrim");
+	assert.equal(scrim.closest("details"), null, "the scrim is outside the menu");
+	scrim.dispatchEvent(new phone.window.Event("pointerdown", { bubbles: true }));
+	assert.equal(sheet.open, false, "a scrim tap closes the sheet");
 	const tab = await v.open("#sessions?view=you", true, ".page-header-end details.session-menu");
 	const menu = tab.$(".page-header-end details.session-menu")! as Element & { open: boolean };
-	menu.open = true;
-	menu.dispatchEvent(new tab.window.Event("toggle"));
-	tab.click(await tab.find(".session-menu-pop .operator-restart-clean", (b) => !b.hasAttribute("disabled") && b.textContent === "Restart clean"));
+	// Waits for the open-only rows, so the click reaches Restart as rendered for the open menu.
+	const toggle = async (open: boolean) => { menu.open = open; menu.dispatchEvent(new tab.window.Event("toggle")); if (open) await tab.find(".session-menu-pop .session-menu-row"); };
+	const clean = () => tab.find(".session-menu-pop .operator-restart-clean", (b) => !b.hasAttribute("disabled") && b.textContent === "Restart clean");
+	await toggle(true);
+	tab.click(await clean());
 	const confirm = await tab.find(".session-menu-pop .operator-restart-confirm");
 	assert.equal(confirm.textContent, "Tap again to restart clean · starts a new session on the newest handoff");
 	const posts = () => tab.requests.filter((r) => r.method === "POST" && r.path === "/api/operator/restart");
 	assert.equal(posts().length, 0, "one tap sends nothing");
-	tab.click(confirm);
+	// Closing the popover drops the armed confirm: reopened, it starts from the plain row again.
+	await toggle(false);
+	await until(() => tab.$(".session-menu-pop .operator-restart-confirm"), (c) => c === null, "a close resets the confirm");
+	await toggle(true);
+	tab.click(await clean());
+	tab.click(await tab.find(".session-menu-pop .operator-restart-confirm"));
 	await until(() => shutdowns, (n) => n === 1, "the second tap restarts clean");
 	await until(() => posts(), (p) => p.length > 0, "the client logs the clean restart post");
 	assert.deepEqual(posts().map((r) => r.body), ['{"restart":true,"fresh":true}']);
