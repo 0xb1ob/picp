@@ -76,6 +76,8 @@ export function useWorkspaceSurfaces(active: boolean, selection: ProjectSelectio
  /** Focus returns only once the last overlay closes; the inspector is a panel, never an overlay. */
  const shut = (which: keyof typeof overlays) => { if (!Object.entries(overlays).some(([key, open]) => open && key !== which)) restore(); };
  const from = (el: HTMLElement | null) => { if (!Object.values(overlays).some(Boolean)) opener.current = el; };
+ // A ⊙ sheet row closes the sheet first (its Escape would win) and hands focus back to the ⊙ button.
+ const fromSheet = (el: HTMLElement) => { const menu = el.closest("details"); if (menu) menu.open = false; from(menu?.querySelector("summary") ?? el); };
  const openDrawer = (el: HTMLElement | null) => { from(el); setDrawer(true); setSessions(false); if (panel === "sheet") setPanel(null); };
  const closeDrawer = () => { setDrawer(false); shut("drawer"); };
  const openJob = (id: string, tab: JobTab, el: HTMLElement | null) => { if (el) from(el); setJob({id, tab}); setDrawer(false); if (panel === "sheet") setPanel(null); };
@@ -117,8 +119,13 @@ export function useWorkspaceSurfaces(active: boolean, selection: ProjectSelectio
    {sessions && <SessionDrawer onClose={closeSessions}>{chat.chats(selectionHash(sessionHref("you"), selectionValue(selection)))}</SessionDrawer>}
    {drawer && <JobsDrawer selection={selection} onClose={closeDrawer} onSelect={pickJob}/>}
   </>,
-  conversations: <button type="button" class="session-bar-icon workspace-sessions-open" aria-haspopup="dialog" aria-expanded={sessions} aria-label="Conversations"
-   onClick={e => { from(e.currentTarget); setSessions(true); }}><Icon name="sessions"/></button>,
+  // Rows of the phone ⊙ sheet: the v2 bar (design `.nav`) is ‹ and ⊙ only, and the heading holding Context is desktop's.
+  conversations: <>
+   <button type="button" class="session-menu-row workspace-sessions-open" aria-haspopup="dialog" aria-expanded={sessions}
+    onClick={e => { fromSheet(e.currentTarget); setSessions(true); }}><Icon name="sessions" size={15}/><span>Conversations</span></button>
+   <button type="button" class="session-menu-row workspace-context-row" aria-haspopup="dialog" aria-expanded={panel === "sheet"}
+    onClick={e => { fromSheet(e.currentTarget); setPanel("sheet"); }}><Icon name="panel" size={15}/><span>Context</span></button>
+  </>,
   composer: {onJobs: openDrawer, selection},
   openJob, flight,
  };
