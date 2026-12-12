@@ -235,7 +235,7 @@ function withAskCards(entries: SessionEntry[], asks: ReturnType<typeof decisions
  const cards=new Map(asks.map(({ask,state,answer,answered_at,reason}) => {
   const card: TranscriptAsk={id:ask.id,question:ask.question,options:ask.options,recommendation:ask.recommendation,state,answer,answered_at,reason};
   const row=entry(`ask-card-${ask.id}`,ask.created_at,"ask","Operator → you",ask.question);
-  row.tag=state === "open" ? "awaiting you" : state; row.ask_id=ask.id; row.ask=card;
+  row.tag=state === "open" ? "awaiting you" : state; row.ask_id=ask.id; row.ask=card; row.project=str(ask.project) ?? null;
   return [ask.id,row] as const;
  }));
  const out: SessionEntry[]=[];

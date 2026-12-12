@@ -397,7 +397,7 @@ test("P19-transcript-chat: own bubbles right, the session's left, grouped under 
 	assert.equal(bubbles[0]!.querySelector(".session-who-name")?.textContent, "You");
 	assert.ok(bubbles[2]!.querySelector(".session-avatar.session-avatar-bot"), "the Operator wears the identity avatar");
 	const html = tab.root.innerHTML, days = tab.$$(".session-day").map((s) => [s.textContent, html.indexOf(s.outerHTML)] as const);
-	assert.deepEqual(days.filter(([, i]) => i < html.indexOf(bubbles[5]!.outerHTML)).map(([day]) => day), ["Sun, Oct 4"], "one day separator above the first message of 4 Oct");
+	assert.deepEqual(days.filter(([, i]) => i < html.indexOf(bubbles[5]!.outerHTML)).map(([day]) => day.replace(/\d\d:\d\d$/, "HH:MM")), ["Sun, Oct 4 HH:MM"], "one day separator above the first message of 4 Oct, with its time");
 	const md = bubbles[2]!;
 	assert.deepEqual([...md.querySelectorAll("ul > li > strong")].map((s) => s.textContent), ["one"]);
 	assert.deepEqual([...md.querySelectorAll("ul ul > li")].map((li) => li.textContent), ["nested"], "an indented item nests under the item above");
@@ -575,13 +575,13 @@ test("P19-tools-toggle: tool calls hide by default, a run is one pill that opens
 	const toggle = () => tab.$(".session-tools-toggle")!;
 	await tab.find(".session-tools-toggle");
 	assert.deepEqual(toolTexts(tab), [], "no tool call renders before the toggle");
-	assert.deepEqual(pills(tab), ["≡ 3 steps · Read 42 lines ▸", "≡ 1 step · Read 2 lines ▸", "≡ 1 step · Completed ▸"], "consecutive calls collapse into one pill with the hidden count");
+	assert.deepEqual(pills(tab), ["3 steps", "1 step", "1 step"], "consecutive calls collapse into one pill with the hidden count; only a file location rides on it");
 	assert.deepEqual([toggle().textContent, toggle().getAttribute("aria-pressed")], ["Tool calls5", "false"], "the toggle counts everything hidden");
 	for (const text of ["MESSAGE-ONE", "MESSAGE-TWO", "SYSTEM-NOTICE", "CARD-QUESTION"]) assert.match(tab.text(), new RegExp(text), `${text} is never hidden`);
 	tab.click(tab.$$(".session-tools")[0]!);
 	await until(() => toolTexts(tab).length, (n) => n === 3, "the first run open");
 	assert.deepEqual(toolTexts(tab).map((text) => /TOOL-\w+/.exec(text)?.[0]), ["TOOL-ONE", "TOOL-TWO", "TOOL-THREE"], "only the clicked run expands");
-	assert.deepEqual(pills(tab).slice(0, 2), ["≡ 3 steps ▾", "≡ 1 step · Read 2 lines ▸"], "open, the pill drops its preview; the other run is untouched");
+	assert.deepEqual(pills(tab).slice(0, 2), ["3 steps", "1 step"], "open, the pill keeps its count; the other run is untouched");
 	assert.equal(tab.$$(".session-steps-open .session-steps-rows .session-tool").length, 3, "the opened run's rows sit in one card");
 	assert.equal(toggle().textContent, "Tool calls5", "the count is every tool call, open or not");
 	tab.click(tab.$$(".session-tools")[0]!);
@@ -682,7 +682,7 @@ test("P19-bridge-steps: a wake and the calls after it are one run of steps; noti
 	const tab = await openTab(t, d.port, OPERATOR, activityOn());
 	const notice = () => tab.$(".session-steps .session-notice-line")!;
 	await tab.find(".session-steps");
-	assert.deepEqual([pills(tab), tab.$(".session-steps > .session-tools")?.getAttribute("title")], [["≡ 3 steps · xrhq ▸"], "cp-xrhq"], "one pill: the wake plus two calls, named by the recorded job's suffix, its full id in the title (full match S2)");
+	assert.deepEqual([pills(tab), tab.$(".session-steps > .session-tools")?.getAttribute("title")], [["3 steps · xrhq"], "cp-xrhq"], "one pill: the wake plus two calls, named by the recorded job's suffix, its full id in the title (full match S2)");
 	assert.equal(tab.$$(".session-bridge").length, 1, "the notice is not repeated outside its run");
 	tab.click(notice());
 	await tab.waitText(/Mobile chat layout/);
@@ -701,13 +701,13 @@ test("P19-bridge-steps: a wake and the calls after it are one run of steps; noti
 	next.splice(5, 0, ...toolRun("t3", "read", "Read 1 line\nTOOL-THREE"));
 	write(file, jsonl(next));
 	tab.refresh();
-	assert.deepEqual(await until(() => pills(tab), (p) => p[0] === "≡ 4 steps · xrhq ▾", "the streamed call"), ["≡ 4 steps · xrhq ▾"], "a streamed call joins the open run");
+	assert.deepEqual(await until(() => pills(tab), (p) => p[0] === "4 steps · xrhq", "the streamed call"), ["4 steps · xrhq"], "a streamed call joins the open run");
 	assert.deepEqual([toolTexts(tab).length, notice().getAttribute("aria-expanded")], [3, "true"]);
 
 	const lone = await bridged(t, (stateDir) => [...toolRun("t0", "read", "ORPHAN"), line("14:01", { role: "assistant", content: [{ type: "text", text: "MESSAGE-ONE" }] }), wakeNotice(stateDir, "14:02")]);
 	const shapes = await openTab(t, lone.port, OPERATOR, activityOn());
 	await shapes.find(".session-tools");
-	assert.deepEqual(pills(shapes), ["≡ 1 step · ORPHAN ▸"], "a tool run with no wake notice is a run of its own, no job named");
+	assert.deepEqual(pills(shapes), ["1 step"], "a tool run with no wake notice is a run of its own, no job named");
 	assert.deepEqual([shapes.$$(".session-steps .session-bridge").length, shapes.$$(".session-bridge").length], [0, 1], "a notice no calls follow stays a standalone row");
 	shapes.click(shapes.$(".session-tools-toggle")!);
 	await until(() => toolTexts(shapes).length, (n) => n === 1, "Tools on");

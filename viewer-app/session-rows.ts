@@ -1,6 +1,7 @@
 import type { PrChip, SessionEntry } from "../src/viewer/api-types.ts";
 import { linkify } from "../src/viewer/linkify.ts";
 import { isNoNewsReply } from "../src/viewer/reply-split.ts";
+import { time } from "./format.ts";
 
 /** The browser-local calendar day of an ISO time; null when missing or unparseable, so it never opens a day. */
 export function dayKey(at: string | null | undefined): string | null {
@@ -8,10 +9,15 @@ export function dayKey(at: string | null | undefined): string | null {
  if (!date || Number.isNaN(date.getTime())) return null;
  return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
 }
-/** `Wed, Oct 15` in the browser's zone; the year shows only outside the current one. */
+/**
+ * Design `.stamp`: `Today 13:55`, `Yesterday 13:55`, else `Wed, Oct 15 13:55`, in the browser's zone; the year shows
+ * only outside the current one.
+ */
 export function dayLabel(at: string, now = new Date()): string {
- const date = new Date(at);
- return new Intl.DateTimeFormat("en-US",{weekday:"short",month:"short",day:"numeric",...(date.getFullYear() === now.getFullYear() ? {} : {year:"numeric"})}).format(date);
+ const date = new Date(at), day = dayKey(at), yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate()-1);
+ const name = day === dayKey(now.toISOString()) ? "Today" : day === dayKey(yesterday.toISOString()) ? "Yesterday"
+  : new Intl.DateTimeFormat("en-US",{weekday:"short",month:"short",day:"numeric",...(date.getFullYear() === now.getFullYear() ? {} : {year:"numeric"})}).format(date);
+ return `${name} ${time(at)}`;
 }
 /** Entry id → day label for each entry opening a new local day after `prev` (the day shown above), in source order. */
 export function dayStarts(entries: Pick<SessionEntry,"id"|"at">[], prev: string | null = null): Map<string,string> {

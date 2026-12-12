@@ -206,6 +206,14 @@
 .session-message.session-answer { flex-direction: row; align-items: center; justify-content: flex-end; gap: 6px; }
 .session-answer > .session-body { padding: 6px 13px; }
 .sessions .session-answer > .session-body p { font-size: 15px; line-height: 20px; }
+.session-answer > .session-who { gap: 4px; }
+/* Answers clicked together share the first one's "Answered 14:12" row. */
+.session-answers { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; margin-top: 14px; }
+.session-answers .session-message.session-bubble { margin-top: 0; }
+/* The row bounds each pill; an 80% cap would resolve against its own shrink-to-fit article and wrap "Drop it". */
+.session-answers .session-answer > .session-body { max-width: none; }
+/* Design `.qm .pj`: the ask's project, muted after the question; hidden on a phone. */
+.session-ask-project { display: none; margin-left: 6px; font-size: 12px; color: var(--dim); }
 /* The chat's asks (design `.qm`): one row each, adjacent rows one card; the open state alone takes amber. */
 .session-message.session-ask-row { display: block; margin: 10px 0 2px; padding: 0; border: 0; }
 .session-ask-row > .session-body { display: grid; grid-template-columns: 18px minmax(0,1fr); align-items: center; gap: 2px 10px; min-height: 48px; padding: 6px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
@@ -382,6 +390,7 @@
  .session-ask-row .session-oneline { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
  .session-ask-row .session-ask { grid-column: auto; max-width: 240px; }
  .session-ask-row .session-ask-pointer, .session-ask-row .session-ask-settled { font-size: 12px; }
+ .session-ask-project { display: inline; }
  .session-clear { margin-left: 34px; }
  .session-message.session-system { gap: 12px; }
  .session-message.session-system > .session-time { width: 56px; }
@@ -410,7 +419,8 @@
 .session-working-line { display: flex; align-items: center; gap: 9px; height: 26px; margin: 0; font-size: 16px; }
 .session-working-label { font-weight: 600; color: var(--text); background: linear-gradient(90deg, var(--l2) 0%, var(--l2) 35%, var(--l1) 50%, var(--l2) 65%, var(--l2) 100%); background-size: 240% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: session-shim 1.8s linear infinite; }
 .session-working-clock { font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
-.session-working-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-top: 2px; min-width: 0; font-size: 14px; line-height: 20px; color: var(--muted); }
+/* Screen 22 keeps the reply line and "N steps so far" on one row: the line ellipsises, the toggle never wraps. */
+.session-working-sub { display: flex; align-items: center; gap: 8px; margin-top: 2px; min-width: 0; font-size: 14px; line-height: 20px; color: var(--muted); }
 .session-working-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-working-what code { padding: 1px 5px; border-radius: 5px; font-size: 12px; background: color-mix(in srgb, var(--session-code-ink) var(--session-code-mix), transparent); }
 .session-working-steps { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; height: 24px; margin: 0; padding: 0 6px; background: transparent; border: 0; border-radius: 6px; font: inherit; font-size: 12px; color: var(--dim); cursor: pointer; }
@@ -419,7 +429,9 @@
 .session-working-rail { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; padding: 6px 0 4px 12px; border-left: 2px solid var(--divider); }
 .session-working-rail > div { display: grid; grid-template-columns: 40px 70px minmax(0,1fr); gap: 8px; font-size: 12px; line-height: 18px; color: var(--muted); }
 .session-working-rail code, .session-working-rail span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.session-working-rail code { font-size: 11px; color: var(--dim); }
+/* Screen 12: time and tool sit in filled mono chips the width of their column (design `.op code` under `.stl`). */
+.session-working-rail code { padding: 1px 5px; border-radius: 5px; background: var(--fill); font-size: 11px; color: var(--dim); }
+.session-working-rail code:first-child { padding: 1px 4px; text-overflow: clip; }
 .session-working-rail > .session-working-current { color: var(--text); }
 .session-working-current > code:first-child { display: flex; align-items: center; }
 .session-spin { width: 16px; height: 16px; flex-shrink: 0; box-sizing: border-box; border: 2px solid var(--fill2); border-top-color: var(--l1); border-radius: 50%; animation: session-spin 0.8s linear infinite; }
@@ -435,6 +447,6 @@
  .session-working > .session-avatar { display: flex; width: 22px; height: 22px; font-size: 9.5px; font-weight: 700; }
  .session-working-line { height: 24px; font-size: 14px; }
  .session-working-clock { font-size: 12.5px; }
- .session-working-sub { flex-wrap: nowrap; gap: 8px; font-size: 13px; }
+ .session-working-sub { font-size: 13px; }
  .session-spin { width: 14px; height: 14px; }
 }

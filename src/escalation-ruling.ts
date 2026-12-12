@@ -20,6 +20,8 @@ export function escalationRulingText(ruling: EscalationRuling | undefined, get: 
 	}
 	const ids = record.options.map((option) => option.id);
 	if (!ids.includes(ruling.option_id)) refuse(`cp_parent ruling: ${ruling.option_id} is not an option of ${record.id}; choose ${ids.join(" or ")}`);
+	// A note keeps its lines, but none may pass for the bridge's own delivery marker.
+	if (ruling.note && /^\s*\[cp-send/m.test(ruling.note)) refuse("cp_parent ruling: a note line may not start with [cp-send");
 	const addenda = ruling.addenda ?? [];
 	return [
 		`Ruling on ${record.id} (${record.kind}; ${record.job_ids.join(", ")}): ${ruling.option_id}.`,

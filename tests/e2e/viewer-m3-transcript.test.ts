@@ -93,7 +93,7 @@ test("M3-transcript-chat: the operator chat keeps its steps pill and cards in a 
 	for (const desktop of [false, true]) {
 		const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", activityOn(), undefined, {}, desktop);
 		await tab.waitText(/REPLY-CARD/);
-		assert.deepEqual(tab.$$(".session-steps > .session-tools").map((pill) => pill.textContent), ["≡ 2 steps · Read 42 lines ▸"], "the run is one steps pill");
+		assert.deepEqual(tab.$$(".session-steps > .session-tools").map((pill) => pill.textContent), ["2 steps"], "the run is one steps pill");
 		assert.deepEqual([tab.$$(".session-own").length > 0, tab.$$(".session-other").length > 0], [true, true], "own pill and the session's card");
 		assert.doesNotMatch(tab.text(), /acknowledg/i, "M2: no acknowledgement in chat");
 		tab.close();
@@ -168,7 +168,7 @@ test("full-match-transcript: time-first step rows behind \"N earlier\", a compac
 	const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", activityOn(), undefined, {}, true);
 	await tab.waitText(/REPLY-CARD/);
 	const pill = tab.$(".session-steps > .session-tools")!;
-	assert.deepEqual([pill.textContent, pill.getAttribute("title")], ["≡ 6 steps · ie8w ▸", JOB], "a compact suffix; the full id in the title");
+	assert.deepEqual([pill.textContent, pill.getAttribute("title")], ["6 steps · ie8w", JOB], "a compact suffix; the full id in the title");
 	tab.click(pill);
 	const earlier = await tab.find(".session-steps-earlier");
 	const rows = () => tab.$$(".session-steps-rows .session-tool > summary").map((s) => [...s.children].map((c) => c.textContent).join("|"));

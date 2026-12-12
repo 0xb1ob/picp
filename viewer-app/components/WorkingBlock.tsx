@@ -4,6 +4,7 @@ import { type ControlView, shortClock, usingLine } from "../control.ts";
 import { time } from "../format.ts";
 import { isOwn } from "../session-rows.ts";
 import { InlineText } from "./Markdown.tsx";
+import { chevron } from "./ToolRunRow.tsx";
 
 /** The operator session is mid-turn: the block shows, and the composer drops its own working line. */
 export const turnBusy = (status: ControlView["status"] | undefined): boolean => usingLine(status) !== null;
@@ -17,7 +18,6 @@ export function turnSteps(entries: readonly SessionEntry[], turnSince?: string):
  const tools = entries.slice(from + 1).filter(e => e.kind === "tool");
  return {since, steps: turnSince ? tools.filter(e => e.at && Date.parse(e.at) >= Date.parse(turnSince)) : tools};
 }
-const chevron = (open: boolean) => <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={open ? "M6 9.5l6 6 6-6" : "M9.5 6l6 6-6 6"}/></svg>;
 /**
  * The busy operator turn as one Operator row (Apple v2 screens 11/12/22): spinner, "Working…", the turn clock, the
  * streaming reply's last line (or the running tool) and "N steps so far", which opens this turn's steps.

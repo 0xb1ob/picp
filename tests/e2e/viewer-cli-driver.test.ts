@@ -43,9 +43,9 @@ test("CLI-driver jobs: Job detail shows each worker's and reviewer's recorded CL
 });
 
 // Scenario: Given a pi operator session, a Claude CLI parent record and a codex worker, When each header opens, Then it
-//   shows pi, Claude CLI and Codex CLI; once a newer operator file is a Claude CLI record and the parent control names
+//   shows pi and Claude CLI, and the worker none (design screen 04; its Job detail shows it above); once a newer operator file is a Claude CLI record and the parent control names
 //   no file, the operator shows Claude CLI (the older ?session= file still pi) and the parent unknown, never a guess.
-test("CLI-driver sessions: the operator, parent and worker headers show the recorded CLI", { timeout: 120_000 }, async (t) => {
+test("CLI-driver sessions: the operator and parent headers show the recorded CLI; the worker header none", { timeout: 120_000 }, async (t) => {
 	let sessions = "", home = "";
 	const d = await viewer(t, { seed: (stateDir, at) => {
 		sessions = join(stateDir, "sessions"); home = at;
@@ -56,8 +56,10 @@ test("CLI-driver sessions: the operator, parent and worker headers show the reco
 		write(join(stateDir, "fleet.json"), { jobs: [{ job_id: "cp-codex", project: "demo", phase: "held", worker: { model: "openai/gpt-x", driver: "codex" } }] });
 	} });
 	const badge = async (hash: string) => (await (await d.open(hash)).find(".session-heading-state .driver-badge")).textContent;
-	assert.deepEqual([await badge("#sessions?view=you"), await badge("#sessions?view=parent"), await badge("#sessions?view=workers&id=cp-codex")],
-		["pi", "Claude CLI", "Codex CLI"]);
+	assert.deepEqual([await badge("#sessions?view=you"), await badge("#sessions?view=parent")], ["pi", "Claude CLI"]);
+	const worker = await d.open("#sessions?view=workers&id=cp-codex");
+	await worker.find(".session-heading-state");
+	assert.equal(worker.$(".session-heading-state .driver-badge"), null, "the worker header carries no CLI badge (design screen 04)");
 	write(join(sessions, "native-operator-1.jsonl"), RECORD);
 	const older = { at: AT, session_file: join(home, "operator.jsonl") };
 	write(operatorSessionsFile(sessions), jsonl([older, { at: "2026-09-27T09:00:00.000Z", session_file: join(sessions, "native-operator-1.jsonl") }]));

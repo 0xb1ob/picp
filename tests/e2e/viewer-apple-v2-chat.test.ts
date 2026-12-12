@@ -49,6 +49,11 @@ test("apple-v2-chat: bubbles, avatar, column, stamp, tags, steps, ask rows, answ
 		// Negative controls: an open ask never reads as answered, and "Nothing needs you" never shows beside one.
 		assert.deepEqual(shot.chat.asks, ASKS.map((q, i) => `${q} | ${open ? "Waiting for you" : ["Keep 4", "Drop it"][i]}`), `${name(shot)}: one row per ask`);
 		assert.deepEqual([shot.chat.waiting, shot.chat.clear], open ? ["rgb(255, 159, 10)", null] : [null, "Nothing needs you"], `${name(shot)}: amber only while waiting`);
-		assert.deepEqual(shot.chat.answered, open ? [] : ["Answered 08:12 Keep 4", "Answered 08:12 Drop it"], `${name(shot)}: answered pills`);
+		assert.deepEqual(shot.chat.answered, open ? [] : ["Answered 08:12 Keep 4 Drop it"], `${name(shot)}: answers clicked together share one row`);
+		// X10: the asks between a reply's paragraphs never re-head it; only the reply after your answers does.
+		assert.deepEqual(shot.chat.pill_lines, open ? [] : [1, 1], `${name(shot)}: each answer pill is one line`);
+		assert.equal(shot.chat.heads, open ? 1 : 2, `${name(shot)}: Operator reply headers`);
+		assert.deepEqual((shot as unknown as { days: string[] }).days.map((d) => d.replace(/\d\d:\d\d$/, "HH:MM")), ["Thu, Oct 15 HH:MM"], `${name(shot)}: day pill with its time (X14)`);
+		assert.deepEqual(shot.chat.projects, name(shot).includes("-phone-") ? [] : ["picp", "snipeclub-auto-bot"], `${name(shot)}: each ask names its project on desktop`);
 	}
 });
