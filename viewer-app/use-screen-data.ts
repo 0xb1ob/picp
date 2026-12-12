@@ -9,6 +9,8 @@ const live = new Map<string, {resource: Resource; refs: number; visibility: () =
 const kept = new Map<string, unknown>();
 /** Kept snapshots per page: the screens a session moves between, not every job page ever opened. */
 export const KEEP = 12;
+// shortcut: after a 401 nothing is kept until the page reloads; lift it on a later 200 if re-auth without reload matters.
+let revoked = false;
 const CONNECTING: Snapshot<never> = {data:null,status:"connecting",error:null};
 
 function acquire(key: string, url: string, streamUrl: string): {resource: Resource; release(): void} {
@@ -18,8 +20,8 @@ function acquire(key: string, url: string, streamUrl: string): {resource: Resour
   // The quick tunnel's listener renders <meta name="cp-refresh" content="poll"> (src/viewer/app-page.ts); local and named keep SSE.
   const poll = document.querySelector('meta[name="cp-refresh"]')?.getAttribute("content") === "poll";
   const resource = createResource<unknown>(url,streamUrl,{fetch: (u,i) => fetch(u,i), stream: poll ? pollStream : liveStreamFor},seed);
-  // A remote 401 is a revoked device: no kept snapshot may outlive it.
-  resource.subscribe(state => { if (state.code === 401) kept.clear(); });
+  // A remote 401 is a revoked device: no kept snapshot may outlive it, nor may a live reader keep its data later.
+  resource.subscribe(state => { if (state.code === 401) { revoked = true; kept.clear(); } });
   const visibility = () => resource.setVisible(!document.hidden);
   entry = {resource, refs:0, visibility};
   live.set(key,entry);
@@ -30,7 +32,7 @@ function acquire(key: string, url: string, streamUrl: string): {resource: Resour
   if (--held.refs > 0) return;
   live.delete(key); document.removeEventListener("visibilitychange",held.visibility);
   const data = held.resource.snapshot().data; held.resource.dispose();
-  if (data === null) return;
+  if (data === null || revoked) return;
   kept.set(key,data);
   if (kept.size > KEEP) kept.delete(kept.keys().next().value!);
  }};

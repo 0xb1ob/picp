@@ -1197,7 +1197,37 @@ test("P17-devices-remote: over the tunnel Full control lists and revokes but nev
 	assert.deepEqual(asView.$$(`${devicesSection} button`).map((b) => b.textContent), [], "no write buttons");
 });
 
-test("P17-device-notices: a pairing raises a notice above every screen; dismissed stays so; past three it folds; unreadable says so", { timeout: 180_000 }, async (t) => {
+test("perf P1 kept snapshots: after a revoked device's 401 no route redraws its data, even a reader live at the 401", { timeout: 180_000 }, async (t) => {
+	const d = await tunnelled(t);
+	const cookie = await d.pair("Phone", "view");
+	const tab = await openTab(t, d.remote, "#board", new Map(), undefined, { cookie });
+	await tab.find(".board-columns");
+	tab.go("#jobs");
+	const read = (path: string) => () => tab.requests.some((r) => r.path === path && r.status === 200 && r.read);
+	await until(() => read("/api/jobs")() && read("/api/overview")(), Boolean, "Jobs and its overview read");
+	// Real replies, some delayed: /api/overview hangs so its live reader still holds data when /api/jobs gets the 401.
+	const real = tab.globals.fetch as typeof fetch, held: string[] = [];
+	let open!: () => void;
+	const gate = new Promise<void>((done) => (open = done));
+	tab.globals.fetch = async (input: string, init?: RequestInit) => {
+		if (/^\/api\/(overview|board)$/.test(String(input))) { held.push(String(input)); await gate; }
+		return real(input, init);
+	};
+	const token = String((await d.get("/api/devices")).body.token);
+	assert.equal((await d.get("/api/devices/revoke", post(d.origin, token, { id: cookie.split("=")[1]!.split(".")[0] }))).status, 200);
+	await until(() => tab.requests.some((r) => r.path === "/api/jobs" && r.status === 401), Boolean, "the revoked device's 401");
+	await new Promise((done) => setTimeout(done, 50));
+	const overviews = () => held.filter((p) => p === "/api/overview").length, before = overviews();
+	tab.go("#more");
+	await until(overviews, (n) => n > before, "More's overview read");
+	assert.deepEqual([tab.$(".more"), /Loading/.test(tab.text())], [null, true], "the overview reader live at the 401 kept nothing");
+	tab.go("#board");
+	await until(() => held.includes("/api/board"), Boolean, "Board's read");
+	assert.deepEqual([tab.$(".board-columns"), /Loading/.test(tab.text())], [null, true], "the Board kept before the 401 is gone");
+	open();
+});
+
+test("P17-device-notices:a pairing raises a notice above every screen; dismissed stays so; past three it folds; unreadable says so", { timeout: 180_000 }, async (t) => {
 	const d = await tunnelled(t);
 	let tab = await d.open("#reports");
 	await tab.find(".shell-main");
