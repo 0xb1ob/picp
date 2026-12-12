@@ -448,8 +448,9 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
   centred name over an 11.5 px line (the operator's `Idle · 36% context`; a worker's `● Running · 14 min · picp`), then a
   blue ⊙ (with the attention dot), or a worker's ⓘ About; no avatar, live dot or model. ⊙ opens the **Session menu**
   as a bottom sheet (below), whose Conversations and Context rows open those drawers. Escape or a tap outside
-  closes it, Escape returns focus to ⊙. The composer is one row — attach, the 46 px auto-growing 16 px field, ⋯ steer/abort while busy, round
-  send, all 44 px; its own `#` picker and Options are desktop-only. Only the transcript scrolls; the shell follows
+  closes it, Escape returns focus to ⊙. The composer is design 13's row — a 40 px + circle, then a 40 px pill of the auto-growing 16 px field, ⋯ steer/abort
+  while busy and the 30 px round send, all 44 px targets; the + shows attach, `@ job` and `/ command` in the pill, and
+  Options is desktop-only. From 900 px it is design 07's one 46 px pill (+, the field, the `@ job`/`/ command` hints, send). Only the transcript scrolls; the shell follows
   `visualViewport` so the composer sits above the on-screen
   keyboard, and a reader scrolled up keeps their place while a new message raises **Jump to latest**. Measured in
   headless Chrome (`tests/fixtures/sessions-chat-v2-browser.ts --stage pr5` fails on a page scroll, a target under
@@ -729,7 +730,7 @@ light-preference and dark-preference captures and `manifest.json`; `pr1` adds an
 notice opened alone, tools shown, and a done job's Transcript tab reached through the card's link. From `pr2` on, an
 open card fails the run if a `cp_integrate` or `fetch_content` name is clipped, or if its summaries start at more than
 one x. `pr3` adds Chats with an empty Fleet. `pr4` adds an open ask (one bubble and no option chips in the chat,
-history, offline). `m3-shell` fails unless Chat is one 260 px column at 1440 (Context open) and 900 px, the phone layout at 899 and 390 px, More and Stats keep the 260 px rail, and a Stats select computes the body's family. `m3-fidelity-transcript` (1440×1000 and 390×844, a run closed and open) fails unless a reply computes transparent with no radius or padding, the own bubble `#0a84ff`/`#ffffff` at a 19 px radius, an open run a transparent 2 px rail with 28 px rows, and the queued, failed and open-ask boxes keep their surface and borders. `m3-fidelity-surfaces` fails unless a real click on a reply's "Open job transcript →" keeps `.sessions` and the hash and opens `.job-detail-embedded` on Transcript (a 521 px pane at 1440, full screen at 390), the desktop Jobs drawer is 860 px of `rgb(40, 40, 43)`, the phone Jobs and Context sheets start at y96, and the Conversations drawer is 317 px. `m3-fidelity-composer` (1440×1000 and 390×844) fails unless the composer box spans the transcript column's content edges (656 px with 14/12/10/16 padding at 1440), the reply avatar is 22 px with text 34 px in at 1440 (none on a phone, text full width), the `/` menu starts at the box's edge on `rgb(49, 49, 53)` with 6 px padding (534 px at 1440), and the open-ask card computes `rgb(40, 40, 43)`. `m3-jobs` adds the operator chat's Jobs drawer (Ctrl/Cmd+J, desktop and the phone sheet) and a
+history, offline). `m3-shell` fails unless Chat is one 260 px column at 1440 (Context open) and 900 px, the phone layout at 899 and 390 px, More and Stats keep the 260 px rail, and a Stats select computes the body's family. `m3-fidelity-transcript` (1440×1000 and 390×844, a run closed and open) fails unless a reply computes transparent with no radius or padding, the own bubble `#0a84ff`/`#ffffff` at a 19 px radius, an open run a transparent 2 px rail with 28 px rows, and the queued, failed and open-ask boxes keep their surface and borders. `m3-fidelity-surfaces` fails unless a real click on a reply's "Open job transcript →" keeps `.sessions` and the hash and opens `.job-detail-embedded` on Transcript (a 521 px pane at 1440, full screen at 390), the desktop Jobs drawer is 860 px of `rgb(40, 40, 43)`, the phone Jobs and Context sheets start at y96, and the Conversations drawer is 317 px. `m3-fidelity-composer` (1440×1000 and 390×844) fails unless the composer box spans the transcript column's content edges (656 px, the 46 px pill's 6/7/6/10 padding at 1440), the reply avatar is 22 px with text 34 px in at 1440 (none on a phone, text full width), the `/` menu starts at the box's edge on `rgb(49, 49, 53)` with 6 px padding (534 px at 1440), and the open-ask card computes `rgb(40, 40, 43)`. `m3-jobs` adds the operator chat's Jobs drawer (Ctrl/Cmd+J, desktop and the phone sheet) and a
 picked job beside the chat at 1440 px, over it at 900 px and full screen at 390 px, failing on sideways scroll.
 `apple-v2-tokens` captures the chat at 1440×900 and 390×844, dark and light, and records the body's computed background,
 text and font and the own bubble's colors; `tests/e2e/viewer-apple-v2-tokens.test.ts` runs it locally (skipped on CI and
@@ -788,15 +789,20 @@ recorded. `m3-context` captures both surfaces at 1440, 900, 899 and 390 px.
 
 **Question dock (Apple v2 screens 00, 08, 09, 14, 19; cp-design-pr4-dock-nkl2).** The operator chat's open asks sit
 in `QuestionDock.tsx` between the transcript and the composer, one at a time: "Question i of N" in amber with the
-project and time, ‹ › to page and a minimize to the one-line strip ("N questions", the question, Answer). The question
-clamps to three lines past 180 characters behind Show more; Show context lists the recorded context one bullet a line
-("Context not recorded" otherwise). Options are radios in two columns, the recommendation picked and marked Suggested;
+project and time, ‹ › to page and a minimize to the one-line strip ("N questions", the question, Answer). The asked
+sentence is the title and the rest of the question a muted description clamped to two lines (an ask has no separate
+description field); Show more unclamps it and stacks the options one per row with full descriptions, and Show context
+lists the recorded context in an inset box ("Context not recorded" otherwise). Option descriptions clamp to three lines
+behind a blue More. Options are radios in two columns, the recommendation picked and marked Suggested;
 1–9 pick and Enter on an option answers, but only for keys inside the dock (the composer and the modal never pick).
 `Answer "<label>"` sends `{kind:"answer", ask_id, label}` through `useAnswering`, so one answer is in flight and a
 failure re-enables; "Or type your own answer" opens `OtherAnswer.tsx`. A new ask moves the count, never the question
 shown; an older session file shows the asks read-only. Below 900 px the dock is the strip and Answer opens a modal
-bottom sheet 58 px from the top (Close, "Question i of N", Next; stacked options, the field and a 50 px Answer, "Up
-next" under it); Escape and the backdrop close it and focus returns to the strip. `--stage apple-v2-dock` fails unless
+bottom sheet 58 px from the top (Close, "Question i of N", Next; the description, stacked options, the field and a 50 px
+Answer, "Up next" on one ellipsized line under it). A long ask pins Answer to the sheet's foot with "or type your own
+answer in the chat". The sheet itself takes focus, so Close shows no ring; Escape and the backdrop close it and focus
+returns to the strip. Minimize and expand hand keyboard focus to their twin, so focus never falls to the page and no
+ring lands on the strip's "?"; a mouse click moves none. The collapse is remembered per session file only. `--stage apple-v2-dock` fails unless
 the 1440×900 and 390×844 captures keep the design's boxes with a long question and option, nothing off screen.
 
 **Worker About (Apple v2 screens 04, 16; cp-design-pr7-about-k278).** A worker chat's heading reads the job's phase and
