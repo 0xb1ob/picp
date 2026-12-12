@@ -636,8 +636,10 @@ span the whole row, with `overflow-wrap: anywhere`.
 (`src/viewer/view-sources.ts`: one 1 s stat pass per state dir while a stream is open). The first change frame goes
 out at once; later ones within 6 s of the last frame (`REFRESH_WINDOW_MS` in `src/viewer/refresh-stream.ts`,
 `CP_VIEWER_REFRESH_WINDOW_MS` overrides it; the test suite sets 0) merge into one trailing frame, so live workers
-reach an idle tab about 10 times a minute. For 10 s after any dashboard write every change goes out at once, so the
-screen that acted sees its outcome without the window. Every view also changes on a
+reach an idle tab about 10 times a minute. Each page sends a random id as `?client=` on its stream and `x-cp-client`
+on its control writes. For 10 s after an accepted (2xx) write, that page's streams send every change at once, and any
+frame they hold goes out at once. Other pages, refused requests and push calls keep the window. A stream also skips
+it for 10 s after each `reply` frame it sends, so the transcript entry that ends a turn follows the live reply at once. Every view also changes on a
 30 s clock bucket, so server clocks move and a missed source is at most 30 s stale; an unknown top-level state entry
 changes every view. At idle only a `: hb` comment flows, every 25 s. There are no replay IDs. Backpressure merges
 changes into one frame on drain; close/error clear the timers once. Unknown views fail closed. The old `?id=`

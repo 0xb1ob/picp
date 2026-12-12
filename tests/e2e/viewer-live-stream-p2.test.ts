@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { LAYOUT } from "../../src/contracts.ts";
 import { write } from "../harness/conversations.ts";
 import { seedBench } from "../harness/dashboard-bench.ts";
-import { dashboard, openTab, operatorSession, type Tab, until } from "../harness/dashboard.ts";
+import { browserShims, dashboard, openTab, operatorSession, type Tab, until } from "../harness/dashboard.ts";
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const swap = (path: string, value: unknown) => { writeFileSync(`${path}.tmp`, JSON.stringify(value)); renameSync(`${path}.tmp`, path); };
@@ -86,6 +86,28 @@ test("P2b-write-scope: only an accepted write lifts the window, and only for the
 	assert.equal(b.length, 3, "the other page is still in its window");
 	await until(() => b.length, (n) => n === 4, "the other page's trailing frame", WINDOW + 5_000);
 	assert.ok(b[3]!.at - b[2]!.at >= WINDOW - 1_000, `the other page waited out the window: ${Math.round(b[3]!.at - b[2]!.at)} ms`);
+});
+
+test("P2b-page-write: a page's composer send names the same client id as its stream, so its write lifts its own window", { timeout: 120_000 }, async (t) => {
+	// The server half is P2b-write-scope; this pins the page half (viewer-app/live-stream.ts CLIENT_HEADER).
+	const at = new Date().toISOString(), chat = (home: string) => join(home, "pi-sessions", "chat.jsonl");
+	const d = await dashboard(t, { seed: (stateDir, home) => {
+		write(chat(home), `${JSON.stringify({ type: "message", timestamp: at, message: { role: "assistant", content: [{ type: "text", text: "REPLY-CARD" }] } })}\n`);
+		write(join(stateDir, "sessions", "operator-sessions.jsonl"), `${JSON.stringify({ at, session_file: chat(home) })}\n`);
+	} });
+	await operatorSession(t, d.stateDir);
+	const tab = await openTab(t, d.port, "#sessions?view=you&transcript=1", new Map(), undefined, {}, true, { liveStream: true });
+	browserShims(t, tab);
+	await tab.waitText(/REPLY-CARD/);
+	const field = await tab.find(".operator-composer textarea");
+	Object.defineProperty(field, "selectionStart", { configurable: true, writable: true, value: 9 });
+	tab.type(field, "P2B-PAGE!");
+	tab.click(await tab.find(".operator-composer-send", (b) => !b.hasAttribute("disabled")));
+	const post = await until(() => tab.requests.find((r) => r.method === "POST" && r.path === "/api/operator/message"), Boolean, "the composer's send");
+	assert.ok(post!.status >= 200 && post!.status < 300, `the send is accepted: ${post!.status}`);
+	const client = new URL(tab.streams.at(-1)!.path, "http://x").searchParams.get("client");
+	assert.match(String(client), /^[0-9a-f]{24}$/, "the stream names the page");
+	assert.equal(post!.headers["x-cp-client"], client, "the write names the same page");
 });
 
 test("P2a-stream-opens: the bench's route loop on a real stream opens it at most 4 times, then never again", { timeout: 180_000 }, async (t) => {
