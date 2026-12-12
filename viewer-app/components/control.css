@@ -63,8 +63,8 @@
 .operator-composer-box textarea:focus-visible { outline: none; }
 .operator-composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .operator-composer-send, .operator-composer-more > summary { width: 42px; height: 42px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%; }
-.operator-composer-send { padding: 0; background: var(--blue); color: var(--on-accent); border: 0; }
-.operator-composer-send:disabled { background: var(--fill2); color: var(--dim); }
+.operator-composer-send { padding: 0; background-color: var(--blue); color: var(--on-accent); border: 0; }
+.operator-composer-send:disabled { background-color: var(--fill2); color: var(--dim); }
 .operator-composer-send svg { width: 16px; height: 16px; stroke-width: 2.2; }
 .operator-composer-more { position: relative; flex-shrink: 0; }
 .operator-composer-more > summary { list-style: none; cursor: pointer; color: var(--muted); }
