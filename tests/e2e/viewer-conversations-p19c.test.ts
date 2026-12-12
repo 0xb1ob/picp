@@ -756,7 +756,7 @@ test("P19-activity-default: tool steps and every bridge row hide behind a rememb
 	let tab = await openTab(t, d.port, OPERATOR, new Map());
 	const toggle = () => tab.$(".session-activity-toggle")!;
 	await tab.find(".session-activity-toggle");
-	assert.deepEqual([toggle().textContent, toggle().getAttribute("aria-pressed")], ["Show wake-ups4", "false"], "the wake, the escalation and two calls are counted");
+	assert.deepEqual([toggle().textContent, toggle().getAttribute("aria-pressed")], ["Show wake-ups1", "false"], "only the wake is counted; the escalation and two calls hide uncounted");
 	assert.deepEqual([tab.$$(".session-steps").length, verbs(tab)], [0, []], "no steps pill and no bridge row: the escalation row is Activity too");
 	for (const text of ["MESSAGE-ONE", "MESSAGE-TWO"]) assert.match(tab.text(), new RegExp(text));
 	tab.click(toggle());
