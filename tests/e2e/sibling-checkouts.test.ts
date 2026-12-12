@@ -423,8 +423,8 @@ test("SIB-7: a linked, hard-linked or FIFO pending note is discarded by cp_send 
 		]),
 	]);
 	for (const end of ends) assert.notEqual(end.isError, true, JSON.stringify(end));
-	await waitFor(() => b.provider.requests("sib7-worker").length, (count) => count >= 4, { timeoutMs: 60_000, what: "the request after each cp_send" });
-	const bodies = b.provider.requests("sib7-worker").map((request) => JSON.stringify(request.body));
+	const bodies = await waitFor(() => b.provider.requests("sib7-worker").map((request) => JSON.stringify(request.body)),
+		(all) => [0, 1, 2].every((i) => all.some((body) => body.includes(`continue-${i}`))), { timeoutMs: 60_000, what: "every send was delivered" });
 	for (const i of [0, 1, 2]) assert.ok(bodies.some((body) => body.includes(`continue-${i}`)), `send ${i} was delivered`);
 	assert.ok(!bodies.some((body) => body.includes("LINKED-NOTE-SENTINEL")), "no planted note's target reached the model");
 	assert.ok(gone(note) && gone(`${note}.claimed`), "every planted note was discarded");
