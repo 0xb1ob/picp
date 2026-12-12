@@ -1,0 +1,1 @@
+- Operator chat: a fleet wake's turn is a quiet pulsing `Woken` dot on the header and desktop sidebar plus its streaming reply instead of a working block, and every cp-bridge relay row (an unparsed one too) hides with its NO-NEWS and tool rows behind the `Show wake-ups` menu toggle (a `N wake-ups hidden · Show` line on phones); human-facing replies and asks stay.

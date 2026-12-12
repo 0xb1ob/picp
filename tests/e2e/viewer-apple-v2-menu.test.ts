@@ -18,7 +18,7 @@ type Armed = { inside: boolean; row: boolean; ellipsis: boolean };
 type Menu = { panel: number[]; versions: number[] | null; rows: string[]; right: string[]; dot: number; acts: string[]; card: string[]; list: string[]; outside: number;
 	title: string | null; back: number; card_h: number; armed: Armed | null };
 type Shot = { file: string; overflow: number; menu: Menu };
-const ROWS = ["Transcript", "Tool calls", "Activity", "Refresh now", "Copy link to this view", "Notifications", "Versions", "Restart session", "Restart clean"];
+const ROWS = ["Transcript", "Tool calls", "Show wake-ups", "Refresh now", "Copy link to this view", "Notifications", "Versions", "Restart session", "Restart clean"];
 const ACTS = ["This page is out of date", "The Operator session is on an older version"];
 const FILE = `native-operator-${"1797000000000-".repeat(4)}session.jsonl`;
 

@@ -22,7 +22,7 @@ import { overview } from "../../src/viewer/overview-view.ts";
 const STAGES = ["pr1", "pr2", "pr3", "pr4", "pr5", "chips", "rollup", "notice", "m3-transcript", "m3-jobs", "m3-context", "m3-composer", "nav-simplify", "p3-quota", "m3-shell",
 	"m3-fidelity-transcript", "m3-fidelity-surfaces", "m3-fidelity-composer", "full-match-shell", "full-match-transcript", "full-match-jobs", "full-match-log", "full-match-status",
 	"full-match-diff", "full-match-commands", "project-sidebar", "reports-cards", "settings-cli", "settings-models", "working-line",
-	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-dock-min", "apple-v2-shell", "apple-v2-working", "apple-v2-phone-list", "apple-v2-more", "apple-v2-jobs", "apple-v2-worker", "apple-v2-menu", "apple-v2-system-rows"];
+	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-dock-min", "apple-v2-shell", "apple-v2-working", "apple-v2-phone-list", "apple-v2-more", "apple-v2-jobs", "apple-v2-worker", "apple-v2-menu", "apple-v2-system-rows", "apple-v2-wake"];
 const { values: args } = parseArgs({ options: { stage: { type: "string" }, chrome: { type: "string", default: "/usr/bin/google-chrome" }, out: { type: "string" } } });
 if (!args.stage || !STAGES.includes(args.stage)) throw new Error(`--stage must be one of ${STAGES.join(", ")} (later stages land with their PRs)`);
 if (!args.out) throw new Error("--out <dir> is required");
@@ -53,6 +53,8 @@ const DM = args.stage === "apple-v2-dock-min";
 const AM = args.stage === "apple-v2-menu";
 /** Apple v2 working block (design screens 11, 12, 22): a busy turn after your message, three steps, a running tool. */
 const AW = args.stage === "apple-v2-working";
+/** A fleet wake's busy turn (cp-hide-wakeups): the relay at the turn's start, one step, a long human-facing reply streaming. */
+const WAKE = args.stage === "apple-v2-wake";
 /**
  * Apple v2 phone Sessions list (design screen 15): two open asks, two projects, an idle parent, four running
  * workers and one exited (`failed`) worker the Fleet leaves out.
@@ -167,7 +169,7 @@ const appleChat = (open: boolean) => {
 	];
 	sessions.open_asks = open ? asks : [];
 };
-if (AC || AW) {
+if (AC || AW || WAKE) {
 	appleChat(false);
 	sessions.operator_context = { tokens: 72_000, window: 1_000_000, percent: 7.2, compact_at: 200_000, level: "ok", reason: null, model: "anthropic/claude-opus-5-5", last_compact_at: null, thinking: null } as SessionsResponse["operator_context"];
 	sessions.operator_driver = "claude";
@@ -306,6 +308,13 @@ if (AW) {
 		tool("w4", at(20), "cp_parent", "Arguments\n{}\n\nResult\nok", "reload config · ok"));
 	Object.assign(control, { busy: true, pending: false, sends: [], activity: { tool: "cp_parent", action: "dispatch cp-review-ku4s · waiting for the worker to start", since: at(8) },
 		reply: { text: "On it.\n\nStarting the queued self-review `cp-review-ku4s`", since: at(12) }, turn_since: at(41) });
+}
+if (WAKE) {
+	const at = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+	sessions.entries.push({ ...say("k1", at(9), "cp-bridge", "CI failed on cp-wake-ku4s\nRELAY BODY"), kind: "system", tag: "bridge", bridge: { kind: "wake", job: "cp-wake-ku4s", id: null, receipt: "owner_observed" } },
+		tool("k2", at(6), "bash", "Arguments\n{}\n\nResult\nok", "git status"));
+	Object.assign(control, { busy: true, pending: false, sends: [], activity: { tool: "bash", action: "git log", since: at(3) }, turn_since: at(9),
+		reply: { text: `[picp] cp-wake-ku4s CI failed on the ${"very-long-unbroken-check-name-".repeat(4)}suite; rerunning it before asking you anything`, since: at(2) } });
 }
 if (args.stage === "working-line") control.activity = { tool: "cp_parent", action: "send", since: new Date(Date.now() - 9_000).toISOString() };
 /** A done job for the card's "Open job transcript →"; shaped as in tests/viewer-job-detail-render-retained.test.ts. */
@@ -676,7 +685,7 @@ try {
 	};
 	// cp-b60y D: these shots show steps pills and wake rows, so every capture starts with the Activity toggle on;
 	// the menu stage starts it off, as design screens 03 and 20 show no pressed row.
-	const SEED = AM ? "localStorage.clear()" : `localStorage.clear(); localStorage.setItem("cp-sessions-activity", "1")`;
+	const SEED = AM || WAKE ? "localStorage.clear()" : `localStorage.clear(); localStorage.setItem("cp-sessions-activity", "1")`;
 	await cdp("Page.navigate", { url: `${origin}/favicon.ico` }); // any same-origin page; the app itself would fetch routes
 	await until("storage seed", `document.readyState === "complete"`);
 	await evaluate(SEED);
@@ -684,7 +693,7 @@ try {
 	const loaded = ".session-entries .session-pending";
 	const stage = args.stage!;
 	const SC = stage === "settings-cli";
-	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || DM || AS || AW || PL || MORE || AJ || WK || AM || SR ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
+	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || DM || AS || AW || WAKE || PL || MORE || AJ || WK || AM || SR ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 		for (const theme of ["dark", "light"] as const) {
 			// Scroll only the transcript to the rollup: the card's head sits above the bottom-pinned view.
 			const toRollup: Step = [`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-rollup").getBoundingClientRect().top - t.getBoundingClientRect().top - 48; })()`, "true"];
@@ -700,7 +709,7 @@ try {
 		await capture("pr1-jobs-light-control-1440x1000", "#jobs", 1440, 1000, "light", ".shell");
 		const leak = shots.at(-1) as { background: string };
 		if (leak.background !== WIN.light) throw new Error(`Jobs ignored the light scheme (${leak.background})`);
-	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !DM && !AS && !AW && !PL && !MORE && !AJ && !WK && !AM && !SR) {
+	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !DM && !AS && !AW && !WAKE && !PL && !MORE && !AJ && !WK && !AM && !SR) {
 		const wakeRun = ".session-steps:has(.session-bridge)";
 		const notice = `document.querySelector("${wakeRun} .session-notice-line").click()`, pill = `document.querySelector("${wakeRun} > .session-tools").click()`;
 		// Scroll only the transcript: scrollIntoView would also pan the phone's visual viewport.
@@ -1528,6 +1537,23 @@ try {
 			Object.assign(shots.at(-1)!, { working: await evaluate(look) });
 		}
 		if (posts.length) throw new Error(`apple-v2-working sent ${posts.join(", ")}: the block only reads`);
+	}
+	if (WAKE) {
+		// Opacity sampled three times, 300 ms apart: a running pulse varies, a reduced-motion dot holds.
+		const look = `(async () => { const q = s => document.querySelector(s), dot = [...document.querySelectorAll(".session-dot-woken")].find(e => e.getClientRects().length);
+			const opacity = []; for (let i = 0; i < 3; i++) { if (i) await new Promise(r => setTimeout(r, 300)); opacity.push(getComputedStyle(dot).opacity); } const reply = q(".session-live-reply");
+			return { animation: getComputedStyle(dot).animationName, opacity, dot: Math.round(dot.getBoundingClientRect().width),
+				state: innerWidth < 900 ? q(".session-bar-state")?.textContent ?? null : q(".session-heading-state > span:not(.session-dot)")?.textContent ?? null,
+				label: !!q(".session-working-label"), steps: !!q(".session-working-steps"), relay: document.body.innerText.includes("RELAY BODY"),
+				reply: reply?.textContent ?? null, reply_inside: !!reply && reply.getBoundingClientRect().right <= innerWidth,
+				hint: (h => h?.getClientRects().length ? h.textContent + " " + Math.round(h.getBoundingClientRect().height) + "px" : null)(q(".session-wake-hint")),
+				nav: [...document.querySelectorAll(".shell-nav-operator small")].find(e => e.getClientRects().length)?.textContent ?? null }; })()`;
+		const reduce: Step = [{ cdp: "Emulation.setEmulatedMedia", params: { features: [{ name: "prefers-color-scheme", value: "dark" }, { name: "prefers-reduced-motion", value: "reduce" }] } }, "true"];
+		for (const [name, width, height, reduced] of [["desktop", 1440, 900, false], ["phone", 390, 844, false], ["reduced-desktop", 1440, 900, true], ["reduced-phone", 390, 844, true]] as const) {
+			await capture(`apple-v2-wake-${name}-dark-${width}x${height}`, transcript, width, height, "dark", ".session-dot-woken", "bottom", reduced ? [reduce] : []);
+			Object.assign(shots.at(-1)!, { wake: await evaluate(look) });
+		}
+		if (posts.length) throw new Error(`apple-v2-wake sent ${posts.join(", ")}: the chat only reads`);
 	}
 	if (SR) {
 		const look = `(() => { const rows = [...document.querySelectorAll(".session-event")], line = getComputedStyle(rows[0].querySelector(".session-event-line"));
