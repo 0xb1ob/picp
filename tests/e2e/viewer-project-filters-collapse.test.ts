@@ -60,7 +60,7 @@ test("project-filters-collapse: >5 projects start collapsed; header names the fi
 	tab.click(head);
 	await until(() => state(tab).expanded, (v) => v === "true", "the header expands the list");
 	assert.deepEqual([state(tab).hidden, storage.get(KEY)], [false, "0"], "the list shows and the open state is remembered");
-	assert.deepEqual([head.textContent, state(tab).label], ["▾Projects", undefined],
+	assert.deepEqual([head.textContent, state(tab).label, !!head.querySelector(".shell-group-chevron")], ["Projects", undefined, true],
 		"Apple v2 .sec: open on All, the header is just Projects");
 
 	pick(tab, "eth2-oracle");

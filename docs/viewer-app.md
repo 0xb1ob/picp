@@ -913,8 +913,9 @@ re-enables the dock and the modal reopens with the text. The stage's
 **Full match shell (Design full match S1, Apple v2 `.sb`).** Every desktop page shares one 260 px sidebar
 (`ShellContext.rail`: `head`, `nav`, `status`): the 30 px Search field (⌘K, no brand), the Operator row and the 30 px
 Overview/Decisions/Jobs/More rows, then (off Chat) the Projects and Fleet group headers — Fleet expands to the in-flight
-jobs from `/api/overview`, read only on expand — and the status foot. Chat's column puts the Chats (project rows, Fleet)
-below that head and the status foot at the end; it has no
+jobs from `/api/overview`, read only on expand — and the status foot. Chat and worker routes put the same Projects and
+Fleet groups below that head (design `.ni` project rows, `.fi` fleet rows titled from `/api/jobs`; a worker's Projects
+start folded) and the status foot at the end; the phone drawer keeps the Chats list. It has no
 icon nav at the foot (cp-unify-sidebar). The phone's Conversations drawer (`ShellContext.drawer`: `head`, `nav`) keeps
 the brand with a search icon on top (design `.cvh`) and Chat/Jobs/More as icons at its foot (design `.inav`), each link
 keeping its href, label (visually hidden, also its title) and the awaiting count on Chat.
@@ -922,9 +923,9 @@ Context sits alone at the end of the Full transcript heading's one 48 px row (it
 Project rows with cp-2tf2), and Context is an icon toggle with the ask count. On a phone the heading is hidden (design screen 13 has no live strip, cp-v2-headers-9esy); Context is a row of the ⊙
 sheet. The phone composer is one rounded card (frames 6 and
 10): the field on its full-width top row, attach, / and ⋯ below with send at the row's end, 10 px sides inside the
-transcript's 14 px. The current operator chat opens its inspector by default from
-900 px (docked from 1280 px, over the chat's edge between); the user's close holds until they leave the chat or reload,
-a historical file and a phone never open it on load, and a session change still drops the job and sheet state.
+transcript's 14 px. The inspector starts closed on every route (Apple v2 X1) and opens only from its 32x30 header
+toggle from 900 px (docked from 1280 px, over the chat's edge between); leaving the chat or a session change closes it
+and drops the job and sheet state. The desktop header's right side is the context ring, the toggle and ⊙ (no live dot).
 `--stage full-match-shell` measures 1440, 1279, 900, 899 and 390 px plus the phone drawer; the committed captures are
 `desktop`, `phone`, `899`, `900` and `drawer` `.png` under
 `docs/tui-verification/full-match-shell/`.

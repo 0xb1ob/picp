@@ -11,7 +11,7 @@ import { recordModelWindows } from "../../src/model-windows.ts";
 import { SCAN_BYTES } from "../../src/viewer/context-usage.ts";
 import { operatorSessionsFile } from "../../src/viewer/operator-sessions.ts";
 import { type Context, type Json, viewer, write } from "../harness/conversations.ts";
-
+import { browserShims } from "../harness/dashboard.ts";
 const line = (value: unknown) => `${JSON.stringify(value)}\n`;
 const reply = (usage: Record<string, number>, extra: Record<string, unknown> = {}) => line({ type: "message", timestamp: "2026-09-27T10:00:00.000Z", message: { role: "assistant", provider: "openai", model: "gpt-x", content: [], usage, ...extra } });
 const USAGE = { input: 1_000, output: 200, cacheRead: 80_000, cacheWrite: 3_000 };
@@ -97,12 +97,12 @@ test("P19-ctx-views: Sessions carries operator, parent and worker context; Jobs 
 	assert.equal((((await view("/api/jobs")).jobs as Json[]).find((j) => j.id === "cp-one")!.context as Json).tokens, 204_200);
 	assert.equal((((await view("/api/map")).nodes as Json[]).find((n) => n.id === "cp-one")!.context as Json).tokens, 204_200);
 
-	const tab = await d.open("#sessions?view=workers&id=cp-one");
-	await tab.find(".session-ctx.ctx-warn");
+	const tab = await drawer(t, d);
+	await tab.find(".workspace-sessions .session-ctx.ctx-warn");
 	const titles = tab.$$(".session-ctx").map((s) => s.getAttribute("title"));
 	assert.ok(titles.includes("204,200 tokens used · model max 272,000 (75%)") && titles.some((title) => /^136,000 tokens used · .*model max 272,000 \(50%\)$/.test(title ?? "")), `worker and parent figures: ${titles}`);
-	// Apple v2: the sidebar's Operator row carries no ctx; the operator's n/a is pinned on its heading (`you`, below).
-	assert.doesNotMatch(tab.root.innerHTML, /style=/);
+	// Apple v2 X2: the drawer's Chats rows carry the chips; the operator's n/a is also pinned on its heading (below).
+	assert.doesNotMatch(tab.$("dialog.workspace-sessions")!.innerHTML, /style=/, "the ctx chips carry no inline style");
 	const you = await d.open("#sessions?view=you");
 	const heading = await you.find(".session-heading .session-ctx");
 	assert.deepEqual([heading.className, heading.getAttribute("title"), heading.textContent], ["session-ctx ctx-unknown", "context n/a", "ctx n/a"], "the heading shows ctx n/a, never 0");
@@ -147,9 +147,9 @@ test("P19-ctx-model: the latest model_change and thinking_level_change, else the
 	assert.deepEqual([(you.operator_context as Json).model, (you.operator_context as Json).thinking], ["anthropic/claude-x", "high"], "the latest of each");
 	const parent = (you.parent as Json).context as Json;
 	assert.deepEqual([parent.model, parent.thinking], ["openai/gpt-x", null], "the parent falls back to the bridge's model");
-	// Apple v2: the Operator row is the sidebar's nav row; its sub-line is the operator's model.
-	const models = async (hash: string) => { const tab = await d.open(hash); await tab.find(".session-model"); return tab.$$(".session-model, .shell-nav-operator small").map((s) => s.textContent ?? ""); };
-	const first = await models("#sessions?view=you");
+	// The drawer's Operator row's sub-line is the operator's model; the parent's row carries its own.
+	const models = async () => (await drawer(t, d)).$$(".session-model").map((s) => s.textContent ?? "");
+	const first = await models();
 	assert.ok(first.includes("claude-x · high"), `operator model · thinking: ${first}`);
 	assert.ok(first.some((m) => /^gpt-x · (?:no )?recent activity$/.test(m)), `no thinking, no separator: ${first}`);
 
@@ -158,7 +158,7 @@ test("P19-ctx-model: the latest model_change and thinking_level_change, else the
 	const next = await view("/api/sessions?view=parent");
 	assert.deepEqual([((next.parent as Json).context as Json).model, ((next.parent as Json).context as Json).thinking], ["anthropic/claude-x", "high"]);
 	assert.deepEqual([(next.operator_context as Json).model, (next.operator_context as Json).thinking], [null, null]);
-	const second = await models("#sessions?view=parent");
+	const second = await models();
 	assert.ok(second.some((m) => /^claude-x · high · (?:no )?recent activity$/.test(m)), `parent model · thinking: ${second}`);
 	assert.ok(second.includes("model unknown"), `the operator's model is explicitly unknown: ${second}`);
 });
@@ -179,15 +179,15 @@ test("P19-ctx-thinking: a worker's thinking comes from its session, else its rou
 	assert.deepEqual(thinking, ["medium", "high", "minimal", undefined]);
 	assert.equal((await view("/api/sessions?view=workers&id=cp-a")).subtitle, "gpt-x · medium");
 	assert.equal((await view("/api/sessions?view=workers&id=cp-d")).subtitle, "gpt-x", "unknown thinking is omitted");
-	const tab = await d.open("#sessions?view=workers&id=cp-a");
-	await tab.find(".session-model");
+	const tab = await drawer(t, d);
+	await tab.find(".workspace-sessions .session-choice-nested .session-model");
 	const metas = tab.$$(".session-model").map((s) => s.textContent);
 	for (const meta of ["gpt-x · medium", "gpt-x · high", "gpt-x · minimal", "gpt-x"]) assert.ok(metas.includes(`${meta} · no run status`), `${meta}: ${metas}`);
 
 	write(join(at.stateDir, "fleet.json"), { jobs: [job("cp-e", {}, at.file("e", change))] });
 	assert.equal((await view("/api/sessions?view=workers&id=cp-e")).subtitle, "claude-x · high", "a model switched inside the session wins");
-	const switched = await d.open("#sessions?view=workers&id=cp-e");
-	await switched.find(".session-model");
+	const switched = await drawer(t, d);
+	await switched.find(".workspace-sessions .session-choice-nested .session-model");
 	assert.deepEqual(switched.$$(".session-model").map((s) => s.textContent).filter((m) => m?.includes("no run status")), ["claude-x · high · no run status"]);
 	assert.ok(!switched.$$("small").some((s) => /gpt-x/.test(s.textContent ?? "")), "the row and the subtitle agree");
 });
@@ -225,3 +225,12 @@ test("P19-ctx-head-cache: an appended poll keeps the long session's head; a shri
 	renameSync(join(at.sessions, "grow.next.jsonl"), file);
 	assert.equal((await ctx("cp-grow")).thinking, "low", "a replaced file (new inode) reads the head again");
 });
+
+/** Apple v2 X2: the desktop rail's rows carry no ctx or meta line; the chat's Conversations drawer keeps the Chats rows. */
+async function drawer(t: Context, d: Awaited<ReturnType<typeof viewer>>) {
+	const tab = await d.open("#sessions?view=you&transcript=1");
+	browserShims(t, tab);
+	tab.click(await tab.find(".session-bar .workspace-sessions-open"));
+	await tab.find("dialog.workspace-sessions[open] .session-model");
+	return tab;
+}
