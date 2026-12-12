@@ -98,7 +98,7 @@ test("M3-transcript-chat: the operator chat keeps its steps pill and cards in a 
 	}
 	const answers = await openTab(t, d.port, "#answers", activityOn(), undefined, {}, true);
 	await answers.find("h2", (h) => h.textContent === "Published · 0");
-	assert.deepEqual(answers.$$(".shell-sidebar-nav > a[aria-current=page] .shell-nav-label").map((a) => a.textContent), ["More"], "#answers opens Reports, under More");
+	assert.deepEqual(answers.$$(".shell-sidebar-nav > a[aria-current=page] .shell-nav-label").map((a) => a.textContent), ["Reports"], "#answers opens Reports, lit in the sidebar");
 	assert.doesNotMatch(answers.text(), /acknowledg/i);
 });
 
