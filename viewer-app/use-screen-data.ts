@@ -9,7 +9,8 @@ const live = new Map<string, {resource: Resource; refs: number; visibility: () =
 const kept = new Map<string, unknown>();
 /** Kept snapshots per page: the screens a session moves between, not every job page ever opened. */
 export const KEEP = 12;
-// shortcut: after a 401 nothing is kept until the page reloads; lift it on a later 200 if re-auth without reload matters.
+// shortcut: after a 401 nothing is kept until the page reloads;
+// lift it on a later 200 if re-auth without reload matters.
 let revoked = false;
 const CONNECTING: Snapshot<never> = {data:null,status:"connecting",error:null};
 

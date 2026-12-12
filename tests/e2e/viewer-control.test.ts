@@ -1344,7 +1344,7 @@ test("perf P1 kept snapshots: after a revoked device's 401 no route redraws its 
 	open();
 });
 
-test("P17-device-notices:a pairing raises a notice above every screen; dismissed stays so; past three it folds; unreadable says so", { timeout: 180_000 }, async (t) => {
+test("P17-device-notices: a pairing raises a notice above every screen; dismissed stays so; past three it folds; unreadable says so", { timeout: 180_000 }, async (t) => {
 	const d = await tunnelled(t);
 	let tab = await d.open("#reports");
 	await tab.find(".shell-main");
