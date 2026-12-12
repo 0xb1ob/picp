@@ -234,6 +234,11 @@
 /* A browser-local day opens with one centred stamp (design `.stamp`); undated entries never invent one. */
 .session-day { display: flex; justify-content: center; margin: 18px 0 10px; }
 .session-day > time { font-size: 11px; font-weight: 500; line-height: 14px; color: var(--dim); }
+/* A lifecycle row (compaction, compact request) is the design's `.sys`: a centred muted line, never a card. */
+.session-message.session-event { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 16px 0 4px; padding: 0; background: none; border: 0; }
+.session-event-line { display: block; max-width: 100%; margin: 0; padding: 0; background: none; border: 0; font: inherit; font-size: 11.5px; line-height: 16px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+button.session-event-line { padding: 14px 0; cursor: pointer; }
+.session-event-rest { max-width: 560px; margin: 0; font-size: 12px; line-height: 18px; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
 /* Pending sends stay after the newest transcript entry, sharing the own bubble's responsive widths. */
 .session-pending > .session-body { background: var(--surface); border: 1px dashed var(--muted); color: var(--subtle); gap: 6px; }
 .session-pending-badge { align-self: flex-start; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; color: var(--muted); }
@@ -394,6 +399,8 @@
  .session-clear { margin-left: 34px; }
  .session-message.session-system { gap: 12px; }
  .session-message.session-system > .session-time { width: 56px; }
+ .session-message.session-event { margin: 12px 0; }
+ button.session-event-line { padding: 6px 0; }
  .session-tool summary { display: grid; grid-template-columns: 56px 112px minmax(0,1fr); gap: 12px; font-size: 13px; }
  .session-tool pre { margin: 4px 0 12px 68px; padding: 12px 14px; font-size: 12px; }
  .session-message { display: grid; grid-template-columns: 56px minmax(0,1fr); gap: 12px; padding: 14px 0; border: 0; }

@@ -245,10 +245,29 @@ function BridgeNotice({entry:e,clock,chips=false}: {entry:SessionEntry;clock:Com
   </div>
  </article>;
 }
+const kTokens=(n:string)=>Intl.NumberFormat("en",{notation:"compact",maximumFractionDigits:1}).format(Number(n)).toLowerCase();
+/** The one-line summary of a lifecycle entry: compaction and compact requests in k tokens, else the first line. */
+function eventSummary(e: SessionEntry): string {
+ const compacted = e.who === "compaction" && /^Context compacted \((\d+) tokens before\)$/.exec(e.text);
+ if (compacted) return `Context compacted · ${kTokens(compacted[1]!)} before`;
+ const requested = e.who === "operator-compact-request" && /^Context is at (\d+) tokens, over the (\d+) threshold/.exec(e.text);
+ if (requested) return `Context ${kTokens(requested[1]!)} / ${kTokens(requested[2]!)}: compaction requested`;
+ return e.text.split("\n")[0]!;
+}
+/** A system lifecycle row (design `.sys`): one centred muted line with its time; a longer text opens on click. */
+function SystemEvent({entry:e}: {entry:SessionEntry}) {
+ const [open,setOpen]=useState(false);
+ const summary=eventSummary(e), detail=(summary !== e.text && e.who !== "compaction") || summary.length > 96;
+ const line=<><span>{summary}</span>{dayKey(e.at) && <> · <time dateTime={e.at}>{time(e.at)}</time></>}</>;
+ return <article class="session-message session-event" title={e.who}>
+  {detail ? <button type="button" class="session-event-line" aria-expanded={open} onClick={()=>setOpen(!open)}>{line}<span aria-hidden="true">{open ? " ▾" : " ▸"}</span></button>
+   : <p class="session-event-line">{line}</p>}
+  {open && <p class="session-event-rest"><InlineText text={e.text} links={e.links}/></p>}
+ </article>;
+}
 /**
- * A cp-bridge wake or escalation, or any other system entry (compaction, custom messages): one muted line, the rest
- * and a relay's `paths:` links behind one expander (mobile-chat-layout). An opened relay past RELAY_LINES shows its
- * head and "Show more".
+ * A cp-bridge wake or escalation not parsed as a bridge head: one muted line, the rest and a relay's `paths:` links
+ * behind one expander (mobile-chat-layout). An opened relay past RELAY_LINES shows its head and "Show more".
  */
 function Notice({entry:e,clock}: {entry:SessionEntry;clock:ComponentChild}) {
  const [open,setOpen]=useState(false);
@@ -311,7 +330,7 @@ function Entry({entry:e,first=true,you=false,chat=false}: {entry:SessionEntry;fi
  const head=e.kind === "tool" && e.text.length > TOOL_TEXT_MAX ? e.text.slice(0,TOOL_TEXT_MAX) : e.text;
  return <div class={e.failed ? "session-entry session-failed" : "session-entry"}>
   {e.kind === "tool" ? <details class="session-tool"><summary>{clock}<code title={e.name ?? undefined}>{e.name === "thinking" ? "think" : e.name}</code><span>{e.summary}</span></summary><pre><Linked text={head} links={e.links} chips={false}/></pre>{head !== e.text && <details class="session-tool-all"><summary>show all</summary><pre><Linked text={e.text.slice(TOOL_TEXT_MAX)} links={e.links} chips={false}/></pre></details>}</details> :
-   e.kind === "system" || e.tag === "bridge" ? (e.bridge ? <BridgeNotice entry={e} clock={clock}/> : <Notice entry={e} clock={clock}/>) :
+   e.kind === "system" || e.tag === "bridge" ? (e.bridge ? <BridgeNotice entry={e} clock={clock}/> : e.tag === "bridge" ? <Notice entry={e} clock={clock}/> : <SystemEvent entry={e}/>) :
    isBubble(e) ? <Bubble entry={e} first={first} you={you}/> :
    // The chat's ask cards are design `.qm` rows; the Decisions trace keeps the card below.
    chat && e.ask ? <article class="session-message session-ask-row"><div class={`session-body${e.ask.state === "open" ? " session-awaiting" : ""}`} title={e.text}>

@@ -375,6 +375,7 @@ test("P19-transcript-chat: own bubbles right, the session's left, grouped under 
 		line("14:03", { role: "assistant", content: [{ type: "text", text: "grouped reply\n\n```\nunclosed" }] }),
 		line("14:30", { role: "assistant", content: [{ type: "text", text: "after a long gap" }] }),
 		dashboardSay("14:31", "dc-20261004143100-0123abcd", "from the dashboard"),
+		{ type: "custom_message", timestamp: at("14:32"), customType: "operator-compact-request", display: true, content: "Context is at 151536 tokens, over the 150000 threshold. Write compaction instructions. Then call self_compact." },
 		{ type: "compaction", timestamp: at("14:32"), tokensBefore: 182000 },
 		...parentCall("ask-call", { action: "ask" }, "ASK").map((row) => ({ ...row, timestamp: at("14:33") })),
 	], (stateDir) => { askId = new OperatorAsks(join(stateDir, "operator", "asks.jsonl")).open({ project: "demo", question: "CARD", recommendation: "Keep", options: [{ label: "Keep", consequence: "Keep it" }] }).id; });
@@ -411,8 +412,13 @@ test("P19-transcript-chat: own bubbles right, the session's left, grouped under 
 	assert.ok([...md.querySelectorAll("p")].some((p) => p.textContent === "<script>alert(1)</script>"), "HTML stays literal text");
 	assert.equal(tab.root.querySelector("script") === null, true);
 	assert.equal(bubbles[3]!.querySelector("pre.md-code > code")?.textContent, "unclosed", "an unclosed fence runs to the end");
-	assert.equal(tab.$(".session-system")?.getAttribute("class"), "session-message session-notice session-system", "compaction is a compact system row");
-	assert.match(tab.$(".session-system")?.textContent ?? "", /Context compacted \(182000 tokens before\)/);
+	// Design `.sys`: lifecycle rows are one centred muted line with their time; the compact request opens on click.
+	const [request, compacted] = tab.$$(".session-event");
+	assert.deepEqual([compacted?.getAttribute("class"), compacted?.textContent, compacted?.querySelector("button")], ["session-message session-event", `Context compacted · 182k before · ${hm("14:32")}`, null], "compaction is a slim divider");
+	const toggle = request!.querySelector("button.session-event-line")!;
+	assert.deepEqual([toggle.textContent, toggle.getAttribute("aria-expanded"), /self_compact/.test(tab.text())], [`Context 151.5k / 150k: compaction requested · ${hm("14:32")} ▸`, "false", false], "the request collapses to one line");
+	tab.click(toggle);
+	assert.match((await tab.find(".session-event-rest")).textContent ?? "", /^Context is at 151536 tokens, over the 150000 threshold\..*self_compact\.$/, "a click opens the full prose");
 	assert.ok(tab.$("article.session-ask-row .session-ask"), "Apple v2 `.qm`: the ask is a row, not a bubble");
 	const source = bubbles[5]!.querySelector(".session-source");
 	assert.deepEqual([source?.textContent, /dashboard dc-20261004143100-0123abcd/.test(source?.getAttribute("title") ?? "")], ["From dashboard", true],
