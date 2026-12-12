@@ -278,26 +278,34 @@ test("P8e spawn cap: at the cap another job is refused naming the live worker, t
 	assert.ok(f.post.manager.get(second), "the freed slot takes the next job");
 });
 
-test("P8e send receipts: a busy worker queues a follow_up and a steer, refuses a bare prompt with pi's reason, and the steer reaches the model first", { skip: SKIP, timeout: 120_000 }, async (t) => {
+test("P8e send receipts: a busy worker queues a follow_up, two auto steers and a steer, refuses a bare prompt with pi's reason, and the steers reach the model in order after the tool batch, before the follow_up", { skip: SKIP, timeout: 120_000 }, async (t) => {
 	const f = await bench(t);
 	const jobId = await f.job("busy");
+	const answer = (text: string): ScriptStep => ({ kind: "text", text });
 	const model = f.script("busy", [{ kind: "tool_calls", calls: [{ name: "bash", args: { command: "sleep 3 && echo slept" } }] },
-		{ kind: "text", text: "first answer" }, { kind: "text", text: "second answer" }, HANG, HANG, HANG]);
+		answer("after A"), answer("after B"), answer("after steer"), answer("after follow_up"), HANG, HANG]);
 	routeNamed(f.home, [model]);
 	await f.post.dispatch({ jobId, task: "Work.", model, fetch: false });
 	await waitFor(() => readRunEvents(f.home, jobId).filter((event) => event.source === "pi" && event.type === "tool_execution_start").length,
 		(n) => n === 1, { timeoutMs: 60_000, what: "the slow bash call" });
 
 	const followed = await f.post.send({ jobId, message: "wake one", mode: "follow_up" });
+	const autoA = await f.post.send({ jobId, message: "auto steer A" });
+	const autoB = await f.post.send({ jobId, message: "auto steer B" });
 	const steered = await f.post.send({ jobId, message: "operator now", mode: "steer" });
 	const bare = await f.post.send({ jobId, message: "bare prompt while busy", mode: "prompt" });
-	assert.deepEqual([followed.receipt, steered.receipt, bare.receipt], ["queued", "queued", "failed"]);
+	assert.deepEqual([autoA.mode, autoB.mode], ["steer", "steer"], "an omitted mode steers a busy pi worker");
+	assert.deepEqual([followed.receipt, autoA.receipt, autoB.receipt, steered.receipt, bare.receipt], ["queued", "queued", "queued", "queued", "failed"]);
 	assert.match(bare.error ?? "", /streaming|behavior|reject/i, "the refusal is pi's own reason, not a lie");
 	assert.equal(f.events(jobId, "prompt_sent").at(-1)?.receipt, "failed", "the refused delivery is still on the run log");
+	assert.deepEqual(f.events(jobId, "steer_sent").map((payload) => [payload.receipt, payload.busy_before, payload.bytes]),
+		[["queued", true, 12], ["queued", true, 12], ["queued", true, 12]], "every steer is journaled as metadata");
 
-	await waitFor(() => f.prompts("busy").length, (n) => n >= 3, { timeoutMs: 60_000, what: "both queued messages to reach the model" });
+	await waitFor(() => f.prompts("busy").length, (n) => n >= 5, { timeoutMs: 60_000, what: "every queued message to reach the model" });
 	const bodies = f.provider.requests("busy").map((request) => JSON.stringify(request.body));
 	const firstWith = (text: string) => bodies.findIndex((body) => body.includes(text));
-	assert.ok(firstWith("operator now") >= 0 && firstWith("wake one") > firstWith("operator now"), "steer overtakes the earlier follow_up");
+	// pi polls steers only once the whole tool batch is done, one per request, and follow-ups only after steers run dry.
+	assert.deepEqual(["auto steer A", "auto steer B", "operator now", "wake one"].map(firstWith), [1, 2, 3, 4],
+		"A then B after the batch, then the explicit steer, all before the earlier follow_up");
 	assert.equal(firstWith("bare prompt while busy"), -1, "a refused prompt never reaches the model");
 });

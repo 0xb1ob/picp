@@ -1,0 +1,1 @@
+- `cp_send` to a busy pi worker: e2e coverage and contract text pin the default auto steer — steers land in order after the running tool batch and before earlier follow-ups, markers stay metadata-only, and steering never changes the reviewer's task or addenda.
