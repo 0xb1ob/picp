@@ -24,11 +24,12 @@ export function RestartSession({control, icon}: {control:ControlView; icon?:Comp
  const file = (status && !("error" in status) ? status.session_file : null) ?? restarting?.session_file ?? "this session";
  const failed = restarting?.state === "refused" || restarting?.state === "failed";
  const clean = confirm === "clean";
+ const armed = clean ? "Tap again to restart clean · starts a new session on the newest handoff" : `Tap again to restart · resumes ${file}`;
  return <div class="operator-restart" role="group" aria-label="Restart the operator session">
   {busy ? <button type="button" class="operator-restart-button" disabled>Restarting…</button>
    : !running ? null
    : confirm && !disabled ? [
-    <button key="go" type="button" class="operator-restart-button operator-restart-confirm" onClick={() => { setConfirm(false); control.restart?.(clean); }}>{clean ? "Tap again to restart clean · starts a new session on the newest handoff" : `Tap again to restart · resumes ${file}`}</button>,
+    <button key="go" type="button" class="operator-restart-button operator-restart-confirm" title={armed} onClick={() => { setConfirm(false); control.restart?.(clean); }}>{armed}</button>,
     <button key="cancel" type="button" class="operator-restart-cancel" onClick={() => setConfirm(false)}>Cancel</button>,
    ]
    : [

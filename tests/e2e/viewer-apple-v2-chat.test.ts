@@ -16,9 +16,13 @@ const CHROME = "/usr/bin/google-chrome";
 type Chat = Record<string, unknown>;
 type Shot = { file: string; overflow: number; chat: Chat };
 /** The design's final cascade: `.me .bb`, `.col`, `.av`, `.op`, `.stamp`, `.tag`, `.steps`, `.tb`, `.ctx`. */
-const DESKTOP = { own: "19px 9px 14px 76% 14px/20px", column: "720px 32px", avatar: "22 flex", inset: 34, bar: 54, bar_shown: true };
-/** Screen 13: the phone bubble 80% at 16/21, replies full width with no avatar; the ring stays in the ⋯ sheet. */
-const PHONE = { own: "19px 9px 14px 80% 16px/21px", column: "none 14px", avatar: "0 none", inset: 0, bar_shown: false };
+const DESKTOP = { own: "19px 9px 14px 76% 14px/20px", column: "720px 32px", avatar: "22 flex", inset: 34, bar: 54, bar_shown: true, top: null };
+/**
+ * Screen 13: the phone bubble 80% at 16/21, replies full width with no avatar; the ring stays in the ⋯ sheet. Its `.nav`
+ * is ‹ and ⊙ only around the centred `Operator` over `Idle · 36% context`, with no live strip under it (X6/X7).
+ */
+const PHONE = { own: "19px 9px 14px 80% 16px/21px", column: "none 14px", avatar: "0 none", inset: 0, bar_shown: false,
+	top: "Back to Sessions, Session menu | Idle · 36% context | 0 | no strip" };
 const BOTH = { stamp: "11px 500 rgba(0, 0, 0, 0)", tag: "18 9px", steps: 24, source: ["From dashboard"], codes: 0, corners: ["12px 12px 0px 0px", "0px 0px 12px 12px"],
 	ring: "36% context", arc: "13.6 37.7" };
 const ASKS = ["Raise the Claude CLI worker limit from 4 to 6?", "Drop the stale question job cp-qth9 that has waited since last week for an answer nobody gave it?"];
