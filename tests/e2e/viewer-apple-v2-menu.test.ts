@@ -17,11 +17,10 @@ type Shot = { file: string; overflow: number; menu: Menu };
 const ROWS = ["Transcript", "Tool calls", "Activity", "Refresh now", "Copy link to this view", "Notifications", "Versions", "Restart session", "Restart clean"];
 const ACTS = ["This page is out of date", "The Operator session is on an older version"];
 
-// Scenario: the ⊙ Session menu replaces ⋮ on Chat and its Versions panel names what needs attention
-//   Given a Chat session with a long transcript file, at 1440 px and at 390 px
-//   When ⊙ is clicked (then Versions, with a stale page and Operator session)
-//   Then the rows follow the design order and size, Versions says "2 need attention" with one card each, nothing leaves
-//   the viewport, and the menu only reads
+// Scenario: on Chat ⊙ replaces ⋮; its Versions panel names what needs attention (a stale page and Operator session)
+//   Given a Chat session with a long transcript file, at 1440 px and at 390 px   When ⊙ is clicked, then Versions
+//   Then the rows follow the design order and size, Versions says "2 need attention" with one card each, nothing
+//   leaves the viewport, and the menu only reads
 test("apple-v2-menu: the ⊙ Session menu, its Versions panel and the phone sheet match design screens 03, 10, 20 and 21",
 	{ skip: process.env.CI ? "Chrome cannot start as the CI cpci user (sandbox, crashpad); run locally: npm run test:one -- tests/e2e/viewer-apple-v2-menu.test.ts"
 		: existsSync(CHROME) ? false : `no Chrome at ${CHROME}`, timeout: 240_000 }, async (t) => {

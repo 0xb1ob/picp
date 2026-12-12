@@ -1057,8 +1057,8 @@ test("P17-composer: open asks render no decisions panel in the chat; it sends, s
 
 // Scenario: the busy operator's instant acknowledgement and steer-by-default composer (operator UX options 2 and 3)
 //   Given a busy session running `cp_parent send` whose busy_delivery is steer   When the operator chat opens
-//   Then the transcript's working block says Using cp_parent: send, Enter steers, and the ⋯ menu's Send after this turn
-//   holds a message whose bubble says what it waits behind
+//   Then the transcript's working block says Using cp_parent: send, Enter steers, and the ⋯ menu's Send after this
+//   turn holds a message whose bubble says what it waits behind
 test("P17-composer-busy: the working block names the running tool, Enter steers by default, and a held bubble says what it waits behind", { timeout: 180_000 }, async (t) => {
 	const d = await dashboard(t);
 	const transcript = join(d.home, "operator-transcript.jsonl");
@@ -1084,7 +1084,7 @@ test("P17-composer-busy: the working block names the running tool, Enter steers 
 
 // Scenario: Given a busy session running `cp_parent send`, When the operator chat opens, Then the transcript's working
 //   block (Apple v2 screen 11) shows a spinner, Working…, a ticking clock, Using cp_parent: send and "1 step so far"
-//   opening the running step; the composer and header carry no tool; between tools it keeps Working…, idle it is gone.
+//   opening the running step; the composer and header carry no tool; between tools it keeps Working…, idle gone.
 test("P17-working-line: the running tool sits in the transcript's working block, not the composer or header, and goes when idle", { timeout: 120_000 }, async (t) => {
 	const d = await dashboard(t);
 	const transcript = join(d.home, "operator-transcript.jsonl");

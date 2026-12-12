@@ -1,0 +1,1 @@
+- Dashboard (Apple v2 fidelity follow-up): the desktop sidebar is the design's final 260 px column with 30 px search and nav rows and 24 px group headers, and from 1280 px the Jobs title, summary and toolbar share one 54 px row.

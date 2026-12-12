@@ -1,5 +1,6 @@
 /**
- * Behavior 18 (P18c): Job detail, Jobs, Board, Map and the shell's header and ⋮ menu as served by `bin/cp-view` and run
+ * Behavior 18 (P18c): Job detail, Jobs, Board, Map and the shell's header and ⋮ menu as served by `bin/cp-view`
+ * and run
  * in a linkedom tab: DOM, text and the served stylesheet's rules, never pixels or measured layout.
  */
 import assert from "node:assert/strict";
@@ -167,7 +168,8 @@ test("P18-job-detail-ui: Job detail's hero, facts, tabs, timeline, asks, failure
 	assert.ok(held.$(".job-summary-more") === null, "more shows only on a measured overflow");
 	assert.ok(held.$(".job-detail-side .job-summary") === null, "the summary stays out of the facts");
 
-	// A phone opens on Details with three tabs; a desktop tab opens on Transcript beside the facts rail, Timeline its own tab.
+	// A phone opens on Details with three tabs; a desktop tab opens on Transcript beside the facts rail,
+	// Timeline its own tab.
 	const tabs = (tab: Tab) => tab.$$('[role="tab"]').map((e) => [e.textContent, e.getAttribute("aria-selected")]);
 	assert.deepEqual(tabs(held), [["Details", "true"], ["Transcript", "false"], ["Timeline", "false"]]);
 	assert.equal(held.$(".job-detail")?.getAttribute("data-tab"), "details");
@@ -221,7 +223,8 @@ test("P18-job-detail-ui: Job detail's hero, facts, tabs, timeline, asks, failure
 	assert.deepEqual((await deployRow("cp-l-failed")).lines, ["deploy failed · cp-d-failed", "worker died"]);
 	assert.deepEqual((await deployRow("cp-l-skipped")).lines, ["no deploy", "merged into release, not the deploy branch main"]);
 
-	// The served stylesheet: 44px SHA copy targets, kept spaces, phone-only 44px rows, a rail shown on Details, a clamped detail.
+	// The served stylesheet: 44px SHA copy targets, kept spaces, phone-only 44px rows, a rail shown on Details,
+	// a clamped detail.
 	assert.match(v.rule(".job-sha .overview-reply button"), /min-width:44px;min-height:44px;.*padding:15px;.*border:0;background:transparent/);
 	assert.match(v.rule(".job-card p,.job-mandate-objective"), /^white-space:pre-wrap$/);
 	assert.match(v.rule(".jt-jump"), /margin-left:auto/);
@@ -310,6 +313,15 @@ test("P18-jobs-render: Jobs, a failed job's detail and Board render empty, faile
 	assert.deepEqual(doneRows.map((r) => r.getAttribute("data-job")), ["cp-d0", "cp-prclosed", "cp-ledger-only", "cp-beta", "cp-d1", "cp-d2", "cp-d3", "cp-d4", "cp-d5"]);
 	assert.deepEqual(doneRows.slice(0, 3).map((r) => [r.querySelector(".jobs-li-sub")!.textContent, r.querySelector(".jobs-li-word")!.textContent]),
 		[["demo · #42 merged", "Merged"], ["beta · #43 PR closed", "Closed"], ["beta · closed · no PR", "Closed"]]);
+	// Regression (#980): a done job whose ledger row is still open and blocked showed "blocked by cp-open", not its PR.
+	const stale = await served(t, (put) => {
+		ledger(put, [{ id: "cp-stale", title: "Stale", status: "in_progress", labels: ["project:demo", "kind:ship"], blocked_by: ["cp-open"] },
+			{ id: "cp-open", title: "Open", status: "open", labels: ["project:demo", "kind:ship"] }]);
+		fleet(put, [done("cp-stale", "demo", 5)]);
+		put(...[run("cp-stale", "merge.json"), { job_id: "cp-stale", pr_url: "https://github.com/acme/repo/pull/44", merge_commit_sha: C, head_sha: A, merged_at: iso(5) }] as const);
+	});
+	const staleRow = (await stale.open("#jobs", true, '.jobs-li[data-job="cp-stale"]')).$('.jobs-li[data-job="cp-stale"] .jobs-li-sub')!;
+	assert.match(staleRow.textContent!, /^demo · #44 merged/, "the merged PR outranks the open row's blocker");
 	assert.equal(jobs.$$("a a").length, 0, "one link per row");
 	// Search jobs narrows every group by title, id or project.
 	const search = jobs.$('input[aria-label="Search jobs"]') as HTMLInputElement;
@@ -600,7 +612,8 @@ test("P18-map-render: Map renders lanes, history, legend, selection, done folds,
 	for (const label of ["Desktop primary", "Primary"]) assert.deepEqual([...nav(label)].filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.getAttribute("href")), ["#jobs"], label);
 	assert.equal(map.root.querySelectorAll("script, [style], [onclick]").length, 0);
 
-	// An empty home, then a failed job stranded on a missing blocker; closed, it no longer counts; unreadable grants say so.
+	// An empty home, then a failed job stranded on a missing blocker; closed, it no longer counts;
+	// unreadable grants say so.
 	assert.match((await (await served(t, () => {})).open("#map", true, ".map-screen")).text(), /No jobs recorded/);
 	const s = await served(t, (put) => {
 		ledger(put, [{ ...task("cp-failed", "demo", { blocked_by: ["cp-gone", "cp-right"] }), title: "<script>bad</script>" }, task("cp-right", "demo")]);
@@ -774,7 +787,8 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 		assert.deepEqual([!!header.querySelector('[aria-label="Back to More"]'), !!header.querySelector(".shell-live")], [false, true], hash);
 	}
 	assert.ok((await phoneHeader("#job/cp-one")).querySelector(".shell-live") === null, "a job's header has no live status");
-	// The phone clock: stale until the stream opens, live (HH:MM, the full stamp its title), stale on loss, offline hidden.
+	// The phone clock: stale until the stream opens, live (HH:MM, the full stamp its title), stale on loss,
+	// offline hidden.
 	const phone = await v.open("#overview", false, ".overview-heading h1");
 	const live = () => phone.$(".shell-header .shell-live")!.textContent!;
 	assert.ok(await until(live, (s) => /^stale · \d\d:\d\d$/.test(s), "stale before the stream opens"));
@@ -799,7 +813,8 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 	assert.equal((await v.open("#overview", true, ".overview-heading h1")).$$(".operator-restart-button").length, 0, "Restart session no longer renders inline on Overview");
 	const session = await v.open("#sessions?view=you", true, ".page-header-end details.session-menu");
 	const menu = session.$(".page-header-end details.session-menu")! as Element & { open: boolean };	menu.open = true;
-	menu.dispatchEvent(new session.window.Event("toggle")); await session.find(".session-menu-pop .session-menu-row"); // open render first: it remounts Restart
+	// Open render first: it remounts Restart.
+	menu.dispatchEvent(new session.window.Event("toggle")); await session.find(".session-menu-pop .session-menu-row");
 	const restart = await session.find(".session-menu-pop .operator-restart-button", (b) => !b.hasAttribute("disabled") && b.textContent === "Restart session");
 	session.click(restart);
 	const confirm = await session.find(".session-menu-pop .operator-restart-confirm");
@@ -833,7 +848,8 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 	assert.ok(await alerted.find('.shell-main .shell-more-dot[aria-label="Version alert"]'), "a version alert dots the menu");
 	assert.doesNotMatch(alerted.text(), /Restart session/);
 
-	// Served CSS: a 44px ⋮ and an in-viewport themed panel; a hairline 54px desktop row (Apple v2 `.tb`), contents-only below 900px.
+	// Served CSS: a 44px ⋮ and an in-viewport themed panel; a hairline 54px desktop row (Apple v2 `.tb`),
+	// contents-only below 900px.
 	assert.match(v.rule(".shell-more>summary"), /^width:44px;height:44px;/);
 	assert.match(v.rule(".shell-more-panel"), /max-width:calc\(100vw - 16px\);.*background:var\(--surface\)/);
 	assert.equal(v.css.filter((r) => /\.shell-more(?![\w-])/.test(r.selector) && /overflow:hidden/.test(r.body)).length, 0, "no rule can clip the open panel");
@@ -850,7 +866,7 @@ test("P18-shell-menu: the ⋮ menu, page header and phone header across screens;
 	assert.match(v.rule(".shell", WIDE), /--page-header-gap: 24px/);
 	assert.equal(v.rule(".page-header-fallback", WIDE), "margin-bottom:var(--page-header-gap)");
 	assert.equal(v.css.filter((r) => /margin-right:248px|z-index:4$/.test(r.body) || /shell-page-bar|session-title|job-crumb|not-found-crumb/.test(r.selector)).length, 0, "no overlay hacks left");
-	assert.match(v.rule(".shell-sidebar", WIDE), /width:var\(--sidebar-width,248px\);/);
+	assert.match(v.rule(".shell-sidebar", WIDE), /width:var\(--sidebar-width,260px\);/);
 	assert.match(v.rule(".page-header-context"), /height:24px;.*border-radius:999px/);
 });
 

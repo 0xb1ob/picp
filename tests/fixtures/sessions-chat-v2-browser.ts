@@ -65,7 +65,7 @@ const AJ = args.stage === "apple-v2-jobs";
 const WK = args.stage === "apple-v2-worker", WID = "cp-fleet-worker-role-ku4s";
 /** `--background` as the shell computes it per scheme preference (Apple v2 light theme). */
 const WIN = { dark: "#1c1c1e", light: "#ffffff" } as const;
-/** Apple v2 shell: the 248 px sidebar on Chat, Jobs (Fleet open) and More at 1440×900; the phone tab bar at 390×844. */
+/** Apple v2 shell: the 260 px sidebar on Chat, Jobs (Fleet open) and More at 1440×900; the phone tab bar at 390×844. */
 const AS = args.stage === "apple-v2-shell";
 /** Settings models: the pickers' own list read, loading then filled, beside a long saved model pi does not list. */
 const SM = args.stage === "settings-models", LONG_MODEL = "openrouter/vendor-preview-model-with-a-very-long-identifier-2026-11-10";
@@ -693,9 +693,9 @@ try {
 	}
 	if (stage === "pr3") {
 		const base = shots.find(s => (s as { file: string }).file.endsWith("pr3-desktop-dark-1440x1000.png")) as { columns: number[] };
-		// Combine (m3-shell) replaced the 208 px rail + 281 px Chats with one column, 248 px in Apple v2; full match S1 opens
-		// the 340 px inspector by default at 1440 px (`full-match-shell` desktop), so the conversation is 852 px.
-		if (base.columns.join() !== "0,248,852") throw new Error(`pr3: rail, Chats and conversation are ${base.columns.join(" + ")} px, not 0 + 248 + 852`);
+		// Combine (m3-shell) replaced the 208 px rail + 281 px Chats with one column, 260 px in Apple v2; full match S1 opens
+		// the 340 px inspector by default at 1440 px (`full-match-shell` desktop), so the conversation is 840 px.
+		if (base.columns.join() !== "0,260,840") throw new Error(`pr3: rail, Chats and conversation are ${base.columns.join(" + ")} px, not 0 + 260 + 840`);
 		// Step names at phone width too: cp_integrate and fetch_content fit their column (the run fails on a clipped one).
 		await capture("pr3-steps-phone-dark-390x844", transcript, 390, 844, "dark", loaded, "bottom", [[`document.querySelector(".session-steps:has(.session-bridge) > .session-tools").click()`, `!!document.querySelector(".session-steps-open")`],
 			[`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-steps-open").getBoundingClientRect().top - t.getBoundingClientRect().top - 60; })()`, "true"]]);
@@ -901,13 +901,13 @@ try {
 		if (posts.length) throw new Error(`settings-models sent ${posts.join(", ")}: loading the list writes nothing`);
 	}
 	if (stage === "m3-shell") {
-		// Combine: [shell rail, chat column, conversation] widths; Context open at 1440 leaves 1440 - 248 - 340.
+		// Combine: [shell rail, chat column, conversation] widths; Context open at 1440 leaves 1440 - 260 - 340.
 		const context: Step = [`document.querySelector(".workspace-context-open[aria-expanded=false]")?.click()`, `!!document.querySelector("aside.workspace-context .workspace-context-job")`];
 		const family = `(() => { const s = document.querySelector(".stats select"); return !!s && getComputedStyle(s).fontFamily === getComputedStyle(document.body).fontFamily; })()`;
 		const shots6: [string, string, string, number, number, Step[], string][] = [
-			["desktop-dark-1440x1000", transcript, loaded, 1440, 1000, [context], "0,248,852"], ["900-dark-900x1000", transcript, loaded, 900, 1000, [], "0,248,652"],
+			["desktop-dark-1440x1000", transcript, loaded, 1440, 1000, [context], "0,260,840"], ["900-dark-900x1000", transcript, loaded, 900, 1000, [], "0,260,640"],
 			["899-dark-899x1000", transcript, loaded, 899, 1000, [], "0,0,899"], ["phone-dark-390x844", transcript, loaded, 390, 844, [], "0,0,390"],
-			["more-dark-1440x1000", "#more", ".more-menu", 1440, 1000, [], "248,0,0"], ["stats-dark-1440x1000", "#stats", ".stats select", 1440, 1000, [["true", family]], "248,0,0"],
+			["more-dark-1440x1000", "#more", ".more-menu", 1440, 1000, [], "260,0,0"], ["stats-dark-1440x1000", "#stats", ".stats select", 1440, 1000, [["true", family]], "260,0,0"],
 		];
 		for (const [name, hash, ready, width, height, steps, want] of shots6) {
 			await capture(`m3-shell-${name}`, hash, width, height, "dark", ready, hash === transcript ? "bottom" : undefined, steps);
@@ -1232,7 +1232,7 @@ try {
 			const off = Object.entries(want).filter(([k, v]) => got[k] !== v).map(([k, v]) => `${k} ${JSON.stringify(got[k])} (want ${JSON.stringify(v)})`);
 			if (off.length) throw new Error(`full-match-status-${name}: ${off.join("; ")}`);
 			if (name === "desktop") {
-				const crop = await cdp("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 884, width: 248, height: 116, scale: 1 } });
+				const crop = await cdp("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 884, width: 260, height: 116, scale: 1 } });
 				writeFileSync(join(out, "full-match-status-footer.png"), Buffer.from(crop.data as string, "base64"));
 			}
 		}
@@ -1608,10 +1608,12 @@ try {
 				callout: q(".jobs-callout") ? cs(".jobs-callout").borderRadius + " " + q(".jobs-callout b").textContent : null, seg: n(r(".jobs-views > a").height),
 				search: n(r(".jobs-search").height), column: n(r(".jobs-ig").width), chevron: !!q(".jobs-li-cv").getClientRects().length, title: cs(".jobs-v2 h1").fontSize,
 				ask: q(".jobs-li-ask .jobs-li-tr")?.innerText ?? null, wide: all(".jobs-li, .jobs-callout").filter(e => e.scrollWidth > e.clientWidth + 1).length,
-				summary: q(".jobs-summary").textContent }; })()`;
+				summary: q(".jobs-summary").textContent, bar: n(r(".jobs-heading").height),
+				one_row: [".jobs-heading h1", ".jobs-summary", ".jobs-views", ".jobs-search", ".jobs-history-link"].every(s => r(s).top >= r(".jobs-heading").top && r(s).bottom <= r(".jobs-heading").bottom) }; })()`;
 		const groups = "Running 1 of 4 slots | Held waiting on CI or review, normal for hours | With the team waiting on a human merge | Queued 2 | Done today $16.93 | Failed today 1";
 		const base = { groups, rows: 12, list: "12px", callout: "14px 2 questions need your answer", wide: 0, summary: "2 running · 2 queued · 6 done today" };
-		const desk = { ...base, row: "54px", head: "12px 600 none", seg: 24, search: 28, column: 780, chevron: true, ask: "Needs answer\n24h 0m" };
+		// Screen 05's `.tb`: one 54 px heading row. Negative control: the stacked title, summary and toolbar are taller.
+		const desk = { ...base, row: "54px", head: "12px 600 none", seg: 24, search: 28, column: 780, chevron: true, ask: "Needs answer\n24h 0m", bar: 54, one_row: true };
 		const phone = { ...base, row: "60px", head: "13px 400 uppercase", seg: 28, search: 36, column: 358, chevron: false, title: "32px", ask: "Needs answer" };
 		const search: Step = [`(f => { f.value = "fonts"; f.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector(".jobs-search input"))`, `document.querySelectorAll(".jobs-li").length === 1`];
 		for (const [name, width, height, theme, steps, want] of [["05-desktop-dark", 1440, 900, "dark", [], desk], ["05-desktop-light", 1440, 900, "light", [], desk],

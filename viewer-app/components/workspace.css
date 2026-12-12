@@ -180,7 +180,7 @@
  /* The inspector covers the chat's right edge below 1280 px; the shell's ⋮ stays on top of its header's right end. */
  aside.workspace-context { position: absolute; top: 0; right: 0; bottom: 0; z-index: 1; display: flex; width: min(340px, 100%); border-left: 1px solid var(--border); box-shadow: -24px 0 60px var(--page); }
  aside.workspace-context .workspace-context-head { padding-right: 84px; }
- /* Apple v2 `.sfoot`: the sidebar's foot, 11/16 px lines; the quota line wraps its meters inside the 248 px column. */
+ /* Apple v2 `.sfoot`: the sidebar's foot, 11/16 px lines; the quota line wraps its meters inside the 260 px column. */
  .workspace-status { display: flex; flex-direction: column; gap: 2px; margin-top: auto; padding: 10px 8px 0; min-width: 0; font-size: 11px; line-height: 16px; color: var(--dim); }
  .workspace-status > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
  .workspace-status > .workspace-status-quota { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; white-space: normal; }
@@ -194,11 +194,11 @@
  .workspace-status-live > .workspace-status-dot { background: var(--green); }
 }
 @media (min-width: 1280px) {
- .sessions:has(> .workspace-job) { grid-template-columns: var(--sidebar-width,248px) minmax(0,1fr) 521px; }
+ .sessions:has(> .workspace-job) { grid-template-columns: var(--sidebar-width,260px) minmax(0,1fr) 521px; }
  .sessions:has(> .workspace-job) > .page-header > .page-header-end { right: 529px; }
  .workspace-job { grid-column: 3; border-left: 1px solid var(--divider); }
  .workspace-job-bar { padding-right: 4px; }
- .sessions:has(> aside.workspace-context) { grid-template-columns: var(--sidebar-width,248px) minmax(0,1fr) 340px; }
+ .sessions:has(> aside.workspace-context) { grid-template-columns: var(--sidebar-width,260px) minmax(0,1fr) 340px; }
  .sessions:has(> aside.workspace-context) > .page-header > .page-header-end { right: 348px; }
  aside.workspace-context { position: relative; grid-column: 3; grid-row: 1 / -1; width: auto; border-left-color: var(--divider); box-shadow: none; }
  aside.workspace-context .workspace-context-head { padding-right: 4px; }

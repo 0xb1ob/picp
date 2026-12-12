@@ -94,7 +94,7 @@ export function Shell({current,awaiting,status,updatedAt,children}: {current:Rou
   <div class="shell-header-right">{plain ? live : when}<button type="button" aria-label="Search navigation and in-flight jobs" aria-haspopup="dialog" title="Search" onClick={openSearch} class="shell-search"><Icon name="search"/></button><MoreMenu control={control} version={version} updatedAt={updatedAt}/></div>
  </header>
   {railClaims === 0 && <aside class="shell-sidebar">{railHead}{railNav()}<SidebarGroups running={runningCount(workspace)}/>{railStatus}</aside>}
-  {railClaims === 0 && sidebar.handle(248)}
+  {railClaims === 0 && sidebar.handle(260)}
   <main class={`shell-main${current.screen === "board" ? " shell-main-board" : ""}`}><DeviceNotices updatedAt={updatedAt}/><ShellContext.Provider value={{status,openSearch:() => setSearchOpen(true),control,version,updatedAt,rail:{head:railHead,nav:railNav,status:railStatus},drawer:{head:chatHead,nav:chatNav},claimRail,resizer:sidebar.handle}}><HeaderSlot.Provider value={headerSlot.current}>{children}<FallbackHeader current={current}/></HeaderSlot.Provider></ShellContext.Provider></main><Navigation current={current} awaiting={awaiting}/>
   {searchOpen && <SearchDialog jobs={search.jobs} landed={search.landed} error={search.error} onClose={() => setSearchOpen(false)}/>}
  </div>;
