@@ -22,7 +22,7 @@ import { overview } from "../../src/viewer/overview-view.ts";
 const STAGES = ["pr1", "pr2", "pr3", "pr4", "pr5", "chips", "rollup", "notice", "m3-transcript", "m3-jobs", "m3-context", "m3-composer", "nav-simplify", "p3-quota", "m3-shell",
 	"m3-fidelity-transcript", "m3-fidelity-surfaces", "m3-fidelity-composer", "full-match-shell", "full-match-transcript", "full-match-jobs", "full-match-log", "full-match-status",
 	"full-match-diff", "full-match-commands", "project-sidebar", "reports-cards", "settings-cli", "settings-models", "working-line",
-	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-shell", "apple-v2-working", "apple-v2-phone-list", "apple-v2-more", "apple-v2-jobs", "apple-v2-worker", "apple-v2-menu"];
+	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-dock-min", "apple-v2-shell", "apple-v2-working", "apple-v2-phone-list", "apple-v2-more", "apple-v2-jobs", "apple-v2-worker", "apple-v2-menu"];
 const { values: args } = parseArgs({ options: { stage: { type: "string" }, chrome: { type: "string", default: "/usr/bin/google-chrome" }, out: { type: "string" } } });
 if (!args.stage || !STAGES.includes(args.stage)) throw new Error(`--stage must be one of ${STAGES.join(", ")} (later stages land with their PRs)`);
 if (!args.out) throw new Error("--out <dir> is required");
@@ -45,6 +45,8 @@ const AV = args.stage === "apple-v2-tokens";
 const AC = args.stage === "apple-v2-chat";
 /** Apple v2 question dock (screens 00, 08, 09, 14, 19): two open asks, one long, at 1440×900 and 390×844. */
 const DOCK = args.stage === "apple-v2-dock";
+/** Apple v2 minimized dock (screen 02): screen 02's two asks on an idle session, the dock and composer one card. */
+const DM = args.stage === "apple-v2-dock-min";
 /** Apple v2 Session menu (design screens 03, 10, 20, 21): the ⊙ popover and its Versions panel, then the phone sheet. */
 const AM = args.stage === "apple-v2-menu";
 /** Apple v2 working block (design screens 11, 12, 22): a busy turn after your message, three steps and a running tool. */
@@ -168,6 +170,7 @@ if (AC || AW) {
 	sessions.operator_context = { tokens: 72_000, window: 1_000_000, percent: 7.2, compact_at: 200_000, level: "ok", reason: null, model: "anthropic/claude-opus-5-5", last_compact_at: null, thinking: null } as SessionsResponse["operator_context"];
 	sessions.operator_driver = "claude";
 }
+if (DM) appleChat(true);
 if (PL) {
 	appleChat(true);
 	sessions.projects = ["picp", "snipeclub-auto-bot"];
@@ -275,7 +278,7 @@ const control: ControlStatusResponse = {
 	offline: false, held: 0, inbox_token: null, start_unavailable: null, launchers: { tmux: false, herdr: false }, resume: { tmux: false, herdr: false },
 };
 // Apple v2 chat: an idle session with nothing queued (design screens 01, 02, 13).
-if (AC || AM) Object.assign(control, { busy: false, pending: false, sends: [] });
+if (AC || AM || DM) Object.assign(control, { busy: false, pending: false, sends: [] });
 // The Session menu's Restart rows enabled, as screen 03 draws them.
 // A long session file name, as the armed "Tap again to restart · resumes <file>" names it.
 if (AM) Object.assign(control, { restart: { supported: true, reason: null, blockers: [] }, session_file: `native-operator-${"1797000000000-".repeat(4)}session.jsonl` });
@@ -665,7 +668,7 @@ try {
 	const loaded = ".session-entries .session-pending";
 	const stage = args.stage!;
 	const SC = stage === "settings-cli";
-	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || AS || AW || PL || MORE || AJ || WK || AM ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
+	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || DM || AS || AW || PL || MORE || AJ || WK || AM ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 		for (const theme of ["dark", "light"] as const) {
 			// Scroll only the transcript to the rollup: the card's head sits above the bottom-pinned view.
 			const toRollup: Step = [`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-rollup").getBoundingClientRect().top - t.getBoundingClientRect().top - 48; })()`, "true"];
@@ -681,7 +684,7 @@ try {
 		await capture("pr1-overview-light-control-1440x1000", "#overview", 1440, 1000, "light", ".shell");
 		const leak = shots.at(-1) as { background: string };
 		if (leak.background !== WIN.light) throw new Error(`Overview ignored the light scheme (${leak.background})`);
-	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !AS && !AW && !PL && !MORE && !AJ && !WK && !AM) {
+	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !DM && !AS && !AW && !PL && !MORE && !AJ && !WK && !AM) {
 		const wakeRun = ".session-steps:has(.session-bridge)";
 		const notice = `document.querySelector("${wakeRun} .session-notice-line").click()`, pill = `document.querySelector("${wakeRun} > .session-tools").click()`;
 		// Scroll only the transcript: scrollIntoView would also pan the phone's visual viewport.
@@ -1554,7 +1557,8 @@ try {
 		const shotsQ: [string, number, number, "dark" | "light", Step[], object][] = [
 			["00-desktop-dark", 1440, 900, "dark", [], { ...desk, clamped: null, context: 0 }], ["00-desktop-light", 1440, 900, "light", [], { ...desk, fill: LIGHT, clamped: null }],
 			["08-long-desktop-dark", 1440, 900, "dark", [next], { ...desk, clamped: true }], ["09-context-desktop-dark", 1440, 900, "dark", [why], { ...desk, context: 2 }],
-			["min-desktop-dark", 1440, 900, "dark", [min], { fill: DARK, card: null, strip: "40 18px", outside: "" }],
+			// Minimized from 900 px the strip shares the composer's one card (apple-v2-dock-min), so it paints nothing itself.
+			["min-desktop-dark", 1440, 900, "dark", [min], { fill: "rgba(0, 0, 0, 0)", card: null, strip: "40 0px", outside: "" }],
 			["14-phone-dark", 390, 844, "dark", [], { fill: DARK, card: null, strip: "40 18px", outside: "" }], ["14-phone-light", 390, 844, "light", [], { fill: LIGHT, card: null, strip: "40 18px", outside: "" }],
 			["19-sheet-phone-dark", 390, 844, "dark", [sheet], { sheet: "58 | 52 | 50 14px | 48 12px", option: "12px 12px 14px", outside: "" }],
 			["19-sheet-phone-light", 390, 844, "light", [sheet], { sheet: "58 | 52 | 50 14px | 48 12px", outside: "" }],
@@ -1569,6 +1573,41 @@ try {
 			if (off.length) throw new Error(`apple-v2-dock-${name}: ${off.join("; ")}`);
 		}
 		if (posts.length) throw new Error(`apple-v2-dock sent ${posts.join(", ")}: paging, context, the sheet and a typed draft only read`);
+	}
+	if (DM) {
+		// Screen 02's `.dock`/`.dmin`/`.btn.p`/`.tbb`/`.dock .cbx`/`.cbtn`/`.send`, measured as the design renders them.
+		const look = `(() => { const q = s => document.querySelector(s), cs = (s, p) => q(s) && getComputedStyle(q(s), p), n = Math.round;
+			const box = s => { const r = q(s)?.getBoundingClientRect(); return r ? [r.width, r.height].map(n).join("x") : null; };
+			const f = cs(".session-dock", "::before"), dock = q(".session-dock")?.getBoundingClientRect(), b = cs(".question-dock-strip .question-dock-count");
+			const pick = (s, ...p) => { const c = cs(s); return c ? p.map(k => c[k]).join(" ") : null; };
+			return { frame: f ? [f.borderRadius, f.backgroundColor, f.boxShadow].join(" | ") : null, width: dock ? n(dock.width - parseFloat(cs(".session-dock").paddingLeft) * 2) : null,
+				strip: box(".question-dock-strip") + " " + pick(".question-dock-strip", "padding", "columnGap", "backgroundColor", "fontSize"),
+				count: b && [b.fontWeight, b.color, b.columnGap, b.outlineStyle, b.boxShadow, b.backgroundColor].join(" "),
+				icon: box(".question-dock-strip .question-dock-count svg") + " " + pick(".question-dock-strip .question-dock-count svg", "outlineStyle", "boxShadow", "backgroundColor", "borderStyle"),
+				stroke: pick(".question-dock-strip .question-dock-count svg", "strokeWidth") + " " + pick(".question-dock-expand svg", "strokeWidth"),
+				answer: n(q(".question-dock-open").getBoundingClientRect().height) + " " + pick(".question-dock-open", "borderRadius", "backgroundColor"),
+				expand: box(".question-dock-expand") + " " + pick(".question-dock-expand", "borderRadius", "color"),
+				cbx: box(".operator-composer-box") + " " + pick(".operator-composer-box", "flexDirection", "padding", "borderRadius", "backgroundColor", "borderColor", "boxShadow"),
+				attach: box(".operator-composer-attach") + " " + pick(".operator-composer-attach", "color"),
+				field: pick(".operator-composer textarea", "fontSize", "lineHeight") + " " + box(".operator-composer textarea"), send: box(".operator-composer-send") + " " + pick(".operator-composer-send", "backgroundColor", "color", "opacity"),
+				gap: n(q(".operator-composer-box").getBoundingClientRect().top - q(".question-dock-strip").getBoundingClientRect().bottom) }; })()`;
+		const shut: Step = [`document.querySelector("[aria-label='Close context']")?.click()`, `!document.querySelector("aside.workspace-context")`];
+		const min: Step = [`document.querySelector("[aria-label='Minimize questions']").click()`, `!!document.querySelector(".question-dock-min")`];
+		// Prefixes of the measured values; negative controls: the old separate strip card fails `strip`/`gap`, the two-row
+		// composer `cbx`, the 30 px pill `answer`.
+		const both = { width: 644, strip: "644x40 4px 6px 4px 14px 10px rgba(0, 0, 0, 0) 13px", stroke: "2px 2px", gap: 6, attach: "28x28" };
+		const want = { dark: { ...both, frame: "18px 18px 22px 22px | rgb(40, 40, 43) | rgba(255, 255, 255, 0.08) 0px 0px 0px 1px inset", answer: "28 8px rgb(10, 132, 255)",
+			expand: "28x28 8px rgba(235, 235, 245, 0.66)", cbx: "644x44 row 6px 7px 6px 10px 16px rgb(49, 49, 53)", field: "14px 18px",
+			send: "32x32 rgba(255, 255, 255, 0.11) rgba(235, 235, 245, 0.58) 1" },
+			light: { ...both, frame: "18px 18px 22px 22px | rgb(245, 245, 247)", answer: "28 8px", cbx: "644x44 row 6px 7px 6px 10px 16px rgb(255, 255, 255)" } };
+		for (const theme of ["dark", "light"] as const) {
+			await capture(`apple-v2-dock-min-${theme}-1440x900`, transcript, 1440, 900, theme, ".question-dock", "bottom", [shut, min]);
+			const got = await evaluate(look);
+			Object.assign(shots.at(-1)!, { dock: got });
+			const off = Object.entries(want[theme]).filter(([k, v]) => !String(got[k]).startsWith(String(v))).map(([k, v]) => `${k} ${JSON.stringify(got[k])} (want ${JSON.stringify(v)}…)`);
+			if (off.length) throw new Error(`apple-v2-dock-min-${theme}: ${off.join("; ")}`);
+		}
+		if (posts.length) throw new Error(`apple-v2-dock-min sent ${posts.join(", ")}: collapsing only reads`);
 	}
 	if (WK) {
 		// Design `.insp`/`.ab`/`.plan`/`.kv`/`.brief`/`.rob`/`.pabout`/`.sheet`; negative controls: a closed inspector

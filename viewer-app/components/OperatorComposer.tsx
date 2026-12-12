@@ -270,7 +270,7 @@ export function OperatorComposer({control, draft, reference, chat, working = tru
    </div>
    <div class="operator-composer-footer">
    {/* The paperclip always leads the footer; disabled, its title says why it cannot attach now. */}
-   {control.upload && <button type="button" class="operator-composer-attach" aria-label="Attach files or images" title={upload ? "Attach files or images (or paste/drop)" : status.running ? "This session does not take attachments (⋮ → Restart session)" : "Attachments need a running session"} disabled={sending || !upload} onClick={() => picker.current?.click()}><Icon name="attach"/></button>}
+   {control.upload && <button type="button" class="operator-composer-attach" aria-label="Attach files or images" title={upload ? "Attach files or images (or paste/drop)" : status.running ? "This session does not take attachments (⋮ → Restart session)" : "Attachments need a running session"} disabled={sending || !upload} onClick={() => picker.current?.click()}><Icon name="attach"/><Icon name="plus" size={18}/></button>}
    {upload && <input ref={picker} type="file" accept={controlFiles(status) ? "image/*,.txt,.md,.html,.json" : "image/*"} multiple hidden onChange={e => { const input = e.currentTarget; attach([...(input.files ?? [])]); input.value = ""; }}/>}
    {chat && <ComposerMenu context={chat} disabled={sending} target={command?.name === "stop" && !command.sending} onCommand={run} onRefer={ref => { pin(ref); field.current?.focus(); }}
     onTarget={job => { setCommand(current => current && {...current, job, error: undefined}); field.current?.focus(); }}/>}
