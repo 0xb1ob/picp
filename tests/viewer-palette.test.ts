@@ -21,6 +21,7 @@ const palette = new Set(("#0b0b0a #111110 #141413 #191917 #1f1f1d #22221f #2a292
  // Apple v2 `--fill` (the sidebar search field `.sf`): rgba(255,255,255,.07) dark, rgba(0,0,0,.045) light.
  "#ffffff12 #0000000b " +
  // Apple v2 More (screens 06/18): indigo and cyan tiles, `.sw:after` knob shadow, phone `.light .ph.grpd` canvas.
+ // The cyan #64d2ff also starts the worker avatar `.av.wo` (screens 04, 16): linear-gradient(160deg, #64d2ff, #0a84ff).
  "#5e5ce6 #64d2ff #00000033 #f2f2f7 " +
  // Session menu (design `.pop` shadow rgba(0,0,0,.5), light .16), cp-design-pr5-menu-19pi.
  "#00000080 #00000029").split(" "));

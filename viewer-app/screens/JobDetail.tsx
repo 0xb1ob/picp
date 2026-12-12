@@ -24,10 +24,13 @@ function ModelFact({job}: {job: ViewerJob}) {
 }
 
 /** The Claude CLI worker's task list: step N of M counts the completed items plus the current one. */
-function Progress({todos}: {todos: JobTodo[]}) {
+export function todoStep(todos: JobTodo[]): {current: number; step: number} {
  const current = todos.findIndex(t => t.status === "in_progress");
  const completed = todos.filter(t => t.status === "completed").length;
- const step = Math.min(todos.length, completed + (current >= 0 ? 1 : 0));
+ return {current, step: Math.min(todos.length, completed + (current >= 0 ? 1 : 0))};
+}
+function Progress({todos}: {todos: JobTodo[]}) {
+ const {current, step} = todoStep(todos);
  return <section class="job-card job-progress"><h2>Progress · step {step} of {todos.length}</h2><ol>{todos.map((t, i) =>
   <li key={i} class={`job-progress-${t.status}`} aria-current={i === current ? "step" : undefined}><label><input type="checkbox" checked={t.status === "completed"} disabled/>{i === current && t.active_form ? t.active_form : t.content}</label></li>)}</ol></section>;
 }

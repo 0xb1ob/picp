@@ -1,0 +1,1 @@
+- Viewer: a worker chat now shows the Apple v2 About view: a "Running · 14 min · project" heading, the parent's brief as a card, an About inspector (phone: card and sheet) with the plan and job details, and an "Ask the Operator about this job" bar.

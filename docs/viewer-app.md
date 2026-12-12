@@ -795,6 +795,16 @@ bottom sheet 58 px from the top (Close, "Question i of N", Next; stacked options
 next" under it); Escape and the backdrop close it and focus returns to the strip. `--stage apple-v2-dock` fails unless
 the 1440×900 and 390×844 captures keep the design's boxes with a long question and option, nothing off screen.
 
+**Worker About (Apple v2 screens 04, 16; cp-design-pr7-about-k278).** A worker chat's heading reads the job's phase and
+elapsed time with its project ("Running · 14 min · picp", from `/api/job/<id>`, read by `components/AboutJob.tsx` through
+`useScreenData` as JobPane does). Its first Parent message is the brief card ("Brief from CP parent", four lines until
+"Show the full brief"), and the composer's place holds "You're watching. Workers take direction from the Operator." with
+"Ask the Operator about this job" (the job's ask, else the composer prefilled `About job <id>: `). From 900 px a 320 px
+About inspector shows the phase pill, title, description, "Read the full brief", the Progress plan and Details (project,
+role, model · thinking, time of limit, context, pull request, job id); the ⓘ in the heading toggles it. Below 900 px an
+About card sits above the transcript and it, or ⓘ, opens the same content as a modal sheet 64 px from the top.
+`--stage apple-v2-worker` fails unless the 1440×900 and 390×844 captures keep those boxes with a long title and brief.
+
 **Project rows (cp-2tf2, `screens/Sessions.tsx`).** The project filter is the sidebar: in the operator's Full transcript
 the Operator row is followed by "All projects" then one row per registered project that a loaded entry of the selected
 session file is attributed to (`projects` on the operator's `/api/sessions` response: `data/projects.json` names in an

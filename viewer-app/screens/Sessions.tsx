@@ -2,7 +2,8 @@ import { ToolRunRow } from "../components/ToolRunRow.tsx";
 import { type ComponentChild, createContext } from "preact";
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { matchesSelection, type ProjectSelection, selectionHash, selectionValue } from "../project-filter.ts";
-import type { ContextUsage, SessionEntry, SessionsResponse } from "../../src/viewer/api-types.ts";
+import type { ContextUsage, JobResponse, SessionEntry, SessionsResponse } from "../../src/viewer/api-types.ts";
+import { AboutCard, AboutJob, aboutState, BriefCard, useAboutJob, WatchBar } from "../components/AboutJob.tsx";
 import { contextText } from "../components/ContextChip.tsx";
 import { modelText } from "../../src/viewer/model-text.ts";
 import { elapsed, jobSuffix, stamp, time } from "../format.ts";
@@ -90,10 +91,11 @@ const selectedDriver = (data: SessionsResponse) => data.selected === "you" ? dat
  * The conversation header's state line and dot, from recorded facts only: missing busy is unknown (never Idle), an older
  * file names no model, and a parent's recorded activity is not liveness.
  */
-function headerState(data: SessionsResponse, status: ControlView["status"] | undefined, history: boolean): {text: string; dot: string} {
+function headerState(data: SessionsResponse, status: ControlView["status"] | undefined, history: boolean, job?: JobResponse["job"]): {text: string; dot: string} {
  if (data.selected === "parent") return {text: `${data.parent.live ? "Recorded activity" : "No recent recorded activity"} · ${modelText(data.parent.context ?? {})}`, dot: data.parent.live ? "working" : "unknown"};
  const w = data.selected === "workers" ? data.workers.find(w => w.id === data.session_id) : undefined;
- if (w) return {text: `${workerPhase(w)} · ${modelText({model: w.context?.model ?? w.model, thinking: w.thinking})}`, dot: workerDot(w)};
+ // Apple v2 screens 04/16: "Running · 14 min · picp"; the model moved to About's Details.
+ if (w) return {text: [aboutState(w, job), w.project].filter(Boolean).join(" · "), dot: workerDot(w)};
  if (data.selected !== "you" || data.transcript !== true) return {text: data.subtitle, dot: "unknown"};
  if (history) return {text: "Historical transcript", dot: "unknown"};
  const state = !status ? "Checking status" : "error" in status ? "Status unavailable" : !status.enabled ? "Dashboard control off" : status.offline ? "Offline"
@@ -162,14 +164,14 @@ const RELAY_LINES = 6;
  * Bubbles that open a group: the first, a new author or day, after a notice or card, or a long gap.
  * Tool calls never split a group; a run of steps holding a wake notice does.
  */
-function groupStarts(rowList: Row[], days: Map<string,string>): Set<string> {
+function groupStarts(rowList: Row[], days: Map<string,string>, card?: string): Set<string> {
  const starts = new Set<string>();
  let prev: SessionEntry | undefined;
  for (const row of rowList) {
   if (row.kind === "steps") { if (row.notice) prev = undefined; continue; }
   if (row.kind === "rollup") { for (const id of groupStarts(row.turns.flat(), days)) starts.add(id); prev = undefined; continue; }
   const e = row.entry;
-  if (!isBubble(e)) { prev = undefined; continue; }
+  if (!isBubble(e) || e.id === card) { prev = undefined; continue; }
   const gap = prev && e.at && prev.at ? Date.parse(e.at)-Date.parse(prev.at) : 0;
   if (!prev || days.has(e.id) || prev.who !== e.who || !(gap <= GROUP_GAP_MS)) starts.add(e.id);
   prev = e;
@@ -271,7 +273,7 @@ function Bubble({entry:e,first,you}: {entry:SessionEntry;first:boolean;you:boole
  const answer = e.dashboard_id && e.ask_id && e.text.startsWith(`${e.ask_id}: `) ? e.text.slice(e.ask_id.length+2) : null;
  const source = e.dashboard_id ? <span class="session-source" title={`dashboard ${e.dashboard_id}${e.ask_id ? ` · ${e.ask_id}` : ""}`}>{answer !== null ? "Answered" : "From dashboard"}</span> : e.tag && <span>{e.tag}</span>;
  // A group names its author once: later own bubbles keep only their time (the "You" name is screen-reader text).
- const meta = <div class="session-who">{own ? (you || first) && <span class={you ? "session-who-name" : undefined}>{who}</span> : <><span class={`session-avatar${who === "Operator" ? " session-avatar-bot" : ""}`} aria-hidden="true">{initials(who)}</span><span>{who}</span></>}{e.project && <span class="session-project">{e.project}</span>}{source}{dayKey(e.at) && <time class="session-time" dateTime={e.at}>{time(e.at)}</time>}</div>;
+ const meta = <div class="session-who">{own ? (you || first) && <span class={you ? "session-who-name" : undefined}>{who}</span> : <><span class={`session-avatar${who === "Operator" ? " session-avatar-bot" : who === "Worker" ? " session-avatar-worker" : ""}`} aria-hidden="true">{who === "Worker" ? <Icon name="worker" size={13}/> : initials(who)}</span><span>{who}</span></>}{e.project && <span class="session-project">{e.project}</span>}{source}{dayKey(e.at) && <time class="session-time" dateTime={e.at}>{time(e.at)}</time>}</div>;
  return <article class={`session-message session-say session-bubble ${own ? "session-own" : "session-other"}${answer !== null ? " session-answer" : ""}${first ? "" : " session-grouped"}`}>
   {!own && first && meta}
   {answer !== null && meta}
@@ -314,17 +316,18 @@ function openFile(id: string) {
  query.set("view","you"); query.set("transcript","1"); query.set("session",id);
  window.location.hash=`#sessions?${query}`;
 }
-function SessionBar({data,context,state,conversations,menu,back}: {data:SessionsResponse;context:ContextUsage | null | undefined;state:{text:string;dot:string};conversations:ComponentChild;menu:ComponentChild;back:string}) {
+function SessionBar({data,context,state,conversations,menu,back,name,about}: {data:SessionsResponse;context:ContextUsage | null | undefined;state:{text:string;dot:string};conversations:ComponentChild;menu:ComponentChild;back:string;name:string;about:ComponentChild}) {
  const shell = useContext(ShellContext);
  return <header class="session-bar">
   <a class="session-bar-icon" href={back} aria-label="Back to Sessions"><Icon name="back"/></a>
   {conversations}
   {data.selected !== "workers" && <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>}
   <div class="session-bar-id">
-   <strong>{data.selected === "you" && data.transcript === true ? "Operator" : data.title}</strong>
+   <strong>{name}</strong>
    <span class="session-bar-sub"><span class={`session-dot session-dot-${state.dot}`} role="img" aria-label={state.text} title={state.text}/><span aria-hidden="true">{state.text}</span><CtxPct usage={context} label/></span>
   </div>
   <span class={`shell-live shell-live-${shell.status}`} role="status" aria-label={`Data ${shell.status}`} title={shell.status}><span/></span>
+  {about}
   {menu}
  </header>;
 }
@@ -377,8 +380,8 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const order=new Map(data.entries.map((e,i)=>[e.id,i]));
  const rowList=rows(visible,dayStarts(visible,null),order);
  // Tools on, every row stands alone: rollups fold relay turns only in the chat view of the operator transcript.
- const renderRows=(list:SessionEntry[],prev:string | null)=>{const days=dayStarts(list,prev), base=rows(list,days,order), rl=data.transcript === true && !showTools ? rollups(base,days,order,data.pr_chips ?? {}) : base, st=groupStarts(rl,days);
- const node=(row:Row):ComponentChild=>row.kind === "entry" ? <Entry key={row.entry.id} entry={row.entry} first={st.has(row.entry.id)} you={data.selected === "you"} chat={data.transcript === true}/> : row.kind === "steps" ? <Steps key={row.key} row={row} open={showTools || openRuns.includes(row.key)} onToggle={showTools ? undefined : ()=>toggleRun(row.key)} onTranscript={toTranscript}/> : <RelayRollup key={row.key} row={row} render={node} onTranscript={toTranscript}/>;
+ const renderRows=(list:SessionEntry[],prev:string | null)=>{const days=dayStarts(list,prev), base=rows(list,days,order), rl=data.transcript === true && !showTools ? rollups(base,days,order,data.pr_chips ?? {}) : base, st=groupStarts(rl,days,brief);
+ const node=(row:Row):ComponentChild=>row.kind === "entry" && row.entry.id === brief ? <BriefCard key={row.entry.id} entry={row.entry}/> : row.kind === "entry" ? <Entry key={row.entry.id} entry={row.entry} first={st.has(row.entry.id)} you={data.selected === "you"} chat={data.transcript === true}/> : row.kind === "steps" ? <Steps key={row.key} row={row} open={showTools || openRuns.includes(row.key)} onToggle={showTools ? undefined : ()=>toggleRun(row.key)} onTranscript={toTranscript}/> : <RelayRollup key={row.key} row={row} render={node} onTranscript={toTranscript}/>;
  return rl.flatMap(row=>{
   const head=rowHead(row), label=days.get(head.id);
   return label ? [dayPill(head.id,head.at,label),node(row)] : [node(row)];
@@ -411,7 +414,21 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const last=data.selected === "you" && data.transcript === true && !history ? data.entries.findLast(e=>isBubble(e) && e.text.trim() !== "") : undefined;
  const preview=last && `${isOwn(last) ? "You: " : ""}${last.text.replace(/[`*#>|]/g,"").replace(/\s+/g," ").trim().slice(0,200)}`;
  const answering=useAnswering(control);
- const state=headerState(data,control?.status,history);
+ // Apple v2 worker session (screens 04, 16): its job, About open beside the chat from 900 px, a sheet on a phone.
+ const worker=data.selected === "workers" ? [...data.workers,...data.done_workers ?? []].find(w=>w.id === data.session_id) : undefined;
+ const jobId=worker ? worker.job_id ?? worker.id : null, job=useAboutJob(jobId);
+ const [about,setAbout]=useState<"panel" | "sheet" | null>(()=>narrow() ? null : "panel");
+ // Like the context inspector: only an open About watches 900 px, and crossing it closes the panel or sheet.
+ const aboutOpen=jobId !== null && about !== null;
+ useEffect(()=>{
+  if(!aboutOpen || typeof matchMedia !== "function") return;
+  const query=matchMedia("(min-width: 900px)"), change=()=>setAbout(null);
+  query.addEventListener("change",change);
+  return ()=>query.removeEventListener("change",change);
+ },[aboutOpen]);
+ const first=worker && !data.truncated ? data.entries.find(isBubble) : undefined, brief=first?.who === "Parent" ? first.id : undefined;
+ const name=data.selected === "you" && data.transcript === true ? "Operator" : worker && job.data?.job.title || data.title;
+ const state=headerState(data,control?.status,history,job.data?.job);
  const shell=useContext(ShellContext);
  // Combine: from 900 px the chat column carries the rail's chrome, so the shell drops its own rail.
  useLayoutEffect(()=>shell.claimRail?.(),[shell.claimRail]);
@@ -440,15 +457,19 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   </aside>
   {shell.resizer?.(248)}
   <div class="session-panel">
-   <SessionBar data={data} context={context} state={state} conversations={workspace.conversations} menu={<SessionMenu sheet session={sessionRows()}/>} back={withList(location.hash)}/>
+   <SessionBar data={data} context={context} state={state} conversations={workspace.conversations} menu={<SessionMenu sheet session={sessionRows()}/>} back={withList(location.hash)} name={name}
+    about={worker && <button type="button" class="session-bar-icon session-about-info" aria-haspopup="dialog" aria-label="About this job" title="About this job" onClick={()=>setAbout("sheet")}><Icon name="info"/></button>}/>
    {/* One compact row: identity and actions from 900 px; on a phone the live/ask strip and the same actions. */}
-   <header class="session-heading">{data.selected !== "workers" && <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>}
-    <div class="session-heading-id"><strong>{data.selected === "you" && data.transcript === true ? "Operator" : data.title}</strong><span class="session-heading-state"><span class={`session-dot session-dot-${state.dot}`}/><span>{state.text}</span><DriverBadge driver={selectedDriver(data)}/></span></div>
+   <header class="session-heading">{data.selected !== "workers" ? <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>
+     : <span class="session-avatar session-avatar-worker" aria-hidden="true"><Icon name="worker" size={16}/></span>}
+    <div class="session-heading-id"><strong title={name}>{name}</strong><span class="session-heading-state"><span class={`session-dot session-dot-${state.dot}`}/><span>{state.text}</span><DriverBadge driver={selectedDriver(data)}/></span></div>
     <CtxRing usage={context}/>
+    {worker && <button type="button" class="session-about-open" aria-expanded={about === "panel"} aria-label="About this job" title="About this job" onClick={()=>setAbout(about === "panel" ? null : "panel")}><Icon name="panel" size={18}/></button>}
     {data.selected === "you" && data.transcript !== true && <p>Trace a decision: parent’s question → operator’s answer → the message you saw.</p>}
     {filterable && <div class="session-strip"><span class="session-strip-run" aria-hidden="true"/><span class="session-strip-count">{working.length ? `${working.length} working` : "none working"}</span>{working[0] && <span class="session-strip-job" title={working[0].id}>· {jobSuffix(working[0].id)}{stripClock !== null && ` · ${elapsed(stripClock)}`}</span>}
      {open.length > 0 && <><span class="session-strip-sep" aria-hidden="true"/><span class="workspace-badge workspace-badge-ask">{open.length}</span><span class="session-strip-what"> asked you</span></>}</div>}
     {filterable && <div class="session-filter">{workspace.trigger}</div>}</header>
+   {worker && <AboutCard data={job.data} onOpen={()=>setAbout("sheet")}/>}
    {control?.pending_error && <p class="session-warning" role="status" aria-live="polite" aria-atomic="true">{control.pending_error}</p>}
    {control?.pending && <p class="session-pending-live" aria-live="polite" aria-atomic="true">{pending.length ? pending.map(send=>`Message at ${time(send.at)}: ${send.state}${send.reason ? `, ${send.reason}` : ""}`).join(". ") : "No pending messages"}</p>}
    <div class="session-transcript" role="region" aria-label="Transcript" ref={scroller} onScroll={()=>{const el=scroller.current; if(el){follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<48; setAtBottom(follow.current);}}}>
@@ -457,7 +478,9 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
    </div>
    {filterable && open.length > 0 && <QuestionDock asks={open} control={control} answering={answering} current={!history}/>}
    {data.transcript === true && control && <OperatorComposer control={control} draft={draft} reference={reference} chat={workspace.composer} working={!turn}/>}
+   {jobId && <WatchBar id={jobId} data={job.data}/>}
   </div>
   {workspace.surfaces}
+  {worker && jobId && about && <AboutJob key={about} id={jobId} data={job.data} error={job.error} worker={worker} sheet={about === "sheet"} onClose={()=>setAbout(null)}/>}
  </div>;
 }
