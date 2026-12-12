@@ -76,10 +76,8 @@ async function servedRule(d: { get(path: string): Promise<{ text: string }> }) {
 
 // Scenario: the stale Operator card on the desktop Versions page (#972/#980 regressions), in CI without Chrome
 //   Given a restartable Operator session on an older commit, with a long session file   When ⊙, Versions, Restart
-//   Then Versions replaces the menu with a ‹ Session back, the armed button is the card's ellipsised filled button
-//   beside Cancel, and the served CSS never lets the card grow (negative controls: each rule reverted fails).
-//   V5 copy: a start past a day reads `1d 0h ago`, an `ok` updater `Up to date`, Upstream `At origin/main` (mono ref),
-//   and the served sheet icons are 20 px (controls: the old `ago`, raw result, plain-text ref or 15 px icons fail)
+//   Then ‹ Session replaces the menu, the armed button ellipsises beside Cancel, the served CSS never grows the card,
+//   and V5 copy reads `1d 0h ago`, `Up to date`, `At origin/main` (mono) with 20 px sheet icons
 test("apple-v2-menu-versions-card: Versions yields the menu; the stale card hugs its content; the armed Restart is constrained",
 	{ timeout: 120_000 }, async (t) => {
 	// A checkout at this HEAD with origin/main beside it, so Upstream reads `current` whatever CI's clone holds.

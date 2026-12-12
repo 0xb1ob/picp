@@ -53,6 +53,7 @@ export function OperatorComposer({control, draft, reference, chat, working = tru
  const [text,setText] = useState(linked ? "" : (draft ?? "").slice(0, CONTROL_TEXT_MAX));
  const [attached,setAttached] = useState<EvidenceReference | null>(null);
  const [confirmAbort,setConfirmAbort] = useState(false);
+ const [tools,setTools] = useState(false);
  // Full match S6: the prepared command beside the text draft; its client_id keys its Submits (see `submit`).
  const [command,setCommand] = useState<{name: "status" | "stop"; job?: string; client_id: string; error?: string; sending?: true; sticky?: true} | null>(null);
  const [attachments,setAttachments] = useState<Attachment[]>([]);
@@ -240,7 +241,10 @@ export function OperatorComposer({control, draft, reference, chat, working = tru
    <button type="button" class="operator-composer-command-remove" aria-label="Remove the command" title="Remove" disabled={command.sending} onClick={() => setCommand(null)}><Icon name="close" size={14}/></button>
    {command.error && <p role="alert" class="operator-composer-failed">{command.error}</p>}
   </div>}
-  {ready && <div class="operator-composer-box">
+  {/* Phone (design 13): a + circle shows attach, @ job and / command in the pill; from 900 px it is hidden. */}
+  {ready && <div class={tools ? "operator-composer-row operator-composer-tools-open" : "operator-composer-row"}>
+  <button type="button" class="operator-composer-plus" aria-label="Attach, @ job, / command" aria-expanded={tools} onClick={() => setTools(open => !open)}><Icon name="plus" size={20}/></button>
+  <div class="operator-composer-box">
    <div class="operator-composer-field">
    {listOpen && <ul role="listbox" id="operator-composer-skills" class="operator-composer-skills" aria-label={commands.length ? "Commands" : "Installed skills"}>
     {options.map((s, i) => <li key={s.name} id={`operator-composer-skill-${i}`} role="option" aria-selected={i === highlighted} onMouseDown={e => { e.preventDefault(); choose(i); }}>
@@ -287,6 +291,7 @@ export function OperatorComposer({control, draft, reference, chat, working = tru
    </details>}
    <button type="button" class="operator-composer-send" aria-label={sendLabel} title={sendLabel} disabled={command ? !commandReady : !canSend} onClick={() => send(busy ? busyDeliver : undefined)}><Icon name="send"/></button>
    </div>
+  </div>
   </div>}
   {ready && mentions.known.length > 0 && <ul class="operator-composer-mentions" aria-label="Skills mentioned">{mentions.known.map(name => <li key={name}><code>@{name}</code></li>)}</ul>}
   {ready && unknown.map(name => <p key={name} role="status" class="operator-composer-hint">@{name} is not an installed skill — sent as plain text</p>)}

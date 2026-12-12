@@ -1,0 +1,1 @@
+- Operator chat: `**[p]**`, `__[p]__` and `*[p]*` count as project headers for the header guard and the dashboard; a reply a Stop-hook guard (header or ask) blocked now folds under Activity so the chat shows only the accepted re-send, and the Claude CLI operator logs each assistant message with the guard's own timestamp so reply-split records match.

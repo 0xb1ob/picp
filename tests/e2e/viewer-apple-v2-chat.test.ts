@@ -36,7 +36,8 @@ test("apple-v2-chat: bubbles, avatar, column, stamp, tags, steps, ask rows, answ
 		{ cwd: REPO_ROOT, maxBuffer: 16 * 1024 * 1024 });
 	const manifest = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8")) as { posts: string[]; shots: Shot[] };
 	const name = (shot: Shot) => shot.file.replace(/^.*\//, "");
-	assert.deepEqual(manifest.shots.map(name), ["apple-v2-chat-answered-desktop-dark-1440x900.png", "apple-v2-chat-answered-phone-dark-390x844.png",
+	assert.deepEqual(manifest.shots.map(name), ["apple-v2-chat-answered-desktop-dark-1440x900.png", "apple-v2-chat-answered-desktop-light-1440x900.png",
+		"apple-v2-chat-answered-phone-dark-390x844.png",
 		"apple-v2-chat-open-desktop-dark-1440x900.png", "apple-v2-chat-open-phone-dark-390x844.png"]);
 	assert.deepEqual(manifest.posts, [], "the chat only reads");
 	for (const shot of manifest.shots) {

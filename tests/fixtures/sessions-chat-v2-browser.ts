@@ -180,9 +180,16 @@ if (PL) {
 }
 /** M3 shell: committed captures name picp only, so the table's second project reads picp too. */
 const picpOnly = args.stage === "m3-shell" || args.stage === "m3-fidelity-transcript" || args.stage === "m3-fidelity-surfaces" || args.stage === "m3-fidelity-composer" || fullMatch;
+// Screens 08, 09 and 19: the long ask is the design's own, a question after its description, two long options.
 if (DOCK) sessions.open_asks = [{ ...sessions.open_asks![0]!, context: "- CI is green on the pushed head 3f2a9c1.\n- One review attempt passed; its two notes do not block the merge." },
-	asked("ask-pr4b", "The nightly import job has failed three nights running on the same malformed row in the billing export. Re-run it with the bad row skipped and file the row for a human, "
-		+ "or keep it paused until the export is fixed upstream, which may take until next week and leaves the dashboards stale meanwhile?")];
+	{ ...asked("ask-pr4b", "Both use the same skill file and the same gates you picked: report, then a card asking whether to create GitHub/GitLab issues (GitHub ones go on the Engineering board), "
+		+ "then a card asking whether to start fixes. The remaining choice is how the skill runs. Either way the skill lives in operator/skills/prod-errors-review/ and installing it needs one "
+		+ "symlink command from you, which I’ll put on a card at the end. Should the error-review skill run as a fleet job with a board, or inline in my session?"),
+	recommendation: "Fleet job + board", context: "- Fleet job: the 11-24 run took 14 minutes and delivered a board.\n- Inline: no job cost and no wait for dispatch, but no board.",
+	options: [{ label: "Fleet job + board", reply: "", consequence: "Like 11-24: @prod-errors-review makes me start one read-only job with the skill attached. It queries production Grafana, "
+		+ "checks code and releases in the named repos, and publishes a board (about 15 minutes). It keeps my session free for your follow-ups." },
+	{ label: "Inline in operator", reply: "", consequence: "Like 10-29: I query Grafana myself and reply with a report link. Faster and works with the parent stopped, but there’s no board, "
+		+ "code checks are shallower, and a big window fills my context." }] }];
 if (picpOnly) sessions.entries = sessions.entries.map(e => ({ ...e, text: e.text.replaceAll("demo-app", "picp") }));
 /** Apple v2 worker: screen 04's job; `long` swaps in a 200-character title and description to hold the layout. */
 const workerJob = (long: boolean) => ({ ...job, description: long ? `${"Adds a small role badge to each worker in the sidebar Fleet list and on the Jobs list. ".repeat(6)}${"unbroken-".repeat(12)}`
@@ -991,9 +998,9 @@ try {
 				avatar: avatar.width + "x" + avatar.height + " inset " + n(r(".session-other > .session-body").left - r(".session-message.session-other").left),
 				menu: menu ? [n(menu.left - box.left), n(menu.width), cs("#operator-composer-command-menu").backgroundColor, cs("#operator-composer-command-menu").padding].join(" ") : null }; })()`;
 		const shotsD: [string, number, number, Step[], object][] = [
-			["desktop", 1440, 1000, [], { composer: "0 0 656 14px 12px 10px 16px", avatar: "22x22 inset 34" }],
+			["desktop", 1440, 1000, [], { composer: "0 0 656 6px 7px 6px 10px", avatar: "22x22 inset 34" }],
 			// Full match S1: the phone composer is frame 6's rounded box 4 px past the entries' sides (`full-match-shell`).
-			["phone", 390, 844, [reply], { composer: "-4 -4 370 8px 6px 6px 14px", avatar: "0x0 inset 0" }],
+			["phone", 390, 844, [reply], { composer: "44 -4 322 0px 4px 0px 14px", avatar: "0x0 inset 0" }],
 			// S6 (frame 10): the phone menu spans the 370 px box, 10 px from the screen edges.
 			["menu-desktop", 1440, 1000, [slash], { menu: "0 534 rgb(49, 49, 53) 6px" }], ["menu-phone", 390, 844, [slash], { menu: "0 370 rgb(49, 49, 53) 6px" }],
 		];
@@ -1016,7 +1023,7 @@ try {
 				sides: innerWidth < 900 ? cs(".operator-composer").paddingLeft + " " + cs(".session-entries").paddingLeft : null,
 				field: innerWidth < 900 ? (() => { const t = r(".operator-composer textarea"), f = r(".operator-composer-footer"), b = q(".operator-composer-box"), p = cs(".operator-composer-box");
 					const inner = b.clientWidth - parseFloat(p.paddingLeft) - parseFloat(p.paddingRight);
-					return [p.borderTopLeftRadius, t.bottom <= f.top + 0.5 ? "field over footer" : "one row", t.width >= inner - 32 ? "full width" : "narrow"].join(" "); })() : null,
+					return [p.borderTopLeftRadius, t.bottom <= f.top + 0.5 ? "field over footer" : "one row", t.width >= inner - 48 ? "full width" : "narrow"].join(" "); })() : null,
 				strip: innerWidth < 900 ? shown(".session-strip-count, .session-strip-job").map(e => e.textContent).join(" ") : null,
 				jobs: shown(".session-heading .workspace-jobs-open").length,
 				drawer_width: Math.round(q(".workspace-sessions[open]")?.getBoundingClientRect().width ?? 0),
@@ -1028,7 +1035,7 @@ try {
 			["desktop", 1440, 1000, [], { inspector: false, sheet: false, heading: 48, rail: "Operator,Overview,Decisions,Jobs,More", icons: 0, search: 1, jobs: 0, small: "" }],
 			["1279", 1279, 1000, [], { inspector: false, sheet: false, heading: 48, small: "" }],
 			["900", 900, 1000, [], { inspector: false, sheet: false, heading: 48, small: "" }],
-			["phone", 390, 844, [], { inspector: false, sheet: false, heading: 45, bar: 53, sides: "10px 14px", field: "18px field over footer full width",
+			["phone", 390, 844, [], { inspector: false, sheet: false, heading: 45, bar: 53, sides: "10px 14px", field: "20px one row full width",
 				strip: "1 working · pr3", small: "" }],
 			["899", 899, 1000, [], { inspector: false, sheet: false, heading: 45, bar: 53, small: "" }],
 			["drawer", 390, 844, [drawer], { drawer: "Chat,Jobs,More", drawer_width: 317, small: "" }],
@@ -1321,7 +1328,7 @@ try {
 				draft: q(".operator-composer textarea")?.value.length ?? null, working: cs(".workspace-jobs-status-working")?.color ?? null,
 				jobs: all("#operator-composer-command-menu li button").filter(b => b.querySelector("code").textContent.startsWith("@")).slice(0, 3).map(b => b.querySelector("code").textContent + " " + b.querySelector("small").textContent).join(),
 				ring: (t => { if (!t) return null; const p = document.createElement("i"); p.style.color = "var(--focus)"; document.body.append(p); const focus = getComputedStyle(p).color; p.remove();
-					return [document.activeElement === t, getComputedStyle(t).outlineStyle, getComputedStyle(q(".operator-composer-box")).borderTopColor === focus].join(" "); })(q(".operator-composer textarea")),
+					return [document.activeElement === t, getComputedStyle(t).outlineStyle, getComputedStyle(q(".operator-composer-box")).boxShadow.includes(focus)].join(" "); })(q(".operator-composer textarea")),
 				measure: { menu: box("#operator-composer-command-menu"), h3: box("#operator-composer-command-menu h3"), row: box("#operator-composer-command-menu button"),
 					at: box(".operator-composer-at"), slash: box(".operator-composer-slash"), command: box(".operator-composer-command"), send: box(".operator-composer-send") },
 				small: innerWidth < 900 ? all(".operator-composer-at, .operator-composer-slash, #operator-composer-command-menu button, .operator-composer-command-remove, .operator-composer-send")
@@ -1432,12 +1439,19 @@ try {
 				corners: all(".session-ask-row > .session-body").map(b => getComputedStyle(b).borderRadius), waiting: cs(".session-ask-pointer")?.color ?? null,
 				clear: q(".session-clear")?.textContent ?? null, state: q(".session-heading-state")?.textContent ?? null, ring: q(".session-ctx-ring")?.textContent ?? null,
 				arc: q(".session-ctx-arc")?.getAttribute("stroke-dasharray") ?? null, bar: n(r(".session-heading").height), bar_shown: !!q(".session-ctx-ring")?.getClientRects().length,
-				top: innerWidth < 900 ? ${TOPBAR} : null }; })()`;
+				top: innerWidth < 900 ? ${TOPBAR} : null, composer: [n(r(".operator-composer-box").width) + "x" + n(r(".operator-composer-box").height), cs(".operator-composer-box").borderRadius,
+					cs(".operator-composer-box").backgroundColor, q(".operator-composer-plus").getClientRects().length ? n(r(".operator-composer-plus").height) + " +" : "no +",
+					all(".operator-composer-box button").filter(b => b.getClientRects().length).map(b => n(b.getBoundingClientRect().height)).join()].join(" | ") }; })()`;
+		// Design 07 `.cbx` (one 46 px pill, no toolbar row) and 13 `.pcmp` (a 40 px + circle, then a 40 px pill).
+		const pill = { desktop: "656x46 | 23px | ", phone: "322x40 | 20px | rgba(0, 0, 0, 0) | 44 + | 44" };
 		const openSteps: Step = [`document.querySelector(".session-steps > .session-tools").click()`, `!!document.querySelector(".session-steps-open")`];
-		for (const [name, width, height, open] of [["answered-desktop", 1440, 900, false], ["answered-phone", 390, 844, false], ["open-desktop", 1440, 900, true], ["open-phone", 390, 844, true]] as const) {
+		for (const [name, width, height, open, theme] of [["answered-desktop", 1440, 900, false, "dark"], ["answered-desktop", 1440, 900, false, "light"], ["answered-phone", 390, 844, false, "dark"],
+			["open-desktop", 1440, 900, true, "dark"], ["open-phone", 390, 844, true, "dark"]] as const) {
 			appleChat(open);
-			await capture(`apple-v2-chat-${name}-dark-${width}x${height}`, transcript, width, height, "dark", open ? ".session-ask-row" : ".session-clear", "bottom", open && width > 900 ? [openSteps] : []);
-			Object.assign(shots.at(-1)!, { chat: await evaluate(look) });
+			await capture(`apple-v2-chat-${name}-${theme}-${width}x${height}`, transcript, width, height, theme, open ? ".session-ask-row" : ".session-clear", "bottom", open && width > 900 ? [openSteps] : []);
+			const got = await evaluate(look);
+			Object.assign(shots.at(-1)!, { chat: got });
+			if (!open && !got.composer.startsWith(pill[width > 900 ? "desktop" : "phone"])) throw new Error(`apple-v2-chat-${name}-${theme}: composer ${got.composer}`);
 		}
 		if (posts.length) throw new Error(`apple-v2-chat sent ${posts.join(", ")}: the chat only reads`);
 	}
@@ -1547,13 +1561,18 @@ try {
 				send: h(".question-dock-send") + " " + cs(".question-dock-send")?.borderRadius, strip: q(".question-dock-strip") ? h(".question-dock-strip") + " " + cs(".question-dock-strip").borderRadius : null,
 				clamped: clamp ? clamp.scrollHeight > clamp.clientHeight + 1 : null, context: document.querySelectorAll(".question-dock-context li").length,
 				sheet: sheet ? [Math.round(sheet.getBoundingClientRect().top), h(".question-sheet-head"), h(".question-sheet-send") + " " + cs(".question-sheet-send").borderRadius,
-					h("dialog.question-sheet .question-dock-own") + " " + cs("dialog.question-sheet .question-dock-own").borderRadius].join(" | ") : null,
+					h("dialog.question-sheet .question-dock-own") + " " + cs("dialog.question-sheet .question-dock-own")?.borderRadius].join(" | ") : null,
 				outside: [...document.querySelectorAll(".question-dock button, .question-sheet button, dialog.ask-other button")].filter(e => e.getClientRects().length)
-					.filter(e => { const r = e.getBoundingClientRect(); return r.left < -0.5 || r.right > innerWidth + 0.5; }).map(e => e.className || e.textContent).join() }; })()`;
+					.filter(e => { const r = e.getBoundingClientRect(); return r.left < -0.5 || r.right > innerWidth + 0.5; }).map(e => e.className || e.textContent).join(),
+				title: q(".question-dock-question")?.textContent ?? null, description: !!q(".question-dock-description"), stacked: !!q(".question-dock-stacked"),
+				more: [...document.querySelectorAll(".question-dock-option-more")].filter(e => e.getClientRects().length).map(e => e.textContent).join(),
+				foot: q(".question-sheet-foot") ? (q(".question-sheet-foot-pinned") ? "pinned " : "inline ") + h(".question-sheet-send") + (q(".question-sheet-next") ? " next " + h(".question-sheet-next") : "") : null,
+				ring: [...document.querySelectorAll(":focus-visible")].filter(e => getComputedStyle(e).outlineStyle !== "none").map(e => e.className || e.tagName).join() }; })()`;
 		const ready = ".question-dock-strip";
 		const link = (text: string) => `[...document.querySelectorAll(".question-dock-link")].find(b => b.getClientRects().length && b.textContent === ${JSON.stringify(text)}).click()`;
 		const next: Step = [link("Next question"), `document.querySelector(".question-dock-card .question-dock-count").textContent === "Question 2 of 2"`];
 		const why: Step = [link("Show context"), `!!document.querySelector(".question-dock-context li")`];
+		const more: Step = [link("Show more"), `!!document.querySelector(".question-dock-stacked")`];
 		const sheet: Step = [`document.querySelector(".question-dock-strip .question-dock-open").click()`, `!!document.querySelector("dialog.question-sheet[open] .question-dock-option")`];
 		const sheetNext: Step = [`[...document.querySelectorAll(".question-sheet-head button")].find(b => b.textContent === "Next").click()`, `!!document.querySelector("dialog.question-sheet .question-dock-clamped")`];
 		const own: Step = [`document.querySelector("dialog.question-sheet .question-dock-own").click()`, `!!document.querySelector("dialog.ask-other[open] textarea")`];
@@ -1561,16 +1580,16 @@ try {
 			`!document.querySelector("dialog.ask-other .ask-other-send").disabled`];
 		const min: Step = [`document.querySelector("[aria-label='Minimize questions']").click()`, `!!document.querySelector(".question-dock-min")`];
 		const DARK = "rgb(40, 40, 43)", LIGHT = "rgb(245, 245, 247)";
-		const desk = { fill: DARK, card: "18px 18px 22px 22px 6px", option: "12px 10px 12px", question: "15px/21px 600", send: "28 8px", strip: null, outside: "" };
+		const desk = { fill: DARK, card: "18px 18px 22px 22px 6px", option: "12px 10px 12px", question: "15px/21px 600", send: "28 8px", strip: null, outside: "", ring: "" };
 		const shotsQ: [string, number, number, "dark" | "light", Step[], object][] = [
 			["00-desktop-dark", 1440, 900, "dark", [], { ...desk, clamped: null, context: 0 }], ["00-desktop-light", 1440, 900, "light", [], { ...desk, fill: LIGHT, clamped: null }],
-			["08-long-desktop-dark", 1440, 900, "dark", [next], { ...desk, clamped: true }], ["09-context-desktop-dark", 1440, 900, "dark", [why], { ...desk, context: 2 }],
+			["08-long-desktop-dark", 1440, 900, "dark", [next], { ...desk, option: "12px 10px 12px 30px", clamped: true, description: true, more: "More,More" }], ["09-context-desktop-dark", 1440, 900, "dark", [next, more, why], { ...desk, context: 2, stacked: true, more: "" }],
 			// Minimized from 900 px the strip shares the composer's one card (apple-v2-dock-min), so it paints nothing itself.
 			["min-desktop-dark", 1440, 900, "dark", [min], { fill: "rgba(0, 0, 0, 0)", card: null, strip: "40 0px", outside: "" }],
 			["14-phone-dark", 390, 844, "dark", [], { fill: DARK, card: null, strip: "40 18px", outside: "" }], ["14-phone-light", 390, 844, "light", [], { fill: LIGHT, card: null, strip: "40 18px", outside: "" }],
-			["19-sheet-phone-dark", 390, 844, "dark", [sheet], { sheet: "58 | 52 | 50 14px | 48 12px", option: "12px 12px 14px", outside: "" }],
+			["19-sheet-phone-dark", 390, 844, "dark", [sheet], { sheet: "58 | 52 | 50 14px | 48 12px", option: "12px 12px 14px", foot: "inline 50 next 18", outside: "", ring: "" }],
 			["19-sheet-phone-light", 390, 844, "light", [sheet], { sheet: "58 | 52 | 50 14px | 48 12px", outside: "" }],
-			["19-sheet-long-phone-dark", 390, 844, "dark", [sheet, sheetNext], { clamped: true, outside: "" }],
+			["19-sheet-long-phone-dark", 390, 844, "dark", [sheet, sheetNext], { clamped: true, more: "More,More", foot: "pinned 50", outside: "", ring: "" }],
 			["other-phone-dark", 390, 844, "dark", [sheet, own, typed], { outside: "" }],
 		];
 		for (const [name, width, height, theme, steps, want] of shotsQ) {
@@ -1615,6 +1634,19 @@ try {
 			const off = Object.entries(want[theme]).filter(([k, v]) => !String(got[k]).startsWith(String(v))).map(([k, v]) => `${k} ${JSON.stringify(got[k])} (want ${JSON.stringify(v)}…)`);
 			if (off.length) throw new Error(`apple-v2-dock-min-${theme}: ${off.join("; ")}`);
 		}
+		// The "?" ring: a mouse click paints no ring; Enter on a focused collapse button hands a ring to its twin only.
+		await capture("apple-v2-dock-min-focus-1440x900", transcript, 1440, 900, "dark", ".question-dock", "bottom", [shut]);
+		const ring = `[...document.querySelectorAll(":focus-visible")].filter(e => getComputedStyle(e).outlineStyle !== "none").map(e => e.getAttribute("aria-label") || e.className).join()`;
+		const press = async (event: object) => { for (const type of ["keyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { ...event, type }); };
+		const center = await evaluate(`(r => [r.x + r.width / 2, r.y + r.height / 2])(document.querySelector("[aria-label='Minimize questions']").getBoundingClientRect())`);
+		for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x: center[0], y: center[1], button: "left", clickCount: 1 });
+		await until("the minimized dock", `!!document.querySelector(".question-dock-min")`);
+		const clicked = await evaluate(ring);
+		await evaluate(`document.querySelector(".question-dock-expand").focus()`);
+		await press({ key: "Enter", code: "Enter", text: "\r", windowsVirtualKeyCode: 13 });
+		await until("focus on Minimize", `document.activeElement?.getAttribute("aria-label") === "Minimize questions"`);
+		const keyed = await evaluate(ring);
+		if (clicked !== "" || keyed !== "Minimize questions") throw new Error(`apple-v2-dock-min-focus: mouse ring ${JSON.stringify(clicked)}, keyboard ring ${JSON.stringify(keyed)}`);
 		if (posts.length) throw new Error(`apple-v2-dock-min sent ${posts.join(", ")}: collapsing only reads`);
 	}
 	if (WK) {

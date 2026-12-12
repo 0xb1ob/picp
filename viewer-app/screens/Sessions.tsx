@@ -279,7 +279,8 @@ function Notice({entry:e,clock}: {entry:SessionEntry;clock:ComponentChild}) {
 }
 /** A dashboard click on an ask: the chosen label, else null. */
 const answerOf = (e: SessionEntry): string | null => e.dashboard_id && e.ask_id && e.text.startsWith(`${e.ask_id}: `) ? e.text.slice(e.ask_id.length+2) : null;
-/** Answer pills that share one "Answered 14:12" row (design `.me.ans`): consecutive, within a group's gap of the first, same day. */
+/** Answer pills that share one "Answered 14:12" row (design `.me.ans`): consecutive, same day, within a group's gap
+ * of the row's first answer. */
 const joinsAnswers = (a: Row, b: Row, days: Map<string,string>): boolean => a.kind === "entry" && b.kind === "entry" && answerOf(a.entry) !== null
  && answerOf(b.entry) !== null && !days.has(b.entry.id) && Date.parse(b.entry.at)-Date.parse(a.entry.at) <= GROUP_GAP_MS;
 /** A message bubble: your side a right-hand pill, time below; the session a card under avatar, name and time. */
@@ -524,7 +525,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
    </div>
    {/* One wrapper either way, so the composer keeps its mount when the dock comes and goes (screen 02's one card). */}
    <div class="session-dock">
-    {filterable && open.length > 0 && <QuestionDock asks={open} control={control} answering={answering} current={!history} session={data.session_id ?? ""}/>}
+    {filterable && open.length > 0 && <QuestionDock asks={open} control={control} answering={answering} current={!history} session={data.session_id ?? undefined}/>}
     {data.transcript === true && control && <OperatorComposer control={control} draft={draft} reference={reference} chat={workspace.composer} working={!turn}/>}
    </div>
    {jobId && <WatchBar id={jobId} data={job.data}/>}

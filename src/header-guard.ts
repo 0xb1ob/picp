@@ -6,12 +6,11 @@
 import { MandateStore } from "./mandate.ts";
 import { durableAppend } from "./json-store.ts";
 import type { GuardEntry } from "./ask-guard.ts";
-import { hasRefs, isNoNewsReply, projectByRefs, refProjects, splitReply, type SplitContext } from "./viewer/reply-split.ts";
+import { HEADER_GUARD_TYPE, NO_PROJECT, hasRefs, isNoNewsReply, projectByRefs, refProjects, splitReply, type SplitContext } from "./viewer/reply-split.ts";
 import { type ReplySplitRecord, replySplitsFile } from "./viewer/reply-splits.ts";
 import { operatorReplyContext } from "./viewer/sessions-view.ts";
 
-export const HEADER_GUARD_TYPE = "cp-header-guard";
-export const NO_PROJECT = "NO-PROJECT";
+export { HEADER_GUARD_TYPE, NO_PROJECT };
 export const HEADER_NUDGE = `Your reply covers project work without [project] section headers. Re-send it with one [project] header per section, or reply ${NO_PROJECT}.`;
 
 type Reply = { ts: number; block: number; text: string };

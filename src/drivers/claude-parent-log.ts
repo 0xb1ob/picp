@@ -25,7 +25,8 @@ export interface ParentLog {
 	readonly file: string;
 	/** A message entering the parent's context: an operator text as pi's user message, a wake-up as its custom message. */
 	land(message: Landed): void;
-	relay(message: SDKMessage): void;
+	/** `at` (ISO) dates the line; absent is now. */
+	relay(message: SDKMessage, at?: string): void;
 	/** A turn that ended in error or was aborted, as pi's assistant error. */
 	failed(stopReason: string, errorMessage: string): void;
 	compacted(tokensBefore: number | undefined): void;
@@ -89,10 +90,10 @@ export function parentLog(record: string, options: { cwd: string; claudeConfig: 
 	return {
 		file: log.file,
 		land: (message) => landed(log, message),
-		relay: (message) => {
+		relay: (message, at) => {
 			// A compaction the CLI ran on its own mid-turn; a manual `/compact` is logged by `compacted` instead.
-			if (message.type === "system" && message.subtype === "compact_boundary") log.entry("compaction", { tokensBefore: message.compact_metadata.pre_tokens });
-			else log.relay(message);
+			if (message.type === "system" && message.subtype === "compact_boundary") log.entry("compaction", { tokensBefore: message.compact_metadata.pre_tokens }, at);
+			else log.relay(message, at);
 		},
 		failed: (stopReason, errorMessage) => log.message("assistant", [], { stopReason, errorMessage }),
 		compacted: (tokensBefore) => log.entry("compaction", tokensBefore === undefined ? {} : { tokensBefore }),
