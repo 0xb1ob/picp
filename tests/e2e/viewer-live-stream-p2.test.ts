@@ -1,0 +1,136 @@
+/**
+ * Dashboard perf phases 2a/2b through `bin/cp-view` and the served app with a real stream: the server's refresh
+ * window (src/viewer/refresh-stream.ts) and the page's one shared EventSource (viewer-app/live-stream.ts).
+ */
+import assert from "node:assert/strict";
+import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { LAYOUT } from "../../src/contracts.ts";
+import { write } from "../harness/conversations.ts";
+import { seedBench } from "../harness/dashboard-bench.ts";
+import { dashboard, openTab, type Tab, until } from "../harness/dashboard.ts";
+
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+const swap = (path: string, value: unknown) => { writeFileSync(`${path}.tmp`, JSON.stringify(value)); renameSync(`${path}.tmp`, path); };
+const visible = (tab: Tab, shown: boolean) => {
+	Object.defineProperty(tab.document, "hidden", { configurable: true, value: !shown });
+	const event = tab.document.createEvent("Event");
+	event.initEvent("visibilitychange");
+	tab.document.dispatchEvent(event);
+};
+
+/** A raw `/api/stream` reader: every `refresh` frame's views and when it arrived. */
+async function frames(t: { after(fn: () => unknown): void }, port: number, path: string) {
+	const seen: Array<{ views: string[]; at: number }> = [];
+	let buffer = "";
+	const res = await new Promise<IncomingMessage>((done, fail) => request({ host: "127.0.0.1", port, path }, done).on("error", fail).end());
+	t.after(() => res.destroy());
+	res.setEncoding("utf8");
+	res.on("data", (chunk: string) => {
+		buffer += chunk;
+		for (const m of buffer.matchAll(/event: refresh\ndata: (.*)\n\n/g)) seen.push({ views: (JSON.parse(m[1]!) as { views: string[] }).views, at: performance.now() });
+		buffer = buffer.replace(/[\s\S]*\n\n/, "");
+	});
+	return seen;
+}
+
+test("P2b-coalesce: the first change frame goes out at once, later ones in the window merge into one trailing frame, and a dashboard write lifts the window", { timeout: 120_000 }, async (t) => {
+	const WINDOW = 4_000, at = "2026-09-26T12:00:00.000Z";
+	const fleet = (phase: string) => ({ jobs: [{ job_id: "cp-a", project: "demo", kind: "ship", phase, dispatched_at: at }] });
+	const view = await dashboard(t, { at, env: { CP_VIEWER_REFRESH_WINDOW_MS: String(WINDOW) }, seed: (stateDir) => writeFileSync(join(stateDir, "fleet.json"), JSON.stringify(fleet("a"))) });
+	view.pin(at); // a fresh 30 s clock bucket: no all-views frame of its own during the case
+	const file = join(view.stateDir, "fleet.json");
+	const seen = await frames(t, view.port, "/api/stream?views=jobs");
+	await until(() => seen.length, (n) => n === 1, "the opening frame");
+	swap(file, fleet("b"));
+	await until(() => seen.length, (n) => n === 2, "the first change's frame, at once", 2_500);
+	swap(file, fleet("c"));
+	await sleep(1_200);
+	swap(file, fleet("d"));
+	await until(() => seen.length, (n) => n === 3, "the trailing frame", WINDOW + 3_000);
+	assert.ok(seen[2]!.at - seen[1]!.at >= WINDOW - 300, `the trailing frame waits out the window: ${Math.round(seen[2]!.at - seen[1]!.at)} ms`);
+	assert.deepEqual(seen[2]!.views, ["jobs"]);
+	await sleep(1_500);
+	assert.equal(seen.length, 3, "two changes in the window merged into one frame");
+
+	// Any dashboard write: this one is refused (405), and still marks the user acting.
+	const wrote = await new Promise<number>((done, fail) => request({ host: "127.0.0.1", port: view.port, path: "/api/jobs", method: "POST" }, (res) => { res.resume(); done(res.statusCode ?? 0); }).on("error", fail).end());
+	assert.equal(wrote, 405);
+	swap(file, fleet("e"));
+	await until(() => seen.length, (n) => n === 4, "the frame after a write, at once", 2_500);
+	swap(file, fleet("f"));
+	await until(() => seen.length, (n) => n === 5, "the next frame after a write, also at once", 2_500);
+});
+
+test("P2a-stream-opens: the bench's route loop on a real stream opens it at most 4 times, then never again", { timeout: 180_000 }, async (t) => {
+	// PR #1009 measured 10 opens before and 4 after; this loop is the bench's (tests/harness/dashboard-bench.ts).
+	// Negative control: with the close grace back at 100 ms, the Board's big render outlasts it and rounds 2-5 reopen.
+	const d = await dashboard(t, { seed: (stateDir, home) => seedBench(stateDir, home) });
+	const tab = await openTab(t, d.port, "#sessions", new Map(), undefined, {}, true, { liveStream: true });
+	await tab.waitText(/BENCH-LAST-ENTRY/);
+	await sleep(1_500);
+	const reads = (path: string) => tab.started.filter((r) => r === `GET ${path}`).length; // aborted reads count too
+	// Each open re-reads each mounted screen once ("open"); the server's opening frame naming every view adds none.
+	for (const path of ["/api/sessions", "/api/overview"]) assert.equal(reads(path), 1 + tab.streams.length, `${path}: its mount read plus one per open`);
+	const visits: number[] = []; // Board reads started per visit
+	const round = async () => {
+		tab.go("#jobs"); await tab.waitText(/BENCH-LIVE-0/);
+		const from = tab.started.length;
+		tab.go("#board"); await tab.find(".board-columns");
+		await sleep(50); // the joined "open" fires a turn after the mount
+		visits.push(tab.started.slice(from).filter((r) => r === "GET /api/board").length);
+		tab.go("#jobs"); await tab.waitText(/BENCH-LIVE-0/);
+		tab.go("#sessions"); await tab.waitText(/BENCH-LAST-ENTRY/);
+		await sleep(300); // a reopen waits REOPEN_MS; let one show if it is coming
+	};
+	await round();
+	const opened = tab.streams.length;
+	assert.ok(opened <= 4, `the first round opened ${opened} streams: ${JSON.stringify(tab.streams.map((s) => s.path))}`);
+	visits.length = 0;
+	for (let i = 1; i < 5; i++) await round();
+	assert.equal(tab.streams.length, opened, `rounds 2-5 reuse the stream: ${JSON.stringify(tab.streams.map((s) => s.path))}`);
+	assert.equal(tab.openStreams(), 1, "one stream for the page");
+	// The Board joins the open source each visit: its `joined` open queues no second read behind its mount read.
+	assert.ok(visits.some((n) => n === 1) && visits.every((n) => n <= 1), `at most one Board read per visit: ${visits}`);
+});
+
+test("P2a-grace-reconnect: a source that fails closed in the close grace leaves no stale backoff; a reader that comes back connects at once", { timeout: 120_000 }, async (t) => {
+	// PR #1009 review: the backoff an error scheduled in the grace survived the close; a rejoin waited it out (≤ 30 s).
+	// Negative control: without live-stream.ts clearing `reopen` when the grace timer fires, the reconnect takes ~1 s.
+	const d = await dashboard(t, { seed: (_stateDir, home) => {
+		write(join(home, LAYOUT.jobsFile), { jobs: [{ id: "cp-one", title: "GRACE-JOB", status: "in_progress", labels: ["project:demo", "kind:ship"] }] });
+		write(join(home, LAYOUT.fleetFile), { jobs: [{ job_id: "cp-one", project: "demo", kind: "ship", phase: "working", dispatched_at: new Date().toISOString() }] });
+	} });
+	let mode: "pass" | "hold" | "refuse" = "hold", held: ServerResponse | null = null, refused = 0;
+	const hits: number[] = [];
+	const proxy = createServer((req, res) => {
+		if (req.url?.startsWith("/api/stream")) {
+			hits.push(performance.now());
+			if (mode === "refuse") { refused++; res.writeHead(502); res.end(); return; }
+			if (mode === "hold") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write("retry: 1\n\n"); held = res; return; }
+		}
+		const upstream = request({ host: "127.0.0.1", port: d.port, path: req.url, method: req.method, headers: { ...req.headers, host: `127.0.0.1:${d.port}` } }, (reply) => { res.writeHead(reply.statusCode ?? 502, reply.headers); reply.pipe(res); });
+		upstream.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+		req.pipe(upstream);
+	});
+	await new Promise<void>((done) => proxy.listen(0, "127.0.0.1", done));
+	t.after(() => { proxy.closeAllConnections(); proxy.close(); });
+	const tab = await openTab(t, (proxy.address() as AddressInfo).port, "#jobs", new Map(), undefined, {}, false, { liveStream: true });
+	await tab.waitText(/GRACE-JOB/);
+	await until(() => tab.openStreams(), (n) => n === 1, "the held stream");
+
+	mode = "refuse";
+	visible(tab, false); // the last reader leaves: the close grace (CLOSE_MS) starts
+	held!.end(); // the stream drops; its 1 ms retry gets a 502, which closes the source for good inside the grace
+	await until(() => refused, (n) => n >= 1, "the refused reconnect", 2_000);
+	await sleep(1_500); // past CLOSE_MS: the source is closed
+	mode = "pass";
+	const shownAt = performance.now();
+	visible(tab, true);
+	const back = await until(() => hits.find((at) => at > shownAt), (at) => at !== undefined, "the rejoined stream", 5_000);
+	assert.ok(back! - shownAt < 500, `the rejoin connects at once, not after a stale backoff: ${Math.round(back! - shownAt)} ms`);
+	await until(() => tab.openStreams(), (n) => n === 1, "one open stream");
+});

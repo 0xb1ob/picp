@@ -6,6 +6,8 @@ import type { Stream } from "./resource.ts";
 
 export const BACKOFF_MS = [1000, 2000, 4000, 8000, 16000, 30000] as const;
 const REOPEN_MS = 100;
+/** A route that renders a big list mounts its readers well after the old ones leave; the source waits for them. */
+const CLOSE_MS = 1000;
 /** The server's opening frame follows its headers at once; only a frame this soon after "open" is that one. */
 const OPEN_FRAME_MS = 1000;
 const CLOSED = 2, OPEN = 1;
@@ -88,7 +90,8 @@ function connect(): void {
 function sync(): void {
 	if (subscribers.size === 0) {
 		clearTimeout(reopen); reopen = undefined;
-		closing ??= setTimeout(() => { closing = undefined; attempt = 0; close(); }, REOPEN_MS);
+		// A backoff an error scheduled in the grace is stale once closed: readers that rejoin connect at once.
+		closing ??= setTimeout(() => { closing = undefined; attempt = 0; clearTimeout(reopen); reopen = undefined; close(); }, CLOSE_MS);
 		return;
 	}
 	clearTimeout(closing); closing = undefined;
