@@ -507,7 +507,7 @@ test("P19-chat-days: local-day pills in source order split a tool run and a bubb
 		reply(local(16, 0, 2), "after midnight"), reply("not a time", "undated"), reply(local(15, 9), "out of order stays put")]);
 	const tab = await openTab(t, d.port, OPERATOR, activityOn());
 	await tab.waitText(/out of order stays put/);
-	assert.deepEqual(sequence(tab), ["day:Thu, Oct 15", "before midnight", "tools", "day:Fri, Oct 16", "tools", "after midnight", "undated", "day:Thu, Oct 15", "out of order stays put"]);
+	assert.deepEqual(sequence(tab), ["day:Thu, Oct 15 23:50", "before midnight", "tools", "day:Fri, Oct 16 00:00", "tools", "after midnight", "undated", "day:Thu, Oct 15 09:00", "out of order stays put"]);
 	const shown = tab.$$(".session-bubble");
 	assert.equal(shown[1]!.querySelector(".session-who")?.textContent?.includes("Operator"), true, "a new day opens a new group even within five minutes");
 	assert.equal(shown[2]!.querySelector("time") === null, true, "no time is invented for an unparseable stamp");
@@ -522,8 +522,8 @@ test("P19-chat-days: local-day pills in source order split a tool run and a bubb
 		view.close();
 		return out;
 	};
-	assert.deepEqual(await days(["1", local(15, 23, 55)], ["2", local(16, 0, 5)], ["3", local(16, 0, 6)]), ["day:Thu, Oct 15", "pending", "day:Fri, Oct 16", "pending", "pending"], "one queued past local midnight opens its own day pill");
-	assert.deepEqual(await days(["4", local(15, 23, 59)]), ["day:Thu, Oct 15", "pending"], "a same-day send adds none");
+	assert.deepEqual(await days(["1", local(15, 23, 55)], ["2", local(16, 0, 5)], ["3", local(16, 0, 6)]), ["day:Thu, Oct 15 23:50", "pending", "day:Fri, Oct 16 00:05", "pending", "pending"], "one queued past local midnight opens its own day pill");
+	assert.deepEqual(await days(["4", local(15, 23, 59)]), ["day:Thu, Oct 15 23:50", "pending"], "a same-day send adds none");
 });
 
 test("P19-chat-worker-names: grouped own bubbles in a worker view name the author once and keep their times", { timeout: 120_000 }, async (t) => {
@@ -572,7 +572,7 @@ test("P19-chat-steps: a run of steps takes the one wake notice above it and link
 	const tab = await openTab(t, d.port, OPERATOR, activityOn());
 	await tab.waitText(/a message ends the run/);
 	const runs = tab.$$(".session-steps");
-	assert.deepEqual(runs.map((r) => r.querySelector(".session-steps-face")?.textContent?.replace(/[▸▾]/g, "").trim()), ["≡ 3 steps · done", "≡ 1 step · ran t3"], "the notice joins its run (its job's suffix, full match S2); a message ends it");
+	assert.deepEqual(runs.map((r) => r.querySelector(".session-steps-face")?.textContent), ["3 steps · done", "1 step"], "the notice joins its run (its job's suffix, full match S2); a message ends it");
 	tab.click(runs[0]!.querySelector(".session-tools")!);
 	const link = await tab.find(".session-steps-link");
 	// The two wakes fold into a rollup, where the notice shows only inside the open pill.

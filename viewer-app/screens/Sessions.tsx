@@ -28,7 +28,7 @@ import { ShellContext } from "../components/Shell.tsx";
 import { PageHeader } from "../components/PageHeader.tsx";
 import { SessionMenu } from "../components/SessionMenu.tsx";
 import { ParentRestart } from "../components/ParentRestart.tsx";
-import { type ControlView, liveReply } from "../control.ts";
+import { type ControlView, liveReply, shortClock } from "../control.ts";
 import { useViewportFit } from "../viewport-fit.ts";
 import { useAnswering } from "../components/Answering.tsx";
 import { QuestionDock } from "../components/QuestionDock.tsx";
@@ -92,7 +92,17 @@ const selectedDriver = (data: SessionsResponse) => data.selected === "you" ? dat
  * The conversation header's state line and dot, from recorded facts only: missing busy is unknown (never Idle),
  * an older file names no model, and a parent's recorded activity is not liveness.
  */
-function headerState(data: SessionsResponse, status: ControlView["status"] | undefined, history: boolean, w?: Worker, job?: JobResponse["job"]): {text: string; dot: string; short?: string} {
+type HeaderState = {text: string; dot: string; short?: string; since?: string | undefined};
+/** The state line; a busy turn's clock ticks after its first word (screens 12/22: "Working · 42s · Opus 5.5"). */
+function StateText({state,short=false}: {state:HeaderState;short?:boolean}) {
+ const [now,setNow]=useState(Date.now);
+ useEffect(()=>{ if(!state.since) return; const timer=setInterval(()=>setNow(Date.now()),1_000); return ()=>clearInterval(timer); },[state.since]);
+ const text=short ? state.short ?? state.text : state.text, clock=state.since ? shortClock(state.since,now) : null;
+ if (!clock) return <>{text}</>;
+ const [head,...rest]=text.split(" · ");
+ return <>{[head,clock,...rest].join(" · ")}</>;
+}
+function headerState(data: SessionsResponse, status: ControlView["status"] | undefined, history: boolean, w?: Worker, job?: JobResponse["job"]): HeaderState {
  const live = data.parent.live ? "Recorded activity" : "No recent recorded activity";
  if (data.selected === "parent") return {text: `${live} · ${modelText(data.parent.context ?? {})}`, short: live, dot: data.parent.live ? "working" : "unknown"};
  // Apple v2 screens 04/16: "Running · 14 min · picp" (a done worker included); the model moved to About's Details.
@@ -166,15 +176,16 @@ const GROUP_GAP_MS = 5 * 60_000;
 const RELAY_LINES = 6;
 /**
  * Bubbles that open a group: the first, a new author or day, after a notice or card, or a long gap.
- * Tool calls never split a group; a run of steps holding a wake notice does.
+ * Tool calls never split a group, nor do the chat's ask rows (design `.op.cont`); a run holding a wake notice does.
  */
-function groupStarts(rowList: Row[], days: Map<string,string>, card?: string): Set<string> {
+function groupStarts(rowList: Row[], days: Map<string,string>, card?: string, chat = false): Set<string> {
  const starts = new Set<string>();
  let prev: SessionEntry | undefined;
  for (const row of rowList) {
   if (row.kind === "steps") { if (row.notice) prev = undefined; continue; }
-  if (row.kind === "rollup") { for (const id of groupStarts(row.turns.flat(), days)) starts.add(id); prev = undefined; continue; }
+  if (row.kind === "rollup") { for (const id of groupStarts(row.turns.flat(), days, undefined, chat)) starts.add(id); prev = undefined; continue; }
   const e = row.entry;
+  if (chat && e.ask && !days.has(e.id)) continue;
   if (!isBubble(e) || e.id === card) { prev = undefined; continue; }
   const gap = prev && e.at && prev.at ? Date.parse(e.at)-Date.parse(prev.at) : 0;
   if (!prev || days.has(e.id) || prev.who !== e.who || !(gap <= GROUP_GAP_MS)) starts.add(e.id);
@@ -184,6 +195,8 @@ function groupStarts(rowList: Row[], days: Map<string,string>, card?: string): S
 }
 /** An open run shows its last rows; the rest stay one "N earlier" toggle away (Tools on shows every row). */
 const STEPS_TAIL = 3;
+/** A step summary that is a file location (`src/a.ts:340`): the only summary the design's steps pill names. */
+const isLocation = (s: string | undefined): s is string => !!s && /^[\w.@~/-]*\.[A-Za-z]\w*(:\d+)?$/.test(s);
 /**
  * A run of steps (chat v2): one pill opening one card — the wake notice with its own toggle, "N earlier", compact
  * time-first tool rows and, for a recorded job, its transcript link. Tools on (no `onToggle`) shows every card open.
@@ -191,8 +204,8 @@ const STEPS_TAIL = 3;
 function Steps({row,open,onToggle,onTranscript}: {row:Extract<Row,{kind:"steps"}>;open:boolean;onToggle?:()=>void;onTranscript?:OpenTranscript}) {
  const job=row.notice?.bridge?.job ?? null, tucked=useContext(InRollup);
  const [all,setAll]=useState(false), extra=onToggle ? Math.max(0,row.entries.length-STEPS_TAIL) : 0;
- // Open, a summary preview would repeat the first row right below it; the job suffix never does (its title is the id).
- return <ToolRunRow steps count={row.entries.length+(row.notice ? 1 : 0)} detail={job ? jobSuffix(job) : open ? null : row.entries.find(e=>e.summary)?.summary} title={job ?? undefined} open={open} onToggle={onToggle} notice={row.notice && (open || !tucked) && <BridgeNotice entry={row.notice} clock={clockOf(row.notice)} chips/>}>
+ // Open, a location would repeat a row right below it; the job suffix never does (its title is the id).
+ return <ToolRunRow steps count={row.entries.length+(row.notice ? 1 : 0)} detail={job ? jobSuffix(job) : open ? null : row.entries.map(e=>e.summary).find(isLocation)} title={job ?? undefined} open={open} onToggle={onToggle} notice={row.notice && (open || !tucked) && <BridgeNotice entry={row.notice} clock={clockOf(row.notice)} chips/>}>
   {extra > 0 && <button type="button" class="session-steps-earlier" aria-expanded={all} onClick={()=>setAll(!all)}>{extra} earlier <span aria-hidden="true">{all ? "▾" : "▸"}</span></button>}
   <div class="session-steps-rows">{row.entries.slice(all ? 0 : extra).map(e=><Entry key={e.id} entry={e}/>)}</div>
   {job && <a class="session-steps-link" href={jobTranscriptHref(job)} title={job} onClick={transcriptClick(job,onTranscript)}>Open job transcript →</a>}
@@ -264,6 +277,11 @@ function Notice({entry:e,clock}: {entry:SessionEntry;clock:ComponentChild}) {
   </div>
  </article>;
 }
+/** A dashboard click on an ask: the chosen label, else null. */
+const answerOf = (e: SessionEntry): string | null => e.dashboard_id && e.ask_id && e.text.startsWith(`${e.ask_id}: `) ? e.text.slice(e.ask_id.length+2) : null;
+/** Answer pills that share one "Answered 14:12" row (design `.me.ans`): consecutive, within a group's gap, same day. */
+const joinsAnswers = (a: Row, b: Row, days: Map<string,string>): boolean => a.kind === "entry" && b.kind === "entry" && answerOf(a.entry) !== null
+ && answerOf(b.entry) !== null && !days.has(b.entry.id) && Date.parse(b.entry.at)-Date.parse(a.entry.at) <= GROUP_GAP_MS;
 /** A message bubble: your side a right-hand pill, time below; the session a card under avatar, name and time. */
 const initials = (who: string) => who.replace(/[^A-Za-z]/g,"").slice(0,2).toUpperCase();
 function Bubble({entry:e,first,you}: {entry:SessionEntry;first:boolean;you:boolean}) {
@@ -276,13 +294,13 @@ function Bubble({entry:e,first,you}: {entry:SessionEntry;first:boolean;you:boole
  const [original, setOriginal] = useState(false), split = e.segments && !original ? visible ?? e.segments : undefined;
  const folded = e.collapsed && !original ? (e.collapsed === "hidden" ? "NO-PROJECT reply" : "original reply (re-sent with project headers)") : undefined;
  // Apple v2: a dashboard click on an ask is a compact "Answered 14:12 [Keep]" pill; the dc- id moves to a title.
- const answer = e.dashboard_id && e.ask_id && e.text.startsWith(`${e.ask_id}: `) ? e.text.slice(e.ask_id.length+2) : null;
+ const answer = answerOf(e);
  const source = e.dashboard_id ? <span class="session-source" title={`dashboard ${e.dashboard_id}${e.ask_id ? ` · ${e.ask_id}` : ""}`}>{answer !== null ? "Answered" : "From dashboard"}</span> : e.tag && <span>{e.tag}</span>;
  // A group names its author once: later own bubbles keep only their time (the "You" name is screen-reader text).
  const meta = <div class="session-who">{own ? (you || first) && <span class={you ? "session-who-name" : undefined}>{who}</span> : <><span class={`session-avatar${who === "Operator" ? " session-avatar-bot" : who === "Worker" ? " session-avatar-worker" : ""}`} aria-hidden="true">{who === "Worker" ? <Icon name="worker" size={13}/> : initials(who)}</span><span>{who}</span></>}{e.project && <span class="session-project">{e.project}</span>}{source}{dayKey(e.at) && <time class="session-time" dateTime={e.at}>{time(e.at)}</time>}</div>;
  return <article class={`session-message session-say session-bubble ${own ? "session-own" : "session-other"}${answer !== null ? " session-answer" : ""}${first ? "" : " session-grouped"}`}>
   {!own && first && meta}
-  {answer !== null && meta}
+  {answer !== null && first && meta}
   {answer !== null ? <div class="session-body"><p>{answer}</p></div> : <div class="session-body">{folded ? <button type="button" class="session-original session-collapsed" aria-expanded={false} onClick={()=>setOriginal(true)}>{folded}</button> : split ? split.map((s,i)=><section key={i} class="session-segment">{s.projects.length > 0 && <span class="session-project">{s.projects.join(", ")}</span>}<Markdown text={s.text} links={e.links} fold={!own}/></section>) : <Markdown text={e.text} links={e.links} fold={!own}/>}{e.segments && !folded && <button type="button" class="session-original" aria-pressed={original} onClick={()=>setOriginal(!original)}>{original ? "Split by project" : "Show original"}</button>}{e.images?.length ? <TranscriptImages ids={e.images}/> : null}{e.files?.length ? <TranscriptFiles ids={e.files} metadata={e.file_metadata}/> : null}{e.skills?.length ? <TranscriptSkills names={e.skills}/> : null}{e.send_id && <code class="session-send">send {e.send_id}</code>}</div>}
   {own && answer === null && meta}
  </article>;
@@ -298,7 +316,7 @@ function Entry({entry:e,first=true,you=false,chat=false}: {entry:SessionEntry;fi
    // The chat's ask cards are design `.qm` rows; the Decisions trace keeps the card below.
    chat && e.ask ? <article class="session-message session-ask-row"><div class={`session-body${e.ask.state === "open" ? " session-awaiting" : ""}`} title={e.text}>
     <span class={`session-ask-icon session-ask-icon-${e.ask.state}`} aria-hidden="true">{e.ask.state === "open" ? "?" : e.ask.state === "answered" ? <Icon name="check" size={14}/> : "–"}</span>
-    <p class="session-oneline"><InlineText text={e.text} links={e.links}/></p><TranscriptAsk ask={e.ask}/></div></article> :
+    <p class="session-oneline"><InlineText text={e.text} links={e.links}/>{e.project && <span class="session-ask-project">{e.project}</span>}</p><TranscriptAsk ask={e.ask}/></div></article> :
    // Ask and decision cards keep their card look.
    <article class="session-message session-notice">
     {clock}<div class={`session-body ${e.tag === "awaiting you" ? "session-awaiting" : ""}`}><div class="session-who"><span>{e.who}</span>{e.tag && <span>{e.tag}</span>}</div><p class={e.ask?.state === "open" ? "session-oneline" : undefined}><InlineText text={e.text} links={e.links}/></p>{e.ask && <TranscriptAsk ask={e.ask}/>}{e.send_id && <code class="session-send">send {e.send_id}</code>}{e.dashboard_id && <code class="session-send">dashboard {e.dashboard_id}{e.ask_id ? ` · ${e.ask_id}` : ""}</code>}</div>
@@ -322,14 +340,14 @@ function openFile(id: string) {
  query.set("view","you"); query.set("transcript","1"); query.set("session",id);
  window.location.hash=`#sessions?${query}`;
 }
-function SessionBar({context,state,menu,back,name,about}: {context:ContextUsage | null | undefined;state:{text:string;dot:string;short?:string};menu:ComponentChild;back:string;name:string;about:ComponentChild}) {
- // Screen 13 `Idle · 36% context` (no model, no dot); screen 16 `● Running · 14 min · picp` (no context).
- const text = state.short ?? state.text;
+function SessionBar({context,state,menu,back,name,about}: {context:ContextUsage | null | undefined;state:HeaderState;menu:ComponentChild;back:string;name:string;about:ComponentChild}) {
+ // Screen 13 `Idle · 36% context` (no model, no dot); 16 `● Running · 14 min · picp` and 22 `● Working · 42s` (no context).
+ const dot = !!about || !!state.since;
  return <header class="session-bar">
   <a class="session-bar-icon" href={back} aria-label="Back to Sessions"><Icon name="back"/></a>
   <div class="session-bar-id">
    <strong>{name}</strong>
-   <span class="session-bar-sub">{about && <span class={`session-dot session-dot-${state.dot}`} aria-hidden="true"/>}<span class="session-bar-state">{text}</span>{!about && <CtxPct usage={context} label/>}</span>
+   <span class="session-bar-sub">{dot && <span class={`session-dot session-dot-${state.dot}`} aria-hidden="true"/>}<span class="session-bar-state"><StateText state={state} short/></span>{!dot && <CtxPct usage={context} label/>}</span>
   </div>
   {about ?? menu}
  </header>;
@@ -375,7 +393,9 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const history=data.transcript === true && !!data.operator_session && !!files[0] && data.operator_session !== files[0].id;
  // A busy turn's working block replaces the composer's working line and carries this turn's steps itself.
  const turn=filterable && !history && turnBusy(control?.status);
- const inBlock=new Set(turn ? turnSteps(data.entries, control?.status && !("error" in control.status) ? control.status.turn_since : undefined).steps.map(e=>e.id) : []);
+ const status=control?.status && !("error" in control.status) ? control.status : undefined;
+ const turned=turn ? turnSteps(data.entries, status?.turn_since) : null;
+ const inBlock=new Set(turned?.steps.map(e=>e.id) ?? []);
  const picked=selectEntries(turn ? data.entries.filter(e=>!inBlock.has(e.id)) : data.entries,selection), shown=picked.entries;
  const activity=shown.filter(isActivity).length;
  const visible=showTools || showActivity ? shown : shown.filter(e=>!isActivity(e));
@@ -384,11 +404,14 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const order=new Map(data.entries.map((e,i)=>[e.id,i]));
  const rowList=rows(visible,dayStarts(visible,null),order);
  // Tools on, every row stands alone: rollups fold relay turns only in the chat view of the operator transcript.
- const renderRows=(list:SessionEntry[],prev:string | null)=>{const days=dayStarts(list,prev), base=rows(list,days,order), rl=data.transcript === true && !showTools ? rollups(base,days,order,data.pr_chips ?? {}) : base, st=groupStarts(rl,days,brief);
- const node=(row:Row):ComponentChild=>row.kind === "entry" && row.entry.id === brief ? <BriefCard key={row.entry.id} entry={row.entry}/> : row.kind === "entry" ? <Entry key={row.entry.id} entry={row.entry} first={st.has(row.entry.id)} you={data.selected === "you"} chat={data.transcript === true}/> : row.kind === "steps" ? <Steps key={row.key} row={row} open={showTools || openRuns.includes(row.key)} onToggle={showTools ? undefined : ()=>toggleRun(row.key)} onTranscript={toTranscript}/> : <RelayRollup key={row.key} row={row} render={node} onTranscript={toTranscript}/>;
- return rl.flatMap(row=>{
-  const head=rowHead(row), label=days.get(head.id);
-  return label ? [dayPill(head.id,head.at,label),node(row)] : [node(row)];
+ const renderRows=(list:SessionEntry[],prev:string | null)=>{const days=dayStarts(list,prev), base=rows(list,days,order), rl=data.transcript === true && !showTools ? rollups(base,days,order,data.pr_chips ?? {}) : base, st=groupStarts(rl,days,brief,data.transcript === true);
+ const node=(row:Row,first?:boolean):ComponentChild=>row.kind === "entry" && row.entry.id === brief ? <BriefCard key={row.entry.id} entry={row.entry}/> : row.kind === "entry" ? <Entry key={row.entry.id} entry={row.entry} first={first ?? st.has(row.entry.id)} you={data.selected === "you"} chat={data.transcript === true}/> : row.kind === "steps" ? <Steps key={row.key} row={row} open={showTools || openRuns.includes(row.key)} onToggle={showTools ? undefined : ()=>toggleRun(row.key)} onTranscript={toTranscript}/> : <RelayRollup key={row.key} row={row} render={r=>node(r)} onTranscript={toTranscript}/>;
+ const runs:Row[][]=[];
+ for (const row of rl) { const run=runs.at(-1); if (run && joinsAnswers(run.at(-1)!,row,days)) run.push(row); else runs.push([row]); }
+ return runs.flatMap(run=>{
+  const head=rowHead(run[0]!), label=days.get(head.id), answers=run[0]!.kind === "entry" && answerOf(run[0]!.entry) !== null;
+  const body=run.length > 1 ? <div key={`answers-${head.id}`} class="session-answers">{run.map((row,i)=>node(row,i === 0))}</div> : node(run[0]!,answers || undefined);
+  return label ? [dayPill(head.id,head.at,label),body] : [body];
  });};
  const toolCalls=shown.filter(e=>e.kind === "tool").length;
  const hiddenTools=visible !== shown ? toolCalls : rowList.reduce((n,row)=>row.kind === "steps" && !openRuns.includes(row.key) ? n+row.entries.length : n,0);
@@ -432,7 +455,9 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  },[aboutOpen]);
  const first=worker && !data.truncated ? data.entries.find(isBubble) : undefined, brief=first?.who === "Parent" ? first.id : undefined;
  const name=data.selected === "you" && data.transcript === true ? "Operator" : worker && job.data?.job.title || data.title;
- const state=headerState(data,control?.status,history,worker,job.data?.job);
+ const said=headerState(data,control?.status,history,worker,job.data?.job);
+ // The WorkingBlock's own turn start, so the header and the block count the same clock.
+ const state={...said,since:turned && said.short === "Working" ? turned.since ?? status?.reply?.since ?? status?.activity?.since : undefined};
  const shell=useContext(ShellContext);
  // Combine: from 900 px the chat column carries the rail's chrome, so the shell drops its own rail.
  useLayoutEffect(()=>shell.claimRail?.(),[shell.claimRail]);
@@ -472,7 +497,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   <PageHeader title="Chats" actions={<SessionMenu session={sessionRows()}/>}/>
   <aside class="session-sidebar" aria-label="Session streams">
    {shell.rail?.head}
-   {shell.rail?.nav({text:history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),at:last?.at})}
+   {shell.rail?.nav({text:history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),at:last?.at,working:turn})}
    {rail}
    {shell.rail?.status}
   </aside>
@@ -483,7 +508,7 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
    {/* One compact row: identity and actions from 900 px; on a phone the live/ask strip and the same actions. */}
    <header class="session-heading">{data.selected !== "workers" ? <span class={data.selected === "you" ? "session-avatar session-avatar-bot" : "session-avatar"} aria-hidden="true">{data.selected === "you" ? "OP" : "CP"}</span>
      : <span class="session-avatar session-avatar-worker" aria-hidden="true"><Icon name="worker" size={16}/></span>}
-    <div class="session-heading-id"><strong title={name}>{name}</strong><span class="session-heading-state"><span class={`session-dot session-dot-${state.dot}`}/><span>{state.text}</span><DriverBadge driver={selectedDriver(data)}/></span></div>
+    <div class="session-heading-id"><strong title={name}>{name}</strong><span class="session-heading-state"><span class={`session-dot session-dot-${state.dot}`}/><span><StateText state={state}/></span>{!worker && <DriverBadge driver={selectedDriver(data)}/>}</span></div>
     <CtxRing usage={context}/>
     {worker && <button type="button" class="session-about-open" aria-expanded={about === "panel"} aria-label="About this job" title="About this job" onClick={()=>setAbout(about === "panel" ? null : "panel")}><Icon name="panel" size={18}/></button>}
     {data.selected === "you" && data.transcript !== true && <p>Trace a decision: parent’s question → operator’s answer → the message you saw.</p>}

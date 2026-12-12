@@ -37,10 +37,14 @@ test("apple-v2-working: the busy turn's working block, clock, reply line and liv
 		"apple-v2-working-phone-dark-390x844.png", "apple-v2-working-steps-phone-dark-390x844.png"]);
 	assert.deepEqual(manifest.posts, [], "the block only reads");
 	for (const shot of manifest.shots) {
-		const w = shot.working, open = name(shot).includes("-steps-"), want = { ...BOTH, ...(name(shot).includes("-phone-") ? PHONE : DESKTOP) };
+		const w = shot.working, open = name(shot).includes("-steps-"), phone = name(shot).includes("-phone-"), want = { ...BOTH, ...(name(shot).includes("-phone-") ? PHONE : DESKTOP) };
 		assert.deepEqual(Object.fromEntries(Object.keys(want).map((k) => [k, w[k]])), want, `${name(shot)}: the design's measured values`);
 		assert.equal(shot.overflow, 0, `${name(shot)}: no sideways scroll with a long running step`);
 		assert.match(String(w.clock), /^4\ds$/, `${name(shot)}: the turn clock counts from your last message (42 s before the capture)`);
+		// Screens 12 and 22: the heading and phone bar count the block's clock; the sidebar Operator row reads Working….
+		assert.match(String(w.state), phone ? /^Working · 4\ds$/ : /^Working · 4\ds · \S/, `${name(shot)}: header state (the model text is V5's)`);
+		assert.equal(w.nav, phone ? null : "Working…", `${name(shot)}: sidebar Operator row`);
+		assert.equal(w.sub_rows, 1, `${name(shot)}: the reply line and "N steps so far" share one row`);
 		// Negative control: this turn's three recorded steps live in the block only, never also as a transcript pill.
 		assert.ok(shot.pills.every((p) => !/Raising max_concurrent/.test(p)), `${name(shot)}: no duplicate steps pill (${shot.pills.join(" / ")})`);
 		assert.deepEqual((w.rail as string[]).map((r) => r.replace(/^(\d\d:\d\d)? \| /, "")), open ? RAIL : [], `${name(shot)}: steps rail`);

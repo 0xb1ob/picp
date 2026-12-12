@@ -108,7 +108,7 @@ test("P18-transcript-ui: the Transcript tab groups tools, files the report and r
 	const dashed = await sessions.find("div.session-tool-run");
 	assert.deepEqual([dashed.className.split(" ").includes("tool-run-solid"), dashed.querySelector(":scope > button")?.className], [false, "session-tools"],
 		"Sessions serves the same tool-run row and button, without solid");
-	assert.equal(dashed.querySelector(".session-steps-face")?.textContent, "≡ 4 steps · ../bad ▸", "the pill counts the notice and names its job");
+	assert.equal(dashed.querySelector(".session-steps-face")?.textContent, "4 steps · ../bad", "the pill counts the notice and names its job");
 	assert.deepEqual([!!dashed.querySelector(".session-steps-card .session-bridge"), dashed.querySelector(".session-steps-rows") === null], [true, true],
 		"closed, the card holds the notice and no rows");
 	sessions.click(dashed.querySelector("button")!);
