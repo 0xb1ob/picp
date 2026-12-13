@@ -1,5 +1,6 @@
 import { useContext } from "preact/hooks";
 import { linkify } from "../../src/viewer/linkify.ts";
+import { CodeBlock } from "./CopyReply.tsx";
 import { PrChipLink, PrChips } from "./PrChip.tsx";
 
 type Links = Record<string,string> | undefined;
@@ -25,7 +26,7 @@ const blockTexts = (b: Block): string[] => b.kind === "code" ? [] : b.kind === "
 export const chipHrefs = (text: string, links?: Links): string[] => blocks(text).flatMap(blockTexts)
  .flatMap(t => t.split(INLINE).filter((_,i) => i % 2 === 0)).flatMap(t => linkify(t,links).flatMap(s => s.href ? [s.href.replace(/\/+$/,"")] : []));
 
-export type Block = {kind:"p"|"quote"|"code";text:string} | {kind:"heading";text:string;level:number} | {kind:"list";ordered:boolean;items:string[];sub?:Record<number,Extract<Block,{kind:"list"}>>} | {kind:"table";head:string[];rows:string[][]};
+export type Block = {kind:"p"|"quote";text:string} | {kind:"code";text:string;info:string} | {kind:"heading";text:string;level:number} | {kind:"list";ordered:boolean;items:string[];sub?:Record<number,Extract<Block,{kind:"list"}>>} | {kind:"table";head:string[];rows:string[][]};
 const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
 const ITEM = /^\s*(?:[-*+]|\d+[.)])\s+/;
 const HEADING = /^#{1,6}\s+/;
@@ -63,7 +64,7 @@ export function blocks(text: string): Block[] {
    const close = new RegExp(`^\\s*${fence[1]![0]}{${fence[1]!.length},}\\s*$`);
    const body: string[] = [];
    for (i++; i < lines.length && !close.test(lines[i]!); i++) body.push(lines[i]!);
-   i++; out.push({kind:"code",text:body.join("\n")}); continue;
+   i++; out.push({kind:"code",text:body.join("\n"),info:fence[2]!.trim()}); continue;
   }
   if (isTable(lines,i)) {
    const head = cells(line), rows: string[][] = [];
@@ -97,11 +98,19 @@ function MdList({list,links}: {list:Extract<Block,{kind:"list"}>;links?:Links}) 
  const items = list.items.map((item,j)=><li key={j}><InlineText text={item} links={links}/>{list.sub?.[j] && <MdList list={list.sub[j]!} links={links}/>}</li>);
  return list.ordered ? <ol>{items}</ol> : <ul>{items}</ul>;
 }
+const LANGS: Record<string,string> = {
+ bash:"Shell",sh:"Shell",shell:"Shell",zsh:"Shell",console:"Shell",ts:"TypeScript",typescript:"TypeScript",tsx:"TypeScript",
+ js:"JavaScript",javascript:"JavaScript",jsx:"JavaScript",mjs:"JavaScript",json:"JSON",jsonl:"JSON",py:"Python",python:"Python",
+ html:"HTML",css:"CSS",md:"Markdown",markdown:"Markdown",yaml:"YAML",yml:"YAML",toml:"TOML",diff:"Diff",patch:"Diff",
+ sql:"SQL",go:"Go",rust:"Rust",rs:"Rust",
+};
+/** The plain-language name of a fence's info string; a missing or unknown language reads `Plain text`. */
+const langLabel = (info: string) => LANGS[info.split(/\s/)[0]!.toLowerCase()] ?? "Plain text";
 /** A line reading exactly `Details:`: with `fold`, what follows it renders in a closed native <details>. */
 export const DETAILS = /^Details:[ \t]*$/m;
 function render(text: string, links?: Links) {
  return blocks(text).map((b,i)=>{
-  if (b.kind === "code") return <pre key={i} class="md-code"><code>{b.text}</code></pre>;
+  if (b.kind === "code") return <CodeBlock key={i} text={b.text} info={b.info} label={langLabel(b.info)}/>;
   if (b.kind === "table") return <div key={i} class="md-table"><table><thead><tr>{b.head.map((c,j)=><th key={j}><InlineText text={c} links={links}/></th>)}</tr></thead><tbody>{b.rows.map((row,k)=><tr key={k}>{row.map((c,j)=><td key={j}><InlineText text={c} links={links}/></td>)}</tr>)}</tbody></table></div>;
   if (b.kind === "list") return <MdList key={i} list={b} links={links}/>;
   if (b.kind === "quote") return <blockquote key={i}><p><InlineText text={b.text} links={links}/></p></blockquote>;

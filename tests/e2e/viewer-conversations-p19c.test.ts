@@ -14,7 +14,7 @@ import { time } from "../../viewer-app/format.ts";
 import { OperatorAsks } from "../../src/operator-asks.ts";
 import { type ControlPorts, type DashboardControl, type InlineImage, startDashboardControl } from "../../src/dashboard-control.ts";
 import { type Context, type Json, jsonl, pick, viewer, write } from "../harness/conversations.ts";
-import { activityOn, openTab, operatorSession, type Tab, until } from "../harness/dashboard.ts";
+import { activityOn, browserShims, openTab, operatorSession, type Tab, until } from "../harness/dashboard.ts";
 import { syntheticPng } from "../harness/images.ts";
 import { EMPTY_USAGE, type FleetRecord, isoTimestamp, LAYOUT, SCHEMA_VERSION, type Usage } from "../../src/contracts.ts";
 import { FleetStore, isPidAlive } from "../../src/fleet.ts";
@@ -424,6 +424,37 @@ test("P19-transcript-chat: own bubbles right, the session's left, grouped under 
 	const source = bubbles[5]!.querySelector(".session-source");
 	assert.deepEqual([source?.textContent, /dashboard dc-20261004143100-0123abcd/.test(source?.getAttribute("title") ?? "")], ["From dashboard", true],
 		"a dashboard message reads From dashboard and keeps its id in the title");
+});
+
+test("P19-transcript-fences: a fence keeps its info string under a plain label, copies only its source, reports a denied clipboard; HTML stays text", { timeout: 120_000 }, async (t) => {
+	const long = `echo ${"x".repeat(300)}`, html = "<script>alert(1)</script><img src=x onerror=alert(2)>";
+	const reply = ["```ts title=\"a.ts\"", "const a = 1;", "```", "```kotlin", "val b = 2", "```", "```", long, "```", "~~~html", html, "~~~"].join("\n");
+	const d = await chat(t, [line("14:00", { role: "assistant", content: [{ type: "text", text: reply }] })]);
+	const tab = await d.open(OPERATOR);
+	await count(tab, ".md-fence", 4);
+	const fences = tab.$$(".md-fence");
+	assert.deepEqual(fences.map((f) => [f.querySelector(".md-fence-lang")?.textContent, f.querySelector("pre.md-code")?.getAttribute("data-info") ?? null]),
+		[["TypeScript", 'ts title="a.ts"'], ["Plain text", "kotlin"], ["Plain text", null], ["HTML", "html"]], "the info string is kept; unknown or missing reads Plain text");
+	assert.deepEqual(fences.map((f) => f.querySelector("pre.md-code > code")!.childElementCount), [0, 0, 0, 0], "no syntax colouring: the source is bare text");
+	assert.equal(fences[3]!.querySelector("pre.md-code > code")!.textContent, html);
+	assert.equal(tab.root.querySelector("script, .md img") === null, true, "HTML in a fence is never rendered");
+	const copy = () => tab.$$(".md-fence-copy")[2]!, status = () => tab.$$(".md-fence-status")[2]!.textContent;
+	assert.equal(copy().getAttribute("aria-label"), "Copy Plain text code");
+	const copied: string[] = [];
+	tab.navigator.clipboard = { writeText: async (text: string) => void copied.push(text) };
+	tab.click(copy());
+	await until(() => copy().textContent, (label) => label === "Copied", "the Copied feedback");
+	assert.deepEqual(copied, [long], "only the source: no label, no button text");
+	const focused = browserShims(t, tab);
+	let selected: unknown = null;
+	Object.assign(tab.document, { createRange: () => ({ selectNodeContents: (node: unknown) => { selected = node; } }) });
+	Object.assign(tab.window, { getSelection: () => ({ removeAllRanges() {}, addRange() {} }) });
+	tab.navigator.clipboard = { writeText: async () => { throw new Error("denied"); } };
+	tab.click(copy());
+	assert.equal(await until(status, (text) => /Clipboard unavailable/.test(text ?? ""), "the denial"), "Clipboard unavailable. Code selected for manual copying.");
+	const code = fences[2]!.querySelector("pre.md-code > code");
+	assert.deepEqual([selected === code, focused() === code, /Copied/.test(copy().textContent!)], [true, true, false], "a denial selects the source and never claims success");
+	assert.match(await servedCss(d), /\.md-fence\{[^}]*min-width:0;max-width:100%/, "the block, not the page, scrolls a long line");
 });
 
 test("P19-transcript-days: a message from yesterday heads Yesterday and one from now heads Today, each with its time", { timeout: 120_000 }, async (t) => {
