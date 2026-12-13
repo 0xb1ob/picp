@@ -21,6 +21,7 @@ import {
 	COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, createScratchRepo, enableTreehouse, MockProvider, type MockToolCall,
 	type PiChild, REPO_ROOT, type RpcRecord, type ScriptStep, startPiChild, treehouseAvailable,
 } from "../harness/index.ts";
+import { seedOperatorPick } from "../harness/operator-pick.ts";
 
 type End = RpcRecord & { toolCallId: string; isError?: boolean; result?: { content?: Array<{ text?: string }>; details?: Record<string, unknown> } };
 const CLOCK = pathToFileURL(join(REPO_ROOT, "tests/harness/process-clock.ts")).href;
@@ -602,14 +603,14 @@ test("P23b-next-spawn-cap: below the spawn cap cp_next dispatches plainly; at it
 	const [x1, x2, x3] = (await p.next()).result.ready.map((job) => job.id) as [string, string, string];
 	const room = (await p.next({ project: "demo", full: true })).result;
 	assert.deepEqual([room.action.kind, room.action.job_id, room.action.reason], ["dispatch", x1, `dispatch ${x1} under ${grant}`]);
-	p.ok(await p.run([call("d1", "cp_dispatch", { job_id: x1, task: "hold", model: hang[0] })]), "d1");
+	p.ok(await p.run([call("d1", "cp_dispatch", { job_id: x1, task: "hold", model: hang[0], operator_quote: seedOperatorPick(h.home, hang[0]!, { jobId: x1 }) })]), "d1");
 	const added = JSON.parse(readFileSync(h.path(LAYOUT.fleetFile), "utf8")) as { updated_at: string; jobs: FleetRecord[] };
 	assert.deepEqual([added.jobs.map((job) => job.job_id), added.updated_at.endsWith("Z")], [[x1], true], "dispatch adds one validated record");
 	assert.deepEqual(readdirSync(h.path(LAYOUT.state)).filter((name) => name.startsWith("fleet")), ["fleet.json"], "the add leaves no temp file");
 	const full = await p.next();
 	assert.deepEqual([full.result.action.kind, full.result.action.job_id], ["dispatch", x2], "a full spawn cap still recommends dispatch");
 	assert.match(full.text, new RegExp(`action: dispatch ${x2} \u2014 spawn cap 1 full: 1 live worker processes \u2014 cp_dispatch queues it`));
-	const queuedEnd = p.ok(await p.run([call("d2", "cp_dispatch", { job_id: x2, task: "hold", model: hang[1] })]), "d2");
+	const queuedEnd = p.ok(await p.run([call("d2", "cp_dispatch", { job_id: x2, task: "hold", model: hang[1], operator_quote: seedOperatorPick(h.home, hang[1]!, { jobId: x2 }) })]), "d2");
 	assert.match(said(queuedEnd), /spawn cap reached|queued/);
 	const queued = (await p.next()).result;
 	assert.deepEqual(queued.ready.map((job) => job.id), [x3], "a queued job is not ready");

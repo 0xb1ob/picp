@@ -125,7 +125,7 @@ test("T4: on a codex row a parent's driver pi, a model-only pick and a pi model 
 		/operator_pick_fabricated: the quote does not name the pi CLI as a whole word/);
 	const call = (id: string, args: Record<string, unknown>) => ({ kind: "tool_calls" as const, calls: [{ name: "cp_dispatch", args: { job_id: id, task: "Report.", queue: false, when_ready: false, ...args } }] });
 	const ends = (await h.run([
-		call(parent.id, { driver: "pi" }), call(modelOnly.id, { driver: "pi", model: piModel, operator_quote: v1 }), call(model.id, { model: piModel }),
+		call(parent.id, { driver: "pi" }), call(modelOnly.id, { driver: "pi", model: piModel, operator_quote: v1 }), call(model.id, { model: piModel, operator_quote: seedOperatorPick(h.b.home, piModel, { jobId: model.id }) }),
 		call(human.id, { driver: "pi", model: piModel, operator_quote: v2 }),
 	])).filter((end) => end.toolName === "cp_dispatch");
 	for (const [end, id] of [[ends[0], parent.id], [ends[1], modelOnly.id]] as const) {
@@ -159,7 +159,7 @@ test("P3: an explicit codex on a claude or pi row and an explicit claude on a co
 	const piRowPick = seedOperatorPick(h.b.home, FAKE_CODEX_REF, { jobId: pickedPi.id, driver: "codex" });
 	h.setScript({ turns: [h.reporting(picked.id)] });
 	const ends = (await h.run([
-		onClaude.dispatch({ scope: "M", model: undefined }), onPi.dispatch({ scope: "L", model: undefined }), claudeOnCodex.dispatch({ scope: "S", driver: "claude", model: FAKE_NATIVE_MODEL }),
+		onClaude.dispatch({ scope: "M", model: undefined }), onPi.dispatch({ scope: "L", model: undefined }), claudeOnCodex.dispatch({ scope: "S", driver: "claude", model: FAKE_NATIVE_MODEL, operator_quote: seedOperatorPick(h.b.home, FAKE_NATIVE_MODEL, { jobId: claudeOnCodex.id }) }),
 		// Previewed first: once the picked job runs it holds the only codex slot.
 		pickedPi.dispatch({ scope: "L", operator_quote: piRowPick, dry_run: true }),
 		picked.dispatch({ scope: "M", operator_quote: codexPick }), h.awaitEnvelope(picked.id),
@@ -607,7 +607,7 @@ test("P-pin: an openai override on a row pinned to the Claude CLI runs on the Co
 	routeNamed(h.b.home, [FAKE_CODEX_REF]);
 	const job = await h.job();
 	h.setScript({ turns: [h.reporting(job.id)] });
-	const ends = (await h.run([step("cp_dispatch", { job_id: job.id, task: "Report what README.md says.", model: FAKE_CODEX_REF, queue: false, when_ready: false }),
+	const ends = (await h.run([step("cp_dispatch", { job_id: job.id, task: "Report what README.md says.", model: FAKE_CODEX_REF, operator_quote: seedOperatorPick(h.b.home, FAKE_CODEX_REF, { jobId: job.id }), queue: false, when_ready: false }),
 		h.awaitEnvelope(job.id)])).filter((end) => end.toolName === "cp_dispatch");
 	assert.notEqual(ends[0]?.isError, true, text(ends[0]));
 	const record = h.record(job.id);

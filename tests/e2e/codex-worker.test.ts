@@ -17,6 +17,7 @@ import { withPonytail } from "../../src/drivers/ponytail.ts";
 import { recordRecoveryAttempt } from "../../src/recovery.ts";
 import { AUTH_SENTINEL, codexFixture, type FakeCodexScript, fakeExecuted, fakePids, fakeRpcMethods, fakeScopes, fakeSpawns, fakeThreads } from "../harness/codex-mock.ts";
 import { FAKE_NATIVE_MODEL, routeNativeModel } from "../harness/claude-mock-provider.ts";
+import { seedOperatorPick } from "../harness/operator-pick.ts";
 import { codexWorkerHome, FAKE_CODEX_REF } from "../harness/codex-worker.ts";
 import { startViewer } from "../harness/dashboard.ts";
 import { readRunEvents, readRunStatus, treehouseAvailable, waitFor } from "../harness/index.ts";
@@ -177,7 +178,7 @@ test("CX-1b: the switch refuses an explicit codex job by name; a codex row binds
 	await h.run([locked.dispatch()]);
 	await failed(h, locked.id);
 	await h.b.closeParents();
-	const relock = (await h.run([locked.dispatch({ driver: "pi", model: piModel }), locked.dispatch({ driver: "claude", model: "anthropic/claude-opus-x" })])).filter((end) => end.toolName === "cp_dispatch");
+	const relock = (await h.run([locked.dispatch({ driver: "pi", model: piModel, operator_quote: seedOperatorPick(h.b.home, piModel, { jobId: locked.id, driver: "pi" }) }), locked.dispatch({ driver: "claude", model: "anthropic/claude-opus-x" })])).filter((end) => end.toolName === "cp_dispatch");
 	assert.match(text(relock[0]), new RegExp(`${locked.id} started on codex and a started job keeps its driver; dispatch a new job to run pi`));
 	assert.match(text(relock[1]), new RegExp(`${locked.id} started on codex and a started job keeps its driver; dispatch a new job to run claude`));
 	assertClean(h);
@@ -387,7 +388,7 @@ test("C1b T-row: with every codex switch off nothing persisted takes a codex val
 		{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: plain.id, task: "Report.", model: piModel, driver: "pi", queue: false, when_ready: false } }] },
 	])).filter((end) => end.toolName === "cp_dispatch");
 	// cp-qmry P3: with no codex row the explicit codex request is the parent's choice and refuses before any lease.
-	assert.match(text(ends[0]), /configured to run on pi \(rule planner-default\), and a parent's driver choice is not an override/);
+	assert.match(text(ends[0]), /configured to run on pi \(no row names a CLI\), and a parent's driver choice is not an override/);
 	assert.match(text(ends[1]), /not armed: the armed dispatch of \S+ names the codex driver while every codex switch is off/);
 	assert.notEqual(ends[2]?.isError, true, text(ends[2]));
 	await waitFor(() => h.record(plain.id), Boolean, { timeoutMs: 30_000, what: "the pi job's fleet record" });
