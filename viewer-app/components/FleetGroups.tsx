@@ -40,7 +40,7 @@ export function FleetGroups({workers,done,selected,row}: {workers:SessionRow[];d
    const open=id === forced || !collapsed.has(id);
    return <div key={id} class={`fleet-group fleet-group-${id}`} data-group={id}>
     <button type="button" class="fleet-group-head" aria-expanded={open} aria-controls={`fleet-group-${id}`} title={id === forced ? "Holds the open conversation" : undefined} onClick={()=>toggle(id)}>
-     <span class="fleet-group-name">{label}</span><span class="fleet-group-count">{members.length}</span>
+     <span class="fleet-group-chevron" aria-hidden="true"/><span class="fleet-group-name">{label}</span><span class="fleet-group-count">{members.length}</span>
     </button>
     {open && <div id={`fleet-group-${id}`} class="fleet-group-rows">{members.map(w=><div key={w.id}>{row(w,id === "stuck" ? w.fleet_group!.reason : undefined,id === "done" ? jobHref(w.id) : undefined)}</div>)}</div>}
    </div>;

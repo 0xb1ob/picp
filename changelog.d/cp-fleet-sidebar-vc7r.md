@@ -1,0 +1,1 @@
+- Viewer: the Fleet's sub-group headers (In progress, Automated review, …) are the Apple v2 disclosure again: a chevron (⌄ open, › collapsed, no rotation under `prefers-reduced-motion`), a smaller muted label and the count, lined up on the desktop rail with the rows' dot, title and elapsed columns. Migration: none. Rollback: revert.
