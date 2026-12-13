@@ -1569,7 +1569,8 @@ try {
 			window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true }))`, `!!document.querySelector(".find-bar input")`];
 		const type: Step = [`(i => { i.value = "timeout-we-agreed"; i.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector(".find-bar input"))`,
 			`document.querySelector(".find-status").textContent.includes(" of ")`];
-		const settle: Step = [`window.__t = Date.now()`, `Date.now() - window.__t > 700`];
+		// Settled when the hit holds still between two polls: ends on the scroll, not on a clock, whichever box scrolls.
+		const settle: Step = [`window.__y = null`, `(h => { if (!h) return false; const y = Math.round(h.getBoundingClientRect().top), same = y === window.__y; window.__y = y; return same; })(document.querySelector("[data-find-hit]"))`];
 		const look = `(() => { const q = s => document.querySelector(s), r = e => e.getBoundingClientRect(), bar = q(".find-bar"), hit = q("[data-find-hit]");
 			return { status: q(".find-status").textContent, bar_inside: r(bar).left >= 0 && r(bar).right <= innerWidth && r(bar).top >= 0 && bar.scrollWidth <= bar.clientWidth,
 				targets: [...bar.querySelectorAll("button, .find-field")].map(e => Math.round(Math.min(r(e).width, r(e).height))),
