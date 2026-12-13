@@ -667,6 +667,7 @@ export class Integrator {
 					reason: `${jobId}: could not update ${prUrl} onto ${base} (${firstLine(updated)}). Nothing else was touched.`,
 				});
 			}
+			voidCapOverrides(this.#options.home, jobId, null); // the update moved the head: no cap override survives it
 			return this.#write({
 				jobId,
 				branch,
@@ -674,9 +675,8 @@ export class Integrator {
 				next: "advance",
 				facts: [...facts, `updated ${prUrl} onto ${base} (server-side rebase)`],
 				prUrl,
-				// Deliberately *not* carrying the old head forward: the update moved it,
-				// so CI and cp_review must pass again on the new commit. Reading the new
-				// head is the next call's first job.
+				// Deliberately *not* carrying the old head forward: the update moved it, so CI and cp_review must pass
+				// again on the new commit. Reading the new head is the next call's first job.
 				reason:
 					`${jobId}: GitHub requires ${prUrl} to be up to date with ${base}, so it was updated server-side. Its head ` +
 					"moved: CI and cp_review must pass on the new commit. Call cp_integrate again.",

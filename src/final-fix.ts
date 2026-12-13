@@ -428,16 +428,17 @@ function overrideScope(head: string): string | undefined {
 }
 
 /**
- * cp_integrate, on every observed PR head (before any review check, and on every result): every other head's override
- * is void for good (journaled, then removed), so a return to an approved sha asks afresh. A non-sha head voids nothing.
+ * On every observed PR head (cp_integrate's reads and results, the pipeline's pushed-head read): every other head's
+ * override is void for good (journaled, then removed), so a return to an approved sha asks afresh. A non-sha head
+ * voids nothing; `null` (a server-side update moved the head to a sha not yet read) voids every override of the job.
  */
-export function voidCapOverrides(home: string, jobId: string, head: string): void {
-	const scope = overrideScope(head);
-	if (!scope) return;
+export function voidCapOverrides(home: string, jobId: string, head: string | null): void {
+	const scope = head === null ? null : overrideScope(head);
+	if (scope === undefined) return;
 	const store = new CheckpointStore(home, { kind: "final_fix" });
 	for (const other of store.list()) {
 		if (other.job_id !== jobId || !other.scope || overrideScope(other.scope) !== other.scope || other.scope === scope) continue;
-		const reason = `the head moved to ${scope} after ${other.scope} was asked`;
+		const reason = `${scope ? `the head moved to ${scope}` : "a server-side update moved the head"} after ${other.scope} was asked`;
 		mkdirSync(join(home, paths.runDir(jobId)), { recursive: true });
 		appendFileSync(join(home, capOverrideVoidFile(jobId)), `${JSON.stringify({ voided_at: isoTimestamp(), reason, checkpoint: other })}\n`);
 		rmSync(store.file(jobId, { scope: other.scope }), { force: true });

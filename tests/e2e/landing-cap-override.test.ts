@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { CheckpointStore } from "../../src/checkpoint.ts";
+import { isoTimestamp, SCHEMA_VERSION } from "../../src/contracts.ts";
 import { capOverrideVoidFile, readFinalFixRecord } from "../../src/final-fix.ts";
 import { writeWindowPass } from "../harness/review-window.ts";
 import { waitFor } from "../harness/index.ts";
@@ -72,6 +73,37 @@ async function permissionReadMoves(s: Stack, live: Live, head: string, number: n
 	assert.ok(!s.ghCalls().some((call) => call.startsWith("pr merge")));
 	assert.equal(overrides(s).get(live.jobId, { scope: head }), undefined, "the re-read's H3 removed H2's approval");
 	assert.match(readFileSync(join(s.home, capOverrideVoidFile(live.jobId)), "utf8"), new RegExp(`the head moved to ${h3} after ${head}`));
+	await refused(s, live, head, number);
+}
+
+/** Approve H2; a successful server-side update moves the branch: H2's approval is void before its new head is read. */
+async function updateBranchMoves(s: Stack, live: Live, head: string, number: number) {
+	await refusedThenQuoted(s, live, head, number, QUOTE, false);
+	landOnOrigin(s.repo, "printf 'later main\\n' > later-main.txt", "advance main again");
+	s.setGh({ integration: true, permission: "BEHIND", runs: [run(number, head, "completed", "success")], routes: [] });
+	const updated = await s.post.integrate({ jobId: live.jobId });
+	assert.deepEqual([updated.step, updated.next], ["fresh", "advance"], JSON.stringify(updated));
+	assert.notEqual(pushed(s, live.jobId), head, "the server-side update moved the branch");
+	assert.equal(overrides(s).get(live.jobId, { scope: head }), undefined, "the update removed H2's approval");
+	assert.match(readFileSync(join(s.home, capOverrideVoidFile(live.jobId)), "utf8"), new RegExp(`a server-side update moved the head after ${head}`));
+	s.repo.git("-C", live.worktree, "push", "--quiet", "--force", "origin", `${head}:refs/heads/${live.jobId}`);
+	s.setGh({ permission: undefined });
+	await refused(s, live, head, number);
+}
+
+/** Approve H2; only a pipeline advance reads pushed H3: H2's approval is void, so H2 restored is refused again. */
+async function pipelineSeesMove(s: Stack, live: Live, head: string, number: number) {
+	await refusedThenQuoted(s, live, head, number, QUOTE, false);
+	const now = isoTimestamp(), researchId = `${live.jobId}-plan`;
+	s.post.pipelines.write({ schema_version: SCHEMA_VERSION, research_id: researchId, ship_id: live.jobId, project: "demo", delivery: "pr", state: "implementing", created_at: now, updated_at: now, review: { enabled: true } });
+	s.repo.git("-C", live.worktree, "commit", "--quiet", "--allow-empty", "-m", "seen only by the pipeline");
+	s.repo.git("-C", live.worktree, "push", "--quiet", "origin", live.jobId);
+	const h3 = pushed(s, live.jobId);
+	assert.notEqual((await s.post.advancePipeline(researchId)).state, "done", "a capped H3 never finishes the pipeline");
+	assert.equal(overrides(s).get(live.jobId, { scope: head }), undefined, "the pipeline's read of H3 removed H2's approval");
+	assert.match(readFileSync(join(s.home, capOverrideVoidFile(live.jobId)), "utf8"), new RegExp(`the head moved to ${h3} after ${head}`));
+	s.repo.git("-C", live.worktree, "reset", "--quiet", "--hard", head);
+	s.repo.git("-C", live.worktree, "push", "--quiet", "--force", "origin", live.jobId);
 	await refused(s, live, head, number);
 }
 
@@ -159,6 +191,7 @@ test("cap override: a bound final fix voided at its head never vetoes the head's
 	const record = readFinalFixRecord(s.home, live.jobId);
 	assert.equal(record?.fix_head, head, "the fix is bound to this head");
 	assert.ok(record?.invalidated, "and voided there");
+	await pipelineSeesMove(s, live, head, 236);
 	await refusedThenQuoted(s, live, head, 236, QUOTE, true);
 	await merges(s, live, head);
 });
@@ -180,6 +213,7 @@ test("cap override: a final fix reported on the unmoved capped head leaves that 
 	assert.equal(pushed(s, live.jobId), live.head, "the fix report did not move the head");
 	assert.match((await refused(s, live, live.head, 237)).reason, /did not move the head/);
 	assert.equal(overrides(s).get(live.jobId, { scope })?.decision, "approved", "the promotion checkpoint stays apart");
+	await updateBranchMoves(s, live, live.head, 237);
 	await refusedThenQuoted(s, live, live.head, 237, QUOTE, true);
 	await merges(s, live, live.head);
 });
