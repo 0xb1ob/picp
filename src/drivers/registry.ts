@@ -80,15 +80,19 @@ export function rowCli(row: Pick<RoutingRule, "model" | "thinking" | "driver">, 
 
 const cliName = (cli: RoutingDriver): string => (cli === "pi" ? "pi" : nativeDriverSpec(cli).label);
 
-/** One line per row `enabled` leaves with no CLI: a pin on an unchecked CLI, or an Auto row no checked CLI runs. */
-export function strandedRows(rows: readonly Pick<RoutingRule, "id" | "model" | "thinking" | "driver">[], enabled: readonly RoutingDriver[]): string[] {
-	return rows.flatMap((row) => {
-		const { cli, pinned } = rowCli(row, enabled);
-		if (cli !== undefined && (!pinned || enabled.includes(cli))) return [];
-		if (cli !== undefined) return [`row ${row.id} is pinned to ${cli === "pi" ? "pi" : `the ${cliName(cli)}`}; set it to Auto or keep ${cliName(cli)} checked`];
-		const runners = clisFor(row.model, row.thinking, [...NATIVE_DRIVERS, "pi"]).map(cliName).join(" or ");
-		return [`row ${row.id}: no checked worker CLI runs ${row.model}${row.thinking ? ` at thinking ${row.thinking}` : ""}; check ${runners} or pick another model`];
-	});
+/** One line per row `enabled` leaves with no CLI (a pin on an unchecked CLI, or an Auto row no checked CLI runs), and per
+ * allowed model pinned to an unchecked CLI (cp-nxpu). */
+export function strandedRows(rows: readonly (Pick<RoutingRule, "id" | "model" | "thinking" | "driver"> & Pick<Partial<RoutingRule>, "drivers">)[], enabled: readonly RoutingDriver[]): string[] {
+	return rows.flatMap((row) => [...strandedRow(row, enabled), ...Object.entries(row.drivers ?? {}).filter(([, cli]) => !enabled.includes(cli))
+		.map(([model, cli]) => `row ${row.id}: allowed model ${model} is pinned to ${cliName(cli)}; set its CLI to Auto or keep ${cliName(cli)} checked`)]);
+}
+
+function strandedRow(row: Pick<RoutingRule, "id" | "model" | "thinking" | "driver">, enabled: readonly RoutingDriver[]): string[] {
+	const { cli, pinned } = rowCli(row, enabled);
+	if (cli !== undefined && (!pinned || enabled.includes(cli))) return [];
+	if (cli !== undefined) return [`row ${row.id} is pinned to ${cli === "pi" ? "pi" : `the ${cliName(cli)}`}; set it to Auto or keep ${cliName(cli)} checked`];
+	const runners = clisFor(row.model, row.thinking, [...NATIVE_DRIVERS, "pi"]).map(cliName).join(" or ");
+	return [`row ${row.id}: no checked worker CLI runs ${row.model}${row.thinking ? ` at thinking ${row.thinking}` : ""}; check ${runners} or pick another model`];
 }
 
 /** The spawn-time check: `holders` of `driver` other than `key` fill its own `max` slots. */
