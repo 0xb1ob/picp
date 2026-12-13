@@ -52,7 +52,7 @@ export const isActivity = (e: SessionEntry) => e.kind === "tool" || (e.kind === 
 export const isWake = (e: SessionEntry) => (e.kind === "system" && e.tag === "bridge" && e.bridge?.kind !== "escalation")
  || (e.kind === "say" && !isOwn(e) && isNoNewsReply(e.text));
 /** A row's entries in source order. */
-const entriesOf = (row: Row): SessionEntry[] => row.kind === "entry" ? [row.entry] : row.kind === "steps" ? [...(row.notice ? [row.notice] : []), ...row.entries] : row.turns.flat().flatMap(entriesOf);
+export const entriesOf = (row: Row): SessionEntry[] => row.kind === "entry" ? [row.entry] : row.kind === "steps" ? [...(row.notice ? [row.notice] : []), ...row.entries] : row.turns.flat().flatMap(entriesOf);
 /** The entry a row opens with: where its day pill goes. */
 export const rowHead = (row: Row): SessionEntry => entriesOf(row)[0]!;
 /**
