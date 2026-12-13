@@ -17,7 +17,7 @@ import { OperatorComposer } from "../components/OperatorComposer.tsx";
 import { turnBusy, turnSteps, wakeTurn, WorkingBlock } from "../components/WorkingBlock.tsx";
 import { useWorkspaceSurfaces } from "../components/WorkspaceSurfaces.tsx";
 import { TranscriptAsk } from "../components/TranscriptAsk.tsx";
-import { TranscriptImages } from "../components/TranscriptImages.tsx";
+import { GeneratedImage, TranscriptImages } from "../components/TranscriptImages.tsx";
 import { TranscriptFiles } from "../components/TranscriptFiles.tsx";
 import { TranscriptSkills } from "../components/TranscriptSkills.tsx";
 import { PendingBubble } from "../components/PendingBubble.tsx";
@@ -334,7 +334,7 @@ function Entry({entry:e,first=true,you=false,chat=false}: {entry:SessionEntry;fi
  const clock=clockOf(e);
  const head=e.kind === "tool" && e.text.length > TOOL_TEXT_MAX ? e.text.slice(0,TOOL_TEXT_MAX) : e.text;
  return <div class={e.failed ? "session-entry session-failed" : "session-entry"} data-find-id={e.id}>
-  {e.kind === "tool" ? <details class="session-tool"><summary>{clock}<code title={e.name ?? undefined}>{e.name === "thinking" ? "think" : e.name}</code><span>{e.summary}</span></summary><pre><Linked text={head} links={e.links} chips={false}/></pre>{head !== e.text && <details class="session-tool-all"><summary>show all</summary><pre><Linked text={e.text.slice(TOOL_TEXT_MAX)} links={e.links} chips={false}/></pre></details>}</details> :
+  {e.kind === "tool" ? <><details class="session-tool"><summary>{clock}<code title={e.name ?? undefined}>{e.name === "thinking" ? "think" : e.name}</code><span>{e.summary}</span></summary><pre><Linked text={head} links={e.links} chips={false}/></pre>{head !== e.text && <details class="session-tool-all"><summary>show all</summary><pre><Linked text={e.text.slice(TOOL_TEXT_MAX)} links={e.links} chips={false}/></pre></details>}</details>{e.generated_image && <GeneratedImage image={e.generated_image}/>}</> :
    e.kind === "system" || e.tag === "bridge" ? (e.bridge ? <BridgeNotice entry={e} clock={clock}/> : e.tag === "bridge" ? <Notice entry={e} clock={clock}/> : <SystemEvent entry={e}/>) :
    isBubble(e) ? <Bubble entry={e} first={first} you={you}/> :
    // The chat's ask cards are design `.qm` rows; the Decisions trace keeps the card below.

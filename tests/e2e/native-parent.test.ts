@@ -158,7 +158,7 @@ test("native parent: a send dispatches over MCP, the envelope wakes a turn, and 
 	assert.equal(f.bridge.status().sends.find((row) => row.id === sent.send_id)?.state, "settled");
 	assert.ok(recordLines(started.sessionFile).some((line) => line.type === "operator_text" && line.text?.includes(`[cp-send ${sent.send_id} `)));
 	const offered = (f.provider.requests.find(isModelCall)?.body.tools as Array<{ name: string }>).map((each) => each.name);
-	assert.equal(offered.filter((name) => name.startsWith("mcp__cp__cp_")).length, 22, offered.join(", "));
+	assert.equal(offered.filter((name) => name.startsWith("mcp__cp__cp_")).length, 23, offered.join(", "));
 	// The real CLI's inert placeholder may be the one other entry: no shell, read or edit tool reaches the parent.
 	assert.deepEqual(offered.filter((name) => !name.startsWith("mcp__cp__cp_") && name !== "DeferredToolPlaceholder"), []);
 	assert.match(JSON.stringify(f.provider.requests.find(isModelCall)?.body.system), /Native parent: your tools are the cp_\* tools/);

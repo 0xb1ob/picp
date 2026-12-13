@@ -741,7 +741,7 @@ The bridge, its outboxes and the pi RPC lines are unchanged. The entry runs `ext
 (`claude-parent-session.ts`), so startup, shutdown, wake-ups and the `tool_call` guards are the pi parent's own code.
 The entry keeps its argv, prompt and mount. The turn engine (queue, steer, compact, rotate, RPC commands) is
 `startClaudeSession` in `claude-session-engine.ts`, and the host's optional ports are for the Claude CLI operator. It
-serves the 22 `cp_*` tools from an in-process MCP server `cp`, prefixed `mcp__cp__` for the model and unprefixed in
+serves the 23 `cp_*` tools from an in-process MCP server `cp`, prefixed `mcp__cp__` for the model and unprefixed in
 events. Each turn is one Agent SDK `query()` that resumes the claude session id kept in the session record. The record
 (`sessions/cp-parent.jsonl`) also logs every operator text as it enters the model's input, and that log is what
 `get_entries` serves. Wake-ups reach the model behind a `[fleet wake-up <type> — …]` line, so a resumed session can still
@@ -1911,6 +1911,37 @@ T9c, CX-qmry-refusals and T7-codex in `tests/e2e/driver-hard-constraint.test.ts`
 Slot park (PR-B): a full CLI releases a reported, held, idle author on that CLI for a fresh dispatch or revive, and
 its next send restores it on its own session; see docs/contracts.md "Native CLI slots". Cases: B1–B5, C4 in
 `tests/e2e/native-slot-park.test.ts`.
+
+### Codex image generation (cp_image, offline pilot)
+
+The parent tool `cp_image {job_id, preset}` (`extensions/command-post/tools-image.ts`, `src/job-image.ts`) asks the
+Codex CLI for one image for a Codex job. Workers never get it (`WORKER_FORBIDDEN_TOOLS`). Refusals, in order, each
+before anything is spent: no opt-in `data/codex-image.json` `{"enabled":true}`; unknown job; the job's
+`worker.driver` is not `codex` ("image generation runs only on Codex CLI jobs; <id> runs on pi. Nothing was spent.");
+an unknown preset; the target exists; `state/runs/<job>/image-1/` exists (one attempt per job).
+
+**The turn** (`src/drivers/codex-image.ts`) runs with a scratch HOME, TMPDIR and empty cwd on the home's Codex login
+(`codexLoginRefusal` first), `codexImageArgs`: `image_generation` on, `shell_tool` and the C1a off-list off, no hook,
+no MCP server, no dynamic tool. `codexImageLockdownVerdict` checks the surface before and after `thread/start`. The
+prompt is a constant instruction plus a fixed public preset (`blue-circle`), never job text. Any item but
+`userMessage`, `agentMessage`, `reasoning` and one `imageGeneration`, or another thread, kills it; the deadline is
+180 s. The `savedPath` must be a regular single-link file under `<codex home>/generated_images`, at most 8 MiB, and a
+structurally valid PNG (CRCs, IHDR first, IEND last, at most 2048 px a side and 4 MP, no APNG or unknown critical
+chunk); ancillary chunks are stripped. The thread is deleted and the scratch removed.
+
+**Output.** `state/artifacts/<job>/screenshots/generated-01.png` (also `site/screenshots/` for `delivery: board`),
+`image-1/receipt.json` (`path`, `sha256`, `width`, `height`, `alt`, `preset`), and the embed
+`![alt](screenshots/generated-01.png)`. The chat shows the receipt's image under the `cp_image` call (viewer-app.md).
+**Accounting.** `image-1/` is a reviewer-style run dir (`REVIEWER_RUN_DIR`), so mandate caps and `reviewerUsage` count
+its tokens; the image's price is not reported, so the usage line carries `cost_unknown`.
+
+**Human decision (live test, not run).** Settings → *Model routing* → Worker CLIs: check Codex (writes
+`codex_research: true` in `data/native.json`), and create `data/codex-image.json` `{"enabled":true}`. Then dispatch a
+Codex research job and call `cp_image job_id:<id> preset:blue-circle` once. Cost: Codex plan usage (an image counts
+several times an average turn); no USD figure. Success: `generated-01.png` and `receipt.json` exist and the image shows
+in chat. Known limits: the real CLI's `savedPath` layout and event order are measured only on the fake.
+
+Cases: `tests/e2e/codex-image.test.ts`; 390/1440 px chat in `tests/e2e/viewer-codex-image.test.ts`.
 
 ## Provider binds the CLI (cp-22tk)
 

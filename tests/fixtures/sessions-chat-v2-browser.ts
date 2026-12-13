@@ -10,6 +10,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { crc32, deflateSync } from "node:zlib";
 import { LAYOUT, SETTING_FIELDS } from "../../src/contracts.ts";
 import { readSettings } from "../../src/settings.ts";
 import { DRIVER_CHOICES } from "../../src/settings-control.ts";
@@ -22,7 +23,8 @@ import { overview } from "../../src/viewer/overview-view.ts";
 const STAGES = ["pr1", "pr2", "pr3", "pr4", "pr5", "chips", "rollup", "notice", "m3-transcript", "m3-jobs", "m3-context", "m3-composer", "nav-simplify", "p3-quota", "m3-shell",
 	"m3-fidelity-transcript", "m3-fidelity-surfaces", "m3-fidelity-composer", "full-match-shell", "full-match-transcript", "full-match-jobs", "full-match-log", "full-match-status",
 	"full-match-diff", "full-match-commands", "project-sidebar", "reports-cards", "settings-cli", "settings-models", "working-line",
-	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-dock-min", "apple-v2-shell", "apple-v2-working", "apple-v2-phone-list", "apple-v2-more", "apple-v2-jobs", "apple-v2-worker", "apple-v2-menu", "apple-v2-system-rows", "apple-v2-wake", "apple-v2-find"];
+	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-dock-min", "apple-v2-shell", "apple-v2-working", "apple-v2-phone-list", "apple-v2-more", "apple-v2-jobs", "apple-v2-worker", "apple-v2-menu", "apple-v2-system-rows", "apple-v2-wake", "apple-v2-find",
+	"codex-image"];
 const { values: args } = parseArgs({ options: { stage: { type: "string" }, chrome: { type: "string", default: "/usr/bin/google-chrome" }, out: { type: "string" } } });
 if (!args.stage || !STAGES.includes(args.stage)) throw new Error(`--stage must be one of ${STAGES.join(", ")} (later stages land with their PRs)`);
 if (!args.out) throw new Error("--out <dir> is required");
@@ -45,6 +47,18 @@ const AV = args.stage === "apple-v2-tokens";
 const AC = args.stage === "apple-v2-chat";
 /** Apple v2 system rows (design `.sys`): the chat closing on a compact request, then the compaction divider. */
 const SR = args.stage === "apple-v2-system-rows";
+/** cp_image in the chat: one served PNG with a long alt and one the route no longer serves, the Activity fold off. */
+const CI = args.stage === "codex-image";
+const CI_SRC = "/api/report/cp-img-codex/files/screenshots/generated-01.png", CI_GONE = "/api/report/cp-img-gone/files/screenshots/generated-01.png";
+const CI_ALT = "A flat blue circle centered on a white square, with an alt text long enough to wrap twice on a phone-width chat column";
+/** A 64x64 solid blue PNG, synthetic. */
+function ciPng(): Buffer {
+	const chunk = (type: string, data: Buffer) => { const body = Buffer.concat([Buffer.from(type, "latin1"), data]), out = Buffer.alloc(12 + data.length);
+		out.writeUInt32BE(data.length, 0); body.copy(out, 4); out.writeUInt32BE(crc32(body), 8 + data.length); return out; };
+	const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(64 * 3, Buffer.from([0x1e, 0x5a, 0xd8]))]);
+	const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(64, 0); ihdr.writeUInt32BE(64, 4); ihdr[8] = 8; ihdr[9] = 2;
+	return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(Buffer.concat(Array(64).fill(row)))), chunk("IEND", Buffer.alloc(0))]);
+}
 /** Apple v2 question dock (screens 00, 08, 09, 14, 19): two open asks, one long, at 1440×900 and 390×844. */
 const DOCK = args.stage === "apple-v2-dock";
 /** Apple v2 minimized dock (screen 02): screen 02's two asks on an idle session, the dock and composer one card. */
@@ -177,6 +191,12 @@ if (AC || AW || WAKE || FIND) {
 	sessions.operator_driver = "claude";
 }
 if (DM) appleChat(true);
+if (CI) {
+	appleChat(false);
+	const made = (id: string, src: string, hm: string): SessionEntry => ({ ...tool(id, `2026-10-15T${hm}:00Z`, "cp_image", `Arguments\n{"job_id":"cp-img"}\n\nResult\nFiled.`, "Filed screenshots/generated-01.png"),
+		generated_image: { src, alt: CI_ALT, width: 64, height: 64 } });
+	sessions.entries.push(made("ci1", CI_SRC, "08:14"), made("ci2", CI_GONE, "08:15"));
+}
 if (SR) {
 	appleChat(false);
 	const system = (id: string, hm: string, who: string, text: string) => say(id, `2026-10-15T${hm}:00Z`, who, text, { kind: "system", tag: who === "compaction" ? null : "system" });
@@ -298,7 +318,7 @@ const control: ControlStatusResponse = {
 	offline: false, held: 0, inbox_token: null, start_unavailable: null, launchers: { tmux: false, herdr: false }, resume: { tmux: false, herdr: false },
 };
 // Apple v2 chat: an idle session with nothing queued (design screens 01, 02, 13).
-if (AC || AM || DM || SR) Object.assign(control, { busy: false, pending: false, sends: [] });
+if (AC || AM || DM || SR || CI) Object.assign(control, { busy: false, pending: false, sends: [] });
 // The Session menu's Restart rows enabled, as screen 03 draws them.
 // A long session file name, as the armed "Tap again to restart · resumes <file>" names it.
 if (AM) Object.assign(control, { restart: { supported: true, reason: null, blockers: [] }, session_file: `native-operator-${"1797000000000-".repeat(4)}session.jsonl` });
@@ -567,6 +587,7 @@ try {
 		}
 		if (SM && path === "/fixture/models-land") { modelsLanded = true; return send(200, "application/json", "{}"); }
 		if (SM && path === "/api/settings/models") return send(200, "application/json", JSON.stringify(modelsBody(modelsLanded ? MODEL_IDS : null)));
+		if (CI && path === CI_SRC) return send(200, "image/png", ciPng());
 		if (path in routes) return send(200, "application/json", JSON.stringify(routes[path]));
 		// M3: every other screen reads the real viewer's APIs on this scratch home (empty state, same palette check).
 		if ((args.stage === "m3-transcript" || args.stage === "nav-simplify" || args.stage === "p3-quota" || args.stage === "m3-shell" || args.stage === "settings-cli" || SM || AS) && path.startsWith("/api/") && !ABSENT.has(path)) {
@@ -691,7 +712,7 @@ try {
 	};
 	// cp-b60y D: these shots show steps pills and wake rows, so every capture starts with the Activity toggle on;
 	// the menu stage starts it off, as design screens 03 and 20 show no pressed row.
-	const SEED = AM || WAKE || FIND ?"localStorage.clear()" : `localStorage.clear(); localStorage.setItem("cp-sessions-activity", "1")`;
+	const SEED = AM || WAKE || FIND || CI ? "localStorage.clear()" : `localStorage.clear(); localStorage.setItem("cp-sessions-activity", "1")`;
 	await cdp("Page.navigate", { url: `${origin}/favicon.ico` }); // any same-origin page; the app itself would fetch routes
 	await until("storage seed", `document.readyState === "complete"`);
 	await evaluate(SEED);
@@ -699,7 +720,7 @@ try {
 	const loaded = ".session-entries .session-pending";
 	const stage = args.stage!;
 	const SC = stage === "settings-cli";
-	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || DM || AS || AW || WAKE || FIND || PL || MORE || AJ || WK || AM || SR ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
+	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || DM || AS || AW || WAKE || FIND || PL || MORE || AJ || WK || AM || SR || CI ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 		for (const theme of ["dark", "light"] as const) {
 			// Scroll only the transcript to the rollup: the card's head sits above the bottom-pinned view.
 			const toRollup: Step = [`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-rollup").getBoundingClientRect().top - t.getBoundingClientRect().top - 48; })()`, "true"];
@@ -715,7 +736,7 @@ try {
 		await capture("pr1-jobs-light-control-1440x1000", "#jobs", 1440, 1000, "light", ".shell");
 		const leak = shots.at(-1) as { background: string };
 		if (leak.background !== WIN.light) throw new Error(`Jobs ignored the light scheme (${leak.background})`);
-	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !DM && !AS && !AW && !WAKE && !FIND && !PL && !MORE && !AJ && !WK && !AM && !SR) {
+	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !DM && !AS && !AW && !WAKE && !FIND && !PL && !MORE && !AJ && !WK && !AM && !SR && !CI) {
 		const wakeRun = ".session-steps:has(.session-bridge)";
 		const notice = `document.querySelector("${wakeRun} .session-notice-line").click()`, pill = `document.querySelector("${wakeRun} > .session-tools").click()`;
 		// Scroll only the transcript: scrollIntoView would also pan the phone's visual viewport.
@@ -1597,6 +1618,19 @@ try {
 			await capture(`apple-v2-system-rows-${device}-${theme}${opened ? "-open" : ""}-${width}x${height}`, transcript, width, height, theme, ".session-event", "bottom", opened ? [open] : []);
 			Object.assign(shots.at(-1)!, { system: await evaluate(look) });
 		}
+	}
+	if (CI) {
+		const look = `[...document.querySelectorAll(".session-generated")].map(f => { const img = f.querySelector("img"), box = (img ?? f.querySelector(".session-image-expired")).getBoundingClientRect();
+			return { alt: img?.alt ?? null, natural: img?.naturalWidth ?? 0, lazy: img?.loading ?? null, href: f.querySelector("a")?.getAttribute("href") ?? null,
+				width: Math.round(box.width), inside: f.getBoundingClientRect().right <= document.querySelector(".session-transcript").getBoundingClientRect().right + 1,
+				missing: f.querySelector(".session-image-expired")?.textContent ?? null, caption: f.querySelector("figcaption").textContent,
+				animated: img ? getComputedStyle(img).animationName + " " + getComputedStyle(img).transitionDuration : null }; })`;
+		const settled = `document.querySelectorAll(".session-generated").length === 2 && !!document.querySelector(".session-generated .session-image-expired") && document.querySelector(".session-generated img")?.complete`;
+		for (const [device, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]] as const) for (const theme of ["dark", "light"] as const) {
+			await capture(`codex-image-${device}-${theme}-${width}x${height}`, transcript, width, height, theme, ".session-generated", "bottom", [["true", settled]]);
+			Object.assign(shots.at(-1)!, { images: await evaluate(look) });
+		}
+		if (posts.length) throw new Error(`codex-image sent ${posts.join(", ")}: the chat only reads`);
 	}
 	if (AV) {
 		const look = `(() => { const own = document.querySelector(".session-own > .session-body"), body = getComputedStyle(document.body);

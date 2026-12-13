@@ -1,4 +1,4 @@
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { JobTranscriptResponse, SessionEntry, SessionsResponse, SessionTier, TranscriptAsk } from "./api-types.ts";
 import { listBoards } from "./boards.ts";
@@ -15,6 +15,7 @@ import { decisions } from "./overview-decisions.ts";
 import { parseObject, source, timestamp } from "./overview-read.ts";
 import { modelWindows, operatorContext, parentContext, workerContext } from "./context-usage.ts";
 import { modelText } from "./model-text.ts";
+import { reportImageUrl } from "./report-paths.ts";
 import { parseSkillLines } from "./skill-mentions.ts";
 import { jobProjects, num, obj, recordedDriver, resolveSessionFile, sessionLogFile, sessionRoots, sidebar, str, type Json, type SessionRow, type ViewerState } from "./sessions.ts";
 import { fleetGroups } from "./fleet-groups.ts";
@@ -153,6 +154,7 @@ function parseTranscript(state: ViewerState, file: string, sides: {user:string;a
      const e = entry(`${base}-${i}`,at,"tool",role,b.type === "thinking" ? String(b.thinking ?? "") : `Arguments\n${JSON.stringify(b.arguments ?? {},null,2)}`);
      e.name = b.type === "thinking" ? "thinking" : str(b.name) ?? "tool";
      e.summary = b.type === "thinking" ? resultSummary(e.text,false) : "Result not recorded";
+     if (e.name === "cp_image") { const job=str(obj(b.arguments)?.job_id); if (job) imageJobs.set(e,job); }
      if (b.type === "toolCall" && str(b.id)) { calls.set(String(b.id),e); const action=sides === SIDES.you && e.name === "cp_parent" ? obj(b.arguments)?.action : undefined; if (action === "ask") askCalls.add(String(b.id)); }
      entries.push(e);
     }
@@ -209,6 +211,18 @@ function relayPaths(text: string): string[] {
  return at < 0 ? [] : lines.slice(at + 1).filter((line) => line.startsWith("- ")).map((line) => line.slice(2).trim()).filter(Boolean);
 }
 
+/** The job each `cp_image` tool entry names; read once its result is in, never sent to the client. */
+const imageJobs = new WeakMap<SessionEntry, string>();
+
+/** A job's `cp_image` receipt (job-image.ts) as a thumbnail; undefined when absent, malformed or not a report image. */
+function generatedImage(state: ViewerState, job: string): SessionEntry["generated_image"] {
+ try {
+  const receipt=obj(JSON.parse(readFileSync(join(state.stateDir,"runs",job,"image-1","receipt.json"),"utf8")));
+  const src=reportImageUrl(job,str(receipt?.path) ?? ""), alt=str(receipt?.alt), width=num(receipt?.width), height=num(receipt?.height);
+  return src && alt && width && height ? {src,alt:alt.slice(0,200),width,height} : undefined;
+ } catch { return undefined; }
+}
+
 /**
  * Each bridge notice's `paths:` block as viewer links, so the transcript renders a list, never a wall of paths;
  * and every entry's bare `.pi-command-post` paths (linkify.ts) the same helper resolves, as `links`.
@@ -220,6 +234,8 @@ function attachNoticePaths(state: ViewerState, entries: SessionEntry[]): void {
  for (const entry of entries) {
   const resolved = localPaths(entry.text).flatMap((path) => { const href = link(path).href; return href ? [[path, href] as const] : []; });
   if (resolved.length) entry.links = Object.fromEntries(resolved);
+  const job=imageJobs.get(entry);
+  if (job && !entry.failed) { const image=generatedImage(state,job); if (image) entry.generated_image=image; }
   if (entry.tag !== "bridge") continue;
   const paths = relayPaths(entry.text);
   if (paths.length) entry.paths = paths.map(link);

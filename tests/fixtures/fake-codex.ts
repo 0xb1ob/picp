@@ -9,8 +9,9 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { crc32, deflateSync } from "node:zlib";
 
 type HookMode = "run" | "skip" | "kill" | "stall" | "unlink";
 type Step =
@@ -27,7 +28,10 @@ type Step =
 	/** C5 (M10 order): hook `mcp__<server>__<tool>`, `inProgress`, the prompt-mode approval, then `tools/call`. */
 	| { kind: "mcp"; server: string; tool: string; arguments?: unknown; hook?: HookMode }
 	/** C5 (M7, R3): hook `read_mcp_resource`, no approval, then the server's `resources/read`. */
-	| { kind: "resource"; server: string; uri: string; hook?: HookMode };
+	| { kind: "resource"; server: string; uri: string; hook?: HookMode }
+	/** The built-in image tool: a tiny synthetic PNG (`bad`: a broken CRC, `apng`: animated) under
+	 * `$CODEX_HOME/generated_images/<thread>/` (`outside`: beside the state), then its `imageGeneration` item. */
+	| { kind: "image"; bytes?: "png" | "bad" | "apng"; status?: string; path?: "outside" };
 interface Knobs {
 	version?: string;
 	loginStatus?: number;
@@ -477,6 +481,36 @@ async function mcpStep(step: Extract<Step, { kind: "mcp" | "resource" }>, turnId
 	end(called.error === undefined ? "completed" : "failed", called.error === undefined ? { result: called.result } : { error: called.error });
 }
 
+const pngChunk = (type: string, data: Buffer): Buffer => {
+	const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+	const out = Buffer.alloc(12 + data.length);
+	out.writeUInt32BE(data.length, 0);
+	body.copy(out, 4);
+	out.writeUInt32BE(crc32(body), 8 + data.length);
+	return out;
+};
+/** A 1x1 RGB PNG with a text chunk picp must strip. */
+function fakePng(kind: "png" | "bad" | "apng"): Buffer {
+	const ihdr = Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+	const png = Buffer.concat([
+		Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk("IHDR", ihdr), ...(kind === "apng" ? [pngChunk("acTL", Buffer.alloc(8))] : []),
+		pngChunk("tEXt", Buffer.from("Comment\0synthetic")), pngChunk("IDAT", deflateSync(Buffer.from([0, 0x33, 0x66, 0xcc]))), pngChunk("IEND", Buffer.alloc(0)),
+	]);
+	if (kind === "bad") png[png.length - 1] = (png[png.length - 1] as number) ^ 0xff;
+	return png;
+}
+
+function imageStep(step: Extract<Step, { kind: "image" }>, turnId: string): void {
+	if (FEATURES.image_generation === false) return void log("unsupported.jsonl", { image: true });
+	const id = `ig_${++counter}`;
+	const path = step.path === "outside" ? join(STATE, `${id}.png`) : join(process.env.CODEX_HOME ?? STATE, "generated_images", thread?.id ?? "none", `${id}.png`);
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, fakePng(step.bytes ?? "png"));
+	log("images.jsonl", { path });
+	notify("item/started", { threadId: thread?.id, turnId, item: { type: "imageGeneration", id, status: "inProgress" } });
+	notify("item/completed", { threadId: thread?.id, turnId, item: { type: "imageGeneration", id, status: step.status ?? "completed", savedPath: path } });
+}
+
 async function runStep(step: Exclude<Step, { kind: "rateLimits" | "fail" }>, turnId: string): Promise<void> {
 	if (step.kind === "shell") return shellStep(step, turnId);
 	if (step.kind === "mcp" || step.kind === "resource") return mcpStep(step, turnId);
@@ -485,6 +519,7 @@ async function runStep(step: Exclude<Step, { kind: "rateLimits" | "fail" }>, tur
 		return;
 	}
 	if (step.kind === "patch") return patchStep(step, turnId);
+	if (step.kind === "image") return imageStep(step, turnId);
 	if (step.kind === "subagent") {
 		// R2 stand-in: an unblocked spawn starts a second thread and a detached command inside the scope.
 		if ((await runHook("collaborationspawn_agent", { message: step.command }, `call_${++counter}`, turnId, step.hook)) === "blocked") return;
