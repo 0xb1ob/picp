@@ -2,7 +2,8 @@ import { type ComponentChild, createContext } from "preact";
 import { useContext, useState } from "preact/hooks";
 import { time } from "../format.ts";
 import { jobTranscriptHref } from "../routes.ts";
-import { dayKey, type Row, rowHead } from "../session-rows.ts";
+import { dayKey, entriesOf, type Row, rowHead } from "../session-rows.ts";
+import { useFindReveal } from "./FindBar.tsx";
 import { chipHrefs, DETAILS } from "./Markdown.tsx";
 import { PrChipLink, PrChips } from "./PrChip.tsx";
 
@@ -23,12 +24,13 @@ export const transcriptClick = (id: string, open?: OpenTranscript) => open && jo
  * earlier turns (on top, in order) and the latest wake notice in place, rendered through `render`, the screen's own.
  */
 export function RelayRollup({ row, render, onTranscript }: { row: Extract<Row, { kind: "rollup" }>; render: (row: Row) => ComponentChild; onTranscript?: OpenTranscript }) {
- const [open, setOpen] = useState(false);
+ const [toggled, setOpen] = useState(false);
  const chips = useContext(PrChips);
  const url = row.subject.startsWith("pr:") ? row.subject.slice(3) : null, pr = url ? chips[url] : undefined;
  const job = row.subject.startsWith("job:") ? row.subject.slice(4) : pr?.job_id ?? row.turns.map(t => rowHead(t[0]!).bridge?.job).findLast(Boolean) ?? null;
  const earlier = row.turns.slice(0, -1), n = earlier.length, last = row.turns.at(-1)!;
  const notices = last.filter(isNotice), body = last.filter(r => !isNotice(r)), k = notices.length;
+ const reveal = useFindReveal([...earlier.flat(), ...notices].flatMap(entriesOf).map(e => e.id)), open = toggled || reveal;
  const lead = body.findIndex(r => r.kind !== "steps"), split = lead < 0 ? body.length : lead;
  // A folded mention is not on screen, so only each section's unfolded head counts as inline.
  const inline = body.some(r => { if (r.kind !== "entry" || r.entry.kind !== "say") return false; const {segments, text, links} = r.entry;
