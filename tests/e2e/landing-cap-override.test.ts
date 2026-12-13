@@ -60,11 +60,16 @@ async function merges(s: Stack, live: Live, head: string) {
 	assert.ok(!s.provider.requests().some((request) => JSON.stringify(request.body.messages).includes("Review the diff")), "no sixth reviewer");
 }
 
-/** Approve H2; a push to H3 voids it for good, so H2 pushed back needs a fresh quote before it merges. */
-async function overrideLands(s: Stack, live: Live, head: string, number: number) {
+/** Approve H2; a move (a new push, or back to capped H1) voids it for good, so H2 restored needs a fresh quote. */
+async function overrideLands(s: Stack, live: Live, head: string, number: number, detour: "push" | "capped") {
 	await refusedThenQuoted(s, live, head, number, QUOTE, true);
-	s.repo.git("-C", live.worktree, "commit", "--quiet", "--allow-empty", "-m", "later push");
-	s.repo.git("-C", live.worktree, "push", "--quiet", "origin", live.jobId);
+	if (detour === "push") {
+		s.repo.git("-C", live.worktree, "commit", "--quiet", "--allow-empty", "-m", "later push");
+		s.repo.git("-C", live.worktree, "push", "--quiet", "origin", live.jobId);
+	} else {
+		s.repo.git("-C", live.worktree, "reset", "--quiet", "--hard", live.head);
+		s.repo.git("-C", live.worktree, "push", "--quiet", "--force", "origin", live.jobId);
+	}
 	const moved = pushed(s, live.jobId);
 	assert.notEqual(moved, head);
 	await refused(s, live, moved, number + 1);
@@ -93,7 +98,7 @@ test("cap override: a merge-only head after a fifth pass lands only on an operat
 	const twin = `${head.slice(0, 12)}${head.slice(12).replace(/./g, (c) => (c === "0" ? "1" : "0"))}`;
 	overrides(s).request({ jobId: live.jobId, scope: twin, prUrl: live.prUrl, question: "twin" });
 	overrides(s).decide(live.jobId, true, { by: "operator-quote", scope: twin, basis: { operator_quote: QUOTE } });
-	await overrideLands(s, live, head, 231);
+	await overrideLands(s, live, head, 231, "push");
 });
 
 // snipeclub-auto-bot #283: a final fix approved on the capped head, but a direct send delivered the fix: invalid.
@@ -109,7 +114,8 @@ test("cap override: a fix head the approved final fix refuses lands only on an o
 	const head = pushed(s, live.jobId);
 	assert.notEqual(head, live.head);
 	const supersessions = s.post.fleet.require(live.jobId).supersessions;
-	await overrideLands(s, live, head, 233);
+	// The detour observes capped H1 itself, where the void final fix leaves H1 its own pending override.
+	await overrideLands(s, live, head, 233, "capped");
 	assert.equal(s.post.fleet.require(live.jobId).supersessions, supersessions, "the invalid final fix never promotes");
 });
 
@@ -139,4 +145,25 @@ test("cap override: a bound final fix voided at its head never vetoes the head's
 	assert.ok(record?.invalidated, "and voided there");
 	await refusedThenQuoted(s, live, head, 236, QUOTE, true);
 	await merges(s, live, head);
+});
+
+// A promoted fix that reports the unchanged capped head voids the final fix; the capped sha gets its own override.
+test("cap override: a final fix reported on the unmoved capped head leaves that sha an operator-only override", { skip: SKIP, timeout: 300_000 }, async (t) => {
+	const s = await startStack(t);
+	const gate = join(s.home, "fix-release");
+	const live = await s.held("cap override unmoved fix", 237, { repairGate: gate });
+	for (let attempt = 1; attempt <= 5; attempt++) writeWindowPass(s.home, live.jobId, live.head, "2026-01-01T00:00:00Z", { attempt, verdict: "escalate", cause: "policy", model: "mock/reviewer", reasons: ["capped finding"] });
+	const scope = live.head.slice(0, 12);
+	overrides(s).request({ jobId: live.jobId, scope, prUrl: live.prUrl, question: "One final fix", evidence: ["capped finding"] });
+	overrides(s).decide(live.jobId, true, { by: "operator-quote", scope, basis: { operator_quote: "Approve one final fix." } });
+	s.setGh({ integration: true, runs: [run(237, live.head, "completed", "success")], routes: [] });
+	assert.equal((await s.post.integrate({ jobId: live.jobId })).next, "resolve", "the final fix is promoted once");
+	await waitFor(() => existsSync(`${gate}.entered`), Boolean, { timeoutMs: 30_000, what: "the promoted fix is running" });
+	writeFileSync(gate, "release");
+	await waitFor(() => s.post.fleet.require(live.jobId), (record) => record.phase === "held" && !!record.reported_at && record.supersessions === 1, { timeoutMs: 30_000, what: "the fix reports" });
+	assert.equal(pushed(s, live.jobId), live.head, "the fix report did not move the head");
+	assert.match((await refused(s, live, live.head, 237)).reason, /did not move the head/);
+	assert.equal(overrides(s).get(live.jobId, { scope })?.decision, "approved", "the promotion checkpoint stays apart");
+	await refusedThenQuoted(s, live, live.head, 237, QUOTE, true);
+	await merges(s, live, live.head);
 });

@@ -403,7 +403,9 @@ export async function finalFixGate(
 	}
 	if (fix.state === "promoted") return { next: "resolve", fact: "review: promoted final fix", reason: fix.reason };
 	if (fix.state !== "approved") {
-		const override = capOverrideGate(home, { job, head, prUrl, facts, ...(fix.state === "none" ? {} : { fixReason: fix.reason }) });
+		// At the capped head a live final fix stays the only exit; a void one leaves the head its own merge override.
+		const actionable = fix.state !== "none" && fix.state !== "invalid" && same(head, fix.capped.head_sha);
+		const override = actionable ? undefined : capOverrideGate(home, { job, head, prUrl, facts, ...(fix.state === "none" ? {} : { fixReason: fix.reason }) });
 		if (override || fix.state === "none") return override;
 		return { next: "surface", fact: `review: ${fix.state} final fix`, reason: fix.reason };
 	}
@@ -425,8 +427,13 @@ function overrideScope(head: string): string | undefined {
 	return /^[0-9a-f]{40}$/.test(full) ? full : undefined;
 }
 
-/** A head move voids every other head's override for good: journaled, then removed so a return asks afresh. */
-function voidOtherOverrides(home: string, jobId: string, scope: string, store: CheckpointStore): void {
+/**
+ * cp_integrate, on every observed open-PR head, before any review check: every other head's override is void for good
+ * (journaled, then removed), so a return to an approved sha asks afresh. Throws rather than leave an approval standing.
+ */
+export function voidCapOverrides(home: string, jobId: string, head: string): void {
+	const scope = head.trim().toLowerCase();
+	const store = new CheckpointStore(home, { kind: "final_fix" });
 	for (const other of store.list()) {
 		if (other.job_id !== jobId || !other.scope || overrideScope(other.scope) !== other.scope || other.scope === scope) continue;
 		const reason = `the head moved to ${scope} after ${other.scope} was asked`;
@@ -436,15 +443,12 @@ function voidOtherOverrides(home: string, jobId: string, scope: string, store: C
 	}
 }
 
-/** The override scope when `head` can have one: the branch is capped and it is not the capped head. */
+/** The override scope when `head` can have one: the branch spent its reviews and the head is a full sha. */
 function overrideHead(home: string, jobId: string, head: string): string | undefined {
-	if (!existsSync(join(home, paths.reviewFile(jobId, REVIEW_MAX_ATTEMPTS)))) return undefined;
-	const capped = cappedVerdict(home, jobId);
-	const scope = overrideScope(head);
-	return scope && !(capped && same(head, capped.head_sha)) ? scope : undefined;
+	return existsSync(join(home, paths.reviewFile(jobId, REVIEW_MAX_ATTEMPTS))) ? overrideScope(head) : undefined;
 }
 
-/** Past the cap, the uncovered head's own `final_fix` checkpoint; never the capped head's (the final fix itself). */
+/** Past the cap, the head's own full-sha `final_fix` checkpoint, apart from the capped head's 12-hex promotion one. */
 function capOverrideCheckpoint(home: string, jobId: string, head: string, raise?: { prUrl: string }): Checkpoint | undefined {
 	const scope = overrideHead(home, jobId, head);
 	if (!scope) return undefined;
@@ -453,7 +457,6 @@ function capOverrideCheckpoint(home: string, jobId: string, head: string, raise?
 		const checkpoint = store.get(jobId, { scope });
 		return checkpoint?.scope === scope ? checkpoint : undefined;
 	}
-	voidOtherOverrides(home, jobId, scope, store);
 	return store.request({
 		jobId,
 		scope,

@@ -68,7 +68,7 @@ import { CI_READ_NEEDED, CI_UNREADABLE_LABEL, ciReadDenied } from "./ci-access.t
 import type { InfraRerunInput, InfraRerunOutcome } from "./ci-infra-rerun.ts";
 import type { FleetStore } from "./fleet.ts";
 import { branchHolder } from "./pr-bind.ts";
-import { finalFixGate, finalFixMergeRefusal } from "./final-fix.ts";
+import { finalFixGate, finalFixMergeRefusal, voidCapOverrides } from "./final-fix.ts";
 import { atomicWriteJson } from "./json-store.ts";
 import { IntegrationHolds } from "./integration-hold.ts";
 import { advanceHeld } from "./integrate-held.ts";
@@ -406,6 +406,7 @@ export class Integrator {
 			});
 		}
 
+		if (head) voidCapOverrides(this.#options.home, jobId, head); // any observed move voids other heads' cap overrides
 		const deliveryBlocked = this.#deliveryBlocked({ jobId, branch, facts, prUrl, ...(head ? { head } : {}) });
 		if (deliveryBlocked) return deliveryBlocked;
 
