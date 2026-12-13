@@ -20,7 +20,7 @@ export const ROUTING_TEMPLATE_MIGRATION = "routing-template-v1";
 const STEP = "routing.template";
 const TEMPLATE_PATH = "defaults/routing.default.json";
 const SHAPE_KEYS = ["id", "role", "scope", "risk", "project"] as const;
-const CARRIED_KEYS = ["model", "fallbacks", "thinking", "driver", "note"] as const;
+const CARRIED_KEYS = ["model", "fallbacks", "thinking", "driver", "drivers", "note"] as const;
 type Row = Record<string, unknown>;
 interface Shipped { version: string; rows: readonly Row[] }
 

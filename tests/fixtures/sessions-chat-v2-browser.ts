@@ -523,6 +523,9 @@ try {
 	if (args.stage === "settings-cli" || SM) {
 		const routing = JSON.parse(readFileSync(new URL("../../defaults/routing.default.json", import.meta.url), "utf8")) as { rubric: Array<Record<string, unknown>> };
 		for (const row of routing.rubric) if (row.id === "implementer-small") row.model = "openai/gpt-6.1-sol";
+		// cp-nxpu: seven allowed models (the cap, one long) and one pinned to pi, so every chip carries its CLI select.
+		if (SM) Object.assign(routing.rubric.find(row => row.id === "implementer-default")!, { fallbacks: [...MODEL_IDS.filter(id => id !== "anthropic/claude-opus-5-5"), LONG_MODEL, "openai/gpt-6.1-sol-mini"],
+			drivers: { "openai/gpt-6.1-sol": "pi" } });
 		mkdirSync(join(scratch, LAYOUT.data), { recursive: true });
 		writeFileSync(join(scratch, LAYOUT.routingFile), JSON.stringify(routing));
 		writeFileSync(join(scratch, LAYOUT.data, "parent.json"), JSON.stringify({ compact_at_tokens: 150000, model: SM ? LONG_MODEL : "anthropic/claude-opus-5-5", thinking: "minimal" }));
@@ -534,6 +537,9 @@ try {
 	}
 	// M3 slice 4: the composer menu attaches the done job's own P1 reference, as its job page's Ask would.
 	if (WK) routes[`/api/job/${WID}`] = workerJob(false);
+	// cp-nxpu: the job page's chosen-as pill on a long failover model.
+	if (SM) routes[`/api/job/${JOB}`] = { ...job, job: { ...job.job, model: LONG_MODEL, routing: "risk=low", routing_facts: { scope: null, risk: "low", provenance: { scope: null, risk: null }, rule: "implementer-default", reasons: [],
+		model: LONG_MODEL, driver: "pi", chosen_as: "failover", chosen_reason: "availability" } } };
 	if (args.stage === "m3-composer") routes[`/api/job/${JOB}`] = { ...job, ask_reference: { kind: "job", project: "picp", job_id: JOB }, evidence_lookup: { supported: true, why: "fixture" } };
 	if (PS) sessions.projects = ["atlas", LONG_PROJECT, "picp"];
 	const push = { generated_at: GENERATED, configured: true, origin: null, public_key: "BFixtureKey", devices: 2, last_sent_at: null, undelivered_24h: null as number | null, last_error: null as string | null };
@@ -697,6 +703,19 @@ try {
 			if (!w.text || !/Using cp_parent: send/.test(w.text)) throw new Error(`${name}: no working block naming the tool (${w.text})`);
 			if (w.composer) throw new Error(`${name}: the composer still carries its own working line`);
 			if (/cp_parent/.test(w.header)) throw new Error(`${name}: the header still names the tool`);
+		}
+		if (SM) {
+			const m = await evaluate(`(() => { const row = [...document.querySelectorAll("li.settings-rule")].find(li => li.querySelector("code")?.textContent === "implementer-default");
+				const pill = document.querySelector(".job-routing-chosen");
+				return { chips: row ? row.querySelectorAll(".settings-chip").length : null, pin: row?.querySelector(".settings-chip-cli[aria-label^='CLI of openai/gpt-6.1-sol in']")?.value ?? null,
+					small: row ? [...row.querySelectorAll(".settings-chip select, .settings-chip button")].filter(e => e.getClientRects().length && e.getBoundingClientRect().height < 44).map(e => e.getAttribute("aria-label")) : [],
+					running: document.getAnimations().filter(a => a.playState === "running").map(a => a.animationName ?? a.constructor.name),
+					pill: pill?.textContent ?? null, pill_wide: pill ? pill.getBoundingClientRect().right > (pill.parentElement?.getBoundingClientRect().right ?? Infinity) + 0.5 : false }; })()`);
+			if (hash === "#settings" && (m.chips !== 7 || m.pin !== "pi")) throw new Error(`${name}: implementer-default shows ${m.chips} chips, pin ${m.pin}; want 7 and pi`);
+			if (width < 900 && m.small.length) throw new Error(`${name}: targets under 44 px: ${m.small.join(", ")}`);
+			if (name.includes("reduced") && m.running.length) throw new Error(`${name}: animations run under reduced motion: ${m.running.join(", ")}`);
+			if (hash.startsWith("#job/") && (m.pill !== `Failover · availability · ${LONG_MODEL} on pi` || m.pill_wide)) throw new Error(`${name}: pill ${m.pill} (wider than its row: ${m.pill_wide})`);
+			Object.assign(facts, { allowed: m });
 		}
 		if (facts.clipped.length) throw new Error(`${name}: step names clipped: ${facts.clipped.join(", ")}`);
 		if (facts.summary_x.some((xs: number[]) => xs.length > 1)) throw new Error(`${name}: step summaries start at ${JSON.stringify(facts.summary_x)}, not one x per card`);
@@ -959,6 +978,12 @@ try {
 				modelsLanded = false;
 				await capture(`settings-models-${name}-${device}-dark-${width}x${height}`, "#settings", width, height, "dark", ".settings-models[data-models=loading]", undefined, steps);
 			}
+			// cp-nxpu: the allowed models under reduced motion, then the job page's chosen-as pill.
+			const reduce: Step = [{ cdp: "Emulation.setEmulatedMedia", params: { features: [{ name: "prefers-color-scheme", value: "dark" }, { name: "prefers-reduced-motion", value: "reduce" }] } }, "true"];
+			const rule: Step = [`document.querySelector('.settings-chip-cli').scrollIntoView({ block: "center" })`, "true"];
+			modelsLanded = false;
+			await capture(`settings-models-allowed-reduced-${device}-dark-${width}x${height}`, "#settings", width, height, "dark", ".settings-models[data-models=loading]", undefined, [reduce, land, rule]);
+			await capture(`settings-models-job-chosen-${device}-dark-${width}x${height}`, `#job/${JOB}`, width, height, "dark", ".job-routing-chosen");
 		}
 		if (posts.length) throw new Error(`settings-models sent ${posts.join(", ")}: loading the list writes nothing`);
 	}

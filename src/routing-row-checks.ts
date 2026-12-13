@@ -44,6 +44,12 @@ export function routingRowRefusals(
 	if (driver === "codex" && thinking !== undefined && !gpt.includes(thinking)) {
 		add("thinking", `row ${id}: thinking ${thinking} has no Codex effort; use ${gpt.join(", ")}`);
 	}
+	// cp-nxpu: each allowed model's own CLI pin; an unchecked one is `strandedRows`' refusal above.
+	for (const [entry, cli] of kept ? [] : Object.entries(row.drivers ?? {})) {
+		if (!row.fallbacks?.includes(entry)) add("model", `row ${id}: drivers names ${entry}, which is not one of its allowed models`);
+		else if (cli === "claude" && !isNativeModel(entry)) add("model", `row ${id}: the Claude CLI runs only an anthropic/claude-… model, not ${entry}`);
+		else if (cli === "codex" && !isCodexModel(entry)) add("model", `row ${id}: the Codex CLI runs only an openai/gpt-… model, not ${entry}`);
+	}
 	const toCodex = driver === "codex" && prior?.driver !== "codex";
 	if (prior?.model === model && !toCodex) return out;
 	const pattern = deniedFor(config, row.role, model);

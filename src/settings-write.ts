@@ -225,13 +225,13 @@ const OWNER_SCHEMA: Partial<Record<SettingFileOwner, unknown>> = {
 };
 
 const RULE_FIXED_KEYS = ["id", "role", "project", "scope", "risk", "note"] as const;
-const RULE_MODEL_KEYS = ["model", "fallbacks", "thinking"] as const;
+const RULE_MODEL_KEYS = ["model", "fallbacks", "thinking", "drivers"] as const;
 
 /**
  * A `models.rubric` set: `submitted` (the snapshot's rows, edited) may change only model, fallbacks, thinking and driver
  * of the existing rows, in place; anything else, or a different count or order, is 400 with one error per row.
  * Empty fallbacks and absent thinking are deleted; a sent `driver` pins (pi too), `driver: null` deletes it (Auto)
- * and an absent one keeps the row's pin.
+ * and an absent one keeps the row's pin. `drivers` (cp-nxpu) works the same way, minus keys no longer in fallbacks.
  */
 export function mergeRubric(rawRows: unknown, submitted: readonly Record<string, unknown>[]): unknown[] {
 	const raw = Array.isArray(rawRows) ? rawRows : [];
@@ -253,6 +253,11 @@ export function mergeRubric(rawRows: unknown, submitted: readonly Record<string,
 		else delete out.thinking;
 		if (next.driver === null) delete out.driver;
 		else if (next.driver !== undefined) out.driver = next.driver;
+		if (next.drivers === null) delete out.drivers;
+		else if (next.drivers !== undefined) out.drivers = clone(next.drivers);
+		const kept = Object.entries(isObject(out.drivers) ? out.drivers : {}).filter(([model]) => (out.fallbacks as unknown[] | undefined)?.includes(model));
+		if (kept.length) out.drivers = Object.fromEntries(kept);
+		else delete out.drivers;
 		return out;
 	});
 	if (errors.length) throw new Refusal(400, "models.rubric: only model, fallbacks and thinking may change on the existing rows", errors);

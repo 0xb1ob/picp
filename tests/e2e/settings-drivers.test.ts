@@ -278,6 +278,35 @@ test("models.rubric: Auto on a pinned rule in the page sends driver null and unp
 	assert.equal("driver" in (h.json(LAYOUT.routingFile).rubric as Json[]).find((row) => row.id === "reviews")!, false, "the pin is gone");
 });
 
+// Scenario (cp-nxpu A1/A7): Settings saves and refuses per-model CLIs
+//   Given pi and the Claude CLI checked, the Codex CLI unchecked, and implementer-default allowing openai/gpt-6.1-sol
+//   When the allowed model's CLI is set to pi in the page and saved, Then the row stores drivers {sol: pi}
+//   And a write pinning it to the unchecked Codex CLI is refused; a key outside the allowed list is pruned on write
+test("models.rubric drivers: an allowed model's CLI saves as drivers; an unchecked CLI is refused, an unlisted key pruned", { timeout: 120_000 }, async (t) => {
+	const SOL = "openai/gpt-6.1-sol";
+	const h = await home(t, (root) => put(join(root, LAYOUT.data, "native.json"), JSON.stringify({ claude_research: true, claude_ship: true, claude_review: true })));
+	const ui = await settingsTab(h);
+	const row = ui.row("implementer-default");
+	assert.equal(row.querySelector('[role="group"] .settings-label')?.textContent, "Allowed on request (failover order)");
+	const pick = row.querySelector(`select[aria-label="CLI of ${SOL} in implementer-default"]`)!;
+	assert.deepEqual(optionValues(pick), ["", "pi", "claude"], "Auto plus the checked CLIs");
+	await ui.choose(pick, "pi");
+	await ui.press(ui.section("Model routing"), "Save");
+	await until(() => ui.posts().length, (n) => n === 1, "the drivers save");
+	assert.equal(ui.posts()[0]?.status, 200, String(ui.posts()[0]?.body));
+	const stored = () => (h.json(LAYOUT.routingFile).rubric as Json[]).find((each) => each.id === "implementer-default")!;
+	assert.deepEqual(stored().drivers, { [SOL]: "pi" });
+	const write = async (drivers: Json) => h.post("/api/settings/apply", { changes: { "models.rubric": ((await h.field("models.rubric"))?.value as Json[])
+		.map((each) => (each.id === "implementer-default" ? { ...each, drivers } : each)) } });
+	const codex = await write({ [SOL]: "codex" });
+	assert.equal(codex.status, 400, JSON.stringify(codex.body).slice(0, 400));
+	assert.match(JSON.stringify(codex.body), /allowed model openai\/gpt-6\.1-sol is pinned to Codex CLI; set its CLI to Auto/);
+	assert.deepEqual(stored().drivers, { [SOL]: "pi" }, "a refused write leaves the file");
+	const stray = await write({ "openai/gpt-5": "pi" });
+	assert.equal(stray.status, 200, JSON.stringify(stray.body).slice(0, 400));
+	assert.equal(stored().drivers, undefined, "a key outside the allowed list is pruned, and the empty map goes with it");
+});
+
 // Scenario: the parent CLI switch writes driver and reports restart-needed
 //   Given a parent on pi with anthropic/claude-opus-5-5
 //   When the operator picks the Claude CLI for the parent and saves

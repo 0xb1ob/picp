@@ -61,6 +61,8 @@ and rationale below record the earlier 2026-09-23 refresh.
 
 A later values-only change (cp-zk0b) moved `small-ship` to `anthropic/claude-sonnet-5-5` at effort `high`, with
 `anthropic/claude-opus-5-5` ahead of `openai/gpt-6.1-sol` in its fallbacks; the registry table below predates it.
+cp-nxpu adds an optional per-row `drivers` map (no migration: existing files load unchanged) and makes the default
+model win whenever usable; remove `drivers` before downgrading, as older builds refuse the key.
 
 Read from pi's own registry (`MODELS` in
 `@earendil-works/pi-ai/dist/models.generated.js`, pi-ai 0.87.1 — the dev

@@ -565,6 +565,9 @@ thread chips, thread sidebar section, composer picker or `cp-thread` selection; 
 **Settings** (cp-settings-minimal, docs/contracts.md §Settings writes; `screens/Settings.tsx`,
 `use-settings-control.ts`, `settings-control.ts`). `#settings`, under More on both layouts, has exactly four sections, each with its own
 **Save** and **Restore defaults** (a `confirm()` first) in each rounded hairline card's footer (≤1000 px wide), with `{n} unsaved change(s)` beside them (for Model routing, changed rubric rows; an edited row gets an accent left bar and tint): **Model routing** (one row per `data/routing.json` rubric entry,
+(cp-nxpu: headed `Default` and `Allowed on request (failover order)`, each allowed-model chip carries a CLI select —
+Auto plus the checked CLIs — stored as the row's `drivers`, the add chip reads `+ Allow model` and the cap is 7; Job
+details shows a chosen-as pill `Default`, `Failover · <reason>`, `Human request` or `Configured`, none on legacy jobs)
 a desktop header row `Rule · Model · Fallbacks, in order · Thinking`: the mono id and `role · scope · risk:<level> · project` meta, a compact model select, fallbacks as inline mono chips with × that wrap only when needed, ending in a dashed `+ Add fallback` chip (still a native select; ×/chip hold the same 4-fallback cap),
 and a thinking select whose
 blank is the profile default; with no `routing.json`, one line "No data/routing.json: every worker route is refused

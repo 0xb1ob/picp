@@ -84,7 +84,7 @@ import { saveRepairBinding } from "./repair-binding.ts";
 import { atomicWriteJson } from "./json-store.ts";
 import { assertResourcesFree, OPS_PROFILE_NAME, opsRequest } from "./ops-jobs.ts";
 import { withRunExecution } from "./schedule-native.ts";
-import { admitOperatorPick, decisionFields, driverOverrideEvent, driverOverrideOf, type PickRequest, withOperatorPick, withReplayedAttempt } from "./reroute.ts";
+import { admitOperatorPick, chosenFields, decisionFields, driverOverrideEvent, driverOverrideOf, type PickRequest, withChosenAs, withOperatorPick, withReplayedAttempt } from "./reroute.ts";
 import { isQuotaContinuationEligible, type QuotaEligibility } from "./quota-continuation-policy.ts";
 import { DispatchError } from "./dispatch-error.ts";
 import { refreshSiblings, removeSiblings } from "./sibling-checkouts.ts";
@@ -291,6 +291,7 @@ export class Dispatcher {
 		const labels = requireJobLabels(issue);
 		const kind: JobKind = labels.kind ?? "ship";
 		const delivery: Delivery = labels.delivery;
+		const raw = request.model;
 		request = withOperatorPick(options.home, request.model, withRunExecution(opsRequest(request, issue, kind, delivery), options.mandates?.scheduleRuns, kind), options.routing);
 		const blockers = await options.ledger.blockersOf(issue.id);
 		const profile = selectProfile(options.profilesDir, request, { kind, delivery });
@@ -300,7 +301,7 @@ export class Dispatcher {
 		let decision: RoutingDecision | undefined;
 		let error: string | undefined;
 		try {
-			decision = await resolveDriverRoute(
+			decision = withChosenAs(await resolveDriverRoute(
 				{
 					profile,
 					jobId: issue.id,
@@ -314,7 +315,7 @@ export class Dispatcher {
 				options.routing,
 				options.probe,
 				options.capacity, { home: options.home, jobId: issue.id, kind, delivery, role: profile.frontmatter.role, profile: profile.frontmatter.name, jobs: options.fleet.read().jobs, ...(request.driver ? { explicit: request.driver } : {}), ...driverOverrideOf(request.pick) },
-			);
+			), options.routing, request.pick !== undefined, request.model !== raw && !request.pick);
 		} catch (thrown) {
 			if (!(thrown instanceof RoutingError) && !(thrown instanceof NativeDriverError)) throw thrown;
 			error = thrown.message;
@@ -335,7 +336,7 @@ export class Dispatcher {
 			delivery,
 			profile: profile.frontmatter.name,
 			quota_continuation: isQuotaContinuationEligible({ kind, delivery, profile, labels: issue.labels }),
-			routing: routingRecord(inputs, decision?.thinking),
+			routing: { ...routingRecord(inputs, decision?.thinking), ...(decision ? chosenFields(decision) : {}) },
 			...(decision ? { decision, line: formatRoutingDecision(decision) } : {}),
 			...(decision
 				? {
@@ -372,6 +373,7 @@ export class Dispatcher {
 		if (request.attachments?.length) options.registry.require(labels.project);
 		const frozen = dispatchInputs(options.home, options.registry.pathOf(labels.project), request, () => readTask(request), options.fleet.get(issue.id)?.phase === "waiting", issue.description?.trim() || issue.title);
 		const task = frozen.task;
+		const raw = request.model;
 		request = withOperatorPick(options.home, request.model, withRunExecution(opsRequest(request, issue, kind, delivery), options.mandates?.scheduleRuns, kind), options.routing);
 		const blockers = await options.ledger.blockersOf(issue.id);
 		if (blockers.length > 0) {
@@ -394,7 +396,7 @@ export class Dispatcher {
 		const skillNames = skills.map((s) => s.name);
 		const inputs = composeRoutingInputs(request, issue, task);
 		const { scope, risk } = inputs;
-		const routing: RoutingDecision = await resolveDriverRoute(
+		const routing: RoutingDecision = withChosenAs(await resolveDriverRoute(
 			{
 				profile,
 				jobId: issue.id,
@@ -408,7 +410,7 @@ export class Dispatcher {
 			options.routing,
 			options.probe,
 			options.capacity, { home: options.home, jobId: issue.id, kind, delivery, role: profile.frontmatter.role, profile: profile.frontmatter.name, jobs: options.fleet.read().jobs, reserve: true, nativeLive: liveNativeWorkers(options.manager, issue.id), ...(request.driver ? { explicit: request.driver } : {}), ...driverOverrideOf(request.pick), ...nativeRoom(options.makeRoom, issue.id, profile.frontmatter.role) },
-		);
+		), options.routing, request.pick !== undefined, request.model !== raw && !request.pick);
 
 		// Frozen on the record below; an invalid data/worker-bounds.json refuses before any lease.
 		let hardBounds: JobHardBounds;
@@ -600,7 +602,7 @@ export class Dispatcher {
 			});
 			// cp-rte/cp-routing-provenance: what routing was told and where it came from; `inputs` is the legacy
 			// one-word summary older readers carry, `provenance` the per-axis truth beside it.
-			const recorded = { ...routingRecord(inputs, routing.thinking), ...driverFields(routing), ...(gate.recorded && gate.recorded.risk !== risk ? { recorded_risk: gate.recorded.risk } : {}), ...(operatorPick ? { operator_pick: operatorPick } : {}) };
+			const recorded = { ...routingRecord(inputs, routing.thinking), ...driverFields(routing), ...chosenFields(routing), ...(gate.recorded && gate.recorded.risk !== risk ? { recorded_risk: gate.recorded.risk } : {}), ...(operatorPick ? { operator_pick: operatorPick } : {}) };
 			recorder.cp("routing_resolved", {
 				...decisionFields(routing),
 				scope,

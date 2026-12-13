@@ -25,6 +25,12 @@ export const RoutingDriverSchema = StringEnum([...ROUTING_DRIVERS]);
 /** `<code>: <why>` for the driver a dispatch ran on, e.g. `switch: … is off`; bounded, never credentials. */
 export const DriverReasonSchema = Type.String({ minLength: 1, maxLength: 200 });
 
+/** Why a job ran on its model (cp-nxpu); absent on records written before it. */
+export const CHOSEN_AS = ["default", "failover", "human_request", "configured"] as const;
+export type ChosenAs = (typeof CHOSEN_AS)[number];
+export const ChosenAsSchema = StringEnum([...CHOSEN_AS]);
+export const ChosenReasonSchema = Type.String({ minLength: 1, maxLength: 64 });
+
 /**
  * Routing rubric inputs (T13/cp-rte). Defined here for the same reason as
  * `ThinkingLevel` above — `JobRoutingSchema` needs them before the routing
@@ -135,6 +141,8 @@ export const JobRoutingSchema = Type.Object(
 		requested_driver: Type.Optional(RoutingDriverSchema),
 		driver: Type.Optional(RoutingDriverSchema),
 		driver_reason: Type.Optional(DriverReasonSchema),
+		chosen_as: Type.Optional(ChosenAsSchema),
+		chosen_reason: Type.Optional(ChosenReasonSchema),
 	},
 	{ additionalProperties: false },
 );
@@ -147,6 +155,7 @@ export type JobRouting = Replace<
 		provenance?: { scope: RoutingProvenance; risk: RoutingProvenance };
 		requested_driver?: RoutingDriver;
 		driver?: RoutingDriver;
+		chosen_as?: ChosenAs;
 	}
 >;
 
@@ -205,7 +214,14 @@ export const RoutingRuleSchema = Type.Object(
 		 * the effort check. The effort is the row's either way: a fallback never
 		 * substitutes a level, it is skipped when it cannot serve the one in force.
 		 */
-		fallbacks: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 4 })),
+		fallbacks: Type.Optional(
+			Type.Array(Type.String({ minLength: 1, maxLength: 128 }), {
+				maxItems: 7,
+				description: "Allowed models after the default, in failover order; any may run on the human's request.",
+			}),
+		),
+		/** Per allowed model CLI (cp-nxpu); every key must be in `fallbacks`, absent means Auto. */
+		drivers: Type.Optional(Type.Record(Type.String({ minLength: 1, maxLength: 128 }), RoutingDriverSchema, { maxProperties: 7 })),
 		note: Type.Optional(Type.String({ maxLength: 300 })),
 		/**
 		 * Native routing S1: `claude` (or `codex`, C1b) prefers that native driver for eligible jobs; absent or `pi` is pi.
@@ -217,7 +233,15 @@ export const RoutingRuleSchema = Type.Object(
 );
 export type RoutingRule = Replace<
 	Static<typeof RoutingRuleSchema>,
-	{ role: Role; scope?: Scope[]; risk?: Risk; thinking?: ThinkingLevel; fallbacks?: string[]; driver?: RoutingDriver }
+	{
+		role: Role;
+		scope?: Scope[];
+		risk?: Risk;
+		thinking?: ThinkingLevel;
+		fallbacks?: string[];
+		drivers?: Record<string, RoutingDriver>;
+		driver?: RoutingDriver;
+	}
 >;
 
 const DENY_LIST = Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 64 });
@@ -269,7 +293,7 @@ export const RoutingDecisionSchema = Type.Object(
 		 * actually taken, so a decision without one prints and records exactly as it
 		 * did before fallback existed.
 		 *
-		 * Bounded by construction (one preferred model plus at most four
+		 * Bounded by construction (one preferred model plus at most seven
 		 * `fallbacks`) and made of model refs and enum words only: an automatic
 		 * downgrade was refused (cp-eff) because it would be visible nowhere, so
 		 * the provenance is the price of the ladder, and it can never carry a
@@ -308,7 +332,12 @@ export const RoutingDecisionSchema = Type.Object(
 		requested_driver: Type.Optional(RoutingDriverSchema),
 		driver: Type.Optional(RoutingDriverSchema),
 		driver_reason: Type.Optional(DriverReasonSchema),
+		chosen_as: Type.Optional(ChosenAsSchema),
+		chosen_reason: Type.Optional(ChosenReasonSchema),
 	},
 	{ additionalProperties: false },
 );
-export type RoutingDecision = Replace<Narrow<Static<typeof RoutingDecisionSchema>, "source", RoutingSource>, { requested_driver?: RoutingDriver; driver?: RoutingDriver }>;
+export type RoutingDecision = Replace<
+	Narrow<Static<typeof RoutingDecisionSchema>, "source", RoutingSource>,
+	{ requested_driver?: RoutingDriver; driver?: RoutingDriver; chosen_as?: ChosenAs }
+>;

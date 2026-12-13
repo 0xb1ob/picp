@@ -442,7 +442,7 @@ test("P11c-gate-routing: preferences, refusals, subject axes, fallbacks and capa
 	await assert.rejects(b.gate("cp-gate-override", { model: "unauth/opus" }), /no available model/);
 });
 
-test("P11c-gate-capacity: gateway admin scores outrank the fleet; with no answer a high-risk reviewer avoids the waiting worker", { timeout: 300_000 }, async (t) => {
+test("P11c-gate-capacity: gateway admin scores outrank the fleet; with no answer the fleet scores are recorded and the usable default stays", { timeout: 300_000 }, async (t) => {
 	// The gateway is external, like the LLM: the reader binds fetch at construction, so the stub precedes the bench.
 	const row = (max: number, used: number) => ({ current_in_use: used, max_capacity: max, load_percentage: 0, waiting_in_queue: 0 });
 	const original = globalThis.fetch;
@@ -459,7 +459,8 @@ test("P11c-gate-capacity: gateway admin scores outrank the fleet; with no answer
 	await b.post.fleet.patch("cp-busy", { phase: "waiting" });
 	b.routing([{ id: "reviews-high", role: "gate-reviewer", risk: "high", model: main, fallbacks: [other], thinking: "low" }]);
 	await b.subject("cp-gate-capacity", undefined, { scope: "L", risk: "high", inferred: false });
-	assert.equal((await b.gate("cp-gate-capacity")).model, other, JSON.stringify(b.routed("cp-gate-capacity")));
+	// cp-nxpu D-3: fleet scores never displace a usable default (before, the waiting worker moved the reviewer to `other`).
+	assert.equal((await b.gate("cp-gate-capacity")).model, main, JSON.stringify(b.routed("cp-gate-capacity")));
 	assert.match(String(b.routed("cp-gate-capacity")?.line), /capacity=fleet:mock=-1,mock2=0/);
 
 	// #547 low: a gateway answer outranks the fleet, so a free `mock` wins though its worker is waiting.
