@@ -42,13 +42,10 @@ const preview = async (p: CommandPost, request: Request): Promise<DispatchPrevie
 const facts = (p: DispatchPreview & { tool_error?: string }) =>
 	p.tool_error ?? (p.decision ? [p.decision.model, p.decision.driver ?? "pi", p.decision.chosen_as, p.decision.chosen_reason].join(" ") : `${p.error ?? p.line}`);
 
-// Scenario: a default runs; an allowed model pinned to pi is the failover and the human's pick, on pi
-//   Given an Auto codex row "entry" allowing a pi model pinned to pi, and a codex-pinned row allowing it with no CLI
-//   When nothing is asked, Then the default runs on codex, recorded as Default
-//   When the default is unavailable, Then the allowed model runs on pi, recorded as Failover with the reason
-//   When the human picks the allowed model, Then it runs on pi as Human request; on the bare row the pick is refused
-//     with the remedy; with the Codex CLI unchecked the pinned model stays reachable
-//   And a stray `drivers` key is refused at load, and a launch records chosen_as on the fleet row and routing_resolved
+// Scenario: Given an Auto codex row allowing a pi model pinned to pi, and a codex row allowing it with no CLI,
+//   Then the default runs as Default; when it is unavailable the allowed model runs on pi as Failover; the human's pick
+//   runs on pi as Human request (a parent driver beside it and a pick on the codex row refuse), also with codex
+//   unchecked; a stray `drivers` key refuses the load, and a launch records chosen_as.
 test("allowed models: default first, failover in order, per-model CLI for picks and an unchecked CLI", { skip, timeout: 300_000 }, async (t) => {
 	const h = await codexWorkerHome(t);
 	const piModel = h.b.provider.addScript(`allowed-pi-${Math.random().toString(36).slice(2, 8)}`, Array.from({ length: 6 }, () => ({ kind: "text" as const, text: "idle" })));
@@ -72,10 +69,13 @@ test("allowed models: default first, failover in order, per-model CLI for picks 
 	limit(true);
 	const failover = await preview(post(t, h), { jobId: second.id, ...S });
 	limit(false);
-	assert.match(facts(failover), new RegExp(`^${piModel} pi failover \\S+`), facts(failover));
+	assert.equal(facts(failover), `${piModel} pi failover availability`);
 	// A5: the human's pick of an allowed model runs on that model's CLI; on a codex row without one it refuses with the remedy.
 	const quote = seedOperatorPick(h.b.home, piModel, { jobId: picked.id });
 	assert.equal(facts(await preview(post(t, h), { jobId: picked.id, ...S, model: piModel, operatorQuote: quote })), `${piModel} pi human_request `);
+	// The pick's CLI is its entry's; a parent's driver beside the same v1 quote is still a parent's choice.
+	assert.match(facts(await preview(post(t, h), { jobId: picked.id, ...S, model: piModel, operatorQuote: quote, driver: "codex" })),
+		/configured to run on pi \(rule entry\), and a parent's driver choice is not an override/);
 	const bare = seedOperatorPick(h.b.home, piModel, { jobId: refused.id });
 	assert.match(facts(await preview(post(t, h), { jobId: refused.id, task: "Report.", scope: "L", model: piModel, operatorQuote: bare })),
 		/set this model's CLI to pi in Settings → Model routing/);

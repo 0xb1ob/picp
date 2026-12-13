@@ -336,7 +336,7 @@ export class Dispatcher {
 			delivery,
 			profile: profile.frontmatter.name,
 			quota_continuation: isQuotaContinuationEligible({ kind, delivery, profile, labels: issue.labels }),
-			routing: routingRecord(inputs, decision?.thinking),
+			routing: { ...routingRecord(inputs, decision?.thinking), ...(decision ? chosenFields(decision) : {}) },
 			...(decision ? { decision, line: formatRoutingDecision(decision) } : {}),
 			...(decision
 				? {

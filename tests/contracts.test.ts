@@ -912,7 +912,8 @@ test("routing: candidate lists and their provenance are optional and bounded", (
 	});
 	assert.ok(validate(RoutingConfigSchema, rule(["openai/gpt-5.5", "xai/grok-4.6"])).ok);
 	assert.ok(validate(RoutingConfigSchema, rule([])).ok, "an empty list is a row with no ladder");
-	assert.ok(!validate(RoutingConfigSchema, rule(["a/b", "c/d", "e/f", "g/h", "i/j"])).ok, "at most four candidates");
+	assert.ok(validate(RoutingConfigSchema, rule(["a/b", "c/d", "e/f", "g/h", "i/j", "k/l", "m/n"])).ok, "seven allowed models (cp-nxpu)");
+	assert.ok(!validate(RoutingConfigSchema, rule(["a/b", "c/d", "e/f", "g/h", "i/j", "k/l", "m/n", "o/p"])).ok, "at most seven candidates");
 	assert.ok(!validate(RoutingConfigSchema, rule("openai/gpt-5.5")).ok, "a bare string is not a list");
 
 	// The provenance a fallback owes: model refs and enum words, nothing else.

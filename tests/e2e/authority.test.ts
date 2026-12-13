@@ -1326,7 +1326,7 @@ test("authority: the gateway's admin capacity and quota windows steer and annota
 	const fresh = () => { now += 60_000; };
 	const quotaCalls = () => calls.filter((call) => call.path.includes("/api/v1/")).length;
 
-	// Admin numbers: free slots per provider; a tight quota window steers off a provider that still has free slots.
+	// Admin numbers: free slots per provider and quota windows, both recorded on the decision.
 	accounts = () => ({ code: 0, data: { items: [
 		account(1), account(2, "mock", { schedulable: false }), account(3, "grok"), account(4, "mock", { type: "apikey" }), account(5, "other"),
 		account(6, "mock", { overload_until: "2000-01-01T00:00:00Z" }), account(7, "mock", { status: "disabled" }),
@@ -1337,7 +1337,8 @@ test("authority: the gateway's admin capacity and quota windows steer and annota
 	assert.deepEqual(concurrent, first, "concurrent dispatches share one quota snapshot");
 	assert.match(first.line, /quota=mock:5h=2,7d=86\(tight\),other:5h=n\/a,7d=11/);
 	assert.match(first.line, /capacity=admin:mock=6,other=0/);
-	assert.equal(first.model, "other/b");
+	// cp-nxpu D-3: a tight window is annotated but never moves a default with free admin slots.
+	assert.equal(first.model, "mock/a");
 	assert.deepEqual(first.quota, { balance_margin: 10, providers: [{ provider: "mock", seven_day: 86, five_hour: 2, tight: true }, { provider: "other", seven_day: 11, tight: false }] });
 	await route();
 	assert.deepEqual(calls.filter((call) => call.path.includes("/api/v1/")).map((call) => call.path).sort(), [
@@ -1398,7 +1399,7 @@ test("authority: the gateway's admin capacity and quota windows steer and annota
 		capacity = reply; accounts = reply;
 		const routed = await route();
 		assert.ok(routed.line.includes(quota) && routed.line.includes(fallback), routed.line);
-		assert.equal(routed.model, "other/b", "fleet counts prefer the provider with fewer live workers");
+		assert.equal(routed.model, "mock/a", "D-3: fleet counts are recorded but never move a usable default");
 	}
 	fresh();
 	accounts = () => new Promise(() => {});
