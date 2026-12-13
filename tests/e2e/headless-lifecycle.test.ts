@@ -33,6 +33,7 @@ import {
 } from "../harness/index.ts";
 
 import { JOB, PR, seedHeldHome, writeReviewPass } from "../harness/held-home.ts";
+import { seedOperatorPick } from "../harness/operator-pick.ts";
 
 test("/doctor under rpc names the mode and running timers", { timeout: 60_000 }, async (t) => {
 	const home = createScratchHome();
@@ -704,10 +705,11 @@ test(name, { timeout: 120_000 }, async (t) => {
 			request: JSON.stringify((request.body as { messages: unknown[] }).messages.slice(-2)) });
 		return { action: "list" };
 	};
+	const pick = seedOperatorPick(held.home.path, reviewer, { jobId: JOB }); // routing PR-3: a named reviewer is the human's pick
 	const model = provider.addScript("s19-deferred-parent", [
 		{ kind: "tool_calls", calls: [{ name: "cp_review", args: () => {
 			snapshots.push({ ...diskSnapshot(), state: new AwaitingStore({ home: held.home.path }).list("deferred")[0]?.state, request: "before review" });
-			return { job_id: JOB, model: reviewer };
+			return { job_id: JOB, model: reviewer, operator_quote: pick };
 		} }] },
 		{ kind: "text", text: "Review started." },
 		{ kind: "tool_calls", calls: [{ name: "cp_awaiting", args: capture },
