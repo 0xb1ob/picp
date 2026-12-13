@@ -22,7 +22,7 @@ const visible = (tab: Tab, shown: boolean) => {
 	tab.document.dispatchEvent(event);
 };
 
-/** A raw `/api/stream` reader: every `refresh` frame's views and when it arrived; `replies`: each `reply` frame's data. */
+/** A raw `/api/stream` reader: each `refresh` frame's views and arrival time; `replies`: each `reply` frame's data. */
 async function frames(t: { after(fn: () => unknown): void }, port: number, path: string) {
 	const seen: Array<{ views: string[]; at: number }> & { replies: string[] } = Object.assign([], { replies: [] as string[] });
 	let buffer = "";
