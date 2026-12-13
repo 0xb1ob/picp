@@ -1,7 +1,7 @@
 /**
- * Routing PR-3: a reviewer runs the reviews rule's default unless the human picks another allowed model, through the
- * real cp_gate/cp_review/cp_mandate/cp_project/cp_pipeline tools of a pi parent. Mock models stand in for the
- * default (opus-5-5) and Astra (pinned to pi); the Codex CLI is unchecked (no data/native.json).
+ * Routing PR-3: a reviewer runs the reviews rule's default unless the human picks another allowed model, via a pi
+ * parent's real cp_gate/cp_review/cp_mandate/cp_project/cp_pipeline tools. Mock models stand in for the default
+ * (opus-5-5) and Astra (pinned to pi); the Codex CLI is unchecked (no data/native.json).
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -18,10 +18,10 @@ import { withoutRoleDefaults } from "../harness/routing-names.ts";
 type End = { toolName: string; isError?: boolean; result?: unknown };
 const FLAGS = { destructive_scope: false, scope_growth: false, blocking_unknowns: false };
 
-// Scenarios (C1-C5 and addendum 1): Given the reviews rule (default D, allowed Astra on pi) and no reviewer override,
-//   Then cp_gate without a model runs D as Default with no pick; Astra named alone is refused on cp_gate and cp_review;
-//   the human's pick runs Astra on pi as Human request under the job's review claim; a mandate reviewer_model Astra
-//   needs a quote naming it and then runs as Configured; cp_project and cp_pipeline refuse Astra without one.
+// C1-C5, addendum 1: Given reviews (default D, Astra allowed on pi; Astra defaults project "other" and L/high only),
+//   Then cp_gate without a model runs D as Default; Astra named alone is refused on cp_gate and cp_review; the
+//   human's pick runs Astra on pi as Human request under the review claim; a mandate's Astra needs a quote, then runs
+//   as Configured; cp_project and both S/low cp_pipeline panels refuse Astra without one.
 test("reviewer model: the reviews default runs unasked; another allowed model only on the human's request", { timeout: 240_000 }, async (t) => {
 	const home = createScratchHome();
 	const repo = createScratchRepo({ name: "demo" });
@@ -37,6 +37,8 @@ test("reviewer model: the reviews default runs unasked; another allowed model on
 	const [def, astra] = [reviewer("pr3-default"), reviewer("pr3-astra")];
 	mkdirSync(join(home.path, LAYOUT.data), { recursive: true });
 	writeFileSync(join(home.path, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, allow: ["mock/*"], rubric: [
+		{ id: "other-reviews", role: "gate-reviewer", project: "other", model: astra },
+		{ id: "big-reviews", role: "gate-reviewer", scope: ["L"], risk: "high", model: astra },
 		{ id: "reviews", role: "gate-reviewer", model: def, fallbacks: [astra], drivers: { [astra]: "pi" } },
 		{ id: "planner-default", role: "planner", model: def },
 		{ id: "implementer-default", role: "implementer", model: def },
@@ -72,9 +74,11 @@ test("reviewer model: the reviews default runs unasked; another allowed model on
 		call("cp_review", { job_id: shipped, model: astra }),
 		call("cp_gate", { job_id: picked, model: astra, operator_quote: quote }),
 		call("cp_mandate", { action: "reviewer_model", mandate_id: grant.id, reviewer_model: astra }),
+		call("cp_mandate", { action: "issue", projects: ["demo"], objective: "review", reviewer_model: astra }),
 		call("cp_mandate", { action: "reviewer_model", mandate_id: grant.id, reviewer_model: astra, operator_quote: said }),
 		call("cp_gate", { job_id: mandated }),
 		call("cp_pipeline", { action: "start", title: "pr3", project: "demo", task: "Change it.", review: { enabled: true, model: astra } }),
+		call("cp_pipeline", { action: "start", title: "pr3", project: "demo", task: "Change it.", quality: { verify: true, model: astra } }),
 		call("cp_project", { action: "reviewer_model", name: "demo", reviewer_model: astra }),
 		call("cp_project", { action: "reviewer_model", name: "demo", reviewer_model: astra, operator_quote: said }),
 		call("cp_project", { action: "show", name: "demo" }),
@@ -85,8 +89,8 @@ test("reviewer model: the reviews default runs unasked; another allowed model on
 	t.after(() => child.close());
 	await child.prompt(`Run the reviewer checks. ${said}`);
 	const ends = () => child.eventsOfType("tool_execution_end") as unknown as End[];
-	await waitFor(() => ends().length, (n) => n >= 11, { timeoutMs: 120_000, what: "every tool result" });
-	const out = ends().slice(0, 11).map((end) => [end.toolName, end.isError === true, JSON.stringify(end.result)] as const);
+	await waitFor(() => ends().length, (n) => n >= 13, { timeoutMs: 120_000, what: "every tool result" });
+	const out = ends().slice(0, 13).map((end) => [end.toolName, end.isError === true, JSON.stringify(end.result)] as const);
 	const refusal = /model_not_human_requested/;
 
 	// Addendum 1: no override and no pick -> the reviews rule's default runs as Default.
@@ -107,14 +111,13 @@ test("reviewer model: the reviews default runs unasked; another allowed model on
 	assert.equal(out[3]![1], false, out[3]![2]);
 	assert.deepEqual(await resolved(picked), [astra, "pi", "human_request", undefined]);
 	assert.deepEqual(["review", "job"].map((key) => existsSync(join(modelPicksDir(home.path), "claims", `${key}-${picked}.json`))), [true, false]);
-	// C4: a mandate's Astra needs the quote naming it; stored, it runs as Configured (mandate).
-	assert.match(out[4]![2], refusal);
-	assert.equal(out[5]![1], false, out[5]![2]);
+	// C4: a mandate's Astra (set or issued) needs the quote naming it; stored, it runs as Configured (mandate).
+	for (const at of [4, 5]) assert.match(out[at]![2], refusal, `call ${at}`);
+	assert.equal(out[6]![1], false, out[6]![2]);
 	assert.deepEqual(await resolved(mandated), [astra, "pi", "configured", "mandate"]);
-	// C5 and C4 (project): cp_pipeline and cp_project refuse Astra without a quote; cp_project show names the override.
-	assert.match(out[7]![2], refusal);
-	assert.match(out[8]![2], refusal);
-	assert.equal(out[9]![1], false, out[9]![2]);
-	assert.match(out[10]![2], new RegExp(`reviewer model: ${astra} \\(overrides the reviews rule's ${def}\\)`));
+	// C5 and C4 (project): both pipeline panels on an S/low task and cp_project refuse Astra without a quote.
+	for (const at of [8, 9, 10]) assert.match(out[at]![2], refusal, `call ${at}`);
+	assert.equal(out[11]![1], false, out[11]![2]);
+	assert.match(out[12]![2], new RegExp(`reviewer model: ${astra} \\(overrides the reviews rule's ${def}\\)`));
 	assert.equal(provider.requests("pr3-astra").length >= 2 && provider.requests("pr3-default").length >= 1, true);
 });

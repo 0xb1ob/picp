@@ -20,13 +20,12 @@ export interface ReviewerModelSelection {
 /** A stored reviewer preference that outranks the reviews rule's default (Settings shows each). */
 export interface ReviewerOverride { scope: "project" | "mandate"; id: string; model: string; outranks: string }
 
-/** Every live project and mandate reviewer_model that is no gate-reviewer rule's default for its project. */
+/** Every live project and mandate reviewer_model off the gate-reviewer default in some cell of its projects. */
 export function reviewerOverrides(config: RoutingConfig, projects: readonly Project[], mandates: readonly Mandate[]): ReviewerOverride[] {
-	const off = (model: string, names: readonly string[]) => names.map((name) => reviewsOverride(config, model, name)).find(Boolean);
 	return [
-		...projects.flatMap((p) => { const at = !p.archived && p.reviewer_model ? off(p.reviewer_model, [p.name]) : undefined;
+		...projects.flatMap((p) => { const at = !p.archived && p.reviewer_model ? reviewsOverride(config, p.reviewer_model, [p.name]) : undefined;
 			return at ? [{ scope: "project" as const, id: p.name, model: p.reviewer_model!, outranks: at }] : []; }),
-		...mandates.flatMap((m) => { const at = m.reviewer_model && m.status !== "paused" && m.status !== "revoked" ? off(m.reviewer_model, m.projects) : undefined;
+		...mandates.flatMap((m) => { const at = m.reviewer_model && m.status !== "paused" && m.status !== "revoked" ? reviewsOverride(config, m.reviewer_model, m.projects) : undefined;
 			return at ? [{ scope: "mandate" as const, id: m.id, model: m.reviewer_model!, outranks: at }] : []; }),
 	];
 }

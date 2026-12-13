@@ -23,6 +23,8 @@ export const NativeWaitRequestSchema = Type.Object(
 		recovery_attempt_id: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
 		/** Routing PR-3: a review's human pick, re-verified and claimed when the replay routes. */
 		operator_quote: Type.Optional(OperatorModelPickReferenceSchema),
+		/** The parent named `model` (cp_gate/cp_review), so a replay applies the same human-choice check. */
+		model_from: Type.Optional(Type.Literal("parent")),
 		quality: Type.Optional(QualityConfigSchema),
 		native_recovery: Type.Optional(Type.Boolean()),
 		implementer_model: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Null()])),

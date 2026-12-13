@@ -83,8 +83,8 @@ export function registerMandateTools(pi: ExtensionAPI, deps: ExtensionDeps): voi
 					description: "show with no mandate_id: which statuses to list. Omitted (or empty): active and paused only. Pass revoked and/or expired, or any subset, to list closed grants. Ignored when mandate_id is set",
 				}),
 			),
-			reviewer_model: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: "Reviewer model for gate and diff reviews; must be named in data/routing.json. issue accepts string or absence; reviewer_model action accepts null to clear. Explicit call model wins, then newest eligible active mandate, expired continuation, project, existing routing. One no gate-reviewer rule has as its default needs operator_quote naming it." })),
-			operator_quote: Type.Optional(Type.String({ description: "preapprove_risk: the operator's words pre-approving risk:high, verbatim from an operator message in this session. revoke: the operator's verbatim words revoking the grant, recorded as revoked_by operator; without it the revoke is recorded as the parent's, which never stops a schedule's fires. issue/reviewer_model: the operator's verbatim sentence naming a reviewer_model that is no gate-reviewer rule's default" })),
+			reviewer_model: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: "Reviewer model for gate and diff reviews; must be named in data/routing.json. issue accepts string or absence; reviewer_model action accepts null to clear. Explicit call model wins, then newest eligible active mandate, expired continuation, project, existing routing. One off the gate-reviewer default in any scope/risk cell of its projects needs operator_quote naming it." })),
+			operator_quote: Type.Optional(Type.String({ description: "preapprove_risk: the operator's words pre-approving risk:high, verbatim from an operator message in this session. revoke: the operator's verbatim words revoking the grant, recorded as revoked_by operator; without it the revoke is recorded as the parent's, which never stops a schedule's fires. issue/reviewer_model: the operator's verbatim sentence naming a reviewer_model off the gate-reviewer default in any cell of its projects" })),
 			risk_preapproval: Type.Optional(
 				Type.Object(
 					{ operator_quote: Type.String(), job_ids: Type.Optional(Type.Array(Type.String())) },
@@ -176,12 +176,13 @@ export function registerMandateTools(pi: ExtensionAPI, deps: ExtensionDeps): voi
 					// SAFETY: Extension tool details are JSON records consumed by the bridge.
 					return { content: [{ type: "text", text }], details: { superseded: closed } as unknown as Record<string, unknown> };
 				}
-				// Routing PR-3: read only for a reviewer model no gate-reviewer rule has as its default.
+				// Routing PR-3: read only for a reviewer model off the gate-reviewer default in a cell of the mandate's projects.
 				const saidQuote = () => params.operator_quote === undefined ? undefined
 					: requireOperatorQuote(params.operator_quote, { operatorTexts: tc.operatorTexts() }).stored.operator_quote;
 				if (params.action === "reviewer_model") {
 					if (!params.mandate_id || params.reviewer_model === undefined) throw new MandateError("cp_mandate reviewer_model needs mandate_id and reviewer_model (provider/model or null)");
-					if (params.reviewer_model !== null) requireRoutedPreference(() => loadRoutingConfig(post.home), params.reviewer_model, "cp_mandate reviewer_model", saidQuote);
+					if (params.reviewer_model !== null) requireRoutedPreference(() => loadRoutingConfig(post.home), params.reviewer_model, "cp_mandate reviewer_model", saidQuote,
+						post.mandates.require(params.mandate_id).projects);
 					const mandate = post.mandates.setReviewerModel(params.mandate_id, params.reviewer_model);
 					return { content: [{ type: "text", text: `${mandate.id} reviewer model: ${mandate.reviewer_model ?? "unset"}` }], details: mandate as unknown as Record<string, unknown> };
 				}
@@ -213,8 +214,8 @@ export function registerMandateTools(pi: ExtensionAPI, deps: ExtensionDeps): voi
 					return { content: [{ type: "text", text: `${mandate.id} ${said[action]}` }], details: mandate as unknown as Record<string, unknown> };
 				}
 				if (params.reviewer_model === null) throw new MandateError("cp_mandate issue: reviewer_model must be a provider/model string or absent; null only clears an existing grant");
-				if (params.reviewer_model !== undefined) requireRoutedPreference(() => loadRoutingConfig(post.home), params.reviewer_model, "cp_mandate issue reviewer_model", saidQuote);
 				if (!params.projects?.length) throw new MandateError("cp_mandate issue needs projects");
+				if (params.reviewer_model !== undefined) requireRoutedPreference(() => loadRoutingConfig(post.home), params.reviewer_model, "cp_mandate issue reviewer_model", saidQuote, params.projects);
 				const archived = params.projects.filter((name) => post.registry.get(name)?.archived);
 				if (archived.length) throw new MandateError(`cp_mandate issue refused: archived project(s) ${archived.join(", ")} — unarchive with cp_project unarchive first`);
 				if (!params.objective?.trim()) throw new MandateError("cp_mandate issue needs objective");

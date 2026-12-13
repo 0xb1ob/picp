@@ -124,7 +124,7 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 			implementer_operator_quote: Type.Optional(Type.Object(OperatorModelPickReferenceSchema.properties, { additionalProperties: false,
 				description: "start/advance: the same for implementer_model; stored and claimed by the implementer's first dispatch" })),
 			review_operator_quote: Type.Optional(Type.Object(OperatorModelPickReferenceSchema.properties, { additionalProperties: false,
-				description: "start: the same for review.model (else quality.model); a panel model no gate-reviewer rule has as its default needs it" })),
+				description: "start: the same for review.model (else quality.model); a panel model off the gate-reviewer default for the task's scope/risk cell needs it" })),
 			implementer_model: Type.Optional(Type.Union([Type.String({
 				minLength: 1,
 				maxLength: 128,

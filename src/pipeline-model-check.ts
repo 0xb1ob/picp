@@ -7,7 +7,7 @@ import type { MandateStore } from "./mandate.ts";
 import { ProjectRegistry } from "./projects.ts";
 import { isEnabled, resolveQualityConfig } from "./quality.ts";
 import { quoteNamesModel, replayJobPick, verifyOperatorPick } from "./operator-model-pick.ts";
-import { requireReviewerChoice, requireRouted } from "./routed-models.ts";
+import { requireReviewerChoice, requireRouted, type ReviewCell, reviewsOverride } from "./routed-models.ts";
 import { loadRoutingConfig } from "./routing.ts";
 import { selectReviewerModel } from "./reviewer-model.ts";
 import { nativeRunOf } from "./schedule-native.ts";
@@ -72,17 +72,22 @@ export function requireStartModelsRouted(home: string, models: Record<string, st
 }
 
 /**
- * Routing PR-3 at `cp_pipeline start`: a panel model no gate-reviewer rule has as its default needs `review_operator_quote`,
- * verified for `review.model` (else `quality.model`) and naming any other; the diff review claims it.
+ * Routing PR-3 at `cp_pipeline start`: a panel model off the gate-reviewer default for the task's cell needs
+ * `review_operator_quote`, verified for the first such model and naming any other. Returns the quote the diff review
+ * claims: only one bound to `review.model`.
  */
-export function requirePanelChoices(home: string, project: string, models: { quality?: string | undefined; review?: string | undefined }, quote?: OperatorModelPickReference): void {
-	if (!quote && !models.quality && !models.review) return;
-	const config = loadRoutingConfig(home), picked = models.review ?? models.quality;
+export function requirePanelChoices(home: string, project: string, cell: ReviewCell, models: { quality?: string | undefined; review?: string | undefined },
+	quote?: OperatorModelPickReference): OperatorModelPickReference | undefined {
+	if (!quote && !models.quality && !models.review) return undefined;
+	const config = loadRoutingConfig(home);
+	const off = (model?: string) => model !== undefined && reviewsOverride(config, model, [project], [cell]) !== undefined;
+	const picked = [models.review, models.quality].find(off) ?? models.review ?? models.quality;
 	if (quote) verifyOperatorPick(home, quote, { model: picked, jobId: "(new cp_pipeline job)", config, reviewer: true });
 	for (const [where, model] of [["quality.model", models.quality], ["review.model", models.review]] as const) {
 		if (model) requireReviewerChoice(config, model, `cp_pipeline start ${where}`, () => quote !== undefined && (model === picked || quoteNamesModel(quote.quote, model)),
-			"the human's cp_parent model_pick reference as review_operator_quote", project);
+			"the human's cp_parent model_pick reference as review_operator_quote", [project], [cell]);
 	}
+	return quote && picked === models.review ? quote : undefined;
 }
 
 type PipelinePick = { modelFrom?: "parent"; operatorQuote?: OperatorModelPickReference };

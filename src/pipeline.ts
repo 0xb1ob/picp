@@ -878,8 +878,9 @@ export class PipelineRunner {
 		const title = request.title.trim();
 		if (title.length === 0) throw new PipelineError("a pipeline needs a title");
 		requireStartModelsRouted(this.#options.home, { model: request.model, implementer_model: request.implementerModel, "quality.model": request.quality?.model, "review.model": request.review?.model });
-		requirePanelChoices(this.#options.home, request.project, { quality: request.quality?.model, review: request.review?.model }, request.reviewOperatorQuote);
 		const impact = taskImpactFrom({ text: [title, request.task].join("\n"), ...(request.scope ? { scope: request.scope } : {}), ...(request.risk ? { risk: request.risk } : {}) });
+		const reviewQuote = requirePanelChoices(this.#options.home, request.project, { scope: impact.routing.scope ?? "S", risk: impact.routing.risk ?? "low" },
+			{ quality: request.quality?.model, review: request.review?.model }, request.reviewOperatorQuote);
 		const plannerPick = { ...(request.modelFrom ? { modelFrom: request.modelFrom } : {}), ...(request.operatorQuote ? { operatorQuote: request.operatorQuote } : {}) };
 		requireHumanChoices(this.#options.dispatcher(), { project: request.project, impact }, { planner: [request.model, plannerPick],
 			implementer: [request.implementerModel, { ...(request.modelFrom ? { modelFrom: request.modelFrom } : {}), ...(request.implementerOperatorQuote ? { operatorQuote: request.implementerOperatorQuote } : {}) }] });
@@ -925,7 +926,7 @@ export class PipelineRunner {
 			updated_at: at,
 			...(request.wallClockSeconds !== undefined ? { wall_clock_seconds: request.wallClockSeconds } : {}),
 			...implementerPin({ implementer_model: request.implementerModel, implementer_operator_quote: request.implementerOperatorQuote, implementer_model_from: request.modelFrom }),
-			...(request.operatorQuote ? { operator_quote: request.operatorQuote } : {}), ...(request.reviewOperatorQuote ? { review_operator_quote: request.reviewOperatorQuote } : {}),
+			...(request.operatorQuote ? { operator_quote: request.operatorQuote } : {}), ...(reviewQuote ? { review_operator_quote: reviewQuote } : {}),
 			...(request.quality ? { quality: request.quality } : {}),
 			...(request.review ? { review: request.review } : {}),
 			...(request.reasons && request.reasons.length > 0 ? { reasons: request.reasons.slice(0, 10) } : {}),

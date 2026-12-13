@@ -9509,14 +9509,15 @@ default runs as `chosen_as: "default"` for every project, with no pick, and fail
 PR-1 resolves (v2 proof driver → `drivers[M]` → the row's CLI; a native reviewer CLI still needs its review switch).
 Claim scope is the job's reviewers: the first picked review claims `claims/review-<job>.json`, never the job's own
 `job-<job>.json`, and a later review of the same model (revise, next head, a native-wait replay, which stores
-`operator_quote`) replays it; another pick for that job's reviewers is `operator_pick_consumed`. `cp_project` and
-`cp_mandate` (`issue`, `reviewer_model`) store a `reviewer_model` that is no `gate-reviewer` row's default only with an
-`operator_quote` — the human's verbatim sentence naming it (`quoteNamesModel`); stored values from before this keep
+`operator_quote` and `model_from`) replays it; another pick for that job's reviewers is `operator_pick_consumed`. `cp_project` and
+`cp_mandate` (`issue`, `reviewer_model`) store a `reviewer_model` that differs from the `gate-reviewer` default (first matching row)
+in any scope/risk cell of its project(s) only with an `operator_quote` — the human's verbatim sentence naming it (`quoteNamesModel`); stored values from before this keep
 working, and a stored one runs as `configured` with `chosen_reason` `mandate` or `project` (a schedule run's frozen
 model: `schedule pin`). `cp_project list`/`show` mark a stored value off the row as `(overrides the reviews rule's
 <default>)`, and Settings → Model routing lists every live project and mandate override (`reviewer_overrides` on
-`GET /api/settings`). `cp_pipeline start` refuses a non-default `quality.model` or `review.model` without
-`review_operator_quote`, which is stored on the record and passed to its diff review. `cp:routing_resolved` of a
+`GET /api/settings`). `cp_pipeline start` refuses a `quality.model` or `review.model` off the default for the task's own
+scope/risk cell without `review_operator_quote`, verified for the first such model (the other must be named in it);
+it is stored on the record and passed to the diff review only when bound to `review.model`. `cp:routing_resolved` of a
 review carries `chosen_as` and `chosen_reason`.
 
 **Role deny (`deny_by_role`, cp-7re9).** An optional
