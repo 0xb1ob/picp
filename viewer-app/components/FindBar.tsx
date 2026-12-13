@@ -14,15 +14,23 @@ export function useFindReveal(ids: (string | undefined)[]): boolean {
 export type Findable = {id: string; text: string};
 export type Find = ReturnType<typeof useFind>;
 
-/** A transcript's find state, registered with the shell so Ctrl/⌘ F and the search dialog can open it. */
-export function useFind(root: Finder["root"]) {
+/**
+ * A transcript's find state (`query` null while closed), registered with the shell while `enabled` so Ctrl/⌘ F and
+ * the search dialog can open it; unregistered, Ctrl/⌘ F stays the browser's.
+ */
+export function useFind(root: Finder["root"], enabled = true) {
  const {finders} = useContext(ShellContext);
  const [query, setQuery] = useState<string | null>(null), [hit, setHit] = useState<string | null>(null);
  const input = useRef<HTMLInputElement>(null);
  const self = useRef<Finder>({root, open: () => {}}).current;
- self.open = (q: string) => { if (input.current) input.current.focus(); else setQuery(q); };
- useEffect(() => { if (!finders) return; finders.push(self); return () => { finders.splice(finders.indexOf(self), 1); }; }, [finders]);
- return {query, hit, setHit, input, open: () => self.open(""), close: () => { setQuery(null); setHit(null); }};
+ // An empty `q` (Ctrl/⌘ F, a Find button) keeps an open bar's term; a search dialog hand-off replaces it.
+ self.open = (q: string) => { if (q || query === null) setQuery(q); input.current?.focus(); };
+ useEffect(() => {
+  if (!finders || !enabled) return;
+  finders.push(self);
+  return () => { finders.splice(finders.indexOf(self), 1); };
+ }, [finders, enabled]);
+ return {query, setQuery, hit, setHit, input, open: () => self.open(""), close: () => { setQuery(null); setHit(null); }};
 }
 
 const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -38,8 +46,9 @@ function scrollBox(el: Element | null): Element | null {
  * current match's folds open (FindHit for state, native <details> here); closing restores folds, scroll and focus.
  */
 export function FindBar({find, entries, root, truncated, note, onHit}: {find: Find; entries: Findable[]; root: Finder["root"]; truncated: boolean; note?: string | null; onHit?: (id: string | null) => void}) {
- const [query, setQuery] = useState(find.query ?? ""), [index, setIndex] = useState(0);
- const term = query.trim().toLowerCase();
+ const query = find.query ?? "", term = query.trim().toLowerCase();
+ // The position belongs to its term: a new term, typed or handed over, starts at its first match.
+ const [pos, setPos] = useState({term, i: 0}), index = pos.term === term ? pos.i : 0;
  const matches = term ? entries.filter(e => e.text.toLowerCase().includes(term)) : [];
  const at = matches.length ? Math.min(index, matches.length - 1) : -1, hit = matches[at]?.id ?? null;
  const opened = useRef<HTMLDetailsElement[]>([]);
@@ -64,7 +73,9 @@ export function FindBar({find, entries, root, truncated, note, onHit}: {find: Fi
   el.scrollIntoView({block: "center", behavior: reduced() ? "auto" : "smooth"});
   return () => el.removeAttribute("data-find-hit");
  }, [current, term]);
- const n = matches.length, step = (by: number) => { if (n) setIndex(i => (Math.min(i, n - 1) + by + n) % n); };
+ const n = matches.length, step = (by: number) => {
+  if (n) setPos(p => ({term, i: (Math.min(p.term === term ? p.i : 0, n - 1) + by + n) % n}));
+ };
  const scope = truncated ? "recent entries only" : "loaded entries";
  const status = !term ? `Find in ${scope}` : matches.length ? `${at + 1} of ${matches.length} · ${scope}` : `No matches · ${scope}`;
  return <div class="find-bar" role="search" aria-label="Find in transcript" onKeyDown={e => {
@@ -72,7 +83,7 @@ export function FindBar({find, entries, root, truncated, note, onHit}: {find: Fi
   else if (e.key === "Enter" && e.target === find.input.current && !e.isComposing) { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
  }}>
   <label class="find-field"><Icon name="search" size={16}/><input ref={find.input} type="search" enterKeyHint="search" aria-label="Find in transcript" placeholder="Find in transcript" value={query}
-   onInput={e => { setQuery(e.currentTarget.value); setIndex(0); }}/></label>
+   onInput={e => find.setQuery(e.currentTarget.value)}/></label>
   <button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled={!matches.length} onClick={() => step(-1)}><span aria-hidden="true">↑</span></button>
   <button type="button" aria-label="Next match" title="Next match (Enter)" disabled={!matches.length} onClick={() => step(1)}><span aria-hidden="true">↓</span></button>
   <button type="button" aria-label="Close find" title="Close (Esc)" onClick={find.close}><Icon name="close" size={15}/></button>

@@ -127,6 +127,27 @@ test("find-in-transcript chat: loaded entries only, folded matches open, wake-up
 	assert.equal(picp.$("dialog"), null, "the search dialog closed");
 	await search(picp, "atlas", /^No matches · loaded entries$/);
 	assert.doesNotMatch(picp.$(".session-transcript")!.textContent ?? "", /atlas TIMEOUT/, "the other project stays hidden");
+	// The bar is open on "atlas": a second hand-off from the dialog replaces its term instead of refocusing the old one.
+	picp.click(picp.$(".shell-desktop-search, .shell-search")!);
+	picp.type(await picp.find("dialog input"), "Set the");
+	picp.click(await picp.find("dialog .search-find"));
+	await until(() => status(picp), (s) => /^1 of 1 · loaded entries$/.test(s ?? ""), "the open bar adopts the dialog's new query");
+	assert.deepEqual([(input(picp) as unknown as { value: string }).value, picp.$$(".find-bar").length], ["Set the", 1], "one bar, on the new term");
+});
+
+// Scenario: an empty chat has nothing to find
+//   Given an operator session with no entries yet   When Ctrl+F
+//   Then no find bar opens and the chord stays the browser's; the menu offers no Find
+test("find-in-transcript empty chat: Ctrl+F is left to the browser", { timeout: 120_000 }, async (t) => {
+	const d = await dashboard(t, { seed: (stateDir, home) => {
+		const file = join(home, "pi-sessions", "empty.jsonl");
+		write(file, jsonl([{ type: "session", version: 3, id: "empty", timestamp: at("13:00"), cwd: home }]));
+		write(operatorSessionsFile(join(stateDir, "sessions")), jsonl([{ at: at("13:00"), session_file: file }]));
+	} });
+	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);
+	browserShims(t, tab);
+	await tab.find(".session-transcript");
+	assert.deepEqual([chord(tab, "f"), tab.$(".find-bar"), tab.$(".session-find-open")], [false, null, null], "nothing to find: no bar, no menu row");
 });
 
 // Scenario: find in a job's Transcript tab, never a refused one

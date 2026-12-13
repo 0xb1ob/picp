@@ -378,7 +378,6 @@ function SessionBar({context,state,menu,back,name,about}: {context:ContextUsage 
 }
 export function Sessions({data,control,draft,reference,selection:asked=null,list=false}: {data:SessionsResponse;control?:ControlView;draft?:string;reference?:string;selection?:ProjectSelection;list?:boolean}) {
  const scroller=useRef<HTMLDivElement>(null);
- const find=useFind(scroller);
  const [atBottom,setAtBottom]=useState(true);
  const [showTools,setShowTools]=useState(readToolCalls);
  const [showActivity,setShowActivity]=useState(readActivity);
@@ -429,6 +428,8 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  // Find searches what the filters keep: a selection's own sections, never another project or a hidden wake-up.
  const findable=visible.map(e=>({id:e.id,text:picked.sections?.get(e.id)?.map(s=>s.text).join("\n") ?? e.text}));
  const unsearched=visible !== shown && wakes > 0 ? `${wakes} hidden wake-up${wakes === 1 ? "" : "s"} not searched` : null;
+ // An empty chat has nothing to find: its Ctrl/⌘ F stays the browser's.
+ const find=useFind(scroller,visible.length > 0);
  // A local-day separator opens each new day; one pending send queued past local midnight opens its own day.
  const pendingDays=dayStarts(pending.map(send=>({id:send.key,at:send.at})),lastDay(visible));
  const order=new Map(data.entries.map((e,i)=>[e.id,i]));
