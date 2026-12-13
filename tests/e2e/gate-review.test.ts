@@ -421,7 +421,7 @@ test("P11c-gate-routing: preferences, refusals, subject axes, fallbacks and capa
 	await b.subject("cp-gate-routed", undefined, { scope: "L", risk: "high", thinking: "xhigh", inferred: false, provenance: { scope: "assessed", risk: "assessed" } });
 	assert.deepEqual([(await b.gate("cp-gate-routed")).model, b.effort("cp-gate-routed")], [narrow, "medium"], "not the profile's high");
 	const { quota: _quota, line, ...routed } = b.routed("cp-gate-routed")!;
-	assert.deepEqual(routed, { surface: "gate", attempt: 1, model: narrow, source: "rubric", rule: "reviews-large", thinking: "medium",
+	assert.deepEqual(routed, { surface: "gate", attempt: 1, model: narrow, source: "rubric", rule: "reviews-large", thinking: "medium", chosen_as: "default",
 		scope: "L", risk: "high", provenance: { scope: "inherited", risk: "inherited" }, subject_provenance: { scope: "assessed", risk: "assessed" } });
 	assert.match(String(line), new RegExp(`^source=rubric model=${narrow} rule=reviews-large thinking=medium`));
 	// A legacy subject with no recorded routing is unknown, never a measured S/low.
