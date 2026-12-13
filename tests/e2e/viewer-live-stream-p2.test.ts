@@ -22,9 +22,9 @@ const visible = (tab: Tab, shown: boolean) => {
 	tab.document.dispatchEvent(event);
 };
 
-/** A raw `/api/stream` reader: every `refresh` frame's views and when it arrived. */
+/** A raw `/api/stream` reader: every `refresh` frame's views and when it arrived; `replies`: each `reply` frame's data. */
 async function frames(t: { after(fn: () => unknown): void }, port: number, path: string) {
-	const seen: Array<{ views: string[]; at: number }> = [];
+	const seen: Array<{ views: string[]; at: number }> & { replies: string[] } = Object.assign([], { replies: [] as string[] });
 	let buffer = "";
 	const res = await new Promise<IncomingMessage>((done, fail) => request({ host: "127.0.0.1", port, path }, done).on("error", fail).end());
 	t.after(() => res.destroy());
@@ -32,6 +32,7 @@ async function frames(t: { after(fn: () => unknown): void }, port: number, path:
 	res.on("data", (chunk: string) => {
 		buffer += chunk;
 		for (const m of buffer.matchAll(/event: refresh\ndata: (.*)\n\n/g)) seen.push({ views: (JSON.parse(m[1]!) as { views: string[] }).views, at: performance.now() });
+		for (const m of buffer.matchAll(/event: reply\ndata: (.*)\n\n/g)) seen.replies.push(m[1]!);
 		buffer = buffer.replace(/[\s\S]*\n\n/, "");
 	});
 	return seen;
@@ -86,6 +87,56 @@ test("P2b-write-scope: only an accepted write lifts the window, and only for the
 	assert.equal(b.length, 3, "the other page is still in its window");
 	await until(() => b.length, (n) => n === 4, "the other page's trailing frame", WINDOW + 5_000);
 	assert.ok(b[3]!.at - b[2]!.at >= WINDOW - 1_000, `the other page waited out the window: ${Math.round(b[3]!.at - b[2]!.at)} ms`);
+});
+
+test("P2b-reply-lift: a stream's open (its null reply) lifts no window; a real reply flushes the held frame and lifts it", { timeout: 120_000 }, async (t) => {
+	// PR #1010 review: watchReply pushes null on every open, which skipped coalescing for each new stream's first 10 s.
+	const WINDOW = 8_000, at = "2026-09-26T12:00:00.000Z";
+	const fleet = (phase: string) => ({ jobs: [{ job_id: "cp-a", project: "demo", kind: "ship", phase, dispatched_at: at }] });
+	const view = await dashboard(t, { at, env: { CP_VIEWER_REFRESH_WINDOW_MS: String(WINDOW) }, seed: (stateDir) => writeFileSync(join(stateDir, "fleet.json"), JSON.stringify(fleet("a"))) });
+	const { control } = await operatorSession(t, view.stateDir);
+	view.pin(at); // a fresh 30 s clock bucket: no all-views frame of its own during the case
+	const file = join(view.stateDir, "fleet.json");
+	const seen = await frames(t, view.port, "/api/stream?views=sessions,jobs");
+	await until(() => seen.length + seen.replies.length, (n) => n === 2, "the opening frame and the idle bridge's null reply");
+	assert.deepEqual(seen.replies, ["null"]);
+	swap(file, fleet("b"));
+	await until(() => seen.length, (n) => n === 2, "the first change's frame, at once", 5_000);
+	swap(file, fleet("c"));
+	await sleep(2_000);
+	assert.equal(seen.length, 2, "the open's null reply did not lift the window: the change is held");
+	const sent = performance.now();
+	control.replyUpdated("P2B-REPLY");
+	await until(() => seen.length, (n) => n === 3, "the held frame, flushed by the reply", 5_000);
+	assert.ok(seen[2]!.at - sent < 2_000, `the held frame follows the reply: ${Math.round(seen[2]!.at - sent)} ms`);
+	assert.equal(seen.replies.length, 2, "one reply frame for the reply");
+	const changed = performance.now();
+	swap(file, fleet("d"));
+	await until(() => seen.length, (n) => n === 4, "a change after the reply, at once", 5_000);
+	assert.ok(seen[3]!.at - changed < 3_000, `the reply lifted the window: ${Math.round(seen[3]!.at - changed)} ms`);
+});
+
+test("P2b-write-flush: an accepted write sends the writing page's held frame at once", { timeout: 120_000 }, async (t) => {
+	const WINDOW = 8_000, at = "2026-09-26T12:00:00.000Z";
+	const fleet = (phase: string) => ({ jobs: [{ job_id: "cp-a", project: "demo", kind: "ship", phase, dispatched_at: at }] });
+	const view = await dashboard(t, { at, env: { CP_VIEWER_REFRESH_WINDOW_MS: String(WINDOW) }, seed: (stateDir) => writeFileSync(join(stateDir, "fleet.json"), JSON.stringify(fleet("a"))) });
+	await operatorSession(t, view.stateDir);
+	view.pin(at); // a fresh 30 s clock bucket: no all-views frame of its own during the case
+	const file = join(view.stateDir, "fleet.json"), A = "pageaaaa0003";
+	const seen = await frames(t, view.port, `/api/stream?views=jobs&client=${A}`);
+	await until(() => seen.length, (n) => n === 1, "the opening frame");
+	swap(file, fleet("b"));
+	await until(() => seen.length, (n) => n === 2, "the first change's frame, at once", 5_000);
+	swap(file, fleet("c"));
+	await sleep(1_500);
+	assert.equal(seen.length, 2, "the change is held in the window");
+	const token = String((await view.get("/api/operator/control")).body.token);
+	const headers = { origin: view.origin, "content-type": "application/json", "sec-fetch-site": "same-origin", "x-cp-control-token": token, "x-cp-client": A };
+	const before = performance.now();
+	const sent = await view.get("/api/operator/message", { method: "POST", headers, body: JSON.stringify({ kind: "message", text: "P2B-FLUSH", client_id: "dc-20260926120000-00000002" }) });
+	assert.ok(sent.status >= 200 && sent.status < 300, `an accepted write: ${sent.status} ${JSON.stringify(sent.body)}`);
+	await until(() => seen.length, (n) => n === 3, "the held frame, at once", 5_000);
+	assert.ok(seen[2]!.at - before < 3_000, `the held frame went out with the write: ${Math.round(seen[2]!.at - before)} ms`);
 });
 
 test("P2b-page-write: a page's composer send names the same client id as its stream, so its write lifts its own window", { timeout: 120_000 }, async (t) => {

@@ -29,7 +29,7 @@ export function refreshAfterAction(client: string | undefined): void {
  * A read-only change stream: on open one `refresh` naming every view in `views`, then one per change naming only the
  * changed ones; a client that stops reading gets the merged set once on drain. At idle only `: hb` comments flow.
  * The first change frame goes out at once; later ones within the window merge into one trailing frame, unless
- * `client` wrote or this stream sent a `reply` within ACTION_MS.
+ * `client` wrote or this stream sent a non-null `reply` within ACTION_MS.
  * With `replies`, also one `reply` frame per change of its value (the latest only, once a slow client drains).
  */
 export function refreshStream(req: IncomingMessage, res: ServerResponse, views: readonly ViewName[], feed: ChangeFeed, stillValid?: () => boolean, replies?: (push: (reply: unknown) => void) => () => void, client?: string): void {
@@ -53,8 +53,10 @@ export function refreshStream(req: IncomingMessage, res: ServerResponse, views: 
  const writeReply = () => {
   if (closed || !ready || !replyDue) return;
   replyDue = false; ready = res.write(`event: reply\ndata: ${reply}\n\n`);
-  // The turn's transcript entries follow its reply frames; they must not wait out the window.
-  replied = performance.now(); flush();
+  // The turn's transcript entries follow its reply frames; they must not wait out the window. A null (the idle value
+  // watchReply pushes on every open, or a session gone) is no turn: it lifts nothing.
+  if (reply !== "null") replied = performance.now();
+  flush();
  };
  const drain = () => { ready = true; flush(); writeReply(); };
  let unsubscribe = () => {}, unwatch = () => {}, heartbeat: ReturnType<typeof setInterval> | undefined, validity: ReturnType<typeof setInterval> | undefined;
