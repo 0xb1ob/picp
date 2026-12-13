@@ -416,6 +416,11 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
   bubble's width (at most 70vh tall), a second tap closes it. A file the route
   answers 404 for (the 7-day sweep, a cleaned `/tmp`) swaps its tile for the text
   "image expired". Styles: `.session-image*` in `screens/sessions.css`.
+- **Generated images** (cp-codex-imagegen-nplh; native-drivers.md §Codex image generation): a `cp_image` call whose
+  job has `image-1/receipt.json` carries `generated_image` (`SessionEntry`) and shows a lazy thumbnail (at most
+  240 px) with the preset's alt text and a caption, linked to full size, and is not folded into Activity. Nothing
+  animates (APNG is refused upstream), so reduced motion needs no override. A 404 shows "image unavailable".
+  Styles: `.session-generated*`.
 - **Text attachments** (cp-chat-text-uploads-idox; docs/contracts.md §Image attachments): `.txt`, `.md`, `.html` and
   `.json` join images in the native multiple-file picker when the running bridge advertises `files: true`; drop and
   paste use the same upload flow. Text files show removable filename/size chips with 44 px targets. The server validates
