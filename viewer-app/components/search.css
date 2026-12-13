@@ -11,8 +11,22 @@
 .search-results { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; }
 .search-group h2 { margin: 0; padding: 12px 16px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .search-results a { display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 8px 16px; border-bottom: 1px solid var(--nav-selected); text-decoration: none; }
-.search-results a:focus-visible { outline-offset: -3px; background: var(--nav-selected); }
-.search-results a:hover { background: var(--nav-selected); }
+.search-results a:focus-visible, .search-find:focus-visible { outline-offset: -3px; background: var(--nav-selected); }
+.search-results a:hover, .search-find:hover { background: var(--nav-selected); }
+.search-find { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 8px 16px; border: 0; border-bottom: 1px solid var(--nav-selected); background: none; color: var(--text); font: inherit; text-align: left; }
+/* Find in transcript: one wrapping row, 44 px targets; 16 px input text so iOS does not zoom. */
+.find-bar { display: flex; flex-wrap: wrap; flex-shrink: 0; align-items: center; gap: 4px 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.find-field { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 44px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); }
+.find-field:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+.find-field input { flex: 1; min-width: 0; min-height: 38px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; }
+.find-field input:focus { outline: none; }
+/* One × only: the bar's Close button, not the browser's clear button beside it. */
+.find-field input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.find-bar > button { min-width: 44px; min-height: 44px; border: 0; border-radius: 8px; background: none; color: var(--text); font-size: 16px; }
+.find-bar > button:disabled { color: var(--dim); }
+.find-status { flex-basis: 100%; margin: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.job-transcript > .find-bar { position: sticky; top: 0; z-index: 2; }
+[data-find-hit] { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 8px; }
 .search-results svg { color: var(--muted); }
 .search-label { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 15px; overflow-wrap: anywhere; }
 .search-label code { font-size: 12px; color: var(--dim); }

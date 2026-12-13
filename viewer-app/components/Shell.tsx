@@ -20,7 +20,9 @@ function Brand() { return <div class="shell-brand"><code>command-post</code></di
  * state, search and the ⋮ menu's inputs. `rail` is every page's desktop sidebar chrome (search, nav, status foot);
  * a screen that draws it holds `claimRail`. `drawer` is the phone drawer's chrome (head, icon nav).
  */
-export const ShellContext = createContext<{status:string;openSearch:() => void;control?:ControlView | undefined;version?:VersionState;updatedAt?:string | null;
+/** A mounted transcript's find: its root, and how to open its find bar with a query. */
+export type Finder = {root:{current:Element | null}; open:(query:string) => void};
+export const ShellContext = createContext<{status:string;openSearch:() => void;control?:ControlView | undefined;version?:VersionState;updatedAt?:string | null;finders?:Finder[];
  rail?:{head:ComponentChildren;nav:(preview?:{text:string;at?:string | undefined;working?:boolean;woken?:boolean}) => ComponentChildren;status:ComponentChildren};drawer?:{head:ComponentChildren;nav:(label:string) => ComponentChildren};claimRail?:() => () => void;
  resizer?:(fallback:number) => ComponentChildren}>({status:"unknown",openSearch:() => {}});
 /** A screen's PageHeader claims this once. The count survives a Shell-only re-render (search, control) that skips those children. */
@@ -57,9 +59,15 @@ export function Shell({current,awaiting,status,updatedAt,children}: {current:Rou
  const workspace = useWorkspaceStatus();
  const [searchOpen,setSearchOpen] = useState(false);
  const [search,setSearch] = useState<{jobs:FlightJob[] | null; landed:ShippedJob[] | null; error:string | null}>({jobs:null, landed:null, error:null});
+ // Mounted transcripts' finds; the one holding focus wins, else the latest (a job pane opened beside Chat).
+ const finders = useRef<Finder[]>([]).current;
+ const finder = () => finders.findLast(f => f.root.current?.contains(document.activeElement)) ?? finders.at(-1);
  useEffect(() => {
   const shortcut = (event:KeyboardEvent) => {
-   if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.isComposing && event.key.toLowerCase() === "k") { event.preventDefault(); setSearchOpen(true); }
+   if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) return;
+   if (event.key.toLowerCase() === "k") { event.preventDefault(); setSearchOpen(true); }
+   // A second Ctrl/⌘ F inside the bar falls through to the browser's own find.
+   else if (event.key.toLowerCase() === "f" && !(event.target as Element | null)?.closest?.(".find-bar")) { const f = finder(); if (f) { event.preventDefault(); f.open(""); } }
   };
   window.addEventListener("keydown",shortcut);
   return () => window.removeEventListener("keydown",shortcut);
@@ -95,7 +103,7 @@ export function Shell({current,awaiting,status,updatedAt,children}: {current:Rou
  </header>
   {railClaims === 0 && <aside class="shell-sidebar">{railHead}{railNav()}<SidebarGroups running={runningCount(workspace)}/>{railStatus}</aside>}
   {railClaims === 0 && sidebar.handle(260)}
-  <main class={`shell-main${current.screen === "board" ? " shell-main-board" : ""}`}><DeviceNotices updatedAt={updatedAt}/><ShellContext.Provider value={{status,openSearch:() => setSearchOpen(true),control,version,updatedAt,rail:{head:railHead,nav:railNav,status:railStatus},drawer:{head:chatHead,nav:chatNav},claimRail,resizer:sidebar.handle}}><HeaderSlot.Provider value={headerSlot.current}>{children}<FallbackHeader current={current}/></HeaderSlot.Provider></ShellContext.Provider></main><Navigation current={current} awaiting={awaiting}/>
-  {searchOpen && <SearchDialog jobs={search.jobs} landed={search.landed} error={search.error} onClose={() => setSearchOpen(false)}/>}
+  <main class={`shell-main${current.screen === "board" ? " shell-main-board" : ""}`}><DeviceNotices updatedAt={updatedAt}/><ShellContext.Provider value={{status,openSearch:() => setSearchOpen(true),finders,control,version,updatedAt,rail:{head:railHead,nav:railNav,status:railStatus},drawer:{head:chatHead,nav:chatNav},claimRail,resizer:sidebar.handle}}><HeaderSlot.Provider value={headerSlot.current}>{children}<FallbackHeader current={current}/></HeaderSlot.Provider></ShellContext.Provider></main><Navigation current={current} awaiting={awaiting}/>
+  {searchOpen && <SearchDialog jobs={search.jobs} landed={search.landed} error={search.error} onClose={() => setSearchOpen(false)} onFind={finders.length ? query => { setSearchOpen(false); finder()?.open(query); } : undefined}/>}
  </div>;
 }

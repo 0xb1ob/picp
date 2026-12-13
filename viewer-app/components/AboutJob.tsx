@@ -7,6 +7,7 @@ import { composerHref, jobTranscriptHref } from "../routes.ts";
 import { jobAskTarget, todoStep } from "../job-facts.ts";
 import { useScreenData } from "../use-screen-data.ts";
 import { contextText } from "./ContextChip.tsx";
+import { useFindReveal } from "./FindBar.tsx";
 import { AskAbout } from "./EvidenceReference.tsx";
 import { Icon } from "./icons.tsx";
 import { InlineText, Markdown } from "./Markdown.tsx";
@@ -88,7 +89,8 @@ export function AboutCard({data, onOpen}: {data: JobResponse | null; onOpen: () 
 const BRIEF_LINES = 4;
 /** The worker's first Parent message as the design's brief card: four lines, the rest behind "Show the full brief". */
 export function BriefCard({entry}: {entry: SessionEntry}) {
- const body = useRef<HTMLDivElement>(null), [open, setOpen] = useState(false), [clipped, setClipped] = useState(false);
+ const body = useRef<HTMLDivElement>(null), [toggled, setOpen] = useState(false), [clipped, setClipped] = useState(false);
+ const reveal = useFindReveal([entry.id]), open = toggled || reveal;
  useLayoutEffect(() => {
   const el = body.current;
   if (!el || open) return;
@@ -100,7 +102,7 @@ export function BriefCard({entry}: {entry: SessionEntry}) {
   observer.observe(el);
   return () => observer.disconnect();
  }, [entry.text, open]);
- return <article class="session-brief" aria-label="Brief from CP parent">
+ return <article class="session-brief" aria-label="Brief from CP parent" data-find-id={entry.id}>
   <p class="session-brief-k"><Icon name="target" size={15}/>Brief from CP parent{entry.at && <time dateTime={entry.at}>{time(entry.at)}</time>}</p>
   <div ref={body} class={open ? "session-brief-body" : `session-brief-body session-brief-clamp-${BRIEF_LINES}`}><Markdown text={entry.text} links={entry.links}/></div>
   {(clipped || open) && <button type="button" class="session-brief-more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less" : "Show the full brief"}</button>}

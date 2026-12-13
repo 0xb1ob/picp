@@ -34,6 +34,7 @@ import { useAnswering } from "../components/Answering.tsx";
 import { QuestionDock } from "../components/QuestionDock.tsx";
 import { dayKey, dayStarts, isActivity, isOwn, isWake, lastDay, rollups, type Row, rowHead, rows } from "../session-rows.ts";
 import { InRollup, type OpenTranscript, RelayRollup, transcriptClick } from "../components/RelayRollup.tsx";
+import { FindBar, FindHit, useFind, useFindReveal } from "../components/FindBar.tsx";
 
 /** A tool call/result longer than this shows its head, with the rest behind one "show all" link. */
 const TOOL_TEXT_MAX = 1200;
@@ -201,9 +202,11 @@ const isLocation = (s: string | undefined): s is string => !!s && /^[\w.@~/-]*\.
  * A run of steps (chat v2): one pill opening one card — the wake notice with its own toggle, "N earlier", compact
  * time-first tool rows and, for a recorded job, its transcript link. Tools on (no `onToggle`) shows every card open.
  */
-function Steps({row,open,onToggle,onTranscript}: {row:Extract<Row,{kind:"steps"}>;open:boolean;onToggle?:()=>void;onTranscript?:OpenTranscript}) {
+function Steps({row,open:toggled,onToggle,onTranscript}: {row:Extract<Row,{kind:"steps"}>;open:boolean;onToggle?:()=>void;onTranscript?:OpenTranscript}) {
  const job=row.notice?.bridge?.job ?? null, tucked=useContext(InRollup);
- const [all,setAll]=useState(false), extra=onToggle ? Math.max(0,row.entries.length-STEPS_TAIL) : 0;
+ const [earlier,setAll]=useState(false), extra=onToggle ? Math.max(0,row.entries.length-STEPS_TAIL) : 0;
+ const inRun=useFindReveal([row.notice?.id,...row.entries.map(e=>e.id)]), inEarlier=useFindReveal(row.entries.slice(0,extra).map(e=>e.id));
+ const open=toggled || inRun, all=earlier || inEarlier;
  // Open, a location would repeat a row right below it; the job suffix never does (its title is the id).
  return <ToolRunRow steps count={row.entries.length+(row.notice ? 1 : 0)} detail={job ? jobSuffix(job) : open ? null : row.entries.map(e=>e.summary).find(isLocation)} title={job ?? undefined} open={open} onToggle={onToggle} notice={row.notice && (open || !tucked) && <BridgeNotice entry={row.notice} clock={clockOf(row.notice)} chips/>}>
   {extra > 0 && <button type="button" class="session-steps-earlier" aria-expanded={all} onClick={()=>setAll(!all)}>{extra} earlier <span aria-hidden="true">{all ? "▾" : "▸"}</span></button>}
@@ -216,7 +219,7 @@ const dayPill=(id:string,at:string,label:string)=><p key={`day-${id}`} class="se
 const baseName=(path:string)=>path.replace(/\/+$/,"").split("/").at(-1) || path;
 /** A parsed cp-bridge notice: one row (chip, verb, job, receipt, notice toggle), the body below; `chips`: basenames. */
 function BridgeNotice({entry:e,clock,chips=false}: {entry:SessionEntry;clock:ComponentChild;chips?:boolean}) {
- const [open,setOpen]=useState(false);
+ const [toggled,setOpen]=useState(false), reveal=useFindReveal([e.id]), open=toggled || reveal;
  const b=e.bridge!;
  const lines=e.text.length ? e.text.split("\n") : [];
  const links=e.paths ?? [];
@@ -225,7 +228,7 @@ function BridgeNotice({entry:e,clock,chips=false}: {entry:SessionEntry;clock:Com
  const prose=(links.length ? lines.filter(line=>line.trim() === "paths:" ? !(inPaths=true) : !(inPaths &&= line.startsWith("- "))) : lines).join("\n").replace(/\n+$/,"");
  const multi=e.text.includes("\n");
  const receipt=b.receipt?.replaceAll("_", " ");
- return <article class="session-message session-notice session-system session-bridge">
+ return <article class="session-message session-notice session-system session-bridge" data-find-id={e.id}>
   {clock}
   <div class="session-body">
    <div class="session-bridge-line">
@@ -256,7 +259,7 @@ function eventSummary(e: SessionEntry): string {
 }
 /** A system lifecycle row (design `.sys`): one centred muted line with its time; a longer text opens on click. */
 function SystemEvent({entry:e}: {entry:SessionEntry}) {
- const [open,setOpen]=useState(false);
+ const [toggled,setOpen]=useState(false), reveal=useFindReveal([e.id]), open=toggled || reveal;
  const summary=eventSummary(e), detail=(summary !== e.text && e.who !== "compaction") || summary.length > 96;
  const line=<><span>{summary}</span>{dayKey(e.at) && <> · <time dateTime={e.at}>{time(e.at)}</time></>}</>;
  return <article class="session-message session-event" title={e.who}>
@@ -270,8 +273,9 @@ function SystemEvent({entry:e}: {entry:SessionEntry}) {
  * behind one expander (mobile-chat-layout). An opened relay past RELAY_LINES shows its head and "Show more".
  */
 function Notice({entry:e,clock}: {entry:SessionEntry;clock:ComponentChild}) {
- const [open,setOpen]=useState(false);
- const [full,setFull]=useState(false);
+ const reveal=useFindReveal([e.id]);
+ const [toggled,setOpen]=useState(false), open=toggled || reveal;
+ const [showAll,setFull]=useState(false), full=showAll || reveal;
  const lines=e.text.split("\n");
  const links=e.paths ?? [];
  const at=links.length ? lines.findIndex(line=>line.trim() === "paths:") : -1;
@@ -312,7 +316,7 @@ function Bubble({entry:e,first,you}: {entry:SessionEntry;first:boolean;you:boole
  const visible = useContext(VisibleSections)?.get(e.id);
  // The original toggle always renders the untouched entry; a selection only narrows the split sections.
  const [original, setOriginal] = useState(false), split = e.segments && !original ? visible ?? e.segments : undefined;
- const folded = e.collapsed && !original ? (e.collapsed === "hidden" ? "NO-PROJECT reply" : "original reply (re-sent with project headers)") : undefined;
+ const reveal = useFindReveal([e.id]), folded = e.collapsed && !original && !reveal ?(e.collapsed === "hidden" ? "NO-PROJECT reply" : "original reply (re-sent with project headers)") : undefined;
  // Apple v2: a dashboard click on an ask is a compact "Answered 14:12 [Keep]" pill; the dc- id moves to a title.
  const answer = answerOf(e);
  const source = e.dashboard_id ? <span class="session-source" title={`dashboard ${e.dashboard_id}${e.ask_id ? ` · ${e.ask_id}` : ""}`}>{answer !== null ? "Answered" : "From dashboard"}</span> : e.tag && <span>{e.tag}</span>;
@@ -329,7 +333,7 @@ function Entry({entry:e,first=true,you=false,chat=false}: {entry:SessionEntry;fi
  const trace=e.trace.filter(step=>step.at);
  const clock=clockOf(e);
  const head=e.kind === "tool" && e.text.length > TOOL_TEXT_MAX ? e.text.slice(0,TOOL_TEXT_MAX) : e.text;
- return <div class={e.failed ? "session-entry session-failed" : "session-entry"}>
+ return <div class={e.failed ? "session-entry session-failed" : "session-entry"} data-find-id={e.id}>
   {e.kind === "tool" ? <details class="session-tool"><summary>{clock}<code title={e.name ?? undefined}>{e.name === "thinking" ? "think" : e.name}</code><span>{e.summary}</span></summary><pre><Linked text={head} links={e.links} chips={false}/></pre>{head !== e.text && <details class="session-tool-all"><summary>show all</summary><pre><Linked text={e.text.slice(TOOL_TEXT_MAX)} links={e.links} chips={false}/></pre></details>}</details> :
    e.kind === "system" || e.tag === "bridge" ? (e.bridge ? <BridgeNotice entry={e} clock={clock}/> : e.tag === "bridge" ? <Notice entry={e} clock={clock}/> : <SystemEvent entry={e}/>) :
    isBubble(e) ? <Bubble entry={e} first={first} you={you}/> :
@@ -374,6 +378,7 @@ function SessionBar({context,state,menu,back,name,about}: {context:ContextUsage 
 }
 export function Sessions({data,control,draft,reference,selection:asked=null,list=false}: {data:SessionsResponse;control?:ControlView;draft?:string;reference?:string;selection?:ProjectSelection;list?:boolean}) {
  const scroller=useRef<HTMLDivElement>(null);
+ const find=useFind(scroller);
  const [atBottom,setAtBottom]=useState(true);
  const [showTools,setShowTools]=useState(readToolCalls);
  const [showActivity,setShowActivity]=useState(readActivity);
@@ -421,6 +426,9 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const picked=selectEntries(turn ? data.entries.filter(e=>!inBlock.has(e.id)) : data.entries,selection), shown=picked.entries;
  const activity=shown.filter(isActivity).length, wakes=shown.filter(isWake).length;
  const visible=showTools || showActivity ? shown : shown.filter(e=>!isActivity(e));
+ // Find searches what the filters keep: a selection's own sections, never another project or a hidden wake-up.
+ const findable=visible.map(e=>({id:e.id,text:picked.sections?.get(e.id)?.map(s=>s.text).join("\n") ?? e.text}));
+ const unsearched=visible !== shown && wakes > 0 ? `${wakes} hidden wake-up${wakes === 1 ? "" : "s"} not searched` : null;
  // A local-day separator opens each new day; one pending send queued past local midnight opens its own day.
  const pendingDays=dayStarts(pending.map(send=>({id:send.key,at:send.at})),lastDay(visible));
  const order=new Map(data.entries.map((e,i)=>[e.id,i]));
@@ -444,7 +452,8 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   * The Session menu's own rows (design `.cap2` Session): transcript file, Tool calls N, Show wake-ups N; the parent's
   * restart. Tools on shows every activity row and ignores a stored Activity on; Tools off brings it back, clearable.
   */
- const sessionRows=()=>(files.length > 0 && data.transcript === true) || toolCalls > 0 || activity > 0 || data.selected === "parent" ? <>
+ const sessionRows=()=>(files.length > 0 && data.transcript === true) || toolCalls > 0 || activity > 0 || data.selected === "parent" || visible.length > 0 ? <>
+  {visible.length > 0 && <button type="button" class="session-menu-row session-find-open" onClick={e=>{const menu=e.currentTarget.closest("details"); if(menu) menu.open=false; find.open();}}><Icon name="search" size={15}/><span>Find in transcript</span><span class="session-menu-r">Ctrl/⌘ F</span></button>}
   {data.transcript === true && files.length > 0 && <label class="session-menu-row session-file-picker"><Icon name="schedules" size={15}/><span>Transcript</span><span class="session-menu-r"><select aria-label="Operator session file" value={data.operator_session ?? ""} onChange={e=>openFile(e.currentTarget.value)}>{fileOptions(files)}</select><Icon name="next" size={10}/></span></label>}
   {toolCalls > 0 && <button type="button" class="session-menu-row session-tools-toggle" aria-pressed={showTools} aria-label={showTools ? "Hide tool calls" : `Show tool calls (${hiddenTools})`} title={showTools ? "Hide tool calls" : `Show tool calls (${hiddenTools})`} onClick={toggleTools}><Icon name="terminal" size={15}/><span>Tool calls</span><span class="session-menu-r">{toolCalls}</span></button>}
   {activity > 0 && !showTools && <button type="button" class="session-menu-row session-activity-toggle" aria-pressed={showActivity} aria-label={showActivity ? "Hide wake-ups" : `Show wake-ups (${wakes})`} title={showActivity ? "Hide wake-ups" : `Show wake-ups (${wakes})`} onClick={toggleActivity}><Icon name="activity" size={15}/><span>Show wake-ups</span><span class="session-menu-r">{wakes}</span></button>}
@@ -541,10 +550,11 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
    {worker && <AboutCard data={job.data} onOpen={()=>setAbout("sheet")}/>}
    {control?.pending_error && <p class="session-warning" role="status" aria-live="polite" aria-atomic="true">{control.pending_error}</p>}
    {control?.pending && <p class="session-pending-live" aria-live="polite" aria-atomic="true">{pending.length ? pending.map(send=>`Message at ${time(send.at)}: ${send.state}${send.reason ? `, ${send.reason}` : ""}`).join(". ") : "No pending messages"}</p>}
+   <FindHit.Provider value={find.hit}>{find.query !== null && <FindBar find={find} entries={findable} root={scroller} truncated={data.truncated === true} note={unsearched} onHit={id=>{if(id) follow.current=false;}}/>}
    <div class="session-transcript" role="region" aria-label="Transcript" ref={scroller} onScroll={()=>{const el=scroller.current; if(el){follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<48; setAtBottom(follow.current);}}}>
     <div class="session-entries"><PrChips.Provider value={data.pr_chips ?? {}}><VisibleSections.Provider value={picked.sections}>{data.warnings.map(w=><p class="session-warning" role="alert" key={w}>{w}</p>)}{control?.status && !("error" in control.status) && control.status.sends_error && <p class="session-warning" role="alert">Queued messages unavailable: {control.status.sends_error}</p>}{data.truncated && <p class="session-empty">Recent entries only</p>}{!data.entries.length && !pending.length && <p class="session-empty">No recorded entries</p>}{data.entries.length > 0 && !shown.length && selection && <p class="session-empty" role="status">{"project" in selection ? `No loaded entries for ${selection.project}` : "No untagged loaded entries"}</p>}{renderRows(visible,null)}{filterable && !history && !showTools && !showActivity && wakes > 0 && <button type="button" class="session-wake-hint" onClick={toggleActivity}>{wakes} wake-up{wakes === 1 ? "" : "s"} hidden · Show</button>}{filterable && !history && data.open_asks?.length === 0 && shown.length > 0 && !pending.length && !turn && <p class="session-clear" role="status"><Icon name="check" size={14}/>Nothing needs you</p>}{turn && <WorkingBlock status={control?.status ?? null} entries={data.entries} live={live} quiet={woken}/>}{pending.flatMap(send=>{const label=pendingDays.get(send.key), node=<PendingBubble key={send.key} send={send} position={queued.indexOf(send)+1} total={queued.length} control={control!} viewing={data.operator_session ?? null} truncated={data.truncated === true}/>; return label ? [dayPill(send.key,send.at,label),node] : [node];})}</VisibleSections.Provider></PrChips.Provider></div>
     {!atBottom && <div class="session-new-wrap"><button class="session-new" type="button" aria-label="Jump to the newest entries" onClick={()=>{scrollToEnd();follow.current=true;setAtBottom(true);}}><Icon name="down" size={16}/>Jump to latest</button></div>}
-   </div>
+   </div></FindHit.Provider>
    {/* One wrapper either way, so the composer keeps its mount when the dock comes and goes (screen 02's one card). */}
    <div class="session-dock">
     {filterable && open.length > 0 && <QuestionDock asks={open} control={control} answering={answering} current={!history} session={data.session_id ?? undefined}/>}

@@ -22,7 +22,7 @@ import { overview } from "../../src/viewer/overview-view.ts";
 const STAGES = ["pr1", "pr2", "pr3", "pr4", "pr5", "chips", "rollup", "notice", "m3-transcript", "m3-jobs", "m3-context", "m3-composer", "nav-simplify", "p3-quota", "m3-shell",
 	"m3-fidelity-transcript", "m3-fidelity-surfaces", "m3-fidelity-composer", "full-match-shell", "full-match-transcript", "full-match-jobs", "full-match-log", "full-match-status",
 	"full-match-diff", "full-match-commands", "project-sidebar", "reports-cards", "settings-cli", "settings-models", "working-line",
-	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-dock-min", "apple-v2-shell", "apple-v2-working", "apple-v2-phone-list", "apple-v2-more", "apple-v2-jobs", "apple-v2-worker", "apple-v2-menu", "apple-v2-system-rows", "apple-v2-wake"];
+	"apple-v2-tokens", "apple-v2-chat", "apple-v2-dock", "apple-v2-dock-min", "apple-v2-shell", "apple-v2-working", "apple-v2-phone-list", "apple-v2-more", "apple-v2-jobs", "apple-v2-worker", "apple-v2-menu", "apple-v2-system-rows", "apple-v2-wake", "apple-v2-find"];
 const { values: args } = parseArgs({ options: { stage: { type: "string" }, chrome: { type: "string", default: "/usr/bin/google-chrome" }, out: { type: "string" } } });
 if (!args.stage || !STAGES.includes(args.stage)) throw new Error(`--stage must be one of ${STAGES.join(", ")} (later stages land with their PRs)`);
 if (!args.out) throw new Error("--out <dir> is required");
@@ -55,6 +55,8 @@ const AM = args.stage === "apple-v2-menu";
 const AW = args.stage === "apple-v2-working";
 /** A fleet wake's busy turn (cp-hide-wakeups): the relay at the turn's start, one step, a long human-facing reply streaming. */
 const WAKE = args.stage === "apple-v2-wake";
+/** Find in transcript (board item 01): a folded reply whose match is a long unbroken token, in Chat and a job. */
+const FIND = args.stage === "apple-v2-find", FIND_TOKEN = `timeout-we-agreed-on-${"very-long-unbroken-".repeat(5)}value`;
 /**
  * Apple v2 phone Sessions list (design screen 15): two open asks, two projects, an idle parent, four running
  * workers and one exited (`failed`) worker the Fleet leaves out.
@@ -169,7 +171,7 @@ const appleChat = (open: boolean) => {
 	];
 	sessions.open_asks = open ? asks : [];
 };
-if (AC || AW || WAKE) {
+if (AC || AW || WAKE || FIND) {
 	appleChat(false);
 	sessions.operator_context = { tokens: 72_000, window: 1_000_000, percent: 7.2, compact_at: 200_000, level: "ok", reason: null, model: "anthropic/claude-opus-5-5", last_compact_at: null, thinking: null } as SessionsResponse["operator_context"];
 	sessions.operator_driver = "claude";
@@ -316,11 +318,15 @@ if (WAKE) {
 	Object.assign(control, { busy: true, pending: false, sends: [], activity: { tool: "bash", action: "git log", since: at(3) }, turn_since: at(9),
 		reply: { text: `[picp] cp-wake-ku4s CI failed on the ${"very-long-unbroken-check-name-".repeat(4)}suite; rerunning it before asking you anything`, since: at(2) } });
 }
+if (FIND) {
+	sessions.entries.splice(2, 0, say("f1", "2026-10-15T07:58:00Z", "Assistant", `Agreed on the limits.\nDetails:\nThe ${FIND_TOKEN} stays at 30 minutes for every job.`));
+}
 if (args.stage === "working-line") control.activity = { tool: "cp_parent", action: "send", since: new Date(Date.now() - 9_000).toISOString() };
 /** A done job for the card's "Open job transcript →"; shaped as in tests/viewer-job-detail-render-retained.test.ts. */
 const job = { generated_at: GENERATED, awaiting_count: 0, description: null, mandate: null, timeline: [], timeline_truncated: false, files_href: null, artifact_href: null, artifact_name: null, run_href: null, reports: [], asks: [], questions: [], warnings: [],
 	job: { id: JOB, project: "picp", title: "Sessions chat v2 PR 2", phase: "done", model: null, script_path: null, elapsed_seconds: null, limit_seconds: null, head: null, ci: null, review: null, review_attempts: 0, routing: null, note: null, ledger_status: "closed", ledger_disagrees: false, mandate_id: null, cost_usd: null, pr_url: null, pr_status: null, finished_at: GENERATED, finished_today: false, merge_sha: null, failure: null, summary: "Steps card and the Job transcript link.", blockers: [], context: null } } as unknown as JobResponse;
 const jobTranscript: JobTranscriptResponse = { entries: [say("j1", "2026-10-15T08:00:00Z", "Worker", "Reading the task file."), tool("j2", "2026-10-15T08:00:05Z", "read", "Arguments\n{}\n\nResult\nok", "Read the plan")], truncated: false, warning: null, from: null, to: null };
+if (FIND) jobTranscript.entries.push(say("j3", "2026-10-15T08:00:09Z", "Worker", `Applied the ${FIND_TOKEN} from the brief.`));
 /** GETs the app makes but this fixture leaves empty: answered 404, like a viewer without that feature. */
 const ABSENT = new Set(["/api/version", "/api/push", "/api/devices/notices", "/api/skills", "/api/workspace/status"]);
 
@@ -685,7 +691,7 @@ try {
 	};
 	// cp-b60y D: these shots show steps pills and wake rows, so every capture starts with the Activity toggle on;
 	// the menu stage starts it off, as design screens 03 and 20 show no pressed row.
-	const SEED = AM || WAKE ? "localStorage.clear()" : `localStorage.clear(); localStorage.setItem("cp-sessions-activity", "1")`;
+	const SEED = AM || WAKE || FIND ?"localStorage.clear()" : `localStorage.clear(); localStorage.setItem("cp-sessions-activity", "1")`;
 	await cdp("Page.navigate", { url: `${origin}/favicon.ico` }); // any same-origin page; the app itself would fetch routes
 	await until("storage seed", `document.readyState === "complete"`);
 	await evaluate(SEED);
@@ -693,7 +699,7 @@ try {
 	const loaded = ".session-entries .session-pending";
 	const stage = args.stage!;
 	const SC = stage === "settings-cli";
-	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || DM || AS || AW || WAKE || PL || MORE || AJ || WK || AM || SR ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
+	for (const [device, width, height] of RC || SC || SM || AV || AC || DOCK || DM || AS || AW || WAKE || FIND || PL || MORE || AJ || WK || AM || SR ? [] : [["desktop", 1440, 1000], ["phone", 390, 844]] as const) {
 		for (const theme of ["dark", "light"] as const) {
 			// Scroll only the transcript to the rollup: the card's head sits above the bottom-pinned view.
 			const toRollup: Step = [`(() => { const t = document.querySelector(".session-transcript"); t.scrollTop += document.querySelector(".session-rollup").getBoundingClientRect().top - t.getBoundingClientRect().top - 48; })()`, "true"];
@@ -709,7 +715,7 @@ try {
 		await capture("pr1-jobs-light-control-1440x1000", "#jobs", 1440, 1000, "light", ".shell");
 		const leak = shots.at(-1) as { background: string };
 		if (leak.background !== WIN.light) throw new Error(`Jobs ignored the light scheme (${leak.background})`);
-	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !DM && !AS && !AW && !WAKE && !PL && !MORE && !AJ && !WK && !AM && !SR) {
+	} else if (stage !== "chips" && stage !== "rollup" && stage !== "working-line" && !RC && !SC && !SM && !AV && !AC && !DOCK && !DM && !AS && !AW && !WAKE && !FIND && !PL && !MORE && !AJ && !WK && !AM && !SR) {
 		const wakeRun = ".session-steps:has(.session-bridge)";
 		const notice = `document.querySelector("${wakeRun} .session-notice-line").click()`, pill = `document.querySelector("${wakeRun} > .session-tools").click()`;
 		// Scroll only the transcript: scrollIntoView would also pan the phone's visual viewport.
@@ -1554,6 +1560,32 @@ try {
 			Object.assign(shots.at(-1)!, { wake: await evaluate(look) });
 		}
 		if (posts.length) throw new Error(`apple-v2-wake sent ${posts.join(", ")}: the chat only reads`);
+	}
+	if (FIND) {
+		// Ctrl+F opens the bar, the folded reply opens on its hit; Esc must restore the scroll and the fold.
+		const box = `(document.querySelector(".session-transcript") ?? document.scrollingElement)`;
+		const open: Step = [`window.__top = ${box}.scrollTop; window.__runs = []; const into = Element.prototype.scrollIntoView;
+			Element.prototype.scrollIntoView = function (o) { window.__runs.push(o?.behavior ?? null); return into.call(this, o); };
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true }))`, `!!document.querySelector(".find-bar input")`];
+		const type: Step = [`(i => { i.value = "timeout-we-agreed"; i.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector(".find-bar input"))`,
+			`document.querySelector(".find-status").textContent.includes(" of ")`];
+		const settle: Step = [`window.__t = Date.now()`, `Date.now() - window.__t > 700`];
+		const look = `(() => { const q = s => document.querySelector(s), r = e => e.getBoundingClientRect(), bar = q(".find-bar"), hit = q("[data-find-hit]");
+			return { status: q(".find-status").textContent, bar_inside: r(bar).left >= 0 && r(bar).right <= innerWidth && r(bar).top >= 0 && bar.scrollWidth <= bar.clientWidth,
+				targets: [...bar.querySelectorAll("button, .find-field")].map(e => Math.round(Math.min(r(e).width, r(e).height))),
+				hit: !!hit && r(hit).top < innerHeight && r(hit).bottom > 0, folds: hit ? [...hit.querySelectorAll("details")].map(d => d.open) : [],
+				hit_inside: !!hit && hit.scrollWidth <= hit.clientWidth + 1, focus: document.activeElement === bar.querySelector("input"), runs: window.__runs }; })()`;
+		const close = `(async () => { document.querySelector(".find-bar input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+			await new Promise(r => setTimeout(r, 300)); return { bar: !!document.querySelector(".find-bar"), hit: !!document.querySelector("[data-find-hit]"),
+				restored: Math.abs(${box}.scrollTop - window.__top) <= 1, folds_closed: [...document.querySelectorAll(".session-transcript details, .job-transcript details")].every(d => !d.open) }; })()`;
+		const reduce: Step = [{ cdp: "Emulation.setEmulatedMedia", params: { features: [{ name: "prefers-color-scheme", value: "dark" }, { name: "prefers-reduced-motion", value: "reduce" }] } }, "true"];
+		const chat = [transcript, ".session-transcript [data-find-id]", "bottom"] as const, jobView = [`#job/${JOB}?tab=transcript`, ".jt-find", undefined] as const;
+		for (const [name, [hash, ready, scroll], width, height, reduced] of [["chat-desktop", chat, 1440, 900, false], ["chat-phone", chat, 390, 844, false],
+			["chat-reduced-phone", chat, 390, 844, true], ["job-desktop", jobView, 1440, 900, false], ["job-phone", jobView, 390, 844, false]] as const) {
+			await capture(`apple-v2-find-${name}-dark-${width}x${height}`, hash, width, height, "dark", ready, scroll, [...(reduced ? [reduce] : []), open, type, settle]);
+			Object.assign(shots.at(-1)!, { find: await evaluate(look), closed: await evaluate(close) });
+		}
+		if (posts.length) throw new Error(`apple-v2-find sent ${posts.join(", ")}: find only reads`);
 	}
 	if (SR) {
 		const look = `(() => { const rows = [...document.querySelectorAll(".session-event")], line = getComputedStyle(rows[0].querySelector(".session-event-line"));
