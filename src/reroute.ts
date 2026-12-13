@@ -90,7 +90,22 @@ export function admitOperatorPick(home: string, request: PickRequest, previous: 
 /** The decision half of `cp:routing_resolved`. */
 export function decisionFields(d: RoutingDecision): Record<string, unknown> {
 	return { model: d.model, source: d.source, rule: d.rule, ...(d.thinking ? { thinking: d.thinking } : {}), ...(d.attempted ? { attempted: d.attempted } : {}),
-		...(d.capacity ? { capacity: d.capacity } : {}), ...(d.quota ? { quota: d.quota } : {}), ...driverFields(d) };
+		...(d.capacity ? { capacity: d.capacity } : {}), ...(d.quota ? { quota: d.quota } : {}), ...driverFields(d), ...chosenFields(d) };
+}
+
+/** cp-nxpu: the chosen-as pair `JobRouting` and `cp:routing_resolved` persist; absent on legacy records. */
+export function chosenFields(d: RoutingDecision): Pick<RoutingDecision, "chosen_as" | "chosen_reason"> {
+	return { ...(d.chosen_as ? { chosen_as: d.chosen_as } : {}), ...(d.chosen_reason ? { chosen_reason: d.chosen_reason } : {}) };
+}
+
+/** cp-nxpu: why the job runs on `d.model`: a human pick, a configured model, the row's default, or a failover. */
+export function withChosenAs(d: RoutingDecision, config: RoutingConfig, picked: boolean, schedulePin: boolean): RoutingDecision {
+	const { chosen_reason: resolverReason, ...rest } = d;
+	if (picked) return { ...rest, chosen_as: "human_request" };
+	if (schedulePin || d.source === "override") return { ...rest, chosen_as: "configured", chosen_reason: schedulePin ? "schedule pin" : "explicit model" };
+	const row = config.rubric.find((each) => each.id === d.rule);
+	if (!row || row.model === d.model) return { ...rest, chosen_as: "default" };
+	return { ...rest, chosen_as: "failover", chosen_reason: resolverReason ?? d.attempted?.find((each) => each.model === row.model)?.refusal ?? "cli" };
 }
 
 /** The split: a re-launch of the SAME job id replays its backed pick; a new job id has none and routes normally. */

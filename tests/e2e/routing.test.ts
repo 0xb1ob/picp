@@ -889,24 +889,33 @@ test("P16-route-capacity: quota and capacity order a row's candidates, overrides
 	const ladder = (row: Record<string, unknown>) => routing(b.home, { allow: ["*/*"], rubric: [{ id: "quota", role: "implementer", model: "anthropic/opus", fallbacks: ["openai/sol"], ...row }] });
 	const A = "anthropic/opus", B = "openai/sol";
 
-	// Quota: a tight preferred provider yields to a free fallback; the margin decides near-ties; overrides never move.
+	// D-3 (cp-nxpu): quota tightness and the margin never displace a usable default; overrides never move.
 	ladder({});
-	for (const [anthropic, openai, expected, margin, openaiUsed = 0] of [[20, 20, A], [50, 20, B], [28, 20, A], [30, 20, A], [31, 20, B], [86, 20, B], [86, 90, A],
-		[undefined, 20, A], [50, undefined, A], [50, 20, A, null], [50, 20, A, -1], [50, 20, A, 40], [28, 20, B, 5], [50, 20, A, undefined, 20], [86, 20, B, undefined, 20]] as const) {
+	for (const [anthropic, openai, margin, openaiUsed = 0] of [[20, 20], [50, 20], [28, 20], [30, 20], [31, 20], [86, 20], [86, 90],
+		[undefined, 20], [50, undefined], [50, 20, null], [50, 20, -1], [50, 20, 40], [28, 20, 5], [50, 20, undefined, 20], [86, 20, undefined, 20]] as const) {
 		capacityFile({ balance_margin: margin });
 		Object.assign(gateway, { capacity: { anthropic: [5, 0], openai: [20, openaiUsed] }, seven: { anthropic, openai } });
 		const p = post(b, { env: KEY }), label = `7d=${anthropic}/${openai}, margin=${margin}, used=${openaiUsed}`;
 		const got = await preview(p, { jobId: ship, task: "tidy up" });
-		assert.equal(got.decision?.model, expected, label);
-		if (expected === B && anthropic !== undefined && anthropic < 85) assert.match(said(got), /quota balance: anthropic 7d=.* vs openai 7d=.* -> openai/, label);
+		assert.equal(got.decision?.model, A, label);
+		assert.doesNotMatch(said(got), /quota balance/, label);
 		assert.equal((await preview(p, { jobId: ship, task: "tidy up", model: A })).decision?.model, A, label);
+	}
+	// A saturated default (zero admin free slots) is out: the tight-or-not ranking runs among the allowed models.
+	for (const [anthropic, openai] of [[20, 20], [86, 20], [86, 90]] as const) {
+		Object.assign(gateway, { capacity: { anthropic: [5, 5], openai: [20, 0] }, seven: { anthropic, openai } });
+		const got = await preview(post(b, { env: KEY }), { jobId: ship, task: "tidy up" });
+		assert.deepEqual([got.decision?.model, got.decision?.chosen_reason], [B, "saturated"], `saturated 7d=${anthropic}/${openai}`);
 	}
 	routing(b.home, { allow: ["*/*"], rubric: [{ id: "quota", role: "implementer", model: A, fallbacks: [B, "third/model"] }, { id: "solo", role: "planner", model: A }] });
 	capacityFile({});
-	Object.assign(gateway, { capacity: { anthropic: [5, 0], openai: [20, 0], third: [5, 0] }, seven: { anthropic: 50, openai: 20, third: 15 } });
+	Object.assign(gateway, { capacity: { anthropic: [5, 0], openai: [20, 0], third: [5, 0] }, seven: { anthropic: 50, openai: 30, third: 15 } });
+	assert.equal((await preview(post(b, { env: KEY }), { jobId: ship, task: "tidy up" })).decision?.model, A, "a free default is never balanced away");
+	gateway.capacity = { anthropic: [5, 5], openai: [20, 0], third: [5, 0] };
 	const balancing = post(b, { env: KEY });
 	const lowest = await preview(balancing, { jobId: ship, task: "tidy up" });
-	assert.equal(lowest.decision?.model, "third/model", "the lowest free provider of three");
+	assert.equal(lowest.decision?.model, "third/model", "the lowest free allowed model of the two left");
+	assert.match(said(lowest), /quota balance: openai 7d=30 vs third 7d=15 \(margin 10\) -> third/);
 	const unbalanced = await preview(balancing, { jobId: await job(b, "research"), task: "look around" });
 	assert.match(said(unbalanced), /quota=/);
 	assert.doesNotMatch(said(unbalanced), /quota balance/, "the cached snapshot carries no other decision's balance");
@@ -958,8 +967,9 @@ test("P16-route-capacity: quota and capacity order a row's candidates, overrides
 	gateway.status = 401;
 	const rejected = post(b, { env: KEY });
 	const fallback = await preview(rejected, { jobId: ship, task: "t" });
+	// D-3: fleet scores are recorded but never displace a usable default (only zero admin free slots does).
 	assert.deepEqual([fallback.decision?.model, fallback.decision?.capacity],
-		[B, { source: "fleet", scores: [{ provider: "anthropic", score: -3 }, { provider: "openai", score: 0 }], reason: "capacity auth rejected" }], said(fallback));
+		[A, { source: "fleet", scores: [{ provider: "anthropic", score: -3 }, { provider: "openai", score: 0 }], reason: "capacity auth rejected" }], said(fallback));
 	assert.match(said(fallback), /capacity auth rejected/);
 	assert.doesNotMatch(JSON.stringify(fallback), /test-only-key/);
 	assert.deepEqual(rejected.statusNow().jobs.map((row) => [row.job_id, "role" in row ? row.role : undefined]).sort(),
@@ -968,7 +978,7 @@ test("P16-route-capacity: quota and capacity order a row's candidates, overrides
 	rmSync(join(b.home, LAYOUT.fleetFile));
 
 	// The preview, the dispatch record, its routing_resolved event and the worker's own effort agree on the scored pick.
-	Object.assign(gateway, { status: 200, capacity: { mock: [8, 0], mock2: [8, 0] }, seven: { mock: 86, mock2: 11 } });
+	Object.assign(gateway, { status: 200, capacity: { mock: [8, 8], mock2: [8, 0] }, seven: { mock: 86, mock2: 11 } });
 	const careful = b.provider.addScript("route-careful", [{ kind: "text", text: "on it" }]);
 	const quick = b.provider.addScript("route-quick", [{ kind: "text", text: "on it" }]).replace(/^.*\//, "mock2/");
 	catalog(b, Object.fromEntries([careful, quick].map((ref) => [ref.split("/")[1]!, "plain" as Meta])));
