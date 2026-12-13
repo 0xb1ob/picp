@@ -9533,7 +9533,14 @@ and a bounded `driver_reason` (`<code>: <why>`, ≤200 chars) only when a native
 Precedence, eligibility and the lock are in [`docs/native-drivers.md`](native-drivers.md#routing-level-driver-s1).
 
 **Fallback is capability-gated and confined to the picked source.** A rubric
-row may carry `fallbacks: […]` (≤4 refs) after `model`. The
+row may carry `fallbacks: […]` (≤7 refs, the models allowed on request, in failover order) after `model`, and
+an optional `drivers` map giving one of those models its own CLI (`pi`, `claude`, `codex`); a `drivers` key outside
+the row's `fallbacks` refuses the load. cp-nxpu: the default (`model`) runs whenever it is usable; capacity, quota
+and the margin rank only among the allowed models once the default is unavailable, and an admin snapshot with zero
+free slots for the default's provider counts as unavailable (`chosen_reason: saturated`). A human pick of an
+allowed model resolves its CLI as v2 proof driver → `drivers[M]` → the row's CLI. The decision, fleet `routing`
+and `cp:routing_resolved` carry `chosen_as` (`default`, `failover`, `human_request`, `configured`) and
+`chosen_reason`; older records carry neither. Rollback: an older build refuses `drivers`, so remove it first. The
 role-deny, availability and effective effort gates filter `[model, ...fallbacks]`
 first. When capacity is known, the highest free-slot provider wins; otherwise
 the first eligible candidate wins in file order. Ties keep file order. This

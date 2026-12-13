@@ -1,0 +1,1 @@
+- Routing: a rubric row's default model now runs whenever usable; up to 7 allowed models (failover order, or on the human's request) may each name a CLI (`drivers`), and Job details shows why a model ran (`chosen_as`).

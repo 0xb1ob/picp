@@ -526,7 +526,9 @@ the reason records `effort CLI default`. The worker gets it as `CP_NATIVE_THINKI
 When the native primary is `denied` or blocked by `window`/`auth`/`lockdown`, the row's fallbacks are tried in order
 (role deny, then the fallback's CLI selection, then availability). Each runs on its own provider's checked CLI (a fresh
 route only, cp-22tk; a locked or explicit job stays on its CLI). The first unblocked one runs, and `driver_reason`
-appends `<code>: <why>; native fallback <model>[ on <cli>]`. A refusal from the job's own CLI (switch, eligibility, CLI,
+appends `<code>: <why>; native fallback <model>[ on <cli>]`. cp-nxpu: a fallback whose `drivers` entry is `pi` runs
+on pi (when pi is checked and the model is available); a human pick of an allowed model runs on its entry's CLI, and
+without one on a CLI that cannot run it refuses `switch` with "set this model's CLI to pi in Settings → Model routing". A refusal from the job's own CLI (switch, eligibility, CLI,
 slot) stops the walk: `occupied` queues and the rest refuse by name, never pi.
 
 **Eligibility (D2).** Research (role `planner`) with delivery `local`, `answer`, `board` or `pipeline` routes native,
