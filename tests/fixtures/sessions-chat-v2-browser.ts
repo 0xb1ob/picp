@@ -831,7 +831,7 @@ try {
 		// Real clicks open the context (inspector from 900 px, sheet below) and the phone's Conversations drawer.
 		const context: Step = [`document.querySelector(".workspace-context-open[aria-expanded=false]")?.click()`, `!!document.querySelector(".workspace-context .workspace-context-job")`];
 		const drawer: Step = [`document.querySelector(".workspace-sessions-open").click()`, `!!document.querySelector(".workspace-sessions[open] .session-choice")`];
-		const fits: Step = ["true", `[...document.querySelectorAll(".workspace-close, .workspace-context-open, .workspace-sessions-open, .workspace-context button, .workspace-context a, .workspace-sessions .session-choice")]
+		const fits: Step = ["true", `[...document.querySelectorAll(".workspace-close, .workspace-context-open, .workspace-sessions-open, .workspace-context button, .workspace-context a, .workspace-sessions .session-choice, .workspace-sessions .shell-fleet-row, .workspace-sessions .fleet-group-head")]
 			.filter(e => e.getClientRects().length).every(e => { const r = e.getBoundingClientRect(); return r.left >= -0.5 && r.right <= innerWidth + 0.5; })`];
 		const shots3: [string, number, number, Step[]][] = [
 			["inspector-desktop-dark-1440x1000", 1440, 1000, [context]], ["inspector-desktop-dark-900x1000", 900, 1000, [context]],

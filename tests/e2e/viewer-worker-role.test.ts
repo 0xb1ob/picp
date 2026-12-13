@@ -86,16 +86,17 @@ test("Worker role: each payload and list names a worker's role, unknown as —",
 	assert.deepEqual(badges([...heads.values()], (head) => [...heads].find(([, h]) => h === head)?.[0], ".role-badge"), titled(EXPECTED), "Job detail headers");
 	const shown = [".role-badge-full", ".role-badge-short"].map((cell) => heads.get("cp-repair")!.querySelector(cell)?.textContent);
 	assert.deepEqual(shown, [repair.label, repair.short], "full label and its short form");
-	// Apple v2 X2: the desktop rail's Fleet rows carry no badge; the Conversations drawer keeps the Chats rows.
+	// Apple v2 X2: the Fleet rows carry no badge, on the desktop rail and in the phone's Conversations drawer alike
+	//   (cp-fleet-drawer-phone-82z4); the context sheet's In flight list names each live worker's role instead.
 	const chats = await d.open("#sessions?view=you&transcript=1");
 	browserShims(t, chats);
 	chats.click(await chats.find(".session-bar .workspace-sessions-open"));
-	await chats.find("dialog.workspace-sessions[open] .session-choice-nested .role-badge");
-	assert.equal(chats.$(".session-sidebar .role-badge"), null, "the rail's rows carry no role badge");
-	const titleOf = (row: Element) => row.querySelector("strong")?.getAttribute("title");
-	assert.deepEqual(badges(chats.$$(".session-choice-nested"), titleOf, ".role-badge"), titled(LIVE), "Chats Fleet");
-	const unrolled = chats.$(".session-choice:not(.session-choice-nested) .role-badge");
-	assert.equal(unrolled, null, "operator and parent rows carry no role");
+	await chats.find("dialog.workspace-sessions[open] .shell-fleet-row");
+	assert.deepEqual([chats.$(".session-sidebar .role-badge"), chats.$(".workspace-sessions .role-badge")], [null, null], "no Fleet row carries a role badge");
+	chats.click(await chats.find(".workspace-close"));
+	chats.click(await chats.find(".workspace-context-open"));
+	await chats.find("dialog.workspace-context-sheet[open] .workspace-context-job .role-badge");
+	assert.deepEqual(badges(chats.$$(".workspace-context-job"), (li) => li.querySelector("code")?.getAttribute("title"), ".role-badge"), titled(LIVE), "the context sheet's In flight");
 	const detail = await (await d.open("#job/cp-review")).find(".job-badges .role-badge");
 	assert.equal(detail.getAttribute("title"), "Role: Reviewer", "job detail header");
 

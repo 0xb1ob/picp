@@ -1,30 +1,30 @@
 .sessions { display: flex; height: 100%; min-height: 0; }
 .sessions > .page-header { display: none; }
 .session-sidebar { display: none; }
-/* A chat row (the sidebar from 900 px, the phone's Conversations drawer): 32 px avatar beside a name/time line and a
-   muted status or two-line preview; workers nest unavatared. */
+/* The drawer's Operator row: 32 px avatar beside a name/time line and a muted status or two-line preview. */
 .session-choice { display: grid; grid-template-columns: 32px minmax(0,1fr); column-gap: 10px; row-gap: 2px; margin: 0 8px; padding: 10px; border-radius: 10px; color: var(--text); text-decoration: none; }
 .session-choice > .session-avatar { grid-row: 1 / 3; width: 32px; height: 32px; font-size: 11px; }
-.session-choice-nested { grid-template-columns: minmax(0,1fr); padding: 6px 10px 6px 52px; }
 .session-choice[aria-current=page] { background: var(--nav-selected); }
 .session-choice-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .session-choice strong { min-width: 0; font-size: 14px; font-weight: 500; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.session-choice-nested strong { font-size: 13px; }
 .session-choice-head > strong + :not(.session-dot), .session-choice-head > .session-dot + * { margin-left: auto; }
 .session-choice-head > .session-ctx, .session-choice-head > .session-time { flex-shrink: 0; font-size: 12px; color: var(--dim); }
 .session-choice small { font-size: 12px; line-height: 17px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-choice small.session-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 /* Fleet groups (cp-4qfg): a header button per group, rows only while open. Stuck stays off the reserved amber and
    coral (viewer-palette.test.ts): its count and reason use the full text color over the muted meta line. */
-.fleet-group-head { display: grid; grid-template-columns: 8px minmax(0,1fr) auto; column-gap: 10px; align-items: center; width: 100%; min-width: 0; padding: 6px 18px 6px 28px; border: 0; background: transparent; color: var(--dim); font: inherit; font-size: 11px; font-weight: 500; text-align: left; cursor: pointer; }
-/* Apple v2 disclosure: › collapsed, ⌄ open, in the rows' dot column (shell.css `.shell-group-chevron`). */
+.fleet-group-head { display: grid; grid-template-columns: 8px minmax(0,1fr) auto; column-gap: 10px; align-items: center; width: 100%; min-width: 0; padding: 6px 8px; border: 0; background: transparent; color: var(--dim); font: inherit; font-size: 11px; font-weight: 500; text-align: left; cursor: pointer; }
+/* Apple v2 disclosure: › collapsed, ⌄ open; head and rows share `.shell-fleet`, so chevron, label and count sit over
+   the rows' dot, title and elapsed columns on both surfaces (shell.css `.shell-fleet-row`). */
 .fleet-group-chevron { justify-self: center; width: 5px; height: 5px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); transition: transform 0.15s ease; }
 .fleet-group-head[aria-expanded=true] > .fleet-group-chevron { transform: rotate(135deg); }
 .fleet-group-head:hover, .fleet-group-head:focus-visible { color: var(--hover); }
 .fleet-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fleet-group-count { font-weight: 400; }
 @media (prefers-reduced-motion: reduce) { .fleet-group-chevron { transition: none; } }
-.fleet-group-stuck .fleet-group-count, .session-choice small.session-stuck-reason { color: var(--text); font-weight: 600; }
+.fleet-group-stuck .fleet-group-count, .shell-fleet-row > .session-stuck-reason { color: var(--text); font-weight: 600; }
+.shell-fleet-row > .session-dot { width: 7px; height: 7px; box-sizing: border-box; }
+.shell-fleet-row[aria-current=page] { background: var(--nav-selected); }
 /* The Operator's project rows: the retired `.thread-row*` sizes; hover/focus mirror shell.css's `a:hover`. */
 .project-rows { display: flex; flex-direction: column; gap: 1px; margin: 4px 8px 0; padding: 0; list-style: none; }
 .project-rows[hidden] { display: none; }
@@ -373,11 +373,6 @@ button.session-event-line { padding: 14px 0; cursor: pointer; }
  .session-sidebar .project-row { gap: 9px; min-height: 30px; padding: 0 8px 0 24px; border-radius: 7px; color: var(--text); }
  .session-sidebar .project-row[aria-current=page] { background: none; }
  .session-sidebar .project-row > span[aria-hidden] { width: 12px; color: var(--dim); }
- /* The rows' own columns: chevron over the dot, label over the title, count over the elapsed time. */
- .session-sidebar .fleet-group-head { padding: 6px 8px; }
- .session-sidebar .shell-fleet-row > .session-dot { width: 7px; height: 7px; box-sizing: border-box; }
- .session-sidebar .shell-fleet-row[aria-current=page] { background: var(--nav-selected); }
- .session-sidebar .session-stuck-reason { color: var(--text); font-weight: 600; }
  /* Apple v2 top bar (design `.tb`): one 54 px row, 28 px avatar, name over "● Idle · model · driver", the context
     ring at the right; the shell's ⋮ sits at its end. */
  .session-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; min-height: 54px; padding: 0 54px 0 20px; flex-shrink: 0; }

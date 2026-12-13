@@ -488,7 +488,8 @@ test("M3-context-phone: the context sheet and the Conversations drawer are modal
 	const conversations = await tab.find(".session-bar .workspace-sessions-open");
 	tab.click(conversations);
 	await tab.find("dialog.workspace-sessions[open]");
-	assert.deepEqual(texts(tab, ".workspace-sessions .session-choice strong"), ["Operator", "CP parent", "cp-live-t7ah", "cp-other"], "current session, then the Fleet by group");
+	assert.deepEqual([...texts(tab, ".workspace-sessions .session-choice strong"), ...tab.$$(".workspace-sessions .shell-fleet-row").map((a) => a.getAttribute("title"))],
+		["Operator", "CP parent", "cp-live-t7ah", "cp-other"], "current session, then the Fleet by group");
 	assert.deepEqual([!!tab.$(".workspace-sessions-head h2"), !!tab.$(".workspace-sessions-head .shell-rail-search"), tab.$$('.workspace-sessions nav[aria-label="Drawer primary"] a').map((a) => a.getAttribute("href"))],
 		[false, true, ["#sessions", "#jobs", "#more"]], "Full match S1: the rail's chrome replaces the Conversations title row");
 	assert.deepEqual(texts(tab, ".workspace-sessions-list h2"), ["Fleet2 running"]);
@@ -510,7 +511,7 @@ test("M3-context-phone: the context sheet and the Conversations drawer are modal
 	await until(() => tab.$("dialog.workspace-context"), (el) => el === null, "Escape to close the row's sheet");
 	assert.ok(focused() === tab.$(".session-bar details.session-menu-sheet > summary"), "focus returns to ⊙");
 	tab.click(conversations);
-	const worker = await tab.find(".workspace-sessions .session-choice", (a) => a.textContent!.includes("cp-live-t7ah"));
+	const worker = await tab.find('.workspace-sessions .shell-fleet-row[title="cp-live-t7ah"]');
 	tab.click(worker);
 	await until(() => tab.$("dialog.workspace-sessions"), (el) => el === null, "a followed link closes the drawer");
 
