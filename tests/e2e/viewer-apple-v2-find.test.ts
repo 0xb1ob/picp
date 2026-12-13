@@ -1,7 +1,7 @@
 /**
  * Find in the open conversation and a job's log in real headless Chrome (board item 01):
- * `sessions-chat-v2-browser.ts --stage apple-v2-find` opens the bar with Ctrl+F at 390×844 and 1440×900, reveals a folded
- * hit with a long unbroken token, honours prefers-reduced-motion, and Esc restores the scroll and the fold.
+ * `sessions-chat-v2-browser.ts --stage apple-v2-find` opens the bar with Ctrl+F at 390×844 and 1440×900, reveals a
+ * folded hit with a long unbroken token, honours prefers-reduced-motion, and Esc restores the scroll and the fold.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";

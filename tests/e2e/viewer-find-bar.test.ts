@@ -66,8 +66,8 @@ function seedChat(stateDir: string, home: string) {
 
 // Scenario: find a message in the operator chat
 //   Given a chat whose reply folds TIMEOUT under Details and a wake-up behind Show wake-ups (off)
-//   When Ctrl+F, TIMEOUT, Enter, Shift+Enter and Esc   Then "n of 4 · loaded entries", the fold opens for its match only,
-//   the hidden wake is never a match and is named, and Esc restores folds, scroll and the smooth/reduced scroll choice
+//   When Ctrl+F, TIMEOUT, Enter, Shift+Enter and Esc   Then "n of 4 · loaded entries", the fold opens for its match
+//   only, the hidden wake is never a match but is named, Esc restores folds and scroll, reduced motion never animates
 test("find-in-transcript chat: loaded entries only, folded matches open, wake-ups and other projects are never searched", { timeout: 180_000 }, async (t) => {
 	const d = await dashboard(t, { seed: seedChat });
 	const tab = await openTab(t, d.port, CHAT, new Map(), undefined, {}, true);

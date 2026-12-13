@@ -74,7 +74,7 @@ function ToolLine({entry}: {entry: SessionEntry}) {
 }
 const targetOf = (name: string, args: Record<string, unknown>) => (name === "Grep" || name === "Glob") && typeof args.pattern === "string" ? args.pattern
  : ARGS.map(k => args[k]).find((v): v is string => typeof v === "string");
-/** What an opened tool line can show: its name and target, a shell command, and a shell or failed call's full output. */
+/** What an opened tool line can show: name and target, a shell command, a shell or failed call's full output. */
 function toolText(entry: SessionEntry): string {
  const {args, result} = parts(entry), name = entry.name ?? "tool", shell = name.toLowerCase() === "bash";
  return [name, shell ? args.command : targetOf(name, args), shell || entry.failed ? result.slice(0, FULL_MAX) : ""].filter(v => typeof v === "string").join("\n");
