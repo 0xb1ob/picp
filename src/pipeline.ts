@@ -57,7 +57,7 @@ import {
 	type JobKind,
 	LAYOUT,
 	paths,
-	type PipelineRecord,
+	type PipelineRecord, type OperatorModelPickReference,
 	PipelineRecordSchema,
 	type PipelineState,
 	type QualityConfig,
@@ -117,7 +117,7 @@ import type { Ledger } from "./ledger.ts";
 import { readEventLog } from "./run-artifacts.ts";
 import { lastFiledEnvelopeFile } from "./supersede.ts";
 import type { Teardown, TeardownResult } from "./teardown.ts";
-import { requireStartModelsRouted, requireStoredModelsRouted, type StoredModelsInput } from "./pipeline-model-check.ts";
+import { implementerPick, implementerPin, requireHumanChoices, requireStartModelsRouted, requireStoredModelsRouted, type StoredModelsInput } from "./pipeline-model-check.ts";
 
 
 function decisionReviseAt(home: string, researchId: string): string | undefined {
@@ -728,11 +728,14 @@ export interface StartRequest {
 	run?: { runs: import("./schedule-runs.ts").ScheduleRunStore; runId: string; anchorId: string; scheduleId: string };
 	/** Operator-named implementer model (explicit routing override); `model` stays the planner's. */
 	implementerModel?: string;
+	/** PR-2: the human's picks for `model` and `implementerModel`; `modelFrom` marks the parent's tool as their source. */
+	operatorQuote?: OperatorModelPickReference; implementerOperatorQuote?: OperatorModelPickReference; modelFrom?: "parent";
 }
 
 export interface AdvanceOptions {
 	/** A model pins the implementer; `null` deletes a stored pin so routing decides. */
 	implementerModel?: string | null;
+	implementerOperatorQuote?: OperatorModelPickReference; modelFrom?: "parent";
 	/** Internal (the wait queue's replay): a full CLI rethrows instead of queueing the advance again. */
 	nativeReplay?: boolean;
 }
@@ -875,6 +878,10 @@ export class PipelineRunner {
 		const title = request.title.trim();
 		if (title.length === 0) throw new PipelineError("a pipeline needs a title");
 		requireStartModelsRouted(this.#options.home, { model: request.model, implementer_model: request.implementerModel, "quality.model": request.quality?.model, "review.model": request.review?.model });
+		const impact = taskImpactFrom({ text: [title, request.task].join("\n"), ...(request.scope ? { scope: request.scope } : {}), ...(request.risk ? { risk: request.risk } : {}) });
+		const plannerPick = { ...(request.modelFrom ? { modelFrom: request.modelFrom } : {}), ...(request.operatorQuote ? { operatorQuote: request.operatorQuote } : {}) };
+		requireHumanChoices(this.#options.dispatcher(), { project: request.project, impact }, { planner: [request.model, plannerPick],
+			implementer: [request.implementerModel, { ...(request.modelFrom ? { modelFrom: request.modelFrom } : {}), ...(request.implementerOperatorQuote ? { operatorQuote: request.implementerOperatorQuote } : {}) }] });
 
 		const bound = request.run;
 		if (bound && this.store.get(bound.anchorId)) throw new PipelineError(`${bound.anchorId} already started its pipeline (run ${bound.runId})`);
@@ -916,7 +923,8 @@ export class PipelineRunner {
 			created_at: at,
 			updated_at: at,
 			...(request.wallClockSeconds !== undefined ? { wall_clock_seconds: request.wallClockSeconds } : {}),
-			...(request.implementerModel ? { implementer_model: request.implementerModel } : {}),
+			...implementerPin({ implementer_model: request.implementerModel, implementer_operator_quote: request.implementerOperatorQuote, implementer_model_from: request.modelFrom }),
+			...(request.operatorQuote ? { operator_quote: request.operatorQuote } : {}),
 			...(request.quality ? { quality: request.quality } : {}),
 			...(request.review ? { review: request.review } : {}),
 			...(request.reasons && request.reasons.length > 0 ? { reasons: request.reasons.slice(0, 10) } : {}),
@@ -924,11 +932,7 @@ export class PipelineRunner {
 			// own words say, frozen here — before a planner exists to restate them.
 			// Without this the axes reached the research dispatch and stopped there,
 			// and the implementer was routed from the plan alone.
-			task_impact: taskImpactFrom({
-				text: [title, request.task].join("\n"),
-				...(request.scope ? { scope: request.scope } : {}),
-				...(request.risk ? { risk: request.risk } : {}),
-			}),
+			task_impact: impact,
 		});
 
 		const planner = {
@@ -940,13 +944,14 @@ export class PipelineRunner {
 		};
 		let dispatch: DispatchResult;
 		try {
-			dispatch = await this.#options.dispatcher().dispatch({ jobId: research.id, ...planner,
+			dispatch = await this.#options.dispatcher().dispatch({ jobId: research.id, ...planner, ...(request.model ? plannerPick : {}),
 				...(request.wallClockSeconds !== undefined ? { wallClockSeconds: request.wallClockSeconds } : {}), ...(request.fetch === false ? { fetch: false } : {}) });
 		} catch (error) {
 			const waiting = waitingLabel(error);
 			if (waiting === undefined || !this.#options.enqueue) throw error;
 			// A full CLI never moves the planner: it waits as a new job in the dispatch queue, on the same CLI.
 			const position = this.#options.enqueue(research.id, { ...planner, ...(request.fetch === false ? { fetch: false as const } : {}),
+				...(request.model && request.modelFrom ? { model_from: request.modelFrom } : {}), ...(request.operatorQuote ? { operator_quote: request.operatorQuote } : {}),
 				...(request.wallClockSeconds !== undefined ? { wall_clock_seconds: request.wallClockSeconds } : {}) },
 				waitingDriver(error));
 			return { research_id: research.id, ship_id: ship.id, record, queued: { position, waiting } };
@@ -981,6 +986,8 @@ export class PipelineRunner {
 			);
 		}
 		requireStoredModelsRouted({ ...this.#modelCheckInput(stored), implementerModel: options.implementerModel });
+		if (typeof options.implementerModel === "string") requireHumanChoices(this.#options.dispatcher(), { project: stored.project, ...(stored.task_impact ? { impact: stored.task_impact } : {}) },
+			{ implementer: [options.implementerModel, { ...(options.modelFrom ? { modelFrom: options.modelFrom } : {}), ...(options.implementerOperatorQuote ? { operatorQuote: options.implementerOperatorQuote } : {}) }] });
 		// Persisted only past the guards: a superseded record must never be written.
 		const record = this.#setImplementerModel(stored, options);
 		const { artifacts, fleet } = this.#options;
@@ -1333,7 +1340,7 @@ export class PipelineRunner {
 			updated_at: at,
 			reanchor: { source_job_id: researchId, phase: "prepared" },
 			...(old.wall_clock_seconds !== undefined ? { wall_clock_seconds: old.wall_clock_seconds } : {}),
-			...(old.implementer_model ? { implementer_model: old.implementer_model } : {}),
+			...implementerPin(old),
 			...(old.quality ? { quality: old.quality } : {}),
 			...(old.review ? { review: old.review } : {}),
 			...(old.task_impact ? { task_impact: old.task_impact } : {}),
@@ -1358,18 +1365,15 @@ export class PipelineRunner {
 	/** Persists an operator-named implementer model (refused once the implementer exists); `null` deletes the pin. */
 	#setImplementerModel(record: PipelineRecord, options: AdvanceOptions): PipelineRecord {
 		const model = options.implementerModel;
-		if (model === null) {
-			if (record.implementer_model === undefined) return record;
-			const { implementer_model: _cleared, ...rest } = record;
-			return this.store.write({ ...rest, updated_at: this.#now() });
-		}
-		if (!model || model === record.implementer_model) return record;
-		if (this.#options.fleet.get(record.ship_id)) {
+		if (model === null ? record.implementer_model === undefined : !model || (model === record.implementer_model && !options.implementerOperatorQuote)) return record;
+		if (model !== null && this.#options.fleet.get(record.ship_id)) {
 			throw new PipelineError(
 				`${record.ship_id}: the implementer is already dispatched — the model cannot change; promote or tear down.`,
 			);
 		}
-		return this.store.write({ ...record, implementer_model: model, updated_at: this.#now() });
+		// A new pin never keeps the old pin's quote: it named another model.
+		const { implementer_model: _model, implementer_operator_quote: _quote, implementer_model_from: _from, ...rest } = record;
+		return this.store.write({ ...rest, ...implementerPin({ implementer_model: model ?? undefined, implementer_operator_quote: options.implementerOperatorQuote, implementer_model_from: options.modelFrom }), updated_at: this.#now() });
 	}
 
 	/**
@@ -1924,7 +1928,7 @@ export class PipelineRunner {
 			jobId: record.ship_id,
 			...handoff,
 			...(record.wall_clock_seconds !== undefined ? { wallClockSeconds: record.wall_clock_seconds } : {}),
-			...(record.implementer_model ? { model: record.implementer_model } : {}),
+			...(record.implementer_model ? { model: record.implementer_model, ...implementerPick(this.#options.home, record) } : {}),
 			...(routing.scope ? { scope: routing.scope } : {}),
 			...(routing.risk ? { risk: routing.risk } : {}),
 			...(routing.recordedRisk ? { recordedRisk: routing.recordedRisk } : {}),

@@ -136,7 +136,7 @@ test("claude refusals: unavailable CLI, auth failure, spent window and a model-o
 	writeFileSync(file, JSON.stringify({ version: 1, windows: { five_hour: { status: "rejected", observed_at: Date.now(), resets_at: Date.now() + 3_600_000 } }, seen: [] }));
 	const [spent] = await h.run([call(window, once)]);
 	rmSync(file);
-	const [modelOnly] = await h.run([call(model, { ...once, model: h.piModel })]);
+	const [modelOnly] = await h.run([call(model, { ...once, model: h.piModel, operator_quote: seedOperatorPick(h.b.home, h.piModel, { jobId: model }) })]);
 	const cases = [
 		[noCli, missing, /cannot run on the Claude CLI driver: .*claude/i],
 		[signedOut, auth, /cannot run on the Claude CLI driver: authentication_failed at /],

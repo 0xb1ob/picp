@@ -7,7 +7,9 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 import { resolveHome } from "../../src/home.ts";
 import { resolveProjectArg } from "../../src/mode.ts";
-import { type JobKind, JOB_KINDS, RISK_CRITERIA, RISKS, SCOPE_CRITERIA, SCOPES } from "../../src/contracts.ts";
+import { type JobKind, JOB_KINDS, OperatorModelPickReferenceSchema, RISK_CRITERIA, RISKS, SCOPE_CRITERIA, SCOPES } from "../../src/contracts.ts";
+import { checkStoredPick } from "../../src/reroute.ts";
+import { MODEL_PARAM } from "./tools-dispatch.ts";
 import { diffReviewStatusOf, formatDiffReviewStatus, formatReviewWait, isDiffReviewWait } from "../../src/diff-review.ts";
 import { classifyIntake, formatAdvance } from "../../src/pipeline.ts";
 import { formatDispatchResult } from "../../src/dispatch.ts";
@@ -110,11 +112,15 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 			),
 			scope: Type.Optional(StringEnum([...SCOPES], { description: SCOPE_CRITERIA })),
 			risk: Type.Optional(StringEnum([...RISKS], { description: RISK_CRITERIA })),
-			model: Type.Optional(Type.String({ description: "start: planner model. Omit: routing decides; an explicit one must be named in data/routing.json." })),
+			model: Type.Optional(Type.String({ description: `start: planner model. ${MODEL_PARAM}` })),
+			operator_quote: Type.Optional(Type.Object(OperatorModelPickReferenceSchema.properties, { additionalProperties: false,
+				description: "start: the {version, proof_id, quote} the human's cp_parent model_pick returned for model, verbatim" })),
+			implementer_operator_quote: Type.Optional(Type.Object(OperatorModelPickReferenceSchema.properties, { additionalProperties: false,
+				description: "start/advance: the same for implementer_model; stored and claimed by the implementer's first dispatch" })),
 			implementer_model: Type.Optional(Type.Union([Type.String({
 				minLength: 1,
 				maxLength: 128,
-				description: "start/advance: implementer model. Omit: routing decides; an explicit one must be named in data/routing.json; null clears (advance). recover reuses the stored one.",
+				description: `start/advance: implementer model. ${MODEL_PARAM} null clears (advance). recover reuses the stored one.`,
 			}), Type.Null({ description: "advance: clears a stored implementer pin so routing decides" })])),
 			wall_clock_seconds: Type.Optional(Type.Integer({
 				minimum: 1, description: "start: wall-clock bound in seconds for both planner and implementer; home/env defaults when omitted",
@@ -153,7 +159,8 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const tc = toolContext(ctx);
 			tc.setLive();
-			const runner = commandPost(tc.registry).pipeline();
+			const post = commandPost(tc.registry);
+			const runner = post.pipeline();
 			if (params.action === "classify") {
 				if (!params.task) throw new Error("cp_pipeline classify needs `task`");
 				const classification = classifyIntake({
@@ -176,6 +183,9 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 				if (!params.title || !params.task) {
 					throw new Error("cp_pipeline start needs `title` and `task`");
 				}
+				// PR-2: each quote verifies now, before either job exists; the job's dispatch binds and claims it.
+				checkStoredPick(post.home, "(new cp_pipeline job)", params.model, params.operator_quote);
+				checkStoredPick(post.home, "(new cp_pipeline job)", params.implementer_model ?? undefined, params.implementer_operator_quote);
 				const result = await runner.start({
 					title: params.title,
 					project: resolveProjectArg(currentRuntime(), params.project, "cp_pipeline start"),
@@ -185,6 +195,9 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 					...(params.risk ? { risk: params.risk as "low" | "high" } : {}),
 					...(params.model ? { model: params.model } : {}),
 					...(params.implementer_model ? { implementerModel: params.implementer_model } : {}),
+					...(params.model || params.implementer_model ? { modelFrom: "parent" as const } : {}),
+					...(params.operator_quote ? { operatorQuote: params.operator_quote } : {}),
+					...(params.implementer_operator_quote ? { implementerOperatorQuote: params.implementer_operator_quote } : {}),
 					...(params.wall_clock_seconds !== undefined ? { wallClockSeconds: params.wall_clock_seconds } : {}),
 					...(params.quality ? { quality: params.quality } : {}),
 					...(params.review ? { review: params.review } : {}),
@@ -224,12 +237,20 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 						`cp_pipeline advance ${params.research_id} implementer_model: null first`,
 				);
 			}
+			// A quote alone applies to the stored pin.
+			let implementerModel = params.implementer_model;
+			if (params.action === "advance" && params.implementer_operator_quote) {
+				const stored = runner.store.require(params.research_id);
+				implementerModel ??= stored.implementer_model;
+				checkStoredPick(post.home, stored.ship_id, implementerModel ?? undefined, params.implementer_operator_quote);
+			}
 			const result =
 				params.action === "advance"
-					? await runner.advance(
-						params.research_id,
-						params.implementer_model !== undefined ? { implementerModel: params.implementer_model } : {},
-					)
+					? await runner.advance(params.research_id, {
+						...(implementerModel !== undefined ? { implementerModel } : {}),
+						...(typeof implementerModel === "string" ? { modelFrom: "parent" as const } : {}),
+						...(params.implementer_operator_quote ? { implementerOperatorQuote: params.implementer_operator_quote } : {}),
+					})
 					: await runner.recoverShip(params.research_id);
 			tc.refresh();
 			const payload = {

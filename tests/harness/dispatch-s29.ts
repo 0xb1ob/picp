@@ -7,6 +7,7 @@ import type { CommandPost } from "../../src/command-post.ts";
 import { atomicWriteJson } from "../../src/json-store.ts";
 import { ProjectRegistry } from "../../src/projects.ts";
 import { COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, createScratchRepo, enableTreehouse, MOCK_PROVIDER_ID, MockProvider, routeNamed, startPiChild, type ScriptStep } from "./index.ts";
+import { withoutRoleDefaults } from "./routing-names.ts";
 
 export async function dispatchS29(t: TestContext, options: { files?: Record<string, string>; emptyThinking?: boolean; supportedThinking?: readonly ThinkingLevel[]; flat?: boolean } = {}) {
 	const home = createScratchHome({ flat: options.flat });
@@ -24,6 +25,7 @@ export async function dispatchS29(t: TestContext, options: { files?: Record<stri
 	t.after(async () => { for (const child of children) await child.close(); for (const post of posts) await post.shutdown(); agent.cleanup(); await provider.stop(); pool.cleanup(); scratch.cleanup(); repo.cleanup(); home.cleanup(); });
 	mkdirSync(join(home.path, LAYOUT.data), { recursive: true });
 	writeFileSync(join(home.path, LAYOUT.routingFile), JSON.stringify({ schema_version: SCHEMA_VERSION, allow: [`${MOCK_PROVIDER_ID}/*`], rubric: [] }));
+	withoutRoleDefaults(home.path);
 	let serial = 0;
 	return {
 		home: home.path, clone, ledger: scratch.ledger, provider, agent, parents: children as readonly ReturnType<typeof startPiChild>[],

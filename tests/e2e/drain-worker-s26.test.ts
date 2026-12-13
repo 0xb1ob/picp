@@ -13,7 +13,7 @@ import { readDrain } from "../../src/drain.ts";
 import { ProjectRegistry } from "../../src/projects.ts";
 import { saveOperatorTarget } from "../../extensions/cp-bridge/index.ts";
 import { randomUUID } from "node:crypto";
-import { routeNamed, CP_BRIDGE_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, createScratchRepo, enableTreehouse, MOCK_PROVIDER_ID, MockProvider, readFleet, readRunEvents, REPO_ROOT, startPiChild, waitFor } from "../harness/index.ts";
+import { routeNamed, CP_BRIDGE_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, createScratchRepo, enableTreehouse, MOCK_PROVIDER_ID, MockProvider, readFleet, readRunEvents, REPO_ROOT, startPiChild, waitFor, withoutRoleDefaults } from "../harness/index.ts";
 import { teardownHome } from "../harness/parent-hosts.ts";
 
 for (const [mode, name] of [
@@ -244,6 +244,7 @@ test("S26: cp_parent drain freeze runs /cp-drain 120 freeze in the real parent: 
 	const pool = enableTreehouse(registry.pathOf("demo"), { maxTrees: 2 });
 	mkdirSync(join(home.path, LAYOUT.data), { recursive: true });
 	writeFileSync(join(home.path, LAYOUT.routingFile), JSON.stringify({ schema_version: SCHEMA_VERSION, allow: [`${MOCK_PROVIDER_ID}/*`], rubric: [] }));
+	withoutRoleDefaults(home.path);
 	// The first tool call holds each turn open until the test writes the gate, so the steer lands mid-turn.
 	const gate = join(home.path, `freeze-gate-${randomUUID()}`);
 	const hold = `node -e "const f=process.argv[1];const t=setInterval(()=>{if(require('fs').existsSync(f))clearInterval(t)},50)" ${gate}`;

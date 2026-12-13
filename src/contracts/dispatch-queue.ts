@@ -30,6 +30,8 @@ export const QueuedDispatchRequestSchema = Type.Object(
 		pr: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
 		/** R1 D2: a reference only, never renewable authority; re-verified and claimed at admission. */
 		operator_quote: Type.Optional(OperatorModelPickReferenceSchema),
+		/** PR-2: the parent's tools named `model`, so the release re-runs the human-choice check. */
+		model_from: Type.Optional(Type.Literal("parent")),
 		/** N3b: replayed so the release re-runs driver selection; a pi pin replays as pi, never a native run. */
 		driver: Type.Optional(Type.Union([Type.Literal("pi"), Type.Literal("claude"), Type.Literal("codex")])),
 		/** A queued pipeline planner that skipped the fetch (cp-912x R2) replays without it. */

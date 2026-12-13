@@ -1,8 +1,9 @@
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { LAYOUT } from "../../src/contracts.ts";
 import { atomicWriteJson } from "../../src/json-store.ts";
 import { DEFAULT_ROUTING_CONFIG } from "../../src/routing.ts";
+import { ROLE_DEFAULTS_MIGRATION } from "../../src/scaffold.ts";
 import { REPO_ROOT } from "./pi-child.ts";
 
 type Row = { id: string; model: string; fallbacks?: string[] };
@@ -32,6 +33,15 @@ export function routeNamed(home: string, models: readonly string[], options: { s
 	config.rubric = [...rows, ...rubric];
 	// Atomic: concurrent child processes (gate-recovery races) read this file while another writes it.
 	atomicWriteJson(file, config);
+}
+
+/**
+ * PR-2: a home built with no routing policy keeps none: the `routing.roles` step appends no role-default rows. No row
+ * then matches a job, so a model the parent names has no default to deviate from and needs no human pick.
+ */
+export function withoutRoleDefaults(home: string): void {
+	mkdirSync(join(home, LAYOUT.state), { recursive: true });
+	appendFileSync(join(home, LAYOUT.routingMigrationsFile), `${JSON.stringify({ migration: ROLE_DEFAULTS_MIGRATION, at: new Date().toISOString(), outcome: "covered" })}\n`);
 }
 
 /**

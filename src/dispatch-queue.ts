@@ -84,6 +84,7 @@ export function toDispatchRequest(entry: Replayed): DispatchRequest {
 		...(r.scope ? { scope: r.scope } : {}),
 		...(r.risk ? { risk: r.risk } : {}),
 		...(r.model ? { model: r.model } : {}),
+		...(r.model_from ? { modelFrom: r.model_from } : {}),
 		...(r.thinking ? { thinking: r.thinking as ThinkingLevel } : {}),
 		...(r.profile ? { profile: r.profile } : {}),
 		...(r.base ? { base: r.base } : {}),

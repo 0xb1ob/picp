@@ -9477,8 +9477,28 @@ picked job's remedy is a new job id, since its re-dispatch replays the same pick
 CLI), including a legacy retry record that lost `operator_pick` beside a valid claim; a claimed mismatch is refused
 before P6, since no rubric row can fix it. A spent claim counts only
 when its proof and proof claim back it; anything else fails closed. Journals written before this keep their
-`prior_pick_attempt` field (`/watch` still renders it). Pipelines and quality/review jobs take no quote and never inherit a pick; a schedule policy never
-stores one, and a quote on a schedule run's `cp_dispatch` exempts only its own model after the run's pin is validated.
+`prior_pick_attempt` field (`/watch` still renders it). Quality/review jobs take no quote and never inherit a pick; a
+schedule policy never stores one, and a quote on a schedule run's `cp_dispatch` exempts only its own model after the
+run's pin is validated. A pipeline takes one per stage (below).
+
+**Human-choice rule (cp-routing PR-2).** A model the parent names (`cp_dispatch` direct, preview, queued or armed;
+`cp_ask`) runs only when it is the matched rubric row's default (`model`), or when the human requested it: the
+reference their `cp_parent model_pick` returned is passed as `operator_quote`, or the job id replays a claimed pick.
+Anything else is refused before any lease with `refusal: "model_not_human_requested"`: "`<M>` is allowed for `<role>`
+(rule `<id>`) only when the human requests it: ask them to run cp_parent model_pick, then pass operator_quote — or omit
+model to use the default `<default>`." Naming the default runs with `chosen_as: "default"`; a pick runs as
+`human_request` on its entry's CLI (cp-nxpu), and a relaunch replays it. A parent `driver` is never an override. The
+check keys on `modelFrom: "parent"` (queued/armed: `model_from`), which only the parent's tools set: direct CommandPost
+calls, a `/cp-ask` the human typed and a schedule run's pin are not checked. A job no row matches, and a model routing
+refuses itself (unrouted, denied: their own refusal names the fix), are not this rule's to refuse. `cp_pipeline start`/`advance`: a non-default planner `model`
+needs `operator_quote` and a non-default `implementer_model` needs `implementer_operator_quote`; each is verified at the
+tool before anything is written (an unbound pick only at start, since neither job exists yet), the start check reads the
+task's own scope/risk, and the quote is stored on the `PipelineRecord` (`operator_quote`, `implementer_operator_quote`,
+`implementer_model_from`) and passed to that stage's first dispatch, which re-checks the matched row and claims it once.
+Where rubric rows apply to the schedule's project, a `cp_schedule add` `run_defaults.model` or `run_now`
+`overrides.model` that none of them has as its default are refused `model_not_human_requested` unless the verified `operator_quote` on that call names the
+model (`quoteNamesModel`); `run_now` reads its quote only then. Pins the human saves in the dashboard's schedule editor
+are unchanged.
 
 **Role deny (`deny_by_role`, cp-7re9).** An optional
 `deny_by_role: { planner?, implementer?, "gate-reviewer"? }` lists minimatch

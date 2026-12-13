@@ -35,6 +35,7 @@ import {
 	treehouseAvailable,
 	waitFor,
 } from "../harness/index.ts";
+import { seedOperatorPick } from "../harness/operator-pick.ts";
 
 const SKIP = treehouseAvailable() ? false : "P11 needs treehouse on PATH";
 const MARKER = "SECRET-BODY-MARKER-ONLY-IN-THE-ARTIFACT";
@@ -123,7 +124,7 @@ test("P11-answer: an answer queued mid-turn and torn down seconds later reaches 
 	const waitCard = (generation: number, copy = "") =>
 		`for i in $(seq 300); do grep -q '"${first()}#${generation}"' "${cards}" 2>/dev/null ${copy}&& break; sleep 0.2; done; sleep 2`;
 	const parent = provider.addScript("p11-answer-parent", [
-		{ kind: "tool_calls", calls: [{ id: "ask", name: "cp_ask", args: { project: "demo", question: `${QUESTION} See ${big.join(" ")}.`, model: worker } }] },
+		{ kind: "tool_calls", calls: [{ id: "ask", name: "cp_ask", args: { project: "demo", question: `${QUESTION} See ${big.join(" ")}.`, model: worker, operator_quote: seedOperatorPick(home.path, worker) } }] },
 		{ kind: "tool_calls", calls: [{ id: "wait", name: "bash", args: () => ({ command: waitCard(1, `&& cp "${cards}" "${queued}" `) }) }] },
 		{ kind: "tool_calls", calls: [{ id: "promote", name: "cp_send", args: () => ({ job_id: first(), message: "Tighten the answer and report again." }) }] },
 		{ kind: "tool_calls", calls: [{ id: "wait-again", name: "bash", args: () => ({ command: waitCard(2) }) }] },
@@ -131,7 +132,7 @@ test("P11-answer: an answer queued mid-turn and torn down seconds later reaches 
 		{ kind: "text", text: "Answered and torn down." },
 	], { onExhausted: "repeat" });
 	const restarted = provider.addScript("p11-answer-restarted", [
-		{ kind: "tool_calls", calls: [{ id: "ask-blocked", name: "cp_ask", args: () => ({ project: "demo", question: planQuestion(), model: blocked }) }] },
+		{ kind: "tool_calls", calls: [{ id: "ask-blocked", name: "cp_ask", args: () => ({ project: "demo", question: planQuestion(), model: blocked, operator_quote: seedOperatorPick(home.path, blocked) }) }] },
 		{ kind: "tool_calls", calls: [{ id: "wait-blocked", name: "bash", args: () => ({ command: `for i in $(seq 900); do [ -f "${join(home.path, paths.envelopeFile(jobIds(home.path)[1] as string))}" ] && break; sleep 0.2; done; sleep 2` }) }] },
 		{ kind: "tool_calls", calls: [{ id: "teardown-blocked", name: "cp_teardown", args: () => ({ job_id: jobIds(home.path)[1] }) }] },
 		{ kind: "text", text: "It is blocked." },

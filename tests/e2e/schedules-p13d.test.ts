@@ -25,6 +25,7 @@ import {
 	COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, createScratchRepo, enableTreehouse, MOCK_PROVIDER_ID,
 	MockProvider, type MockToolCall, type PiChild, type RpcRecord, type ScriptStep, startPiChild, waitFor,
 } from "../harness/index.ts";
+import { seedOperatorPick } from "../harness/operator-pick.ts";
 import { startViewer } from "../harness/dashboard.ts";
 
 type End = RpcRecord & { toolCallId: string; isError?: boolean; result?: { content?: Array<{ text?: string }> } };
@@ -177,11 +178,11 @@ test("P13d native migration at parent start: legacy schedules become native revi
 	const grants = mandates.list().length;
 
 	routeNamed(h.home, [worker], { seed: "template" });
-	const first = await h.parent("P13d: Add the other-skill schedule. Add the prs schedule.", [{ kind: "tool_calls", calls: [
+	const first = await h.parent(`P13d: Add the other-skill schedule. Add the prs schedule. Run it on ${worker} now.`, [{ kind: "tool_calls", calls: [
 		schedule("run-missing", { action: "run_now", id: missing.id }),
-		schedule("run-cron", { action: "run_now", id: cron.id, overrides: { model: worker } }),
+		schedule("run-cron", { action: "run_now", id: cron.id, overrides: { model: worker }, operator_quote: `Run it on ${worker} now.` }),
 		schedule("run-open", { action: "run_now", id: byJob.id }),
-		schedule("run-e9", { action: "run_now", id: e9.id, overrides: { model: worker, parallelism: 1 } }),
+		schedule("run-e9", { action: "run_now", id: e9.id, overrides: { model: worker, parallelism: 1 }, operator_quote: `Run it on ${worker} now.` }),
 		schedule("cp-other", { action: "add", name: "other-skill", project: "demo", manual: true, title: "other", kind: "research", delivery: "local", skill: "cp-other", operator_quote: "Add the other-skill schedule." }),
 		schedule("no-quote", { action: "add", name: "no quote", project: "demo", manual: true, title: "self", kind: "research", delivery: "local", skill: "cp-self-review" }),
 		schedule("no-repo", { action: "add", name: "prs", project: "demo", manual: true, title: "PR review", kind: "research", delivery: "local", skill: "cp-pr-review",
@@ -507,7 +508,7 @@ test("P13d legacy run authority through cp_dispatch: a draining legacy run asks 
 	const orgCalled = await legacyRun("sch-a0000a", { via: "cp_schedule", at, tool_call_id: "call-2", quote_sha: "0123456789ab" }, [{ title: "org called" }], { orgReview: true });
 	const PROD_DB = "Delete the production database.";
 	const classified = await legacyRun("sch-a0000b", { via: "slot", at, slot: at, missed: false }, [{ title: "classified member", description: PROD_DB }], { high: false });
-	const dispatch = (id: string, jobId: string, risk = "high", extra: Record<string, unknown> = {}) => ({ id, name: "cp_dispatch", args: { job_id: jobId, task: "Bump x.", model: worker, risk, queue: false, when_ready: false, ...extra } });
+	const dispatch = (id: string, jobId: string, risk = "high", extra: Record<string, unknown> = {}) => ({ id, name: "cp_dispatch", args: { job_id: jobId, task: "Bump x.", model: worker, operator_quote: seedOperatorPick(h.home, worker), risk, queue: false, when_ready: false, ...extra } });
 	const [member, dangerous, second] = started.jobs;
 	mkdirSync(join(h.home, paths.artifactDir(member!.id)), { recursive: true });
 	writeFileSync(join(h.home, paths.artifactFile(member!.id)), "# Goal\nbump x\n");
@@ -529,7 +530,7 @@ test("P13d legacy run authority through cp_dispatch: a draining legacy run asks 
 		{ kind: "tool_calls", calls: [dispatch("org-click", orgClick.jobs[0]!.id)] },
 		{ kind: "tool_calls", calls: [dispatch("org-called", orgCalled.jobs[0]!.id)] },
 		// No `risk` arg: the helper always sends one, and this high must be classify-inferred.
-		{ kind: "tool_calls", calls: [{ id: "classified", name: "cp_dispatch", args: { job_id: classified.jobs[0]!.id, task: PROD_DB, model: worker, queue: false, when_ready: false } }] },
+		{ kind: "tool_calls", calls: [{ id: "classified", name: "cp_dispatch", args: { job_id: classified.jobs[0]!.id, task: PROD_DB, model: worker, operator_quote: seedOperatorPick(h.home, worker), queue: false, when_ready: false } }] },
 		{ kind: "tool_calls", calls: [{ id: "gate", name: "cp_gate", args: { job_id: member!.id, model: worker } }] },
 	]);
 	const escalations = (jobId: string) => new EscalationStore({ home: h.home }).list({ jobId, kind: "risk_high_irreversible" });

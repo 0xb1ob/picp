@@ -49,10 +49,10 @@ import { isVerifiedPick, type VerifiedPick } from "./operator-model-pick.ts";
  * has no credentials", and guessing between them from prose would be the drift
  * this package refuses everywhere else.
  */
-export type RoutingRefusal = "allowlist" | "availability" | "effort" | "exhausted" | "unrouted";
+export type RoutingRefusal = "allowlist" | "availability" | "effort" | "exhausted" | "unrouted" | "model_not_human_requested";
 
 /** Why one candidate was skipped. `exhausted` is about the list, never a member. */
-export type CandidateRefusal = Exclude<RoutingRefusal, "exhausted" | "unrouted">;
+export type CandidateRefusal = Exclude<RoutingRefusal, "exhausted" | "unrouted" | "model_not_human_requested">;
 
 export class RoutingError extends Error {
 	/** What was refused, when the thrower knew. */
@@ -595,6 +595,17 @@ export function pickModel(request: RouteRequest, config: RoutingConfig): Candida
 			"(defaults/routing.role-defaults.json has one)",
 		{ refusal: "unrouted" },
 	);
+}
+
+/** The rubric row `route` matches without its override (its `model` is the default); undefined when none or refused. */
+export function rowDefault(config: RoutingConfig, route: RouteRequest): RoutingRule | undefined {
+	try {
+		const picked = pickModel({ ...route, override: undefined }, config);
+		return picked.source === "rubric" ? config.rubric.find((row) => row.id === picked.rule) : undefined;
+	} catch (error) {
+		if (error instanceof RoutingError) return undefined;
+		throw error;
+	}
 }
 
 function requireNotDenied(config: RoutingConfig, model: string, where: string, role: Role, rule?: string): void {

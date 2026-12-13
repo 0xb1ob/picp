@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { CommandPost } from "../../src/command-post.ts";
 import { type Job, LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
 import { initJobsDocument } from "../../src/ledger.ts";
-import { routeNamed, COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratchRepo, enableTreehouse, MockProvider, REPO_ROOT, startPiChild, treehouseAvailable, waitFor, type ScriptStep } from "../harness/index.ts";
+import { routeNamed, withoutRoleDefaults, COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratchRepo, enableTreehouse, MockProvider, REPO_ROOT, startPiChild, treehouseAvailable, waitFor, type ScriptStep } from "../harness/index.ts";
 
 for (const [fence, title] of [
 	["none", "S28: real spawn cap queues FIFO and arms dependencies"],
@@ -54,7 +54,9 @@ test(title, { skip: !treehouseAvailable(), timeout: 120_000 }, async (t) => {
 	];
 	const model = provider.addScript("s28-queue-parent", steps);
 	const agent = createAgentDir({ provider });
-	routeNamed(home.path, workerModels, { seed: "template" });
+	// PR-2: a home with no routing policy, so the parent's named workers outrank no rubric default.
+	withoutRoleDefaults(home.path);
+	routeNamed(home.path, workerModels);
 	const child = startPiChild({ cwd: home.path, model, env: { ...agent.env, CP_HOME: home.path }, extensions: [COMMAND_POST_EXTENSION] });
 	t.after(async () => { await child.close(); agent.cleanup(); pool.cleanup(); repo.cleanup(); home.cleanup(); await provider.stop(); });
 	await child.prompt("dispatch the scripted queue");
@@ -74,7 +76,7 @@ test(title, { skip: !treehouseAvailable(), timeout: 120_000 }, async (t) => {
 	assert.match(JSON.stringify(ends[35]!.result), /queue is full/);
 	const queue = JSON.parse(readFileSync(join(home.path, LAYOUT.dispatchQueueFile), "utf8"));
 	assert.deepEqual(queue.entries.map((entry: { job_id: string }) => entry.job_id), jobs.slice(1, 33).map((job) => job.id));
-	assert.deepEqual(queue.entries[0].request, { task: "hold 1", model: workerModels[1], skills: ["tdd-x", "writing-plans"] });
+	assert.deepEqual(queue.entries[0].request, { task: "hold 1", model: workerModels[1], skills: ["tdd-x", "writing-plans"], model_from: "parent" });
 	assert.equal("skills" in queue.entries[1].request, false);
 	for (let n = 36; n < 68; n++) {
 		assert.notEqual(ends[n]!.isError, true, JSON.stringify(ends[n]));
@@ -87,7 +89,7 @@ test(title, { skip: !treehouseAvailable(), timeout: 120_000 }, async (t) => {
 	const armed = JSON.parse(readFileSync(join(home.path, LAYOUT.armedDispatchFile), "utf8"));
 	assert.equal(armed.entries.length, 32);
 	assert.equal(armed.entries.at(-1).job_id, jobs[35]!.id);
-	assert.deepEqual(armed.entries.at(-1).request, { task: "newer", model: workerModels[35] });
+	assert.deepEqual(armed.entries.at(-1).request, { task: "newer", model: workerModels[35], model_from: "parent" });
 	assert.deepEqual(armed.entries.at(-1).blockers, [jobs[0]!.id]);
 	assert.equal(provider.remaining("s28-queue-parent"), 0);
 	if (fence === "none") {

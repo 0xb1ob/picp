@@ -60,7 +60,7 @@ import { formatPreflight, type Preflight, type PreflightResult } from "./preflig
 import { assertPipelineProjectionReady, routingRecord, type SuppliedBy } from "./pipeline.ts";
 import { assembleBrief, loadProfile, profileForRole, readBriefTemplate } from "./profiles.ts";
 import type { ProjectRegistry } from "./projects.ts";
-import { formatRoutingDecision, type ModelProbe, RoutingError } from "./routing.ts";
+import { formatRoutingDecision, type ModelProbe, type RouteRequest, rowDefault, RoutingError } from "./routing.ts";
 import type { RunRecorder } from "./run-artifacts.ts";
 import { RunRegistry } from "./runs.ts";
 import type { WorkerManager } from "./worker-manager.ts";
@@ -86,6 +86,7 @@ import { assertResourcesFree, OPS_PROFILE_NAME, opsRequest } from "./ops-jobs.ts
 import { withRunExecution } from "./schedule-native.ts";
 import { admitOperatorPick, chosenFields, decisionFields, driverOverrideEvent, driverOverrideOf, type PickRequest, withChosenAs, withOperatorPick, withReplayedAttempt } from "./reroute.ts";
 import { isQuotaContinuationEligible, type QuotaEligibility } from "./quota-continuation-policy.ts";
+import { humanChoiceRefusal } from "./routed-models.ts";
 import { DispatchError } from "./dispatch-error.ts";
 import { refreshSiblings, removeSiblings } from "./sibling-checkouts.ts";
 export { cleanupCreatedJobBranch, type JobBranchCleanup } from "./job-branch-cleanup.ts";
@@ -241,6 +242,12 @@ function selectProfile(
 	return profileForRole(profilesDir, ROLE_FOR_KIND[labels.kind]);
 }
 
+/** PR-2: the parent's own model (`modelFrom`, not a schedule pin) runs only as the row default or on the human's pick. */
+function humanChoice(config: RoutingConfig, request: DispatchRequest, raw: string | undefined, route: RouteRequest): RoutingError | "default" | undefined {
+	if (request.modelFrom !== "parent" || raw === undefined || request.model !== raw || request.pick) return undefined;
+	return rowDefault(config, route)?.model === raw ? "default" : humanChoiceRefusal(config, route, raw, false);
+}
+
 export { resolveRoutingInputs } from "./pipeline.ts";
 
 /** R1 D2: `operatorQuote` is the operator's reference; `pick`/`pickSpent` are set only by withOperatorPick. */
@@ -280,6 +287,14 @@ export class Dispatcher {
 		return new ScriptDispatcher({ home, ledger, fleet, preflight, leases, mandates, intake, runs: this.#runs });
 	}
 
+	/** PR-2 for a job not dispatched yet (cp_pipeline start/advance): throws B1's refusal; its dispatch re-checks. */
+	requireHumanChoice(job: { project: string; kind: JobKind; scope?: Scope; risk?: Risk }, model: string | undefined, picked: boolean): void {
+		if (model === undefined) return;
+		const profile = profileForRole(this.#options.profilesDir, ROLE_FOR_KIND[job.kind]);
+		const refusal = humanChoiceRefusal(this.#options.routing, { profile, jobId: `(new ${job.kind} job)`, ...job }, model, picked);
+		if (refusal) throw refusal;
+	}
+
 	/** A preview reads routing facts only; it never reserves a lease or authorizes dispatch. */
 	async preview(request: DispatchRequest): Promise<DispatchPreview> {
 		const options = this.#options;
@@ -299,8 +314,9 @@ export class Dispatcher {
 		const { skills } = this.#skills(request, profile);
 		const inputs = composeRoutingInputs(request, issue, task);
 		let decision: RoutingDecision | undefined;
-		let error: string | undefined;
-		try {
+		const human = humanChoice(options.routing, request, raw, { profile, jobId: issue.id, project: labels.project, kind, scope: inputs.scope, risk: inputs.risk });
+		let error = human instanceof RoutingError ? human.message : undefined;
+		if (error === undefined) try {
 			decision = withChosenAs(await resolveDriverRoute(
 				{
 					profile,
@@ -315,7 +331,7 @@ export class Dispatcher {
 				options.routing,
 				options.probe,
 				options.capacity, { home: options.home, jobId: issue.id, kind, delivery, role: profile.frontmatter.role, profile: profile.frontmatter.name, jobs: options.fleet.read().jobs, ...(request.driver ? { explicit: request.driver } : {}), ...driverOverrideOf(request.pick) },
-			), options.routing, request.pick !== undefined, request.model !== raw && !request.pick);
+			), options.routing, request.pick !== undefined, request.model !== raw && !request.pick, human === "default");
 		} catch (thrown) {
 			if (!(thrown instanceof RoutingError) && !(thrown instanceof NativeDriverError)) throw thrown;
 			error = thrown.message;
@@ -375,6 +391,11 @@ export class Dispatcher {
 		const task = frozen.task;
 		const raw = request.model;
 		request = withOperatorPick(options.home, request.model, withRunExecution(opsRequest(request, issue, kind, delivery), options.mandates?.scheduleRuns, kind), options.routing);
+		// Before the blockers check, so an armed request is refused rather than stored.
+		const early = composeRoutingInputs(request, issue, task);
+		const human = humanChoice(options.routing, request, raw, { profile: selectProfile(options.profilesDir, request, { kind, delivery }), jobId: issue.id,
+			project: labels.project, kind, scope: early.scope, risk: early.risk });
+		if (human instanceof RoutingError) throw human;
 		const blockers = await options.ledger.blockersOf(issue.id);
 		if (blockers.length > 0) {
 			throw new BlockedDispatchError(`${issue.id} is blocked by ${blockers.join(", ")} — close the blocker or drop the dependency; cp_job ready is the queue`, blockers);
@@ -410,7 +431,7 @@ export class Dispatcher {
 			options.routing,
 			options.probe,
 			options.capacity, { home: options.home, jobId: issue.id, kind, delivery, role: profile.frontmatter.role, profile: profile.frontmatter.name, jobs: options.fleet.read().jobs, reserve: true, nativeLive: liveNativeWorkers(options.manager, issue.id), ...(request.driver ? { explicit: request.driver } : {}), ...driverOverrideOf(request.pick), ...nativeRoom(options.makeRoom, issue.id, profile.frontmatter.role) },
-		), options.routing, request.pick !== undefined, request.model !== raw && !request.pick);
+		), options.routing, request.pick !== undefined, request.model !== raw && !request.pick, human === "default");
 
 		// Frozen on the record below; an invalid data/worker-bounds.json refuses before any lease.
 		let hardBounds: JobHardBounds;

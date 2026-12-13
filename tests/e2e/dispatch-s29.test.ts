@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
-import { routeNamed, COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, MOCK_PROVIDER_ID, MockProvider, startPiChild } from "../harness/index.ts";
+import { routeNamed, withoutRoleDefaults, COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, MOCK_PROVIDER_ID, MockProvider, startPiChild } from "../harness/index.ts";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { ProjectRegistry } from "../../src/projects.ts";
@@ -29,6 +29,7 @@ test("S29: cp_dispatch rejects ambiguous and missing task files without allocati
 	]);
 	mkdirSync(join(home.path, LAYOUT.data), { recursive: true });
 	writeFileSync(join(home.path, LAYOUT.routingFile), JSON.stringify({ schema_version: SCHEMA_VERSION, allow: [`${MOCK_PROVIDER_ID}/*`], rubric: [] }));
+	withoutRoleDefaults(home.path);
 	const agent = createAgentDir({ provider });
 	routeNamed(home.path, [model], { seed: "template" });
 	const child = startPiChild({ cwd: home.path, model, env: { ...agent.env, CP_HOME: home.path }, extensions: [COMMAND_POST_EXTENSION] });
@@ -72,6 +73,7 @@ for (const base of ["main", "trunk"]) {
 		]);
 		mkdirSync(join(home.path, LAYOUT.data), { recursive: true });
 		writeFileSync(join(home.path, LAYOUT.routingFile), JSON.stringify({ schema_version: SCHEMA_VERSION, allow: [`${MOCK_PROVIDER_ID}/*`], rubric: [] }));
+		withoutRoleDefaults(home.path);
 		const agent = createAgentDir({ provider });
 		routeNamed(home.path, [workerModel], { seed: "template" });
 		const child = startPiChild({ cwd: home.path, model, env: { ...agent.env, CP_HOME: home.path }, extensions: [COMMAND_POST_EXTENSION] });

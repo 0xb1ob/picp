@@ -9,6 +9,7 @@ import { atomicWriteJson } from "../../src/json-store.ts";
 import { formatTeardown } from "../../src/teardown.ts";
 import { readRecoveryAttempts, recordRecoveryAttempt } from "../../src/recovery.ts";
 import { git, readRunEvents, routeNamed } from "../harness/index.ts";
+import { seedOperatorPick } from "../harness/operator-pick.ts";
 import { SKIP, startStack } from "./landing-helpers.ts";
 
 for (const [mode, title] of [
@@ -249,7 +250,7 @@ test("S18: a dispatched board job torn down unreported closes its ledger row", {
  routeNamed(s.home, [worker]);
  const quote = `Force teardown ${job.id}; it filed no report.`;
  const events = await s.parent(quote, [
-  { kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "Publish a board of the repo.", model: worker, queue: false, when_ready: false } }] },
+  { kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "Publish a board of the repo.", model: worker, operator_quote: seedOperatorPick(s.home, worker, { jobId: job.id }), queue: false, when_ready: false } }] },
   { kind: "tool_calls", calls: [{ name: "cp_teardown", args: { job_id: job.id, force: true, operator_quote: quote } }] },
   { kind: "text", text: "Torn down." },
  ]) as Array<{ toolName?: string; isError?: boolean }>;
