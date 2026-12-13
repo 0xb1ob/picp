@@ -387,14 +387,13 @@ type Git = (args: readonly string[]) => Promise<{ status: number | null; stdout:
 /** The facts list of each cp_integrate call whose review gate a final fix admitted: merge issuance must revalidate it. */
 const admitted = new WeakSet<string[]>();
 
-/** cp_integrate's review gate at the cap: admit, promote or surface; `undefined` when no final fix applies. */
+/** cp_integrate's review gate at the cap: admit, promote or surface; `undefined` when no fix or override applies. */
 export async function finalFixGate(
 	home: string,
 	input: { job: FleetRecord; head: string; prUrl: string; facts: string[]; now: Date; send?: FixSender; reread: () => FleetRecord | undefined; git: Git },
 ): Promise<undefined | { admitted: true } | { next: "resolve" | "surface"; fact: string; reason: string; resolveError?: string; promoted?: FinalFixRecord }> {
 	const { job, head, prUrl, facts, now } = input;
 	const fix = resolveFinalFix(home, job, head, { now, prUrl });
-	if (fix.state === "none") return undefined;
 	if (fix.state === "accepted") {
 		const based = await fixBaseRefusal(home, fix, head, input.git, now);
 		if (based) return { next: "surface", fact: "final fix is not one commit on the capped head", reason: based };
@@ -402,12 +401,69 @@ export async function finalFixGate(
 		admitted.add(facts);
 		return { admitted: true };
 	}
-	if (fix.state !== "approved") return { next: fix.state === "promoted" ? "resolve" : "surface", fact: `review: ${fix.state} final fix`, reason: fix.reason };
+	if (fix.state === "promoted") return { next: "resolve", fact: "review: promoted final fix", reason: fix.reason };
+	if (fix.state !== "approved") {
+		const override = capOverrideGate(home, { job, head, prUrl, facts, ...(fix.state === "none" ? {} : { fixReason: fix.reason }) });
+		if (override || fix.state === "none") return override;
+		return { next: "surface", fact: `review: ${fix.state} final fix`, reason: fix.reason };
+	}
 	const promoted = await promoteFinalFix(home, { job, fix, ...(input.send ? { send: input.send } : {}), reread: input.reread, now });
 	if ("error" in promoted) return { next: "surface", fact: `final fix not promoted: ${promoted.error}`, resolveError: promoted.error, reason: `${fix.reason} The promote failed (${promoted.error}); the operator's call.` };
 	if (promoted.raced) return { next: "surface", fact: "final fix consumed void: promotion raced a direct send", reason: `${job.job_id}: the one final fix is void: ${promoted.raced}. Nothing was merged; the operator decides what follows.` };
 	const { record } = promoted;
 	return { next: "resolve", fact: `final fix promoted once (fix generation ${record.fix_generation})`, reason: `${fix.reason} Wait for its report; only that reported head may merge.`, promoted: record };
+}
+
+/** Past the cap, the uncovered head's own `final_fix` checkpoint; never the capped head's (the final fix itself). */
+function capOverrideCheckpoint(home: string, jobId: string, head: string, raise?: { prUrl: string }): Checkpoint | undefined {
+	if (!existsSync(join(home, paths.reviewFile(jobId, REVIEW_MAX_ATTEMPTS)))) return undefined;
+	const capped = cappedVerdict(home, jobId);
+	if (capped && same(head, capped.head_sha)) return undefined;
+	const store = new CheckpointStore(home, { kind: "final_fix" });
+	const scope = finalFixScope(head);
+	if (!raise) return store.get(jobId, { scope });
+	return store.request({
+		jobId,
+		scope,
+		prUrl: raise.prUrl,
+		question:
+			`Merge ${jobId} (${raise.prUrl}) at head ${scope} without a review? All ${REVIEW_MAX_ATTEMPTS} reviews are spent, ` +
+			"no sixth runs, and this head has no pass and no valid final fix. Approving lets only this exact head merge, on green CI " +
+			"and GitHub's own permission; any later push voids it. Operator text only — a mandate cannot grant this.",
+		evidence: [`last review: ${paths.reviewFile(jobId, REVIEW_MAX_ATTEMPTS)}`],
+	});
+}
+
+function operatorApproved(checkpoint: Checkpoint, prUrl: string | undefined): boolean {
+	const quoted = checkpoint.basis !== undefined && "operator_quote" in checkpoint.basis && !(checkpoint.decided_by ?? "").startsWith("mandate:");
+	return checkpoint.decision === "approved" && quoted && samePr(checkpoint.pr_url, prUrl);
+}
+
+/** Teardown and the pipeline hold: this exact head past the cap was approved on an operator quote for the job's PR. */
+export function capOverrideApproved(home: string, job: FleetRecord, head: string): boolean {
+	const checkpoint = capOverrideCheckpoint(home, job.job_id, head);
+	return checkpoint !== undefined && operatorApproved(checkpoint, prUrlOf(job));
+}
+
+/** cp_integrate past the cap: raise (idempotent) and read the head's override; `undefined` when not capped. */
+function capOverrideGate(
+	home: string,
+	input: { job: FleetRecord; head: string; prUrl: string; facts: string[]; fixReason?: string },
+): undefined | { admitted: true } | { next: "surface"; fact: string; reason: string } {
+	const { job, head, prUrl, facts } = input;
+	const checkpoint = capOverrideCheckpoint(home, job.job_id, head, { prUrl });
+	if (!checkpoint) return undefined;
+	const id = checkpointAwaitingId(job.job_id, "final_fix", checkpoint.scope);
+	const why = input.fixReason ? ` (${input.fixReason.replace(/ Nothing was merged\.$/, "")})` : "";
+	const at = `${job.job_id}: head ${checkpoint.scope} is past the review cap with no pass and no valid final fix${why}`;
+	if (checkpoint.decision === "pending") {
+		return { next: "surface", fact: `review: cap override awaits ${id}`, reason: `${at}; relay ${id} and answer it with cp_decide on an operator quote. No sixth review runs; nothing was merged.` };
+	}
+	if (!operatorApproved(checkpoint, prUrl)) {
+		return { next: "surface", fact: `review: cap override ${checkpoint.decision} by ${checkpoint.decided_by ?? "?"}`, reason: `${at}; ${id} was not approved on an operator quote for ${prUrl}. Nothing was merged.` };
+	}
+	facts.push(`review: operator-approved cap override at ${checkpoint.scope} (${checkpoint.decided_by}) — not a reviewer pass`);
+	return { admitted: true };
 }
 
 /** The approved fix is one commit whose only parent is the capped head; any other base is unreviewed and voids it. */

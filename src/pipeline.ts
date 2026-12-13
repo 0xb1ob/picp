@@ -87,7 +87,7 @@ import { UpdateHoldError } from "./update-hold.ts";
 import { waitingDriver, waitingLabel } from "./dispatch-queue.ts";
 import type { QuestionStore } from "./questions.ts";
 import { ReviewApprovalStore } from "./review-approval.ts";
-import { resolveFinalFix } from "./final-fix.ts";
+import { capOverrideApproved, resolveFinalFix } from "./final-fix.ts";
 import { readReviewPassVerdict } from "./merge-ask.ts";
 import {
 	isEnabled as qualityEnabled,
@@ -1711,6 +1711,7 @@ export class PipelineRunner {
 				const job = this.#options.fleet.get(shipId);
 				const fix = job ? resolveFinalFix(this.#options.home, job, head) : undefined;
 				if (fix?.state === "accepted") return { note: ` ${fix.reason}.` };
+				if (job && capOverrideApproved(this.#options.home, job, head)) return { note: ` operator-approved cap override at ${head.slice(0, 12)} — not a reviewer pass.` };
 				return {
 					held: this.#reviewHold(
 						record,
