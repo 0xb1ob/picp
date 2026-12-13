@@ -10,9 +10,13 @@ import { readRunEvents, waitFor } from "../harness/index.ts";
 import { writeWindowPass } from "../harness/review-window.ts";
 import { SKIP, run, json, startStack, mergedCalls } from "./landing-helpers.ts";
 
+// The window must outlast the first tick on a loaded runner: at 5 s the draft path (view, ready, re-read) passed it
+// before the window read on CI, so no deadline was armed and no notice was sent.
+const WINDOW_S = 15;
+
 test("landing S03: a durable review deadline resumes once and respects changed facts", { skip: SKIP, timeout: 600_000 }, async (t) => {
 	for (const guard of ["none", "draft", "hold", "head", "missing_head", "generation", "phase", "closed", "drain", "stop"]) await t.test(guard, async (t) => {
-		const s = await startStack(t, { continuation: true, env: { CP_REVIEW_MERGE_WINDOW_SECONDS: "5" } });
+		const s = await startStack(t, { continuation: true, env: { CP_REVIEW_MERGE_WINDOW_SECONDS: String(WINDOW_S) } });
 		const live = await s.held(`review deadline ${guard}`, 310);
 		await s.post.continuation.serialize(live.jobId, async () => {});
 		const passedAt = isoTimestamp();
@@ -45,7 +49,7 @@ test("landing S03: a durable review deadline resumes once and respects changed f
 		if (guard === "drain") writeFileSync(drainFile(s.home), JSON.stringify({ state: "draining", started_at: isoTimestamp(), deadline: isoTimestamp(new Date(Date.now() + 60_000)), timeout_s: 60, jobs: [] }));
 		if (guard === "stop") {
 			await s.post.shutdown();
-			await waitFor(() => Date.now(), (now) => now >= Date.parse(passedAt) + 6_000, { timeoutMs: 15_000, what: "the stopped deadline passes in real time" });
+			await waitFor(() => Date.now(), (now) => now >= Date.parse(passedAt) + (WINDOW_S + 1) * 1000, { timeoutMs: (WINDOW_S + 10) * 1000, what: "the stopped deadline passes in real time" });
 			assert.equal(readRunEvents(s.home, live.jobId).filter((event) => event.type === "continuation").length, before, "shutdown cancels deadline activity");
 		}
 		if (guard !== "stop") {

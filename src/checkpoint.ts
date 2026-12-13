@@ -222,9 +222,9 @@ export class CheckpointStore {
 	 * An *answered* checkpoint is not a question and renders nothing. It is read
 	 * for one thing: Awaiting-you must not re-derive a pipeline research job's
 	 * "ship, drop or follow-up?" row after a human already answered that same
-	 * decision at the checkpoint (src/awaiting.ts, `mergeAwaiting`).
+	 * decision at the checkpoint (src/awaiting.ts, `mergeAwaiting`). `jobId` reads only that job's files.
 	 */
-	list(): Checkpoint[] {
+	list(jobId?: string): Checkpoint[] {
 		const dir = join(this.home, LAYOUT.checkpoints);
 		if (!existsSync(dir)) return [];
 		const all: Checkpoint[] = [];
@@ -234,7 +234,7 @@ export class CheckpointStore {
 			// and `<id>.merge-<sha>.json` decompose exactly, and no store can report
 			// another kind's checkpoint under a job id that was never a job id.
 			const parsed = parseCheckpointFileName(entry);
-			if (!parsed || parsed.kind !== this.kind) continue;
+			if (!parsed || parsed.kind !== this.kind || (jobId !== undefined && parsed.jobId !== jobId)) continue;
 			try {
 				const checkpoint = this.get(parsed.jobId, parsed.scope ? { scope: parsed.scope } : {});
 				if (checkpoint) all.push(checkpoint);
