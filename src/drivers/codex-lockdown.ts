@@ -99,7 +99,7 @@ export interface CodexImageSurface extends Pick<CodexSurface, "codexHome" | "hoo
 	accountType: string | undefined;
 }
 
-/** The image turn's read-back: no hook or MCP server at all, `image_generation` on, `shell_tool` and picp's off-list off. */
+/** The image turn's read-back: no hook or MCP server, `image_generation` on, `shell_tool` and picp's off-list off. */
 export function codexImageLockdownVerdict(surface: CodexImageSurface): CodexLockdown {
 	const hooks = surface.hooks.data.flatMap((entry) => entry.hooks).length + surface.hooks.data.reduce((sum, entry) => sum + entry.errors.length, 0);
 	const skills = surface.skills.data.flatMap((entry) => entry.skills);

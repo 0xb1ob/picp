@@ -211,14 +211,10 @@ function relayPaths(text: string): string[] {
  return at < 0 ? [] : lines.slice(at + 1).filter((line) => line.startsWith("- ")).map((line) => line.slice(2).trim()).filter(Boolean);
 }
 
-/**
- * Each bridge notice's `paths:` block as viewer links, so the transcript renders a list, never a wall of paths;
- * and every entry's bare `.pi-command-post` paths (linkify.ts) the same helper resolves, as `links`.
- */
 /** The job each `cp_image` tool entry names; read once its result is in, never sent to the client. */
 const imageJobs = new WeakMap<SessionEntry, string>();
 
-/** A job's `cp_image` receipt (src/job-image.ts) as a thumbnail; undefined when absent, malformed or not a report image. */
+/** A job's `cp_image` receipt (job-image.ts) as a thumbnail; undefined when absent, malformed or not a report image. */
 function generatedImage(state: ViewerState, job: string): SessionEntry["generated_image"] {
  try {
   const receipt=obj(JSON.parse(readFileSync(join(state.stateDir,"runs",job,"image-1","receipt.json"),"utf8")));
@@ -227,6 +223,10 @@ function generatedImage(state: ViewerState, job: string): SessionEntry["generate
  } catch { return undefined; }
 }
 
+/**
+ * Each bridge notice's `paths:` block as viewer links, so the transcript renders a list, never a wall of paths;
+ * and every entry's bare `.pi-command-post` paths (linkify.ts) the same helper resolves, as `links`.
+ */
 function attachNoticePaths(state: ViewerState, entries: SessionEntry[]): void {
  let slugs: string[] | undefined;
  const seen = new Map<string, ReturnType<typeof evidenceLink>>();

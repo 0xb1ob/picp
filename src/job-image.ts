@@ -1,6 +1,6 @@
 /**
  * `cp_image`: one opt-in Codex image per Codex job. Refusals come before any spawn; the turn's usage lands in the
- * `image-1` side run that mandate caps count; the verified PNG goes to the job's `screenshots/` (and a board's `site/`).
+ * `image-1` side run that mandate caps count; the verified PNG goes to the job's `screenshots/` (and board `site/`).
  */
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -74,7 +74,7 @@ export async function generateJobImage(input: {
 	return { path: targets[0] as string, embed: `![${preset.alt}](${IMAGE_FILE})`, receipt, usage: result.usage };
 }
 
-/** Writes a new file whose real parent stays inside the artifact dir, so a worker's symlinked `screenshots/` is refused. */
+/** Writes a new file whose real parent stays in the artifact dir, so a worker's symlinked `screenshots/` is refused. */
 function writeConfined(root: string, file: string, bytes: Buffer): void {
 	const dir = join(file, "..");
 	mkdirSync(dir, { recursive: true });

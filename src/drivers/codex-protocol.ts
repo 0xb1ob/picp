@@ -147,7 +147,7 @@ export type ThreadItem =
 		type: "mcpToolCall"; id: string; server: string; tool: string; status: "inProgress" | "completed" | "failed"; arguments?: unknown;
 		result?: { content?: Array<{ type: string; text?: string }> } | null; error?: { message?: string } | null;
 	}
-	/** The built-in image tool's item (T3's schema): picp reads only a `completed` one's host `savedPath`, never `result`. */
+	/** The built-in image tool's item (T3's schema): picp reads only a `completed` one's `savedPath`, never `result`. */
 	| { type: "imageGeneration"; id: string; status?: string; savedPath?: string | null }
 	| { type: "imageView" | "subAgentActivity" | "collabAgentToolCall" | "webSearch" | "sleep"; id: string };
 

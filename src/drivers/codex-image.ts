@@ -1,6 +1,6 @@
 /**
- * The isolated Codex image turn: a fresh `codex app-server` with `image_generation` on and no shell, hook, MCP server or
- * dynamic tool; one fixed public preset; the saved PNG read back from the Codex home and verified before anyone sees it.
+ * The isolated Codex image turn: a fresh `codex app-server` with `image_generation` on and no shell, hook, MCP
+ * server or dynamic tool; one fixed public preset; the saved PNG read back and verified before anyone sees it.
  */
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from "node:fs";
@@ -201,7 +201,7 @@ export async function runCodexImage(options: CodexImageOptions): Promise<CodexIm
 	}
 }
 
-/** Waits for `turn/completed` and the completed image item, in either order; the refusal, or undefined when both came. */
+/** Waits for `turn/completed` and the completed image item in either order; a refusal, or undefined when both came. */
 async function waitForImage(
 	state: { turn?: Turn; image?: { status?: string }; done?: boolean; bypass?: string }, exited: Promise<unknown>, timeoutMs: number,
 ): Promise<string | undefined> {

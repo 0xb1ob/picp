@@ -24,7 +24,7 @@ export const SURFACE_FLAGS: readonly string[] = [
 /** C6: a reviewer also loses the CLI's shell (V3); the lockdown reads it back off. */
 export const CODEX_REVIEWER_OFF_FEATURES: readonly string[] = ["shell_tool"];
 export const REVIEWER_SURFACE_FLAGS: readonly string[] = [...SURFACE_FLAGS, ...CODEX_REVIEWER_OFF_FEATURES.flatMap((feature) => ["--disable", feature])];
-/** The isolated image turn (src/drivers/codex-image.ts) only: `image_generation` on, the shell off, the rest as SURFACE_FLAGS. */
+/** The isolated image turn only (codex-image.ts): `image_generation` on, the shell off, the rest as SURFACE_FLAGS. */
 export const IMAGE_SURFACE_FLAGS: readonly string[] = [
 	...CODEX_OFF_FEATURES.flatMap((feature) => (feature === "image_generation" ? ["--enable", feature] : ["--disable", feature])),
 	"--disable", "shell_tool", "--enable", "skip_host_skill_discovery",

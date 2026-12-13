@@ -1,6 +1,7 @@
 /**
- * cp_image in the chat, in real headless Chrome: `tests/fixtures/sessions-chat-v2-browser.ts --stage codex-image` serves
- * the built app with one served PNG and one the report route lost, both with a long alt, at 1440×900 and 390×844.
+ * cp_image in the chat, in real headless Chrome: `tests/fixtures/sessions-chat-v2-browser.ts --stage codex-image`
+ * serves the built app with one served PNG and one the report route lost, both with a long alt, at 1440×900 and
+ * 390×844.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
