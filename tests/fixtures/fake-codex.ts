@@ -47,6 +47,10 @@ interface Knobs {
 	extraHooks?: number;
 	extraMcpServers?: number;
 	extraSkills?: number;
+	/** The user-scope name of every extra skill, instead of `stray-skill-<i>`. */
+	strayUserSkillName?: string;
+	/** `system`-scope skills `skills/list` names, as the CLI's bundled ones. */
+	systemSkills?: string[];
 	instructionSources?: number;
 	/** First words that run with no approval request, as a user allow rule makes the real CLI do (C1 probe E11). */
 	autoApprove?: string[];
@@ -253,7 +257,10 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
 	}
 	if (method === "mcpServerStatus/list") return { data: Array.from({ length: knobs.extraMcpServers ?? 0 }, (_, i) => ({ name: `stray-mcp-${i}`, tools: {}, resources: [], resourceTemplates: [], authStatus: "unsupported" })) };
 	if (method === "skills/list") {
-		const skills = Array.from({ length: knobs.extraSkills ?? 0 }, (_, i) => ({ name: `stray-skill-${i}`, scope: "user", enabled: true, description: "", path: "/stray" }));
+		const skills = [
+			...(knobs.systemSkills ?? []).map((name) => ({ name, scope: "system", enabled: true, description: "", path: `/system/${name}` })),
+			...Array.from({ length: knobs.extraSkills ?? 0 }, (_, i) => ({ name: knobs.strayUserSkillName ?? `stray-skill-${i}`, scope: "user", enabled: true, description: "", path: "/stray" })),
+		];
 		return { data: [{ cwd: process.cwd(), skills, errors: [] }] };
 	}
 	if (method === "experimentalFeature/list") {

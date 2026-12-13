@@ -178,6 +178,25 @@ test("CX-0e: an extra MCP server, hook, skill or instruction source refuses the 
 	}
 });
 
+test("CX-0e2: codex 0.177.3's bundled system skills pass the lockdown; an unknown system or user skill still refuses", { timeout: 120_000 }, async (t) => {
+	// 0.177.3 bundles create-statusline; before it joined CODEX_BUILTIN_SKILLS every Codex worker was refused (skills 1).
+	const bundled = ["create-statusline", "imagegen", "openai-docs", "review-agent", "skill-creator", "skill-installer"];
+	const ok = fixture(t, { knobs: { systemSkills: bundled }, turns: [[{ kind: "message", text: "done" }]] });
+	const admitted = await ok.run();
+	assert.equal(admitted.lockdown?.verdict, "ok", admitted.lockdown?.refusal);
+	assert.equal(admitted.lockdown?.extra.skills, 0);
+	assert.notEqual(admitted.outcome, "refused", admitted.error);
+	assertClean(ok, admitted);
+	for (const knobs of [{ systemSkills: [...bundled, "match-settings-to-the-task"] }, { systemSkills: bundled, extraSkills: 1, strayUserSkillName: "create-statusline" }]) {
+		const fx = fixture(t, { knobs, turns: [[{ kind: "shell", command: "cat README.md" }]] });
+		const result = await fx.run();
+		assert.equal(result.outcome, "refused", JSON.stringify(knobs));
+		assert.equal(result.lockdown?.extra.skills, 1, JSON.stringify(knobs));
+		assert.ok(!fakeRpcMethods(fx.stateDir).includes("turn/start"), JSON.stringify(knobs));
+		assertClean(fx, result);
+	}
+});
+
 test("CX-0f: usage is counted once across a resume, with or without the previous totals", { timeout: 120_000 }, async (t) => {
 	const message = { kind: "message" as const, text: "step" };
 	const fx = fixture(t, { turns: [[message, message], [message, message], [message]] });
