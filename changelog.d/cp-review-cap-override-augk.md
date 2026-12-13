@@ -1,0 +1,1 @@
+- Past the 5-review cap, a pushed head with no pass and no valid final fix (a merge of main, a fix head the final fix refused) now raises its own head-scoped `final_fix` checkpoint in `cp_integrate`; approved on an operator quote (never a mandate), only that exact head merges on green CI and repo permission, and any later push needs a new approval.

@@ -30,7 +30,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type Static, Type } from "typebox";
 import { bindingFile } from "./approved-inputs.ts";
@@ -387,27 +387,124 @@ type Git = (args: readonly string[]) => Promise<{ status: number | null; stdout:
 /** The facts list of each cp_integrate call whose review gate a final fix admitted: merge issuance must revalidate it. */
 const admitted = new WeakSet<string[]>();
 
-/** cp_integrate's review gate at the cap: admit, promote or surface; `undefined` when no final fix applies. */
+/** cp_integrate's review gate at the cap: admit, promote or surface; `undefined` when no fix or override applies. */
 export async function finalFixGate(
 	home: string,
 	input: { job: FleetRecord; head: string; prUrl: string; facts: string[]; now: Date; send?: FixSender; reread: () => FleetRecord | undefined; git: Git },
 ): Promise<undefined | { admitted: true } | { next: "resolve" | "surface"; fact: string; reason: string; resolveError?: string; promoted?: FinalFixRecord }> {
 	const { job, head, prUrl, facts, now } = input;
 	const fix = resolveFinalFix(home, job, head, { now, prUrl });
-	if (fix.state === "none") return undefined;
 	if (fix.state === "accepted") {
 		const based = await fixBaseRefusal(home, fix, head, input.git, now);
-		if (based) return { next: "surface", fact: "final fix is not one commit on the capped head", reason: based };
+		if (based) return capOverrideGate(home, { job, head, prUrl, facts, fixReason: based }) ?? { next: "surface", fact: "final fix is not one commit on the capped head", reason: based };
 		facts.push(fix.reason);
 		admitted.add(facts);
 		return { admitted: true };
 	}
-	if (fix.state !== "approved") return { next: fix.state === "promoted" ? "resolve" : "surface", fact: `review: ${fix.state} final fix`, reason: fix.reason };
+	if (fix.state === "promoted") return { next: "resolve", fact: "review: promoted final fix", reason: fix.reason };
+	if (fix.state !== "approved") {
+		// At the capped head a live final fix stays the only exit; a void one leaves the head its own merge override.
+		const actionable = fix.state !== "none" && fix.state !== "invalid" && same(head, fix.capped.head_sha);
+		const override = actionable ? undefined : capOverrideGate(home, { job, head, prUrl, facts, ...(fix.state === "none" ? {} : { fixReason: fix.reason }) });
+		if (override || fix.state === "none") return override;
+		return { next: "surface", fact: `review: ${fix.state} final fix`, reason: fix.reason };
+	}
 	const promoted = await promoteFinalFix(home, { job, fix, ...(input.send ? { send: input.send } : {}), reread: input.reread, now });
 	if ("error" in promoted) return { next: "surface", fact: `final fix not promoted: ${promoted.error}`, resolveError: promoted.error, reason: `${fix.reason} The promote failed (${promoted.error}); the operator's call.` };
 	if (promoted.raced) return { next: "surface", fact: "final fix consumed void: promotion raced a direct send", reason: `${job.job_id}: the one final fix is void: ${promoted.raced}. Nothing was merged; the operator decides what follows.` };
 	const { record } = promoted;
 	return { next: "resolve", fact: `final fix promoted once (fix generation ${record.fix_generation})`, reason: `${fix.reason} Wait for its report; only that reported head may merge.`, promoted: record };
+}
+
+/** The overrides voided by a head move, journaled before their checkpoint files are removed. */
+export function capOverrideVoidFile(jobId: string): string {
+	return `${paths.runDir(jobId)}/cap-override-void.jsonl`;
+}
+
+/** A cap override is scoped to the full head sha; the 12-hex `final_fix` scope stays the promotion checkpoint's. */
+function overrideScope(head: string): string | undefined {
+	const full = head.trim().toLowerCase();
+	return /^[0-9a-f]{40}$/.test(full) ? full : undefined;
+}
+
+/**
+ * On every observed PR head (cp_integrate's reads and results, the pipeline's pushed-head read): every other head's
+ * override is void for good (journaled, then removed), so a return to an approved sha asks afresh. A non-sha head
+ * voids nothing; `null` (a server-side update moved the head to a sha not yet read) voids every override of the job.
+ */
+export function voidCapOverrides(home: string, jobId: string, head: string | null): void {
+	const scope = head === null ? null : overrideScope(head);
+	if (scope === undefined) return;
+	const store = new CheckpointStore(home, { kind: "final_fix" });
+	for (const other of store.list()) {
+		if (other.job_id !== jobId || !other.scope || overrideScope(other.scope) !== other.scope || other.scope === scope) continue;
+		const reason = `${scope ? `the head moved to ${scope}` : "a server-side update moved the head"} after ${other.scope} was asked`;
+		mkdirSync(join(home, paths.runDir(jobId)), { recursive: true });
+		appendFileSync(join(home, capOverrideVoidFile(jobId)), `${JSON.stringify({ voided_at: isoTimestamp(), reason, checkpoint: other })}\n`);
+		rmSync(store.file(jobId, { scope: other.scope }), { force: true });
+	}
+}
+
+/** The override scope when `head` can have one: the branch spent its reviews and the head is a full sha. */
+function overrideHead(home: string, jobId: string, head: string): string | undefined {
+	return existsSync(join(home, paths.reviewFile(jobId, REVIEW_MAX_ATTEMPTS))) ? overrideScope(head) : undefined;
+}
+
+/** Past the cap, the head's own full-sha `final_fix` checkpoint, apart from the capped head's 12-hex promotion one. */
+function capOverrideCheckpoint(home: string, jobId: string, head: string, raise?: { prUrl: string }): Checkpoint | undefined {
+	const scope = overrideHead(home, jobId, head);
+	if (!scope) return undefined;
+	const store = new CheckpointStore(home, { kind: "final_fix" });
+	if (!raise) {
+		const checkpoint = store.get(jobId, { scope });
+		return checkpoint?.scope === scope ? checkpoint : undefined;
+	}
+	return store.request({
+		jobId,
+		scope,
+		prUrl: raise.prUrl,
+		question:
+			`Merge ${jobId} (${raise.prUrl}) at head ${scope} without a review? All ${REVIEW_MAX_ATTEMPTS} reviews are spent, ` +
+			"no sixth runs, and this head has no pass and no valid final fix. Approving lets only this exact head merge, on green CI " +
+			"and GitHub's own permission; any later push voids it. Operator text only — a mandate cannot grant this.",
+		evidence: [`last review: ${paths.reviewFile(jobId, REVIEW_MAX_ATTEMPTS)}`],
+	});
+}
+
+function operatorApproved(checkpoint: Checkpoint, prUrl: string | undefined): boolean {
+	const quoted = checkpoint.basis !== undefined && "operator_quote" in checkpoint.basis && !(checkpoint.decided_by ?? "").startsWith("mandate:");
+	return checkpoint.decision === "approved" && quoted && samePr(checkpoint.pr_url, prUrl);
+}
+
+/** Teardown, the pipeline hold and merge issuance: this exact head past the cap was approved on an operator quote. */
+export function capOverrideApproved(home: string, job: FleetRecord, head: string, prUrl = prUrlOf(job)): boolean {
+	const checkpoint = capOverrideCheckpoint(home, job.job_id, head);
+	return checkpoint !== undefined && operatorApproved(checkpoint, prUrl);
+}
+
+/** The facts list of each cp_integrate call whose review gate a cap override admitted. */
+const overridden = new WeakSet<string[]>();
+
+/** cp_integrate past the cap: raise (idempotent) and read the head's override; `undefined` when not capped. */
+function capOverrideGate(
+	home: string,
+	input: { job: FleetRecord; head: string; prUrl: string; facts: string[]; fixReason?: string },
+): undefined | { admitted: true } | { next: "surface"; fact: string; reason: string } {
+	const { job, head, prUrl, facts } = input;
+	const checkpoint = capOverrideCheckpoint(home, job.job_id, head, { prUrl });
+	if (!checkpoint) return undefined;
+	const id = checkpointAwaitingId(job.job_id, "final_fix", checkpoint.scope);
+	const why = input.fixReason ? ` (${input.fixReason.replace(/ Nothing was merged\.$/, "")})` : "";
+	const at = `${job.job_id}: head ${checkpoint.scope} is past the review cap with no pass and no valid final fix${why}`;
+	if (checkpoint.decision === "pending") {
+		return { next: "surface", fact: `review: cap override awaits ${id}`, reason: `${at}; relay ${id} and answer it with cp_decide on an operator quote. No sixth review runs; nothing was merged.` };
+	}
+	if (!operatorApproved(checkpoint, prUrl)) {
+		return { next: "surface", fact: `review: cap override ${checkpoint.decision} by ${checkpoint.decided_by ?? "?"}`, reason: `${at}; ${id} was not approved on an operator quote for ${prUrl}. Nothing was merged.` };
+	}
+	facts.push(`review: operator-approved cap override at ${checkpoint.scope} (${checkpoint.decided_by}) — not a reviewer pass`);
+	overridden.add(facts);
+	return { admitted: true };
 }
 
 /** The approved fix is one commit whose only parent is the capped head; any other base is unreviewed and voids it. */
@@ -428,6 +525,12 @@ async function fixBaseRefusal(home: string, fix: { capped: DiffVerdict; record?:
 /** Merge issuance: a final fix bound to `head`, or one that admitted this call's review gate, must still be accepted. */
 export function finalFixMergeRefusal(home: string, input: { jobId: string; job: FleetRecord | undefined; head: string | undefined; prUrl: string; facts: string[] }): string | undefined {
 	const { jobId, job, head, prUrl, facts } = input;
+	// An override is its own operator answer for this exact head: a voided fix bound to it never vetoes it.
+	if (overridden.has(facts)) {
+		return job && head && capOverrideApproved(home, job, head, prUrl) ? undefined : `${jobId}: the cap override that admitted ${head?.slice(0, 12) ?? "this merge"} is no longer approved at merge issuance. Nothing was merged.`;
+	}
+	// Before the review gate: it still answers an overridable head (ask or admit) before any merge.
+	if (head && !admitted.has(facts) && overrideHead(home, jobId, head)) return undefined;
 	const record = readFinalFixRecord(home, jobId);
 	if (!job || !head || !record?.fix_head || !same(record.fix_head, head)) {
 		return admitted.has(facts) ? `${jobId}: the final fix that admitted ${head?.slice(0, 12) ?? "this merge"} cannot be revalidated at merge issuance (its fleet row, head or record is missing, unreadable or names another head). Nothing was merged.` : undefined;

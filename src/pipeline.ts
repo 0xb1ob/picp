@@ -87,7 +87,7 @@ import { UpdateHoldError } from "./update-hold.ts";
 import { waitingDriver, waitingLabel } from "./dispatch-queue.ts";
 import type { QuestionStore } from "./questions.ts";
 import { ReviewApprovalStore } from "./review-approval.ts";
-import { resolveFinalFix } from "./final-fix.ts";
+import { capOverrideApproved, resolveFinalFix, voidCapOverrides } from "./final-fix.ts";
 import { readReviewPassVerdict } from "./merge-ask.ts";
 import {
 	isEnabled as qualityEnabled,
@@ -1670,10 +1670,14 @@ export class PipelineRunner {
 		});
 		const last = prior.decisions.at(-1) as DiffVerdict | undefined;
 		const head = reviewer ? await reviewer.headSha(shipId) : undefined;
+		if (head) voidCapOverrides(this.#options.home, shipId, head); // the pushed head voids other heads' cap overrides
 		const matchingPass = head ? readReviewPassVerdict(this.#options.home, shipId, head) : undefined;
 		const fresh = last !== undefined && head !== undefined && last.head_sha === head && (!last.diff_stat.truncated || last.cause === "policy");
 		let verdict: DiffVerdict | undefined = matchingPass ?? (fresh && nextAction(last) !== "retry" ? last : undefined);
 		let outcome: DiffReviewOutcome | undefined;
+		// Past the cap, an operator override for this exact head outranks replaying its own fresh non-pass.
+		const capJob = matchingPass || !head || prior.decisions.length < REVIEW_MAX_ATTEMPTS ? undefined : this.#options.fleet.get(shipId);
+		if (head && capJob && capOverrideApproved(this.#options.home, capJob, head)) return { note: ` operator-approved cap override at ${head.slice(0, 12)} — not a reviewer pass.` };
 
 		if (!verdict) {
 			if (!reviewer) {

@@ -68,7 +68,7 @@ import { CI_READ_NEEDED, CI_UNREADABLE_LABEL, ciReadDenied } from "./ci-access.t
 import type { InfraRerunInput, InfraRerunOutcome } from "./ci-infra-rerun.ts";
 import type { FleetStore } from "./fleet.ts";
 import { branchHolder } from "./pr-bind.ts";
-import { finalFixGate, finalFixMergeRefusal } from "./final-fix.ts";
+import { finalFixGate, finalFixMergeRefusal, voidCapOverrides } from "./final-fix.ts";
 import { atomicWriteJson } from "./json-store.ts";
 import { IntegrationHolds } from "./integration-hold.ts";
 import { advanceHeld } from "./integrate-held.ts";
@@ -406,6 +406,7 @@ export class Integrator {
 			});
 		}
 
+		if (head) voidCapOverrides(this.#options.home, jobId, head); // any observed move voids other heads' cap overrides
 		const deliveryBlocked = this.#deliveryBlocked({ jobId, branch, facts, prUrl, ...(head ? { head } : {}) });
 		if (deliveryBlocked) return deliveryBlocked;
 
@@ -666,6 +667,7 @@ export class Integrator {
 					reason: `${jobId}: could not update ${prUrl} onto ${base} (${firstLine(updated)}). Nothing else was touched.`,
 				});
 			}
+			voidCapOverrides(this.#options.home, jobId, null); // the update moved the head: no cap override survives it
 			return this.#write({
 				jobId,
 				branch,
@@ -673,9 +675,8 @@ export class Integrator {
 				next: "advance",
 				facts: [...facts, `updated ${prUrl} onto ${base} (server-side rebase)`],
 				prUrl,
-				// Deliberately *not* carrying the old head forward: the update moved it,
-				// so CI and cp_review must pass again on the new commit. Reading the new
-				// head is the next call's first job.
+				// Deliberately *not* carrying the old head forward: the update moved it, so CI and cp_review must pass
+				// again on the new commit. Reading the new head is the next call's first job.
 				reason:
 					`${jobId}: GitHub requires ${prUrl} to be up to date with ${base}, so it was updated server-side. Its head ` +
 					"moved: CI and cp_review must pass on the new commit. Call cp_integrate again.",
@@ -1771,6 +1772,7 @@ export class Integrator {
 		bumpResolve?: boolean;
 		endState?: EndState;
 	}): IntegrateResult {
+		if (input.headSha) voidCapOverrides(this.#options.home, input.jobId, input.headSha); // re-read heads too
 		const prior = this.get(input.jobId);
 		const at = isoTimestamp(this.#now());
 		const facts = input.facts.slice(-20).map((fact) => fact.slice(0, 400));

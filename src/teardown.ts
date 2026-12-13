@@ -67,7 +67,7 @@ import { deleteCodexThread } from "./drivers/codex-teardown.ts";
 import { deleteCheckpoint } from "./checkpoint-ref.ts";
 import { resolveDefaultBase } from "./default-base.ts";
 import { isPidAlive, type FleetStore } from "./fleet.ts";
-import { resolveFinalFix } from "./final-fix.ts";
+import { capOverrideApproved, resolveFinalFix } from "./final-fix.ts";
 import { policyEscalationApproved } from "./review-policy-escalation.ts";
 import { readReviewPassVerdict } from "./merge-ask.ts";
 import { type JobClaims, type JobOwner, withJobClaim } from "./job-claims.ts";
@@ -630,7 +630,7 @@ export class Teardown {
 
 		const head = (await this.#git(worktree, ["rev-parse", "HEAD"])).stdout.trim();
 		const job = this.#options.fleet.get(branch); // jje.3: the one approved final-fix head clears the same hold
-		if (head && job && resolveFinalFix(home, job, head).state === "accepted") return undefined;
+		if (head && job && (resolveFinalFix(home, job, head).state === "accepted" || capOverrideApproved(home, job, head))) return undefined;
 		const latest = (head ? readReviewPassVerdict(home, branch, head) : undefined) ?? this.#latestReview(branch);
 		if (!latest) {
 			return {

@@ -102,7 +102,7 @@ implementer opens the PR (a worker can never hold `cp_review`); **you** run
 pass — a direct pass, or a persisted patch-id equivalence to one. Pure rebases
 are recorded reviewed-by-equivalence with no spend; a changed patch
 gets a delta review. Never re-review an unchanged head. Cap: 5 reviews per
-branch; a complete 5th with findings raises one `final_fix` checkpoint on the capped head — operator quote only (`cp_decide`), never a mandate; approved, `cp_integrate` promotes once and only the next reported fix head may merge (green CI, repo permission; a later push voids it).
+branch; a complete 5th with findings raises one `final_fix` checkpoint on the capped head — operator quote only (`cp_decide`), never a mandate; approved, `cp_integrate` promotes once and only the next reported fix head may merge (green CI, repo permission; a later push voids it). Any other capped head with no pass and no valid final fix (a merge of main, a fix the final fix refused) gets its own `final_fix` checkpoint scoped to that head: relay it, same operator-quote-only rule, and only that exact head may merge.
 
 A review is evidence, never authorization, and never a merge action. A pass means no blocking high/high finding — relay its medium/low reasons; they never hold a merge or open a job by themselves. CI remains authoritative for correctness; merge permission is the repository's.
 **Never merge red.**
