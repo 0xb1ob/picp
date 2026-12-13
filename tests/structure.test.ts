@@ -181,6 +181,8 @@ const R2_ALLOWED = [
 	"src/drivers/claude-worker.ts",
 	// C0 spike: its scratch HOME, TMPDIR and hook socket sit outside the worktree and the home.
 	"src/drivers/codex-spike.ts",
+	// The isolated image turn's scratch HOME, TMPDIR and empty cwd, removed before it returns.
+	"src/drivers/codex-image.ts",
 	// C1b: the Codex worker's kept scratch dir (the thread delete's HOME and TMPDIR); teardown removes it.
 	"src/drivers/codex-worker.ts",
 	// C1a: the guard chain moved out of claude-spike.ts keeps its default secret paths under the home.
