@@ -49,7 +49,8 @@ test("apple-v2-shell: a 260 px sidebar without the brand, 30 px rows, the badge 
 //   Given the served app on Jobs at 1440 px with no job in flight   When Fleet expands, then the fleet file breaks
 //   Then it reads "No jobs in flight", then after a re-expand "In-flight jobs unavailable"
 test("apple-v2-shell-fleet: Fleet's empty and unavailable notes; Jobs' Operator row has no subline without a count", { timeout: 120_000 }, async (t) => {
-	const d = await dashboard(t);
+	// No refresh window, whatever env the runner hands down: each fleet change is its own frame (hermetic-env.ts default).
+	const d = await dashboard(t, { env: { CP_VIEWER_REFRESH_WINDOW_MS: "0" } });
 	const tab = await openTab(t, d.port, "#jobs", new Map(), undefined, {}, true);
 	const fleet = await tab.find(".shell-sidebar button.shell-group");
 	assert.equal(tab.$(".shell-nav-operator small"), null, "no awaiting count on Jobs: no subline, never a bare \"Chat\"");
