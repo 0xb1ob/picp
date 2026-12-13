@@ -1,0 +1,1 @@
+- Codex lockdown admits codex 0.177.3's bundled system skill `create-statusline`; an unknown system or user skill still refuses the run.

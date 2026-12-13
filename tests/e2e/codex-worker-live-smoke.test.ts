@@ -15,7 +15,7 @@ import { whichAll } from "../../src/doctor.ts";
 import { codexLoginRefusal, defaultCodexHome } from "../../src/drivers/codex-cli.ts";
 import { resolveCodexContainment } from "../../src/drivers/codex-containment.ts";
 import { CODEX_IMPLEMENTER_PROFILE, CODEX_OFF_FEATURES, CODEX_PROFILE, type CodexProfile, codexReleaseDir, codexRunRoots } from "../../src/drivers/codex-launch.ts";
-import { codexLockdownVerdict } from "../../src/drivers/codex-lockdown.ts";
+import { CODEX_BUILTIN_SKILLS, codexLockdownVerdict } from "../../src/drivers/codex-lockdown.ts";
 import {
 	CODEX_METHODS,
 	type ConfigReadResponse,
@@ -142,6 +142,8 @@ test("LS-1/LS-2: system skills and the method names exist on the installed codex
 		const skills = await rpc.request<{ data: Array<{ skills: Array<{ name: string; scope: string }> }> }>(CODEX_METHODS.skillsList, { cwds: [s.worktree] });
 		const system = skills.data.flatMap((entry) => entry.skills).filter((skill) => skill.scope === "system").map((skill) => skill.name).sort();
 		t.diagnostic(`system skills: ${JSON.stringify(system)}; others: ${skills.data.flatMap((e) => e.skills).length - system.length}`);
+		assert.ok(CODEX_BUILTIN_SKILLS.includes("create-statusline"));
+		assert.deepEqual(system.filter((name) => !CODEX_BUILTIN_SKILLS.includes(name)), []);
 	} finally {
 		rpc.closeInput();
 		await rpc.exited;

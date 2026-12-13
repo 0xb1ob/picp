@@ -14,8 +14,9 @@ import type {
 	ThreadStartResponse,
 } from "./codex-protocol.ts";
 
-/** The `system`-scope skills codex 0.170.0 loads under SURFACE_FLAGS, as the live smoke LS-2 listed them (X5). */
-export const CODEX_BUILTIN_SKILLS: readonly string[] = ["imagegen", "openai-docs", "review-agent", "skill-creator", "skill-installer"];
+/** The `system`-scope skills codex loads under SURFACE_FLAGS, as LS-2 lists them (X5): 0.170.0's, plus 0.177.3's
+ * `create-statusline`. */
+export const CODEX_BUILTIN_SKILLS: readonly string[] = ["create-statusline", "imagegen", "openai-docs", "review-agent", "skill-creator", "skill-installer"];
 
 export interface CodexSurface {
 	codexHome: { passed: string; reported: string };
