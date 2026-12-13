@@ -22,6 +22,7 @@ import { registerSessionHooks } from "./session-hooks.ts";
 import { createSessionPost, type SessionPost } from "./session-post.ts";
 import { createSessionState, type ExtensionDeps, piToolContext, type SessionState, type ToolContextOverride } from "./shared.ts";
 import { registerDispatchTools } from "./tools-dispatch.ts";
+import { registerImageTools } from "./tools-image.ts";
 import { registerIntegrateTools } from "./tools-integrate.ts";
 import { registerMandateTools } from "./tools-mandate.ts";
 import { registerProjectMemoryTools } from "./tools-project-memory.ts";
@@ -102,6 +103,7 @@ export function registerCommandPost(pi: ExtensionAPI, toolContext?: ToolContextO
 	registerDispatchTools(pi, deps);
 	registerIntegrateTools(pi, deps);
 	registerReviewTools(pi, deps);
+	registerImageTools(pi, deps);
 	registerSendStatusTools(pi, deps);
 	registerScheduleTools(pi, deps, () => s.parentLock !== undefined, (get) => { s.scheduleRunner = get; }, (result) => session.wakeEnvelope(result), (deliver) => {
 		if (wakeups.compactHold.offer(deliver) === "send") deliver();

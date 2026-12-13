@@ -29,7 +29,7 @@ export async function dispatchS29(t: TestContext, options: { files?: Record<stri
 		home: home.path, clone, ledger: scratch.ledger, provider, agent, parents: children as readonly ReturnType<typeof startPiChild>[],
 		ownPost(post: CommandPost) { posts.push(post); return post; },
 		async closeParents() { for (const child of children) await child.close(); },
-		async run(steps: ScriptStep[], env: NodeJS.ProcessEnv = {}, prompt = "Execute the supplied dispatch checks.", settleMs = 90_000) {
+		async run(steps: ScriptStep[], env: NodeJS.ProcessEnv = {}, prompt = "Execute the supplied dispatch checks.", settleMs = 90_000, sessionDir?: string) {
 			const name = `s29-parent-${serial++}`;
 			const model = provider.addScript(name, [...steps, { kind: "text", text: "observed" }]);
 			agent.writeModels(provider);
@@ -44,7 +44,7 @@ export async function dispatchS29(t: TestContext, options: { files?: Record<stri
 				}
 				atomicWriteJson(join(agent.path, "models.json"), config);
 			}
-			const child = startPiChild({ cwd: home.path, model, env: { ...agent.env, CP_HOME: home.path, ...env }, extensions: [COMMAND_POST_EXTENSION] });
+			const child = startPiChild({ cwd: home.path, model, env: { ...agent.env, CP_HOME: home.path, ...env }, extensions: [COMMAND_POST_EXTENSION], ...(sessionDir ? { sessionDir } : {}) });
 			children.push(child);
 			await child.prompt(prompt);
 			await child.waitForSettled(settleMs);

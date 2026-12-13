@@ -127,6 +127,8 @@ export const WORKER_FORBIDDEN_TOOLS: readonly string[] = Object.freeze([
 	 * `cp_dispatch`, for the same reason.
 	 */
 	"cp_ask",
+	/** Spends Codex plan usage on an isolated image turn and writes a job's run and artifact dirs. */
+	"cp_image",
 ]);
 
 /**
@@ -163,6 +165,8 @@ export const FLEET_MUTATING_TOOLS: readonly string[] = Object.freeze([
 	"cp_escalate",
 	/** cp-u3o4: creates a job and dispatches a Q&A worker — a spawn is a spawn. */
 	"cp_ask",
+	/** Spawns an isolated Codex app-server and writes the job's run state. */
+	"cp_image",
 ]);
 
 /**

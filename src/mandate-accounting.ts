@@ -217,9 +217,9 @@ export function escalationMandateId(item: Escalation): string | undefined {
 	return /^(md-[0-9a-f]{6})\b/.exec(item.question)?.[1];
 }
 
-const REVIEWER_RUN_DIR = /^(?:gate|review|quality)-[a-z0-9_-]+$/;
+const REVIEWER_RUN_DIR = /^(?:gate|review|quality|image)-[a-z0-9_-]+$/;
 
-/** Summed usage of every reviewer run (gate, diff review, quality panel) under `state/runs/<jobId>/`. */
+/** Summed usage of every side run (gate, diff review, quality panel, Codex image turn) under `state/runs/<jobId>/`. */
 export function reviewerUsage(home: string, jobId: string): { cost_usd: number; total_tokens: number; cache_read: number } | undefined {
 	const dir = join(home, paths.runDir(jobId));
 	if (!existsSync(dir)) return undefined;

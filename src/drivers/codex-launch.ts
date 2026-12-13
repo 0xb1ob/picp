@@ -24,6 +24,11 @@ export const SURFACE_FLAGS: readonly string[] = [
 /** C6: a reviewer also loses the CLI's shell (V3); the lockdown reads it back off. */
 export const CODEX_REVIEWER_OFF_FEATURES: readonly string[] = ["shell_tool"];
 export const REVIEWER_SURFACE_FLAGS: readonly string[] = [...SURFACE_FLAGS, ...CODEX_REVIEWER_OFF_FEATURES.flatMap((feature) => ["--disable", feature])];
+/** The isolated image turn (src/drivers/codex-image.ts) only: `image_generation` on, the shell off, the rest as SURFACE_FLAGS. */
+export const IMAGE_SURFACE_FLAGS: readonly string[] = [
+	...CODEX_OFF_FEATURES.flatMap((feature) => (feature === "image_generation" ? ["--enable", feature] : ["--disable", feature])),
+	"--disable", "shell_tool", "--enable", "skip_host_skill_discovery",
+];
 export const CODEX_PROFILE = "picp_planner";
 /** C7a: the write-capable profile; its worktree is written, its `.git` and existing excluded paths only read. */
 export const CODEX_IMPLEMENTER_PROFILE = "picp_implementer";
@@ -234,6 +239,11 @@ export function codexSpawnArgs(options: {
 		"-c", 'shell_environment_policy.exclude=["CODEX_*","OPENAI_*","INVOCATION_ID"]',
 		...(options.trust === undefined ? [] : ["-c", `hooks.state={${toml(options.trust.key)}={trusted_hash=${toml(options.trust.currentHash)}}}`]),
 	];
+}
+
+/** The image turn's app-server: IMAGE_SURFACE_FLAGS, web search and project docs off, the profile, no hook or tool. */
+export function codexImageArgs(profile: CodexProfile): string[] {
+	return ["app-server", "--strict-config", ...IMAGE_SURFACE_FLAGS, "-c", WEB_SEARCH_OFF, ...profile.config, "-c", "project_doc_max_bytes=0"];
 }
 
 /** An app-server that runs no turn (a thread delete, a listing): the surface flags and web search off, no hook. */
