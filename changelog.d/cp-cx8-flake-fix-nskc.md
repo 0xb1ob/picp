@@ -1,0 +1,1 @@
+- Tests: CX-8b and CX-8c no longer flake under load. Their helper `lockdownKilled` now writes `r1.txt` itself after the killed worker is gone, because picp's dead-hook kill can land before the fake Codex's fail-open `touch r1.txt`. Test-only; no product change. Migration: none. Rollback: revert.
