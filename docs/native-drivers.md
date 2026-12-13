@@ -1583,6 +1583,12 @@ runs on Codex when `codex_review` is on and a codex slot is free (`codex_max_con
 every other case it refuses by name and never runs the row's pi fallback (cp-qmry), as a Claude row's reviewer does; the
 delivery check is research-only.
 
+**Reviewer CLI per entry (cp-routing PR-3).** A reviewer the human picks (`cp_gate`/`cp_review` `operator_quote`)
+resolves its CLI as a worker pick does: a v2 proof's driver, then the `reviews` row's `drivers[M]` entry, then the row's
+own CLI (Auto). So a `drivers: { "openai/gpt-6.3-astra": "pi" }` entry runs a picked Astra reviewer on pi even with the
+Codex CLI unchecked, while the row's default keeps its own CLI. A native CLI reached this way still needs its review
+switch (`claude_review`, `codex_review`); the review never borrows the subject job's pick (claim `review-<job>`).
+
 **Surface.** A reviewer's app-servers (trust probe and turn) get `SURFACE_FLAGS` plus `--disable shell_tool`, and the
 lockdown requires `shell_tool` to read back off. The thread declares four dynamic tools, served in the worker process:
 `report_verdict` (pi's handler through the SDK-free `src/drivers/native-verdict.ts`: lenient check, clamp,

@@ -965,6 +965,7 @@ export function reviewerRoutingEvent(
 		...(decision.requested_driver ? { requested_driver: decision.requested_driver } : {}),
 		...(decision.driver ? { driver: decision.driver } : {}),
 		...(decision.driver_reason ? { driver_reason: decision.driver_reason } : {}),
+		...(decision.chosen_as ? { chosen_as: decision.chosen_as } : {}), ...(decision.chosen_reason ? { chosen_reason: decision.chosen_reason } : {}),
 		// The axes routing was actually given: absent means unknown, which is what
 		// `provenance` says. A default is never recorded as a measurement.
 		...(inputs.scope ? { scope: inputs.scope } : {}),

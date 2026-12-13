@@ -538,7 +538,7 @@ function escapeCell(value: string): string {
  */
 export function formatProjects(
 	projects: readonly Project[],
-	options: { cloneExists?: (project: Project) => boolean; pathOf?: (project: Project) => string } = {},
+	options: { cloneExists?: (project: Project) => boolean; pathOf?: (project: Project) => string; outranks?: (project: Project) => string | undefined } = {},
 ): string {
 	if (projects.length === 0) {
 		return "no projects registered. Register one with cp_project add (name, clone_url, delivery) before dispatching.";
@@ -549,7 +549,7 @@ export function formatProjects(
 		lines.push(
 			`  ${project.name}${project.archived ? " [archived]" : ""}  delivery:${project.delivery}${project.merge_policy === "human_handoff" ? " merge:human_handoff" : ""}  ${options.pathOf?.(project) ?? paths.projectDir(project.name)}${clone ? ` (${clone})` : ""}`,
 			`    ${project.clone_url}${project.base_branch ? `  base=${project.base_branch}` : ""}`,
-			...(project.reviewer_model ? [`    reviewer model: ${project.reviewer_model}`] : []),
+			...(project.reviewer_model ? [`    reviewer model: ${project.reviewer_model}${options.outranks?.(project) ? ` (overrides the reviews rule's ${options.outranks(project)})` : ""}`] : []),
 			...(project.forge ? [`    forge: ${formatForge(project.forge)}`] : []),
 			...(project.after_merge_deploy ? [`    after-merge deploy: ${formatAfterMergeDeploy(project.after_merge_deploy)}`] : []),
 		);

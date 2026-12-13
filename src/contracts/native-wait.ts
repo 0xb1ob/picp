@@ -6,6 +6,7 @@
 import { type Static, Type } from "typebox";
 import { IsoTimestampSchema, JobIdSchema, validate, type ValidationResult } from "./core.ts";
 import { QualityConfigSchema } from "./reviews.ts";
+import { OperatorModelPickReferenceSchema } from "./operator-model-pick.ts";
 
 /** At most this many waiting entries; a full file refuses the enqueue by name (the occupied refusal stands). */
 export const NATIVE_WAIT_MAX = 32;
@@ -20,6 +21,8 @@ export const NativeWaitRequestSchema = Type.Object(
 		deliver_revise: Type.Optional(Type.Boolean()),
 		directive: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
 		recovery_attempt_id: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+		/** Routing PR-3: a review's human pick, re-verified and claimed when the replay routes. */
+		operator_quote: Type.Optional(OperatorModelPickReferenceSchema),
 		quality: Type.Optional(QualityConfigSchema),
 		native_recovery: Type.Optional(Type.Boolean()),
 		implementer_model: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Null()])),

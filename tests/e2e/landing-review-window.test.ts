@@ -11,6 +11,7 @@ import { acceptanceDigest, cappedVerdict, finalFixFile, readFinalFixRecord, reco
 import { IntegrationHolds } from "../../src/integration-hold.ts";
 import { addTaskAddendum } from "../../src/task-addenda.ts";
 import { routeNamed, COMMAND_POST_EXTENSION, startPiChild, git, readRunEvents, REPO_ROOT, waitFor } from "../harness/index.ts";
+import { seedOperatorPick } from "../harness/operator-pick.ts";
 import { writeWindowPass } from "../harness/review-window.ts";
 import { SKIP, json, run, startStack, mergedCalls } from "./landing-helpers.ts";
 
@@ -35,10 +36,10 @@ test("landing S15 retry: real parent delivery confirms, retries withheld verdict
 	const releaseParent = join(s.home, "release-retry-parent");
 	const parent = s.provider.addScript("s15-retry-parent", [
 		{ kind: "tool_calls", calls: [
-			...jobs.slice(0, 3).map((live, n) => ({ name: "cp_review", args: { job_id: live.jobId, model: models[n] } })),
+			...jobs.slice(0, 3).map((live, n) => ({ name: "cp_review", args: { job_id: live.jobId, model: models[n], operator_quote: seedOperatorPick(s.home, models[n]!, { jobId: live.jobId }) } })),
 			{ name: "bash", args: { command: `while [ ! -f '${releaseParent}' ]; do sleep 0.1; done` } },
 		] },
-		{ kind: "tool_calls", calls: [{ name: "cp_review", args: { job_id: jobs[3]!.jobId, model: models[3] } }] },
+		{ kind: "tool_calls", calls: [{ name: "cp_review", args: { job_id: jobs[3]!.jobId, model: models[3], operator_quote: seedOperatorPick(s.home, models[3]!, { jobId: jobs[3]!.jobId }) } }] },
 		{ kind: "text", text: "Review deliveries observed." },
 	], { onExhausted: "repeat" });
 	s.agentDir.writeModels(s.provider);
@@ -122,7 +123,7 @@ test("landing S15 order: a real verdict wakes the parent before its deadline con
 	s.agentDir.writeModels(s.provider);
 	routeNamed(s.home, [reviewer], { seed: "template" });
 	await s.parent("Review the S15 ordering branch.", [
-		{ kind: "tool_calls", calls: [{ name: "cp_review", args: { job_id: live.jobId, model: reviewer } }] },
+		{ kind: "tool_calls", calls: [{ name: "cp_review", args: { job_id: live.jobId, model: reviewer, operator_quote: seedOperatorPick(s.home, reviewer, { jobId: live.jobId }) } }] },
 		{ kind: "text", text: "Review started." },
 	], async () => {
 		await waitFor(() => readRunEvents(s.home, live.jobId).some((event) => event.type === "verdict_wakeup_delivered"), Boolean, { timeoutMs: 30_000, what: "real verdict reaches parent context" });

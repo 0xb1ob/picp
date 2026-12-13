@@ -117,7 +117,7 @@ import type { Ledger } from "./ledger.ts";
 import { readEventLog } from "./run-artifacts.ts";
 import { lastFiledEnvelopeFile } from "./supersede.ts";
 import type { Teardown, TeardownResult } from "./teardown.ts";
-import { implementerPick, implementerPin, requireHumanChoices, requireStartModelsRouted, requireStoredModelsRouted, type StoredModelsInput } from "./pipeline-model-check.ts";
+import { implementerPick, implementerPin, requireHumanChoices, requirePanelChoices, requireStartModelsRouted, requireStoredModelsRouted, type StoredModelsInput } from "./pipeline-model-check.ts";
 
 
 function decisionReviseAt(home: string, researchId: string): string | undefined {
@@ -729,7 +729,7 @@ export interface StartRequest {
 	/** Operator-named implementer model (explicit routing override); `model` stays the planner's. */
 	implementerModel?: string;
 	/** PR-2: the human's picks for `model` and `implementerModel`; `modelFrom` marks the parent's tool as their source. */
-	operatorQuote?: OperatorModelPickReference; implementerOperatorQuote?: OperatorModelPickReference; modelFrom?: "parent";
+	operatorQuote?: OperatorModelPickReference; implementerOperatorQuote?: OperatorModelPickReference; modelFrom?: "parent"; reviewOperatorQuote?: OperatorModelPickReference;
 }
 
 export interface AdvanceOptions {
@@ -878,6 +878,7 @@ export class PipelineRunner {
 		const title = request.title.trim();
 		if (title.length === 0) throw new PipelineError("a pipeline needs a title");
 		requireStartModelsRouted(this.#options.home, { model: request.model, implementer_model: request.implementerModel, "quality.model": request.quality?.model, "review.model": request.review?.model });
+		requirePanelChoices(this.#options.home, request.project, { quality: request.quality?.model, review: request.review?.model }, request.reviewOperatorQuote);
 		const impact = taskImpactFrom({ text: [title, request.task].join("\n"), ...(request.scope ? { scope: request.scope } : {}), ...(request.risk ? { risk: request.risk } : {}) });
 		const plannerPick = { ...(request.modelFrom ? { modelFrom: request.modelFrom } : {}), ...(request.operatorQuote ? { operatorQuote: request.operatorQuote } : {}) };
 		requireHumanChoices(this.#options.dispatcher(), { project: request.project, impact }, { planner: [request.model, plannerPick],
@@ -924,7 +925,7 @@ export class PipelineRunner {
 			updated_at: at,
 			...(request.wallClockSeconds !== undefined ? { wall_clock_seconds: request.wallClockSeconds } : {}),
 			...implementerPin({ implementer_model: request.implementerModel, implementer_operator_quote: request.implementerOperatorQuote, implementer_model_from: request.modelFrom }),
-			...(request.operatorQuote ? { operator_quote: request.operatorQuote } : {}),
+			...(request.operatorQuote ? { operator_quote: request.operatorQuote } : {}), ...(request.reviewOperatorQuote ? { review_operator_quote: request.reviewOperatorQuote } : {}),
 			...(request.quality ? { quality: request.quality } : {}),
 			...(request.review ? { review: request.review } : {}),
 			...(request.reasons && request.reasons.length > 0 ? { reasons: request.reasons.slice(0, 10) } : {}),
@@ -1342,7 +1343,7 @@ export class PipelineRunner {
 			...(old.wall_clock_seconds !== undefined ? { wall_clock_seconds: old.wall_clock_seconds } : {}),
 			...implementerPin(old),
 			...(old.quality ? { quality: old.quality } : {}),
-			...(old.review ? { review: old.review } : {}),
+			...(old.review ? { review: old.review } : {}), ...(old.review_operator_quote ? { review_operator_quote: old.review_operator_quote } : {}),
 			...(old.task_impact ? { task_impact: old.task_impact } : {}),
 			reasons: [...(old.reasons ?? []), `re-anchored from ${researchId} (superseded)`].slice(0, 10),
 		});
@@ -1724,7 +1725,7 @@ export class PipelineRunner {
 			const started = await reviewer.start({
 				jobId: shipId,
 				directive: `call cp_pipeline advance ${record.research_id}`,
-				...(record.review.model ? { model: record.review.model } : {}),
+				...(record.review.model ? { model: record.review.model, ...(record.review_operator_quote ? { operatorQuote: record.review_operator_quote } : {}) } : {}),
 			});
 			if (isDiffReviewWait(started)) {
 				return { held: this.#waitOn(record, "implementing", started) };

@@ -3,6 +3,7 @@
 import { Value } from "typebox/value";
 import { ReviewerModelSchema, RISKS, type Role, ROLES, type RoutingConfig, SCOPES } from "./contracts.ts";
 import { boundedList, pickModel, type RouteRequest, rowDefault, RoutingError } from "./routing.ts";
+import { quoteNamesModel } from "./operator-model-pick.ts";
 
 /** Every rubric row's `model` and `fallbacks`, in file order, de-duplicated. */
 export function routedModels(config: RoutingConfig): string[] {
@@ -48,9 +49,29 @@ export function humanChoiceMessage(model: string, where: string, fallback: strin
 		`cp_parent model_pick, then pass operator_quote — or omit model to use ${fallback}.`;
 }
 
-/** A reviewer preference's write-time check; a malformed value passes through to its store's own schema refusal. */
-export function requireRoutedPreference(config: () => RoutingConfig, model: string, where: string): void {
-	if (Value.Check(ReviewerModelSchema, model.trim())) requireRouted(config(), model.trim(), where);
+/**
+ * A reviewer preference's write-time check; a malformed value passes through to its store's own schema refusal.
+ * Routing PR-3: `said` reads the verified operator quote, only when the model is no gate-reviewer rule's default.
+ */
+export function requireRoutedPreference(config: () => RoutingConfig, model: string, where: string, said?: () => string | undefined, project?: string): void {
+	const trimmed = model.trim();
+	if (!Value.Check(ReviewerModelSchema, trimmed)) return;
+	const loaded = config();
+	requireRouted(loaded, trimmed, where);
+	if (said) requireReviewerChoice(loaded, trimmed, where, () => quoteNamesModel(said() ?? "", trimmed), "their verbatim sentence naming the model as operator_quote", project);
+}
+
+/** Routing PR-3: a stored or panel reviewer model no gate-reviewer rule (for `project`) has as its default needs `named`. */
+export function requireReviewerChoice(config: RoutingConfig, model: string, where: string, named: () => boolean, remedy: string, project?: string): void {
+	if (reviewsOverride(config, model, project) === undefined || named()) return;
+	throw new RoutingError(`model_not_human_requested: ${model} is no gate-reviewer rule's default, so ${where} takes it only when the human ` +
+		`requests it: pass ${remedy} — or omit it to let routing decide.`, { refusal: "model_not_human_requested" });
+}
+
+/** The gate-reviewer rule default (for `project`) a stored reviewer `model` outranks; undefined when it is one. */
+export function reviewsOverride(config: RoutingConfig, model: string, project?: string): string | undefined {
+	const rows = config.rubric.filter((row) => row.role === "gate-reviewer" && (project === undefined || (row.project ?? project) === project));
+	return rows.length === 0 || rows.some((row) => row.model === model) ? undefined : rows[0]!.model;
 }
 
 /** Roles with a scope/risk cell (`S/low`, …) no project-free rubric row matches: such a job is refused `unrouted`. */

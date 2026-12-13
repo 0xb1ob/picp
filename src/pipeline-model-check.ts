@@ -6,8 +6,8 @@ import type { FleetStore } from "./fleet.ts";
 import type { MandateStore } from "./mandate.ts";
 import { ProjectRegistry } from "./projects.ts";
 import { isEnabled, resolveQualityConfig } from "./quality.ts";
-import { replayJobPick } from "./operator-model-pick.ts";
-import { requireRouted } from "./routed-models.ts";
+import { quoteNamesModel, replayJobPick, verifyOperatorPick } from "./operator-model-pick.ts";
+import { requireReviewerChoice, requireRouted } from "./routed-models.ts";
 import { loadRoutingConfig } from "./routing.ts";
 import { selectReviewerModel } from "./reviewer-model.ts";
 import { nativeRunOf } from "./schedule-native.ts";
@@ -69,6 +69,20 @@ export function requireStartModelsRouted(home: string, models: Record<string, st
 	if (present.length === 0) return;
 	const config = loadRoutingConfig(home);
 	for (const [where, model] of present) requireRouted(config, model, `cp_pipeline start ${where}`);
+}
+
+/**
+ * Routing PR-3 at `cp_pipeline start`: a panel model no gate-reviewer rule has as its default needs `review_operator_quote`,
+ * verified for `review.model` (else `quality.model`) and naming any other; the diff review claims it.
+ */
+export function requirePanelChoices(home: string, project: string, models: { quality?: string | undefined; review?: string | undefined }, quote?: OperatorModelPickReference): void {
+	if (!quote && !models.quality && !models.review) return;
+	const config = loadRoutingConfig(home), picked = models.review ?? models.quality;
+	if (quote) verifyOperatorPick(home, quote, { model: picked, jobId: "(new cp_pipeline job)", config, reviewer: true });
+	for (const [where, model] of [["quality.model", models.quality], ["review.model", models.review]] as const) {
+		if (model) requireReviewerChoice(config, model, `cp_pipeline start ${where}`, () => quote !== undefined && (model === picked || quoteNamesModel(quote.quote, model)),
+			"the human's cp_parent model_pick reference as review_operator_quote", project);
+	}
 }
 
 type PipelinePick = { modelFrom?: "parent"; operatorQuote?: OperatorModelPickReference };

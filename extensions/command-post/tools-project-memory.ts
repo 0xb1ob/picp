@@ -9,14 +9,15 @@ import { Type } from "typebox";
 import { formatMemoryStatus } from "../../src/memory.ts";
 import { formatCurationAudit, formatCurationPlan, formatMemoryReport, PROMOTABLE_TIERS, REJECT_CAUSES } from "../../src/curation.ts";
 import { type ForgeConfig, resolveForgeRepository } from "../../src/forge-url.ts";
-import type { MergePolicy } from "../../src/contracts.ts";
+import type { MergePolicy, Project } from "../../src/contracts.ts";
 import { detectMergePolicy, ghMergeFlowProbe, type MergeFlowProbe } from "../../src/merge-policy-detect.ts";
 import { formatAfterMergeDeploy, formatEnsured, formatForge, formatProjects } from "../../src/projects.ts";
 import { type CommandRunner, execRunner, whichAll } from "../../src/doctor.ts";
 import { formatReadiness, piReadiness } from "../../src/project-readiness.ts";
 import { probePiSync } from "../../src/pi-compat-probe.ts";
 import { PACKAGE_ROOT } from "../../src/home.ts";
-import { requireRoutedPreference } from "../../src/routed-models.ts";
+import { requireRoutedPreference, reviewsOverride } from "../../src/routed-models.ts";
+import { requireOperatorQuote } from "../../src/decide.ts";
 import { loadRoutingConfig } from "../../src/routing.ts";
 import { type ExtensionDeps, toolContextOf } from "./shared.ts";
 
@@ -83,7 +84,8 @@ export function registerProjectMemoryTools(
 					{ description: "add/forge: which forge hosts the remote; null clears. github.com and gitlab.com need none; a self-managed GitLab needs kind gitlab and web_base_url." },
 				),
 			),
-			reviewer_model: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: "reviewer_model: reviewer model for plan gates and diff reviews, named in data/routing.json; null clears. Eligible mandate preference takes precedence; unusable models refuse." })),
+			reviewer_model: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: "reviewer_model: reviewer model for plan gates and diff reviews, named in data/routing.json; null clears. Eligible mandate preference takes precedence; unusable models refuse; one no gate-reviewer rule has as its default needs operator_quote." })),
+			operator_quote: Type.Optional(Type.String({ description: "reviewer_model: the operator's verbatim sentence naming a model that is no gate-reviewer rule's default" })),
 			policy: Type.Optional(StringEnum(["repo", "human_handoff"], { description: "merge_policy, or add's policy (wins over detection): human_handoff (a reviewed, green PR is handed to a human on GitHub and never merged by the command post) or repo (cp_integrate merges when the repository permits). add without it detects: a solo GitHub repo gets repo, anything else human_handoff" })),
 			clone_url: Type.Optional(Type.String({ description: "git remote to clone/fetch from; required for add" })),
 			delivery: Type.Optional(
@@ -97,13 +99,17 @@ export function registerProjectMemoryTools(
 			tc.setLive();
 			const post = commandPost(tc.registry);
 			const registry = post.registry;
+			// The addendum: a stored reviewer_model off the reviews rule says so; no routing.json, no rule to override.
+			const outranks = (project: Project) => { try {
+				return project.reviewer_model ? reviewsOverride(loadRoutingConfig(post.home), project.reviewer_model, project.name) : undefined;
+			} catch { return undefined; } };
 			if (params.action === "list") {
 				const projects = registry.list();
 				return {
 					content: [
 						{
 							type: "text",
-							text: formatProjects(projects, { cloneExists: (project) => existsSync(registry.pathOf(project.name)), pathOf: (project) => registry.pathOf(project.name) }),
+							text: formatProjects(projects, { cloneExists: (project) => existsSync(registry.pathOf(project.name)), pathOf: (project) => registry.pathOf(project.name), outranks }),
 						},
 					],
 					details: { projects } as unknown as Record<string, unknown>,
@@ -116,7 +122,7 @@ export function registerProjectMemoryTools(
 					content: [
 						{
 							type: "text",
-							text: formatProjects([project], { cloneExists: () => existsSync(registry.pathOf(project.name)), pathOf: () => registry.pathOf(project.name) }),
+							text: formatProjects([project], { cloneExists: () => existsSync(registry.pathOf(project.name)), pathOf: () => registry.pathOf(project.name), outranks }),
 						},
 					],
 					details: { project } as unknown as Record<string, unknown>,
@@ -142,7 +148,9 @@ export function registerProjectMemoryTools(
 			}
 			if (params.action === "reviewer_model") {
 				if (params.reviewer_model === undefined) throw new Error("cp_project reviewer_model needs reviewer_model (provider/model or null)");
-				if (params.reviewer_model !== null) requireRoutedPreference(() => loadRoutingConfig(post.home), params.reviewer_model, "cp_project reviewer_model");
+				// Routing PR-3: the quote is read only for a model no gate-reviewer rule here has as its default.
+				if (params.reviewer_model !== null) requireRoutedPreference(() => loadRoutingConfig(post.home), params.reviewer_model, "cp_project reviewer_model", () => params.operator_quote === undefined
+					? undefined : requireOperatorQuote(params.operator_quote, { operatorTexts: tc.operatorTexts() }).stored.operator_quote, params.name);
 				const project = await registry.setReviewerModel(params.name, params.reviewer_model);
 				return { content: [{ type: "text", text: `${project.name} reviewer model: ${project.reviewer_model ?? "unset"}` }], details: { project } as unknown as Record<string, unknown> };
 			}

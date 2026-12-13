@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { LAYOUT } from "../../src/contracts.ts";
 import type { ControlPorts } from "../../src/dashboard-control.ts";
+import { ProjectRegistry } from "../../src/projects.ts";
 import { settingsPorts } from "../../src/settings-control.ts";
 import { settingsAuditFile } from "../../src/settings-write.ts";
 import { readControlRecord } from "../../src/viewer/control-files.ts";
@@ -742,4 +743,19 @@ test("Worker CLIs: checking pi, and restore, re-check pi on a home migrated to p
 	assert.deepEqual([restored.status, restored.body.state], [200, "applied"], JSON.stringify(restored.body).slice(0, 400));
 	assert.deepEqual(h.json(`${LAYOUT.data}/native.json`), { max_concurrent: 2 }, "a restore re-checks pi and unchecks the Claude CLI");
 	assert.ok((h.json(LAYOUT.routingFile).rubric as Json[]).every((row) => !("driver" in row)), "every rule back to Auto");
+});
+
+// Scenario (Routing PR-3 addendum 1): a stored reviewer model off the Reviews rule is visible in Settings
+//   Given the shipped Reviews rule and projects demo (reviewer_model on the rule's fallback) and plain (none)
+//   Then /api/settings lists demo's override against the rule's default, and Model routing shows it; plain is absent
+test("Model routing: a project reviewer_model that outranks the Reviews rule is listed", { timeout: 120_000 }, async (t) => {
+	const h = await home(t);
+	const registry = new ProjectRegistry({ home: h.root });
+	for (const name of ["demo", "plain"]) await registry.register({ name, clone_url: `https://github.com/o/${name}.git` });
+	await registry.setReviewerModel("demo", "openai/gpt-6.1-sol");
+	assert.deepEqual((await h.read()).reviewer_overrides, [{ scope: "project", id: "demo", model: "openai/gpt-6.1-sol", outranks: "anthropic/claude-opus-5-5" }]);
+	const ui = await settingsTab(h);
+	const note = await ui.tab.find('section[aria-label="Model routing"] .settings-reviewer-overrides');
+	assert.match(note.textContent ?? "", /project demo: openai\/gpt-6\.1-sol instead of anthropic\/claude-opus-5-5/);
+	assert.doesNotMatch(note.textContent ?? "", /plain/);
 });

@@ -381,6 +381,7 @@ export function Settings({view, children}: {view: SettingsView; children?: Compo
     <WorkerClis field={fieldOf(data, "workers.clis")} value={enabled} saved={view_("workers.clis")} set={setClis} stranded={strandedNames} disabled={editing}/>
     {needNew.length > 0 && <p class="settings-warn settings-cli-block" role="alert">These rules need a new model, effort or CLI: {needNew.join(", ")}. Save stays off until each row is valid.</p>}
     <Rubric rows={rows} original={original} setRow={setRow} disabled={editing} models={models} choicesOf={rowChoices} cliOf={rowCli} errors={rowErrors}/>
+    {data.reviewer_overrides?.length ? <div class="settings-warn settings-reviewer-overrides" role="status"><p>These reviewer models outrank the Reviews rule (clear one with cp_project or cp_mandate reviewer_model null):</p><ul>{data.reviewer_overrides.map(o => <li key={`${o.scope}:${o.id}`}>{o.scope} {o.id}: {o.model} instead of {o.outranks}</li>)}</ul></div> : null}
    </>}
   </Section>
   <Section title="Parent and operator models" help="Empty means unset. A model or thinking change switches the running session at its next idle point. The Parent CLI and Operator CLI apply only when that session restarts; nothing restarts on its own." keys={PEOPLE_MODELS} drafts={drafts} setDrafts={setDrafts} view={view} restore={{keys: PEOPLE_MODELS}} restoreText="Unset the parent and operator models and thinking, and put the parent and operator back on pi (from their next start)?" disabled={disabled} invalid={invalid(PEOPLE_MODELS)}>

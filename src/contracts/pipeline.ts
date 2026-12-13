@@ -95,6 +95,8 @@ export const PipelineRecordSchema = Type.Object(
 		implementer_operator_quote: Type.Optional(OperatorModelPickReferenceSchema),
 		/** PR-2: `implementer_model` came from the parent's tool, so its dispatch runs the human-choice check. */
 		implementer_model_from: Type.Optional(Type.Literal("parent")),
+		/** Routing PR-3: the human's pick for a panel model (`review.model`, else `quality.model`); its diff review claims it. */
+		review_operator_quote: Type.Optional(OperatorModelPickReferenceSchema),
 		/** Per-job opt-in for the T22 quality pass. Absent means off. */
 		quality: Type.Optional(QualityConfigSchema),
 		/** Per-job opt-in for the post-implementation diff-review gate. Absent means off. */
