@@ -1,0 +1,1 @@
+- Test-only: the `apple-v2-shell-fleet` e2e case now signals a refresh after it corrupts `fleet.json`, so the Jobs page re-reads the fleet instead of sometimes keeping its cached overview under CPU load. No product change. Migration: none. Rollback: revert.

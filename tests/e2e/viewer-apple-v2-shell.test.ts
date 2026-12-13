@@ -58,6 +58,8 @@ test("apple-v2-shell-fleet: Fleet's empty and unavailable notes; Jobs' Operator 
 	tab.click(fleet);
 	assert.equal(await until(note, (text) => text !== null && text !== "Loading", "the empty fleet"), "No jobs in flight");
 	writeFileSync(join(d.stateDir, "fleet.json"), "{nope");
+	// The fake stream never signals the fleet.json change, so the page keeps its cached overview until refreshed.
+	tab.refresh();
 	tab.click(fleet);
 	await until(() => tab.$(".shell-fleet"), (list) => list === null, "Fleet collapsed");
 	tab.click(fleet);
