@@ -935,7 +935,9 @@ and drops the job and sheet state. The desktop header's right side is the contex
 **Fleet groups (cp-4qfg).** Below the CP parent row, the Chats Fleet (sidebar and phone drawer alike,
 `components/FleetGroups.tsx`) groups its workers under one header button per non-empty group, in this order: In
 progress, Automated review, Waiting for team, Stuck, Done. Each header shows its count and toggles `aria-expanded`; a
-collapsed group renders no rows. The collapsed set persists in localStorage `cp-sessions-fleet-collapsed` (a JSON
+collapsed group renders no rows. A header is the Apple v2 disclosure: a chevron (⌄ open, › collapsed, rotating only
+without `prefers-reduced-motion`), the smaller muted label and the count; on the desktop rail they sit in the rows'
+dot, title and elapsed columns. The collapsed set persists in localStorage `cp-sessions-fleet-collapsed` (a JSON
 array, Done alone when absent or invalid), and the group holding the open worker always renders open. The server
 (`src/viewer/fleet-groups.ts`) attaches `fleet_group: {group, reason}` to each `/api/sessions` worker and adds
 `done_workers`: the recent done rows (at most `RECENT_LIMIT`, 10), which link to the job page. It reads `fleet.json`,

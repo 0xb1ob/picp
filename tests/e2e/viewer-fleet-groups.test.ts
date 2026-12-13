@@ -270,6 +270,10 @@ test("FG-3: groups collapse, Done starts collapsed, the choice persists and the 
 	const rowsOf = (id: string) => tab.$$(`.session-sidebar .fleet-group-${id} .shell-fleet-row`);
 	await tab.find(".session-sidebar .fleet-group-done");
 	assert.deepEqual([head("done").getAttribute("aria-expanded"), rowsOf("done").length], ["false", 0], "Done collapsed on first load");
+	// cp-fleet-sidebar-vc7r: each header is the Apple v2 disclosure, a decorative chevron (CSS turns it on aria-expanded),
+	//   the label and the count; the retired `::before` triangle left no chevron element.
+	assert.deepEqual(tab.$$(".session-sidebar .fleet-group-head").map((h) => [...h.children].map((c) => `${c.className}:${c.getAttribute("aria-hidden")}`)),
+		Array(5).fill(["fleet-group-chevron:true", "fleet-group-name:null", "fleet-group-count:null"]), "chevron, label, count");
 	tab.click(head("done"));
 	await until(() => rowsOf("done").length, (n) => n === 2, "Done rows");
 	assert.deepEqual(rowsOf("done").map((a) => a.getAttribute("href")), ["#job/cp-merged-i9j0", "#job/cp-closed-k1l2"], "Done rows open the job page");
