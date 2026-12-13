@@ -48,6 +48,11 @@ test("routing pills retain recorded provenance once and show one explanation", (
  const partial = detail({routing_facts:{scope:null,risk:"low",provenance:{scope:null,risk:null},rule:null,reasons:[]}});
  assert.match(partial, /risk:low/);
  assert.doesNotMatch(partial, /scope:|inferred|defaulted/);
+ // cp-nxpu A8: one chosen-as pill per decision kind; only a failover names its reason.
+ const facts = {scope:"S",risk:"low",provenance:{scope:"explicit",risk:"defaulted"},rule:"implementer-default",reasons:[],model:"anthropic/claude-opus-5-5",driver:"claude"};
+ for (const [chosen_as, text] of [["default", "Default · anthropic/claude-opus-5-5 on claude"], ["human_request", "Human request · anthropic/claude-opus-5-5 on claude"], ["failover", "Failover · cli · anthropic/claude-opus-5-5 on claude"]] as const) {
+  assert.equal(parseHTML(detail({routing_facts:{...facts, chosen_as, chosen_reason:"cli"}})).document.querySelector(".job-routing-chosen")?.textContent, text);
+ }
 });
 
 test("C1b: an unknown USD cost never reads as $0.00, and a codex job names the Codex CLI", () => {

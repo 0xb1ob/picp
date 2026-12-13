@@ -56,7 +56,7 @@ export function routingFacts(state: ViewerState, job: Json): ViewerRoutingFacts 
  const facts = {scope:str(routing.scope) ?? null, risk:str(routing.risk) ?? null,
   provenance:{scope:str(provenance?.scope) ?? null, risk:str(provenance?.risk) ?? null},
   rule:str(routing.rule) ?? null, reasons:strings(routing.reasons)};
- const chosen = str(routing.chosen_as), extra = {model:str(routing.model), driver:str(routing.driver),
+ const chosen = str(routing.chosen_as), extra = {model:str(routing.model) ?? str(obj(job.worker)?.model), driver:str(routing.driver),
   chosen_as:(chosen && ["default", "failover", "human_request", "configured"].includes(chosen) ? chosen : undefined) as ViewerRoutingFacts["chosen_as"],
   chosen_reason:str(routing.chosen_reason)};
  Object.assign(facts, Object.fromEntries(Object.entries(extra).filter(([, value]) => value !== undefined)));

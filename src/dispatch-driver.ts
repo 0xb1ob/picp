@@ -122,7 +122,9 @@ export async function resolveDriverRoute(
 	const rowDriver = resolved?.cli === undefined || resolved.cli === "pi" ? undefined : resolved.cli;
 	// A model-only change never changes a pinned CLI: a model the pinned CLI cannot run refuses (J4 used to run pi).
 	if (fresh && !bound && !auto && rowDriver !== undefined && route.override && !nativeDriverSpec(rowDriver).isModel(route.override)) {
-		throw new NativeDriverError(`refused: ${ctx.jobId} asks for ${route.override}, which cannot run on the configured ${nativeDriverSpec(rowDriver).label} (rule ${rule!.id}); a model change never changes the CLI — pick a model that CLI runs, or omit model`, "model", rowDriver);
+		// cp-nxpu A5: the human's pick of an allowed model with no CLI of its own (Auto) names the setting that runs it.
+		const allowed = isVerifiedPick(route.pick, route.override) && rule?.fallbacks?.includes(route.override);
+		throw new NativeDriverError(`refused: ${ctx.jobId} asks for ${route.override}, which cannot run on the configured ${nativeDriverSpec(rowDriver).label} (rule ${rule!.id}); a model change never changes the CLI — ${allowed ? "set this model's CLI to pi in Settings → Model routing, " : ""}pick a model that CLI runs, or omit model`, allowed ? "switch" : "model", rowDriver);
 	}
 	// `explicit` is not `pi` here, and `locked` is a fleet `worker.driver` (a native name) or `pi`.
 	const wanted = (ctx.explicit ?? (locked !== undefined && locked !== "pi" ? locked : undefined) ?? (fresh ? rowDriver : undefined)) as NativeDriver | undefined;

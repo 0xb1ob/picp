@@ -86,7 +86,8 @@ test("P18-job-detail-ui: Job detail's hero, facts, tabs, timeline, asks, failure
 			{ ...merged("cp-merged"), worker: { model: "anthropic/claude-fixture" }, usage: { cost_usd: 1.25 }, skills: [{ name: "tdd-x", dir: "/s/tdd-x" }, { name: "lint-y", dir: "/s/lint-y" }], routing },
 			{ job_id: "cp-held", project: "demo", kind: "ship", phase: "held", dispatched_at: iso(60), worker: { model: "anthropic/claude-fixture" }, receipts: [{ kind: "pr", status: "open", url: "https://github.com/acme/widgets/pull/12" }] },
 			{ job_id: "cp-failed", project: "demo", kind: "ship", phase: "failed", dispatched_at: iso(60), usage: { cost_usd: 1.5 }, failure: { class: "wall_clock", message: "wall clock limit", at: iso(30) } },
-			{ job_id: "cp-plain", project: "demo", kind: "ship", phase: "held", dispatched_at: iso(60) },
+			{ job_id: "cp-plain", project: "demo", kind: "ship", phase: "held", dispatched_at: iso(60), worker: { model: "openai/gpt-6.3-astra" },
+				routing: { risk: "low", inferred: false, driver: "pi", chosen_as: "failover", chosen_reason: "availability" } },
 			{ job_id: "cp-nohead", project: "demo", kind: "ship", phase: "failed", dispatched_at: iso(60) },
 			{ job_id: "cp-partial", project: "demo", kind: "ship", phase: "held", dispatched_at: iso(60), routing: { risk: "low" } },
 			merged("cp-equiv"),
@@ -149,7 +150,10 @@ test("P18-job-detail-ui: Job detail's hero, facts, tabs, timeline, asks, failure
 	assert.equal(landed.$('.job-links a[href="/api/job/cp-merged/events"]')?.textContent, "Run log");
 	assert.ok(landed.$(".job-event-pending") === null, "a finished job has no speculative pending stage");
 	assert.doesNotMatch(landed.text(), /events\.jsonl|not yet/);
-	assert.equal(fact(await v.open("#job/cp-plain", false, ".job-facts"), "skills"), "none");
+	const plain = await v.open("#job/cp-plain", false, ".job-facts");
+	assert.equal(fact(plain, "skills"), "none");
+	// cp-nxpu A8: why the job runs on its model, beside the model and its CLI; legacy records above show no such pill.
+	assert.deepEqual(texts(plain.$$(".job-routing-chosen")), ["Failover · availability · openai/gpt-6.3-astra on pi"]);
 	assert.match((await v.open("#job/cp-nohead", false, ".job-facts")).text(), /Ask about this failure/, "a failed phase is enough without a headline");
 	const partial = await v.open("#job/cp-partial", false, ".job-facts");
 	assert.deepEqual(texts(partial.$$(".job-routing-pill")), ["risk:low"], "a partial record shows only what it holds");
