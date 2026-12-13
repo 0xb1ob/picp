@@ -7,6 +7,7 @@ import { readDrain } from "../../src/drain.ts";
 import { routeNamed, COMMAND_POST_EXTENSION, createAgentDir, MockProvider, startPiChild, waitFor } from "../harness/index.ts";
 import { JOB, seedHeldHome } from "../harness/held-home.ts";
 import { FleetStore } from "../../src/fleet.ts";
+import { seedOperatorPick } from "../harness/operator-pick.ts";
 
 for (const [timeout, name] of [
 	[false, "S26: real diff reviewer settles before drain completes"],
@@ -27,7 +28,7 @@ for (const [timeout, name] of [
 			{ kind: "tool_calls", calls: [{ name: "report_verdict", args: { job_id: JOB, verdict: "pass", flags: { destructive_scope: false, scope_growth: false, blocking_unknowns: false }, reasons: ["reviewed complete subject"] } }] },
 		]);
 		const model = provider.addScript("s26-review-parent", [
-			{ kind: "tool_calls", calls: [{ name: "cp_review", args: { job_id: JOB, model: reviewer } }] },
+			{ kind: "tool_calls", calls: [{ name: "cp_review", args: { job_id: JOB, model: reviewer, operator_quote: seedOperatorPick(s.home.path, reviewer, { jobId: JOB }) } }] },
 			{ kind: "text", text: "review started" },
 			{ kind: "text", text: "review wake received" },
 		]);

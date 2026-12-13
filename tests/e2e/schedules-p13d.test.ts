@@ -531,7 +531,7 @@ test("P13d legacy run authority through cp_dispatch: a draining legacy run asks 
 		{ kind: "tool_calls", calls: [dispatch("org-called", orgCalled.jobs[0]!.id)] },
 		// No `risk` arg: the helper always sends one, and this high must be classify-inferred.
 		{ kind: "tool_calls", calls: [{ id: "classified", name: "cp_dispatch", args: { job_id: classified.jobs[0]!.id, task: PROD_DB, model: worker, operator_quote: seedOperatorPick(h.home, worker), queue: false, when_ready: false } }] },
-		{ kind: "tool_calls", calls: [{ id: "gate", name: "cp_gate", args: { job_id: member!.id, model: worker } }] },
+		{ kind: "tool_calls", calls: [{ id: "gate", name: "cp_gate", args: { job_id: member!.id, model: worker, operator_quote: seedOperatorPick(h.home, worker, { jobId: member!.id }) } }] },
 	]);
 	const escalations = (jobId: string) => new EscalationStore({ home: h.home }).list({ jobId, kind: "risk_high_irreversible" });
 	const codes = (run: ScheduleRun) => runs.run(run.id)!.authority_log.map((r) => [r.use, r.job_id, r.code ?? r.decision]);

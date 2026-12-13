@@ -812,7 +812,7 @@ test("P15-projects: cp_project registers, clones, detects who merges, reads CI r
 	routeNamed(s.home, ["a/first", "b/second"], { seed: "template" });
 	const { ends } = await s.run([
 		{ prompt: "What is registered?", calls: [project("empty-list", { action: "list" }), project("empty-show", { action: "show", name: "ghost" })] },
-		{ prompt: "Set up the projects.", before: async () => {
+		{ prompt: "Set up the projects. Review web with a/first and then b/second please", before: async () => {
 			seen.emptyWrote = String(existsSync(registry.file));
 			await registry.register({ name: "gl", clone_url: "git@code.example.com:team/sub/app.git" });
 		}, calls: [
@@ -848,8 +848,8 @@ test("P15-projects: cp_project registers, clones, detects who merges, reads CI r
 			project("forge-missing", { action: "forge", name: "gl" }),
 			project("forge-clear", { action: "forge", name: "gl", forge: null }),
 			project("forge-cleared", { action: "show", name: "gl" }),
-			project("reviewer", { action: "reviewer_model", name: "web", reviewer_model: "a/first" }),
-			project("reviewer-trim", { action: "reviewer_model", name: "web", reviewer_model: " b/second " }),
+			project("reviewer", { action: "reviewer_model", name: "web", reviewer_model: "a/first", operator_quote: "Review web with a/first and then b/second please" }),
+			project("reviewer-trim", { action: "reviewer_model", name: "web", reviewer_model: " b/second ", operator_quote: "Review web with a/first and then b/second please" }),
 			project("reviewer-unrouted", { action: "reviewer_model", name: "web", reviewer_model: "a/unrouted" }),
 			...["invalid", "   ", "a/has space", `a/${"x".repeat(129)}`].map((value, index) => project(`bad-reviewer ${index}`, { action: "reviewer_model", name: "web", reviewer_model: value })),
 			project("reviewer-ghost", { action: "reviewer_model", name: "ghost", reviewer_model: null }),

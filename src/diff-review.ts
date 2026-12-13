@@ -41,7 +41,7 @@ import { incompleteSubjectReasons, isCompletePass } from "./review-subject.ts";
 import { assembleBrief, profileForRole, readBriefTemplate } from "./profiles.ts";
 import { ProjectRegistry } from "./projects.ts";
 import { type ModelProbe, type ReviewerRoute, reviewerRoutingEvent, reviewerRoutingInputs } from "./routing.ts";
-import { borrowedFrom, holdReviewerSlot, resolveReviewerRoute } from "./reviewer-route.ts";
+import { borrowedFrom, holdReviewerSlot, resolvePickedReviewerRoute, type ReviewerAsk } from "./reviewer-route.ts";
 import { nativeSpawn } from "./dispatch-driver.ts";
 import { RunRecorder } from "./run-artifacts.ts";
 import type { RunRegistry } from "./runs.ts";
@@ -349,7 +349,7 @@ export interface DiffReviewOptions {
 	mandates?: MandateStore; // present: new reviewer spend is refused under a paused or revoked covering mandate
 }
 
-export interface DiffReviewRequest {
+export interface DiffReviewRequest extends ReviewerAsk {
 	jobId: string;
 	/** Caller-named reviewer model (authorization; still subject to role deny). */
 	model?: string;
@@ -616,7 +616,7 @@ export class DiffReview {
 		const context = await materializeReviewContext(packet);
 		const profile = profileForRole(this.#options.profilesDir, "gate-reviewer");
 		const selection = selectReviewerModel({ model: request.model, record, registry: this.#options.registry, mandates: this.#options.mandates, now: now() });
-		const route = await this.#route(profile, jobId, record, selection?.model, selection?.thinking);
+		const route = await this.#route(profile, jobId, record, selection, request);
 		const model = route.decision.model;
 		const brief = assembleBrief({
 			profile,
@@ -935,9 +935,9 @@ export class DiffReview {
 	 * reviewer that ran on a fallback records it in `attempted`, and a retry
 	 * re-runs the same decision.
 	 */
-	async #route(profile: WorkerProfile, jobId: string, record: FleetRecord, override?: string, thinking?: ReviewerModelSelection["thinking"]): Promise<ReviewerRoute> {
+	async #route(profile: WorkerProfile, jobId: string, record: FleetRecord, selection: ReviewerModelSelection | undefined, ask: ReviewerAsk): Promise<ReviewerRoute> {
 		const inputs = reviewerRoutingInputs(record);
-		const decision = await resolveReviewerRoute(
+		const decision = await resolvePickedReviewerRoute(
 			{
 				profile,
 				jobId,
@@ -945,9 +945,8 @@ export class DiffReview {
 				kind: "research",
 				...(inputs.scope ? { scope: inputs.scope } : {}),
 				...(inputs.risk ? { risk: inputs.risk } : {}),
-				...(override ? { override } : {}),
-				...(thinking ? { thinking } : {}),
 			},
+			selection, ask,
 			this.#options.routing,
 			this.#options.probe,
 			this.#options.capacity,

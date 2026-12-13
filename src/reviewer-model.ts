@@ -1,5 +1,6 @@
 /** Reviewer preference selection only; permission and capability checks stay at their existing boundaries. */
-import { type FleetRecord, isoTimestamp, type ThinkingLevel } from "./contracts.ts";
+import { type FleetRecord, isoTimestamp, type Mandate, type Project, type RoutingConfig, type ThinkingLevel } from "./contracts.ts";
+import { reviewsOverride } from "./routed-models.ts";
 import { grantStanding } from "./mandate-permission.ts";
 import { scheduleScope } from "./mandate-accounting.ts";
 import type { MandateStore } from "./mandate.ts";
@@ -14,6 +15,19 @@ export interface ReviewerModelSelection {
 	/** Set for a native schedule run's member: the run whose frozen execution chose model and thinking. */
 	run_id?: string;
 	thinking?: ThinkingLevel;
+}
+
+/** A stored reviewer preference that outranks the reviews rule's default (Settings shows each). */
+export interface ReviewerOverride { scope: "project" | "mandate"; id: string; model: string; outranks: string }
+
+/** Every live project and mandate reviewer_model off the gate-reviewer default in some cell of its projects. */
+export function reviewerOverrides(config: RoutingConfig, projects: readonly Project[], mandates: readonly Mandate[]): ReviewerOverride[] {
+	return [
+		...projects.flatMap((p) => { const at = !p.archived && p.reviewer_model ? reviewsOverride(config, p.reviewer_model, [p.name]) : undefined;
+			return at ? [{ scope: "project" as const, id: p.name, model: p.reviewer_model!, outranks: at }] : []; }),
+		...mandates.flatMap((m) => { const at = m.reviewer_model && m.status !== "paused" && m.status !== "revoked" ? reviewsOverride(config, m.reviewer_model, m.projects) : undefined;
+			return at ? [{ scope: "mandate" as const, id: m.id, model: m.reviewer_model!, outranks: at }] : []; }),
+	];
 }
 
 export function selectReviewerModel(input: {

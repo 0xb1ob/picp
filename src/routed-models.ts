@@ -1,8 +1,9 @@
 /** The models data/routing.json names: an explicit model must be one of them, never a new one. */
 
 import { Value } from "typebox/value";
-import { ReviewerModelSchema, RISKS, type Role, ROLES, type RoutingConfig, SCOPES } from "./contracts.ts";
+import { ReviewerModelSchema, type Risk, RISKS, type Role, ROLES, type RoutingConfig, type Scope, SCOPES } from "./contracts.ts";
 import { boundedList, pickModel, type RouteRequest, rowDefault, RoutingError } from "./routing.ts";
+import { quoteNamesModel } from "./operator-model-pick.ts";
 
 /** Every rubric row's `model` and `fallbacks`, in file order, de-duplicated. */
 export function routedModels(config: RoutingConfig): string[] {
@@ -48,9 +49,40 @@ export function humanChoiceMessage(model: string, where: string, fallback: strin
 		`cp_parent model_pick, then pass operator_quote — or omit model to use ${fallback}.`;
 }
 
-/** A reviewer preference's write-time check; a malformed value passes through to its store's own schema refusal. */
-export function requireRoutedPreference(config: () => RoutingConfig, model: string, where: string): void {
-	if (Value.Check(ReviewerModelSchema, model.trim())) requireRouted(config(), model.trim(), where);
+/**
+ * A reviewer preference's write-time check; a malformed value passes through to its store's own schema refusal.
+ * Routing PR-3: `said` reads the verified operator quote, only when the model is off a reviews default of `projects`.
+ */
+export function requireRoutedPreference(config: () => RoutingConfig, model: string, where: string, said: () => string | undefined, projects: readonly string[]): void {
+	const trimmed = model.trim();
+	if (!Value.Check(ReviewerModelSchema, trimmed)) return;
+	const loaded = config();
+	requireRouted(loaded, trimmed, where);
+	requireReviewerChoice(loaded, trimmed, where, () => quoteNamesModel(said() ?? "", trimmed), "their verbatim sentence naming the model as operator_quote", projects);
+}
+
+/** Routing PR-3: a stored or panel reviewer model off the gate-reviewer default of any of its cells needs `named`. */
+export function requireReviewerChoice(config: RoutingConfig, model: string, where: string, named: () => boolean, remedy: string, projects: readonly string[], cells?: ReviewCell[]): void {
+	const outranks = reviewsOverride(config, model, projects, cells);
+	if (outranks === undefined || named()) return;
+	throw new RoutingError(`model_not_human_requested: ${model} is not the gate-reviewer default (${outranks}) everywhere it applies, so ` +
+		`${where} takes it only when the human requests it: pass ${remedy} — or omit it to let routing decide.`, { refusal: "model_not_human_requested" });
+}
+
+export interface ReviewCell { scope: Scope; risk: Risk }
+const ALL_CELLS: ReviewCell[] = SCOPES.flatMap((scope) => RISKS.map((risk) => ({ scope, risk })));
+
+/**
+ * The first gate-reviewer default (pickModel's first matching row) `model` differs from, per project × scope/risk
+ * cell; undefined when it is the default in every cell that has a row.
+ */
+export function reviewsOverride(config: RoutingConfig, model: string, projects: readonly string[], cells: ReviewCell[] = ALL_CELLS): string | undefined {
+	for (const project of projects) for (const { scope, risk } of cells) {
+		const row = config.rubric.find((each) => each.role === "gate-reviewer" && (each.project ?? project) === project &&
+			(!each.scope || each.scope.includes(scope)) && (each.risk ?? risk) === risk);
+		if (row && row.model !== model) return row.model;
+	}
+	return undefined;
 }
 
 /** Roles with a scope/risk cell (`S/low`, …) no project-free rubric row matches: such a job is refused `unrouted`. */

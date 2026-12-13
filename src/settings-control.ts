@@ -5,7 +5,11 @@
  * (src/settings-write.ts). The viewer only forwards; this runs in the operator's own session.
  */
 import { resolve } from "node:path";
-import { type Mode, ROLES, type RoutingDriver, SETTING_FIELDS, THINKING_LEVELS } from "./contracts.ts";
+import { type Mode, ROLES, type RoutingConfig, type RoutingDriver, SETTING_FIELDS, THINKING_LEVELS } from "./contracts.ts";
+import { MandateStore } from "./mandate.ts";
+import { ProjectRegistry } from "./projects.ts";
+import { type ReviewerOverride, reviewerOverrides } from "./reviewer-model.ts";
+import { loadRoutingConfig } from "./routing.ts";
 import type { ControlPorts } from "./dashboard-control.ts";
 import { NATIVE_EFFORTS, NATIVE_MODEL } from "./drivers/claude.ts";
 import { CODEX_EFFORTS, CODEX_MODEL, codexRowClass } from "./drivers/codex.ts";
@@ -36,7 +40,14 @@ export const DRIVER_CHOICES = Object.freeze({
 	],
 });
 
-type Checked = { ok: true; request: SettingsWriteRequest; expected_revision: string | null; dry_run: boolean; request_id: string; peer: string | null } | { ok: false; error: string };
+/** The stored reviewer preferences that outrank the reviews rule; none while routing.json is absent or unreadable. */
+function overridesOf(home: string): ReviewerOverride[] {
+	let config: RoutingConfig;
+	try { config = loadRoutingConfig(home); } catch { return []; }
+	return reviewerOverrides(config, new ProjectRegistry({ home }).list(), new MandateStore(home).listView());
+}
+
+type Checked ={ ok: true; request: SettingsWriteRequest; expected_revision: string | null; dry_run: boolean; request_id: string; peer: string | null } | { ok: false; error: string };
 
 /** The frame's args, strictly: anything else is a 400 before the transaction runs. An `actor` in args is ignored. */
 export function checkApplyArgs(args: Record<string, unknown>): Checked {
@@ -75,7 +86,7 @@ export function settingsPorts(input: { target: () => { home: string; mode: Mode 
 			get: () => {
 				const home = resolve(input.target().home);
 				try {
-					return { snapshot: readSettings(home, env()), catalog: SETTING_FIELDS, audit: readSettingsAudit(home), drivers: DRIVER_CHOICES };
+					return { snapshot: readSettings(home, env()), catalog: SETTING_FIELDS, audit: readSettingsAudit(home), drivers: DRIVER_CHOICES, reviewer_overrides: overridesOf(home) };
 				} catch (error) {
 					throw new Error(redact(error instanceof Error ? error.message : String(error), home));
 				}

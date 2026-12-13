@@ -11,6 +11,7 @@ import { FleetStore } from "../../src/fleet.ts";
 import { DurableWakeupOutbox } from "../../src/wakeup-outbox.ts";
 import { routeNamed, COMMAND_POST_EXTENSION, createAgentDir, MockProvider, readRunEvents, startPiChild, waitFor } from "../harness/index.ts";
 import { JOB, seedHeldHome, writeReviewPass } from "../harness/held-home.ts";
+import { seedOperatorPick } from "../harness/operator-pick.ts";
 
 const userMessages = (request: { body: unknown }) => JSON.stringify(
 	(request.body as { messages: Array<{ role: string }> }).messages.filter((message) => message.role === "user"));
@@ -50,7 +51,7 @@ test(name, { timeout: 300_000 }, async (t) => {
 	} }] }]);
 	const observe = { kind: "tool_calls" as const, calls: [{ name: "cp_project", args: capture }] };
 	const model = provider.addScript("s19-race-parent", mode === "late" ? [observe, { kind: "text", text: "CI observed." }] : [
-		{ kind: "tool_calls", calls: [{ name: "cp_review", args: { job_id: JOB, model: reviewer } }] },
+		{ kind: "tool_calls", calls: [{ name: "cp_review", args: { job_id: JOB, model: reviewer, operator_quote: seedOperatorPick(held.home.path, reviewer, { jobId: JOB }) } }] },
 		{ kind: "text", text: "Review started." }, observe, { kind: "text", text: "Wake observed." }, observe, { kind: "text", text: "Wake acknowledged." },
 	], { onExhausted: "repeat" });
 	const agent = createAgentDir({ provider });
@@ -170,12 +171,14 @@ test("wake S19: a native plan-gate verdict leaves the held merge gate and awaiti
 		job_id: foreign, verdict: "pass", flags: { destructive_scope: false, scope_growth: false, blocking_unknowns: false }, reasons: ["The research plan is complete"],
 	} }] }]);
 	const snapshots: Array<{ queries: number; bytes: string; context: string }> = [];
+	// Routing PR-3: a reviewer off the shipped Reviews rule runs on the human's pick.
+	const pick = seedOperatorPick(held.home.path, reviewer, { jobId: foreign });
 	const capture = (request: { body: unknown }) => snapshots.push({
 		queries: readFileSync(held.ghLog, "utf8").split("\n").filter((line) => line.includes("/actions/runs?head_sha=")).length,
 		bytes: readFileSync(held.store.file, "utf8"), context: userMessages(request),
 	});
 	const model = provider.addScript("s19-native-gate-parent", [
-		{ kind: "tool_calls", calls: [{ name: "cp_gate", args: (request: { body: unknown }) => { capture(request); return { job_id: foreign, model: reviewer }; } }] },
+		{ kind: "tool_calls", calls: [{ name: "cp_gate", args: (request: { body: unknown }) => { capture(request); return { job_id: foreign, model: reviewer, operator_quote: pick }; } }] },
 		{ kind: "text", text: "Gate started." },
 		{ kind: "tool_calls", calls: [{ name: "cp_project", args: (request: { body: unknown }) => { capture(request); return { action: "list" }; } }] },
 		{ kind: "text", text: "Foreign verdict observed." },
@@ -216,7 +219,7 @@ test("wake S19b (#651): a gate revise for a torn-down planner reaches the parent
 	const contexts: string[] = [];
 	const capture = (request: { body: unknown }) => { contexts.push(userMessages(request)); return { action: "list" }; };
 	const model = provider.addScript("s19b-gate-parent", [
-		{ kind: "tool_calls", calls: [{ name: "cp_gate", args: { job_id: foreign, model: reviewer } }] },
+		{ kind: "tool_calls", calls: [{ name: "cp_gate", args: { job_id: foreign, model: reviewer, operator_quote: seedOperatorPick(held.home.path, reviewer, { jobId: foreign }) } }] },
 		{ kind: "text", text: "Gate started." },
 		{ kind: "tool_calls", calls: [{ name: "cp_project", args: capture }] },
 		{ kind: "text", text: "Revise observed." },

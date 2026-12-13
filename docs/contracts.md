@@ -9477,7 +9477,8 @@ picked job's remedy is a new job id, since its re-dispatch replays the same pick
 CLI), including a legacy retry record that lost `operator_pick` beside a valid claim; a claimed mismatch is refused
 before P6, since no rubric row can fix it. A spent claim counts only
 when its proof and proof claim back it; anything else fails closed. Journals written before this keep their
-`prior_pick_attempt` field (`/watch` still renders it). Quality/review jobs take no quote and never inherit a pick; a
+`prior_pick_attempt` field (`/watch` still renders it). A reviewer never inherits the job's pick; it takes its own
+(below); a
 schedule policy never stores one, and a quote on a schedule run's `cp_dispatch` exempts only its own model after the
 run's pin is validated. A pipeline takes one per stage (below).
 
@@ -9499,6 +9500,25 @@ Where rubric rows apply to the schedule's project, a `cp_schedule add` `run_defa
 `overrides.model` that none of them has as its default are refused `model_not_human_requested` unless the verified `operator_quote` on that call names the
 model (`quoteNamesModel`); `run_now` reads its quote only then. Pins the human saves in the dashboard's schedule editor
 are unchanged.
+
+**Reviewers (cp-routing PR-3).** Plan gates and diff reviews resolve through the `gate-reviewer` rubric row (the
+shipped `reviews` row) like a worker job: with no explicit model, mandate or project `reviewer_model`, the row's
+default runs as `chosen_as: "default"` for every project, with no pick, and fails over through its allowed models. A
+`cp_gate`/`cp_review` `model` other than the matched row's default is refused `model_not_human_requested` unless
+`operator_quote` carries the human's `cp_parent model_pick` reference; the pick then runs as `human_request` on the CLI
+PR-1 resolves (v2 proof driver → `drivers[M]` → the row's CLI; a native reviewer CLI still needs its review switch).
+Claim scope is the job's reviewers: the first picked review claims `claims/review-<job>.json`, never the job's own
+`job-<job>.json`, and a later review of the same model (revise, next head, a native-wait replay, which stores
+`operator_quote` and `model_from`) replays it; another pick for that job's reviewers is `operator_pick_consumed`. `cp_project` and
+`cp_mandate` (`issue`, `reviewer_model`) store a `reviewer_model` that differs from the `gate-reviewer` default (first matching row)
+in any scope/risk cell of its project(s) only with an `operator_quote` — the human's verbatim sentence naming it (`quoteNamesModel`); stored values from before this keep
+working, and a stored one runs as `configured` with `chosen_reason` `mandate` or `project` (a schedule run's frozen
+model: `schedule pin`). `cp_project list`/`show` mark a stored value off the row as `(overrides the reviews rule's
+<default>)`, and Settings → Model routing lists every live project and mandate override (`reviewer_overrides` on
+`GET /api/settings`). `cp_pipeline start` refuses a `quality.model` or `review.model` off the default for the task's own
+scope/risk cell without `review_operator_quote`, verified for the first such model (the other must be named in it);
+it is stored on the record and passed to the diff review only when bound to `review.model`. `cp:routing_resolved` of a
+review carries `chosen_as` and `chosen_reason`.
 
 **Role deny (`deny_by_role`, cp-7re9).** An optional
 `deny_by_role: { planner?, implementer?, "gate-reviewer"? }` lists minimatch

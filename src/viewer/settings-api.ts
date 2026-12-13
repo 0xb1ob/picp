@@ -189,6 +189,7 @@ export async function handleSettingsStatus(req: IncomingMessage, options: Contro
 			audit: Array.isArray(result?.audit) ? result.audit : [],
 			model_apply: modelApplyTail(options.stateDir),
 			drivers: isObject(result?.drivers) ? (result.drivers as SettingsResponse["drivers"]) : null,
+			reviewer_overrides: Array.isArray(result?.reviewer_overrides) ? result.reviewer_overrides : [],
 		} satisfies SettingsResponse,
 	};
 }

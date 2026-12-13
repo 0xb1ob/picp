@@ -36,7 +36,9 @@ const stateDirOf = (home: string): string => join(resolve(home), layoutForHome("
 /** `<state>/operator/model-picks`: proofs at the top, `claims/` beside them. Owner-only. */
 export const modelPicksDir = (home: string): string => join(stateDirOf(home), "operator", "model-picks");
 const proofFile = (home: string, proofId: string): string => join(modelPicksDir(home), `${proofId}.json`);
-const claimFile = (home: string, key: "proof" | "job", id: string): string => join(modelPicksDir(home), "claims", `${key}-${id}.json`);
+/** `job` spends a job's one pick; `review` (Routing PR-3) the one pick of that job's reviewers, never the job's own. */
+type ClaimKey = "proof" | "job" | "review";
+const claimFile = (home: string, key: ClaimKey, id: string): string => join(modelPicksDir(home), "claims", `${key}-${id}.json`);
 
 /** A refusal: the named code, the reason, and PR1's routing.json guidance when the model is unrouted. */
 export function operatorPickError(code: OperatorPickErrorCode, detail: string, config?: RoutingConfig, model?: string): RoutingError {
@@ -182,8 +184,11 @@ function readRecord(file: string): Record<string, unknown> | undefined {
 	}
 }
 
-/** Parent side: re-read the proof and its registered source; read-only, so a preview may call it. */
-export function verifyOperatorPick(home: string, ref: OperatorModelPickReference, expect: { model: string | undefined; jobId: string; config: RoutingConfig; driver?: RoutingDriver }): VerifiedPick {
+/**
+ * Parent side: re-read the proof and its registered source; read-only, so a preview may call it. `reviewer`: the pick
+ * is checked against the job's review claim, and a v2 proof's CLI stands (a reviewer has no driver parameter).
+ */
+export function verifyOperatorPick(home: string, ref: OperatorModelPickReference, expect: { model: string | undefined; jobId: string; config: RoutingConfig; driver?: RoutingDriver; reviewer?: boolean }): VerifiedPick {
 	const { model, jobId, config } = expect;
 	const fail = (code: OperatorPickErrorCode, detail: string): never => { throw operatorPickError(code, detail, config, model); };
 	const upgrade = "update and restart the operator bridge (cp-operator) and the CP parent";
@@ -200,14 +205,15 @@ export function verifyOperatorPick(home: string, ref: OperatorModelPickReference
 	const proof = raw as OperatorModelPickProof | OperatorDriverPickProof;
 	if (proof.proof_id !== ref.proof_id || proof.quote !== ref.quote) fail("operator_pick_fabricated", `operator_quote does not match proof ${ref.proof_id}`);
 	const driver = "driver" in proof ? (proof.driver as RoutingDriver) : undefined;
-	if (driver !== undefined && driver !== expect.driver) fail("operator_pick_fabricated", `proof ${ref.proof_id} asks for the ${driver} CLI, not ${expect.driver ?? "the configured one"}; pass driver ${driver}`);
+	if (driver !== undefined && !expect.reviewer && driver !== expect.driver) fail("operator_pick_fabricated", `proof ${ref.proof_id} asks for the ${driver} CLI, not ${expect.driver ?? "the configured one"}; pass driver ${driver}`);
 	if (driver !== undefined && !quoteNamesDriver(proof.quote, driver)) fail("operator_pick_fabricated", `the quote does not name the ${driver} CLI as a whole word`);
 	if (proof.model !== model) fail("operator_pick_fabricated", `proof ${ref.proof_id} picks ${proof.model}, not ${model}`);
 	if (proof.job_id !== undefined && proof.job_id !== jobId) fail("operator_pick_fabricated", `proof ${ref.proof_id} is bound to ${proof.job_id}, not ${jobId}`);
 	// The bridge proved the name unique at issue; the registry snapshot may have changed since, so this re-checks the fit.
 	if (!quoteNamesModel(proof.quote, model!) && !wordsFitModel(proof.quote, model!)) fail("operator_pick_fabricated", `the quote does not name ${model} as a whole provider/model token, and none of its words fit ${model}`);
 	if (existsSync(claimFile(home, "proof", proof.proof_id))) fail("operator_pick_consumed", `proof ${proof.proof_id} was already used`);
-	if (existsSync(claimFile(home, "job", jobId))) fail("operator_pick_consumed", `${jobId} already had its one operator pick; omit operator_quote to replay it, or dispatch a new job id`);
+	if (expect.reviewer && existsSync(claimFile(home, "review", jobId))) fail("operator_pick_consumed", `${jobId}'s reviewers already had their one operator pick; name its model to replay it, or omit model`);
+	if (!expect.reviewer && existsSync(claimFile(home, "job", jobId))) fail("operator_pick_consumed", `${jobId} already had its one operator pick; omit operator_quote to replay it, or dispatch a new job id`);
 	const stateDir = stateDirOf(home);
 	const sessionFile = proof.source.session_file;
 	if (!readOperatorSessions(join(resolve(home), layoutForHome("multi", home).sessions)).some((session) => session.file === sessionFile)) {
@@ -238,7 +244,7 @@ export function verifyOperatorPick(home: string, ref: OperatorModelPickReference
 }
 
 /** Admission: spend the proof, then the job, before any side effect; a partial claim stays spent. */
-export function claimOperatorPick(home: string, pick: VerifiedPick, jobId: string, now: Date = new Date()): OperatorPickRecord {
+export function claimOperatorPick(home: string, pick: VerifiedPick, jobId: string, now: Date = new Date(), key: "job" | "review" = "job"): OperatorPickRecord {
 	if (!isVerifiedPick(pick, pick.model)) throw operatorPickError("operator_pick_fabricated", "the pick was not verified by this parent");
 	const { proof } = pick;
 	const claim: OperatorModelPickClaim = {
@@ -246,14 +252,14 @@ export function claimOperatorPick(home: string, pick: VerifiedPick, jobId: strin
 		source_sha256: proof.source.sha256, claimed_at: isoTimestamp(now),
 	};
 	if (!createOnce(claimFile(home, "proof", proof.proof_id), claim)) throw operatorPickError("operator_pick_consumed", `proof ${proof.proof_id} was already used`);
-	if (!createOnce(claimFile(home, "job", jobId), claim)) throw operatorPickError("operator_pick_consumed", `${jobId} already had its one operator pick`);
+	if (!createOnce(claimFile(home, key, jobId), claim)) throw operatorPickError("operator_pick_consumed", `${jobId}${key === "review" ? "'s reviewers" : ""} already had its one operator pick`);
 	const { text: _text, ...source } = proof.source;
 	return { proof_id: proof.proof_id, attempt_id: claim.attempt_id, model: proof.model, quote: proof.quote, source };
 }
 
 /** The job's spent pick, if any, backed by its proof and proof claim; anything else fails closed. */
-export function pickedJobClaim(home: string, jobId: string): OperatorModelPickClaim | undefined {
-	const file = claimFile(home, "job", jobId);
+export function pickedJobClaim(home: string, jobId: string, key: "job" | "review" = "job"): OperatorModelPickClaim | undefined {
+	const file = claimFile(home, key, jobId);
 	if (!existsSync(file)) return undefined;
 	const raw = readRecord(file);
 	const claim = Value.Check(OperatorModelPickClaimSchema, raw) && (raw as OperatorModelPickClaim).job_id === jobId ? (raw as OperatorModelPickClaim) : undefined;
@@ -266,8 +272,8 @@ export function pickedJobClaim(home: string, jobId: string): OperatorModelPickCl
 }
 
 /** The job's spent pick again, from its claim and proof: a capability for that model (and CLI), never claimed anew. */
-export function replayJobPick(home: string, jobId: string): { pick: VerifiedPick; record: OperatorPickRecord } | undefined {
-	const claim = pickedJobClaim(home, jobId);
+export function replayJobPick(home: string, jobId: string, key: "job" | "review" = "job"): { pick: VerifiedPick; record: OperatorPickRecord } | undefined {
+	const claim = pickedJobClaim(home, jobId, key);
 	if (!claim) return undefined;
 	// SAFETY: pickedJobClaim checked this file against both proof schemas and the claim's source hash.
 	const proof = readRecord(proofFile(home, claim.proof_id)) as unknown as OperatorModelPickProof | OperatorDriverPickProof;

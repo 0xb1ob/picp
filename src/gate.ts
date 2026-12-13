@@ -51,7 +51,7 @@ import { ReviewRunsError, type ReviewRuns, type ReviewWait, type ReviewWakeup } 
 import { assembleBrief, profileForRole, readBriefTemplate } from "./profiles.ts";
 import { atomicWriteJson } from "./json-store.ts";
 import { type ModelProbe, type ReviewerRoute, reviewerRoutingEvent, reviewerRoutingInputs } from "./routing.ts";
-import { borrowedFrom, holdReviewerSlot, resolveReviewerRoute } from "./reviewer-route.ts";
+import { borrowedFrom, holdReviewerSlot, resolvePickedReviewerRoute, type ReviewerAsk } from "./reviewer-route.ts";
 import { nativeSpawn } from "./dispatch-driver.ts";
 import { RunRecorder } from "./run-artifacts.ts";
 import type { RunRegistry } from "./runs.ts";
@@ -189,7 +189,7 @@ export interface GateOptions {
 	standingRecoveryStatus?: (jobId: string) => unknown;
 }
 
-export interface GateRequest {
+export interface GateRequest extends ReviewerAsk {
 	jobId: string;
 	recoveryAttemptId?: string;
 	revalidateRecovery?: (attempt: import("./contracts.ts").RecoveryAttempt) => void;
@@ -847,7 +847,7 @@ export class Gate {
 			}
 		}
 		const selection = selectReviewerModel({ model: request.model, record, registry: this.#options.registry, mandates: this.#options.mandates, now: now() });
-		const route = await this.#route(profile, jobId, record, selection?.model, selection?.thinking);
+		const route = await this.#route(profile, jobId, record, selection, request);
 		const model = route.decision.model;
 
 		if (!recovery && !selectedAttempt) {
@@ -1175,9 +1175,9 @@ export class Gate {
 	 * on a different model deliberately, route the role elsewhere in
 	 * data/routing.json, or pass an explicit override (which never falls back).
 	 */
-	async #route(profile: WorkerProfile, jobId: string, record: FleetRecord | undefined, override?: string, thinking?: ReviewerModelSelection["thinking"]): Promise<ReviewerRoute> {
+	async #route(profile: WorkerProfile, jobId: string, record: FleetRecord | undefined, selection: ReviewerModelSelection | undefined, ask: ReviewerAsk): Promise<ReviewerRoute> {
 		const inputs = reviewerRoutingInputs(record);
-		const decision = await resolveReviewerRoute(
+		const decision = await resolvePickedReviewerRoute(
 			{
 				profile,
 				jobId,
@@ -1185,9 +1185,8 @@ export class Gate {
 				kind: "research",
 				...(inputs.scope ? { scope: inputs.scope } : {}),
 				...(inputs.risk ? { risk: inputs.risk } : {}),
-				...(override ? { override } : {}),
-				...(thinking ? { thinking } : {}),
 			},
+			selection, ask,
 			this.#options.routing,
 			this.#options.probe,
 			this.#options.capacity, { home: this.#options.home, jobId, record, jobs: this.#options.fleet?.read().jobs ?? [], manager: this.#options.manager, reserve: true },

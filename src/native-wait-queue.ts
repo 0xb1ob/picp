@@ -14,6 +14,7 @@ import {
 	type NativeWaitFile,
 	type NativeWaitKind,
 	type NativeWaitRequest,
+	type OperatorModelPickReference,
 	validateNativeWaitFile,
 } from "./contracts.ts";
 import type { CommandPost } from "./command-post.ts";
@@ -201,7 +202,8 @@ type ReplayPost = Pick<CommandPost, "diffReviewModule" | "gateModule" | "quality
 export function replayOn(post: ReplayPost): (entry: NativeWaitEntry) => Promise<string> {
 	return async (entry) => {
 		const r = entry.request;
-		const review = { jobId: entry.job_id, ...(r.model ? { model: r.model } : {}), ...(r.deliver_revise === undefined ? {} : { deliverRevise: r.deliver_revise }), ...(r.directive ? { directive: r.directive } : {}) };
+		const review = { jobId: entry.job_id, ...(r.model ? { model: r.model } : {}), ...(r.operator_quote ? { operatorQuote: r.operator_quote } : {}),
+			...(r.model_from ? { modelFrom: r.model_from } : {}), ...(r.deliver_revise === undefined ? {} : { deliverRevise: r.deliver_revise }), ...(r.directive ? { directive: r.directive } : {}) };
 		if (entry.kind === "quality") {
 			const task = readFileSync(r.message_file ?? "", "utf8");
 			const started = await post.qualityPass().start({ ...review, task, config: r.quality ?? {}, nativeReplay: true });
@@ -236,8 +238,10 @@ export function replayOn(post: ReplayPost): (entry: NativeWaitEntry) => Promise<
 }
 
 /** The review/gate request fields a replay re-runs with (a recovery gate re-reads its attempt at replay). */
-export const reviewWaitRequest = (request: { model?: string; deliverRevise?: boolean; directive?: string; recoveryAttemptId?: string }): NativeWaitRequest => ({
-	...(request.model ? { model: request.model } : {}), ...(request.deliverRevise === undefined ? {} : { deliver_revise: request.deliverRevise }),
+export const reviewWaitRequest = (request: { model?: string; operatorQuote?: OperatorModelPickReference; modelFrom?: "parent"; deliverRevise?: boolean; directive?: string; recoveryAttemptId?: string }): NativeWaitRequest => ({
+	...(request.model ? { model: request.model } : {}), ...(request.operatorQuote ? { operator_quote: request.operatorQuote } : {}),
+	...(request.modelFrom ? { model_from: request.modelFrom } : {}),
+	...(request.deliverRevise === undefined ? {} : { deliver_revise: request.deliverRevise }),
 	...(request.directive ? { directive: request.directive.slice(0, 500) } : {}),
 	...(request.recoveryAttemptId ? { recovery_attempt_id: request.recoveryAttemptId } : {}),
 });

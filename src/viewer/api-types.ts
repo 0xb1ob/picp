@@ -140,6 +140,8 @@ export interface SettingsResponse {
 	drivers?: SettingsDriverChoices | null;
 	/** This viewer's boards-only listener as it runs now; null when the viewer has no listener controller. */
 	boards_listener?: BoardsListenerState | null;
+	/** Project and mandate reviewer_model values that outrank the reviews rule's default (src/reviewer-model.ts). */
+	reviewer_overrides?: Array<{ scope: "project" | "mandate"; id: string; model: string; outranks: string }>;
 }
 /** The boards-only listener (src/viewer/boards-server.ts): off, listening on host:port, or failed with the error. */
 export interface BoardsListenerState {

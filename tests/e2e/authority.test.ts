@@ -1567,9 +1567,9 @@ test("authority: cp_mandate through a real parent sets the reviewer model, names
 
 	routeNamed(s.home, ["mock/a", "mock/b"], { seed: "template" });
 	// Issue: this turn's jobs expand into job_ids; a refusal writes no grant; an issue ref mints a job, never pins it.
-	let ends = await prompted(s, "Create two jobs and cover them.",
+	let ends = await prompted(s, "Create two jobs and cover them, reviewed by mock/a",
 		[tool("a", "cp_job", { action: "create", title: "alpha", project: "demo", delivery: "local", kind: "ship" }), tool("b", "cp_job", { action: "create", title: "beta", project: "demo", delivery: "local", kind: "ship" })],
-		[issue("turn", { job_ids: [MANDATE_JOBS_THIS_TURN], reviewer_model: "mock/a" }), issue("mixed", { job_ids: [MANDATE_JOBS_THIS_TURN, "cp-x"] }),
+		[issue("turn", { job_ids: [MANDATE_JOBS_THIS_TURN], reviewer_model: "mock/a", operator_quote: "Create two jobs and cover them, reviewed by mock/a" }), issue("mixed", { job_ids: [MANDATE_JOBS_THIS_TURN, "cp-x"] }),
 			issue("nullrev", { reviewer_model: null }), issue("attic", { projects: ["attic"] }), issue("zero", { spend_usd: 0 }),
 			issue("ceiling", { spend_tokens: 200_000_000 }), issue("pr", { projects: ["infra"], objective: "fix issue #18" })],
 		[issue("wide", { projects: ["infra"], objective: "fix issue #17", job_cap: 3 })],
@@ -1623,7 +1623,7 @@ test("authority: cp_mandate through a real parent sets the reviewer model, names
 
 	// The reviewer model is set, cleared, and refused without a value; an expired grant takes it too.
 	const id = turn?.id as string;
-	ends = await prompted(s, "Change the reviewer.", [tool("set", "cp_mandate", { action: "reviewer_model", mandate_id: id, reviewer_model: "mock/b" })],
+	ends = await prompted(s, "Change the reviewer to mock/b", [tool("set", "cp_mandate", { action: "reviewer_model", mandate_id: id, reviewer_model: "mock/b", operator_quote: "Change the reviewer to mock/b" })],
 		[tool("clear", "cp_mandate", { action: "reviewer_model", mandate_id: id, reviewer_model: null }), tool("bare", "cp_mandate", { action: "reviewer_model", mandate_id: id })]);
 	assert.match(said(ends.get("set")), /reviewer model: mock\/b/);
 	assert.match(said(ends.get("clear")), /reviewer model: unset/);
@@ -1656,10 +1656,10 @@ test("authority: cp_mandate through a real parent sets the reviewer model, names
 	const expiringAsk = await s.post.escalations.raise({ job_ids: ["cp-b"], kind: "mission_end", question: "end?", options: [{ id: "close", label: "close", consequence: "c", cost: "none" }], recommended: "close", mandate_id: expiring.id });
 	await new Promise((resolve) => setTimeout(resolve, 2_500));
 	const options = (consequence: string) => [{ id: "pause", label: "pause", consequence, cost: "delay" }];
-	ends = await prompted(s, "Escalate, revoke, and tidy.",
+	ends = await prompted(s, "Escalate, revoke, and tidy; the expiring grant is reviewed by mock/b",
 		[tool("own", "cp_escalate", { job_ids: ["cp-own"], kind: "budget_exhausted", question: `${id} spend cap reached`, options: options("wait"), recommended: "pause", mandate_id: id }),
 			tool("long", "cp_escalate", { job_ids: ["cp-long"], kind: "product_ambiguity", question: "Choose?", options: options("x".repeat(300)), recommended: "pause" })],
-		[tool("listed", "cp_awaiting", { action: "list" }), tool("expired", "cp_mandate", { action: "reviewer_model", mandate_id: expiring.id, reviewer_model: "mock/b" })],
+		[tool("listed", "cp_awaiting", { action: "list" }), tool("expired", "cp_mandate", { action: "reviewer_model", mandate_id: expiring.id, reviewer_model: "mock/b", operator_quote: "Escalate, revoke, and tidy; the expiring grant is reviewed by mock/b" })],
 		[tool("revoke", "cp_mandate", { action: "revoke", mandate_id: id })],
 		[tool("legacy", "cp_escalate", { job_ids: ["cp-c"], kind: "budget_exhausted", question: `${short.id} job cap reached (3)`, options: options("wait"), recommended: "pause" }),
 			tool("again", "cp_escalate", { job_ids: ["cp-own"], kind: "budget_exhausted", question: `${wide?.id} spend cap reached`, options: options("wait"), recommended: "pause", mandate_id: wide?.id })],

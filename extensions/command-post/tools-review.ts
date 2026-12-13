@@ -19,6 +19,12 @@ import { ReviewRuns } from "../../src/review-runs.ts";
 import { currentRuntime, diffReviewToolPayload, awaitingListText } from "./helpers.ts";
 import { type ExtensionDeps, toolContextOf } from "./shared.ts";
 
+/** Routing PR-3: the human-choice rule for a reviewer model, where the parent names one. */
+const REVIEW_MODEL_PARAM = "Omit: routing decides (the gate-reviewer rule's default, a mandate or project reviewer_model). An explicit model " +
+	"must be named in data/routing.json; one other than the rule's default runs only when the human asked for it: pass the reference their cp_parent model_pick returned";
+const ReviewerQuoteParam = Type.Object(OperatorModelPickReferenceSchema.properties, { additionalProperties: false, description:
+	"The {version, proof_id, quote} the human's cp_parent model_pick returned for model, verbatim; spent once by this job's reviewers, a later review of the same model replays it" });
+
 export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void {
 	const { commandPost } = deps;
 	const toolContext = (ctx: ExtensionContext) => toolContextOf(deps, ctx);
@@ -117,6 +123,8 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 				description: "start: the {version, proof_id, quote} the human's cp_parent model_pick returned for model, verbatim" })),
 			implementer_operator_quote: Type.Optional(Type.Object(OperatorModelPickReferenceSchema.properties, { additionalProperties: false,
 				description: "start/advance: the same for implementer_model; stored and claimed by the implementer's first dispatch" })),
+			review_operator_quote: Type.Optional(Type.Object(OperatorModelPickReferenceSchema.properties, { additionalProperties: false,
+				description: "start: the same for review.model (else quality.model); a panel model off the gate-reviewer default for the task's scope/risk cell needs it" })),
 			implementer_model: Type.Optional(Type.Union([Type.String({
 				minLength: 1,
 				maxLength: 128,
@@ -133,7 +141,7 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 						completeness: Type.Optional(Type.Boolean({ description: "one pass: does the artifact cover the task?" })),
 						voters: Type.Optional(Type.Integer({ minimum: 1, maximum: 5 })),
 						threshold: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
-						model: Type.Optional(Type.String({ description: "panel model. Omit: routing decides; an explicit one must be named in data/routing.json." })),
+						model: Type.Optional(Type.String({ description: `panel model. ${REVIEW_MODEL_PARAM} (review_operator_quote).` })),
 					},
 					{
 						additionalProperties: false,
@@ -145,7 +153,7 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 				Type.Object(
 					{
 						enabled: Type.Optional(Type.Boolean({ description: "gate `done` on a diff review of the pushed branch" })),
-						model: Type.Optional(Type.String({ description: "reviewer model. Omit: routing decides; an explicit one must be named in data/routing.json." })),
+						model: Type.Optional(Type.String({ description: `reviewer model. ${REVIEW_MODEL_PARAM} (review_operator_quote).` })),
 					},
 					{
 						additionalProperties: false,
@@ -198,6 +206,7 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 					...(params.model || params.implementer_model ? { modelFrom: "parent" as const } : {}),
 					...(params.operator_quote ? { operatorQuote: params.operator_quote } : {}),
 					...(params.implementer_operator_quote ? { implementerOperatorQuote: params.implementer_operator_quote } : {}),
+					...(params.review_operator_quote ? { reviewOperatorQuote: params.review_operator_quote } : {}),
 					...(params.wall_clock_seconds !== undefined ? { wallClockSeconds: params.wall_clock_seconds } : {}),
 					...(params.quality ? { quality: params.quality } : {}),
 					...(params.review ? { review: params.review } : {}),
@@ -306,7 +315,8 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 			reinforcement_send_id: Type.Optional(Type.String()), dependent_job_ids: Type.Optional(Type.Array(Type.String())),
 			recovery_authority_id: Type.Optional(Type.String()), expected_previous_attempt_id: Type.Optional(Type.String()),
 			current_artifact_sha256: Type.Optional(Type.String()), recovery_attempt_id: Type.Optional(Type.String()),
-			model: Type.Optional(Type.String({ description: "Omit: routing decides. An explicit reviewer model must be named in data/routing.json." })),
+			model: Type.Optional(Type.String({ description: `${REVIEW_MODEL_PARAM} (operator_quote).` })),
+			operator_quote: Type.Optional(ReviewerQuoteParam),
 			deliver_revise: Type.Optional(
 				Type.Boolean({ description: "Promote a revise verdict to the live planner. Default true." }),
 			),
@@ -359,7 +369,8 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 				result = await post.gate({
 					jobId: params.job_id,
 					...(params.recovery_attempt_id ? { recoveryAttemptId: params.recovery_attempt_id } : {}),
-					...(params.model ? { model: params.model } : {}),
+					...(params.model ? { model: params.model, modelFrom: "parent" as const } : {}),
+					...(params.operator_quote ? { operatorQuote: params.operator_quote } : {}),
 					...(params.deliver_revise === undefined ? {} : { deliverRevise: params.deliver_revise }),
 				});
 			} catch (error) {
@@ -416,7 +427,8 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 						"start (default): spawn the reviewer and return wait, or the decision if this attempt is already decided. status: what is pending and decided, changing nothing.",
 				}),
 			),
-			model: Type.Optional(Type.String({ description: "Omit: routing decides. An explicit reviewer model must be named in data/routing.json." })),
+			model: Type.Optional(Type.String({ description: `${REVIEW_MODEL_PARAM} (operator_quote).` })),
+			operator_quote: Type.Optional(ReviewerQuoteParam),
 			deliver_revise: Type.Optional(
 				Type.Boolean({ description: "Promote a revise verdict to the live implementer. Default true." }),
 			),
@@ -444,7 +456,8 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 			try {
 				result = await post.diffReview({
 					jobId: params.job_id,
-					...(params.model ? { model: params.model } : {}),
+					...(params.model ? { model: params.model, modelFrom: "parent" as const } : {}),
+					...(params.operator_quote ? { operatorQuote: params.operator_quote } : {}),
 					...(params.deliver_revise === undefined ? {} : { deliverRevise: params.deliver_revise }),
 				});
 			} catch (error) {

@@ -7,6 +7,7 @@ import { isoTimestamp, LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts
 import { routeNamed, git, waitFor } from "../harness/index.ts";
 import { writeWindowPass } from "../harness/review-window.ts";
 import { SKIP, run, startStack } from "./landing-helpers.ts";
+import { seedOperatorPick } from "../harness/operator-pick.ts";
 
 test("S12: status tool gates merge decisions on current CI and review evidence", { skip: SKIP, timeout: 120_000 }, async (t) => {
 	const s = await startStack(t);
@@ -329,7 +330,7 @@ test("S13: persisted review attempts require a readable complete pass and surviv
 		const file = join(s.home, paths.reviewFile(live.jobId, 1));
 		routeNamed(s.home, [reviewer], { seed: "template" });
 		await s.parent("Review the S13 writer job.", [
-			{ kind: "tool_calls", calls: [{ name: "cp_review", args: { job_id: live.jobId, model: reviewer } }] },
+			{ kind: "tool_calls", calls: [{ name: "cp_review", args: { job_id: live.jobId, model: reviewer, operator_quote: seedOperatorPick(s.home, reviewer, { jobId: live.jobId }) } }] },
 			{ kind: "text", text: "Review started." },
 		], async () => { await waitFor(() => existsSync(file), Boolean, { timeoutMs: 30_000, what: "real cp_review writes its verdict" }); });
 		await render(s, "Ship PR #1330?", live.jobId);
