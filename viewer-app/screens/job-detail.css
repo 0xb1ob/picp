@@ -24,7 +24,8 @@
 .jt-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--dim); }
 .jt-chip { padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; }
 .jt-jump { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
-.jt-jump button, .jt-brief > button, .jt-tool > .jt-more { min-height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+.jt-find { display: inline-flex; align-items: center; gap: 6px; }
+.jt-jump button, .jt-find, .jt-brief > button, .jt-tool > .jt-more { min-height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
 .jt-brief { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; color: var(--muted); overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 .jt-brief > div { min-width: 0; max-width: 100%; }
 .jt-brief > button, .jt-tool > .jt-more { align-self: flex-start; }
