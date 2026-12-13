@@ -298,6 +298,12 @@ button.session-event-line { padding: 14px 0; cursor: pointer; }
 .md code { padding: 1px 5px; background: var(--background); border-radius: 5px; font-size: 13px; }
 .md .md-code { max-width: 100%; margin: 0; padding: 10px 12px; overflow-x: auto; background: var(--background); border-radius: 10px; font-size: 12px; line-height: 1.5; white-space: pre; overflow-wrap: normal; }
 .md .md-code code { padding: 0; background: none; font-size: 12px; }
+.md-fence { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 100%; }
+.md-fence-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+.md-fence-lang { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-fence-copy { flex-shrink: 0; display: flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 8px; background: transparent; border: 0; font-size: 12px; color: var(--muted); }
+.md-fence-status { font-size: 12px; color: var(--muted); }
+.md-fence-status:empty { display: none; }
 .md-table { max-width: 100%; overflow-x: auto; overflow-wrap: normal; }
 .md-table table { border-collapse: collapse; font-size: 13px; line-height: 1.4; }
 .md-table th, .md-table td { padding: 6px 10px; border: 1px solid var(--border); text-align: left; vertical-align: top; }
