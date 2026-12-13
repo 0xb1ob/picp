@@ -499,8 +499,8 @@ test("P20-settings-rubric: rubric edits post the whole row list; restore bodies 
 	ui.tab.click([...first.querySelectorAll("button")].find((b) => b.textContent === "×")!);
 	await settle();
 	for (const added of ["a/b", "c/d"]) {
-		await ui.choose(first.querySelector("select[aria-label='Add a fallback to reviews']")!, "custom");
-		await ui.enter(first.querySelector("input[aria-label='Add a fallback to reviews: custom id']")!, added, "change");
+		await ui.choose(first.querySelector("select[aria-label='Allow a model on reviews']")!, "custom");
+		await ui.enter(first.querySelector("input[aria-label='Allow a model on reviews: custom id']")!, added, "change");
 	}
 	const thinking = [...first.querySelectorAll("label")].find((label) => label.textContent?.startsWith("Thinking"))!;
 	await ui.choose(thinking.querySelector("select")!, "low");
@@ -835,7 +835,7 @@ test("P20-settings-dropdowns: grouped by provider; (unset) only for parent/opera
 	const first = workers.querySelector("li.settings-rule")!;
 	const model = first.querySelector("select")!;
 	assert.equal(optionTexts(model)[0], "anthropic/claude-haiku-5", "a rubric model has no (unset)");
-	assert.equal(optionTexts(first.querySelector("select[aria-label='Fallback 1 of reviews']")!)[0], "openai/gpt-6.1-sol (not in pi's list)", "the unlisted current value stays selectable");
+	assert.equal(optionTexts(first.querySelector("select[aria-label='Allowed model 1 of reviews']")!)[0], "openai/gpt-6.1-sol (not in pi's list)", "the unlisted current value stays selectable");
 	const warns = (scope: Element) => [...scope.querySelectorAll(".settings-warn")].map((warn) => warn.textContent);
 	assert.deepEqual(warns(first), ["Not in pi's model list: openai/gpt-6.1-sol. It can still be saved."]);
 	assert.equal(first.querySelector("input") === null, true, "no text input until Custom…");
@@ -847,17 +847,24 @@ test("P20-settings-dropdowns: grouped by provider; (unset) only for parent/opera
 	await ui.choose(model, "openai/gpt-5");
 	assert.equal(first.querySelector("input[aria-label='Model of reviews: custom id']") === null, true, "picking a listed model closes the custom input");
 	assert.equal(warns(first).length, 1, "a listed value does not warn");
-	const add = () => first.querySelector("select[aria-label='Add a fallback to reviews']");
-	assert.equal(optionTexts(add()!)[0], "Add fallback…");
+	const add = () => first.querySelector("select[aria-label='Allow a model on reviews']");
+	assert.equal(optionTexts(add()!)[0], "Allow model…");
 	await ui.choose(add()!, "anthropic/claude-haiku-5");
 	await ui.choose(add()!, "anthropic/claude-opus-5-5");
 	await ui.choose(add()!, "custom");
-	await ui.enter(first.querySelector("input[aria-label='Add a fallback to reviews: custom id']")!, "my/fourth", "change");
-	assert.equal(first.querySelectorAll(".settings-chip:not(.settings-add) select").length, 4);
-	assert.equal(add() === null, true, "no Add fallback past 4");
+	await ui.enter(first.querySelector("input[aria-label='Allow a model on reviews: custom id']")!, "my/fourth", "change");
+	const allowed = () => first.querySelectorAll("select[aria-label^='Allowed model ']").length;
+	assert.equal(allowed(), 4);
+	for (const more of ["my/fifth", "my/sixth", "my/seventh"]) {
+		await ui.choose(add()!, "custom");
+		await ui.enter(first.querySelector("input[aria-label='Allow a model on reviews: custom id']")!, more, "change");
+	}
+	assert.equal(allowed(), 7);
+	assert.equal(add() === null, true, "no + Allow model past 7");
+	for (const more of ["my/seventh", "my/sixth", "my/fifth"]) await ui.press(first.querySelector(`button[aria-label='Remove allowed model ${more} from reviews']`)!.parentElement!, "×");
 	await ui.press(first, "×");
-	assert.equal(first.querySelectorAll(".settings-chip:not(.settings-add) select").length, 3, "× removed one fallback (the saved list says which)");
-	assert.ok(add(), "Add fallback is back under 4");
+	assert.equal(allowed(), 3, "× removed allowed models (the saved list says which)");
+	assert.ok(add(), "+ Allow model is back under 7");
 	await ui.choose(parent, "custom");
 	await ui.enter(parent.parentElement!.querySelector("input")!, "my/custom-model");
 	assert.match(people.querySelector(".settings-warn")?.textContent ?? "", /my\/custom-model/);
@@ -970,8 +977,8 @@ test("P20-settings-unavailable: an unavailable list keeps each current value plu
 	assert.equal(ui.tab.$("optgroup") === null, true);
 	const first = ui.section("Model routing").querySelector("li.settings-rule")!;
 	assert.deepEqual(optionTexts(first.querySelector("select")!), ["anthropic/claude-opus-5-5", "Custom…"]);
-	assert.deepEqual(optionTexts(first.querySelector("select[aria-label='Fallback 1 of reviews']")!), ["openai/gpt-6.1-sol", "Custom…"]);
-	assert.deepEqual(optionTexts(first.querySelector("select[aria-label='Add a fallback to reviews']")!), ["Add fallback…", "Custom…"]);
+	assert.deepEqual(optionTexts(first.querySelector("select[aria-label='Allowed model 1 of reviews']")!), ["openai/gpt-6.1-sol", "Custom…"]);
+	assert.deepEqual(optionTexts(first.querySelector("select[aria-label='Allow a model on reviews']")!), ["Allow model…", "Custom…"]);
 	assert.equal(ui.tab.$$(".settings-warn").length, 0);
 	assert.match(ui.section("Model routing").querySelector("p[role=status]")?.textContent ?? "", /^Model list unavailable \(model list unavailable\): type a provider\/model\.$/);
 });

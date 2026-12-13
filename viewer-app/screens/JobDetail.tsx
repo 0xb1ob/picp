@@ -114,10 +114,20 @@ function QuotaFact({jobId, q}: {jobId: string; q: JobQuotaContinuation}) {
   {i.state === "pending" && i.delivery === "waiting" && <a href={composerHref(`Cancel the quota continuation for ${jobId} (cp_parent quota cancel).`)}>Cancel through the operator</a>}</>;
 }
 
+const CHOSEN: Record<NonNullable<NonNullable<ViewerJob["routing_facts"]>["chosen_as"]>, string> = {default: "Default", failover: "Failover", human_request: "Human request", configured: "Configured"};
+
+/** cp-nxpu: why the job runs on its model; a legacy job without `chosen_as` shows no pill. */
+function chosenText(facts: NonNullable<ViewerJob["routing_facts"]>): string | null {
+ if (!facts.chosen_as) return null;
+ const what = [facts.model, facts.driver && `on ${facts.driver}`].filter(Boolean).join(" ");
+ return `${CHOSEN[facts.chosen_as]}${facts.chosen_as === "failover" && facts.chosen_reason ? ` · ${facts.chosen_reason}` : ""}${what ? ` · ${what}` : ""}`;
+}
+
 function RoutingFact({job}: {job: ViewerJob}) {
  const facts = job.routing_facts;
  if (!facts) return <>{job.routing ?? "Not recorded"}</>;
- return <><div class="job-routing-pills">{(["scope","risk"] as const).map(axis => facts[axis] && <span class="job-routing-pill" key={axis}>{axis}:{facts[axis]}{facts.provenance[axis] && ` · ${facts.provenance[axis]}`}</span>)}{facts.rule && <span class="job-routing-pill">{facts.rule}</span>}</div>{facts.reasons.length > 0 && <p>{facts.reasons.join(" · ")}</p>}</>;
+ const chosen = chosenText(facts);
+ return <><div class="job-routing-pills">{chosen && <span class="job-routing-pill job-routing-chosen">{chosen}</span>}{(["scope","risk"] as const).map(axis => facts[axis] && <span class="job-routing-pill" key={axis}>{axis}:{facts[axis]}{facts.provenance[axis] && ` · ${facts.provenance[axis]}`}</span>)}{facts.rule && <span class="job-routing-pill">{facts.rule}</span>}</div>{facts.reasons.length > 0 && <p>{facts.reasons.join(" · ")}</p>}</>;
 }
 
 function TimelineMeta({meta}: {meta: string}) {

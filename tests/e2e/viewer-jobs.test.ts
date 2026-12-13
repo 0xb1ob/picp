@@ -215,7 +215,8 @@ test("P18-job-facts: Job detail's facts — CI, review, failure, asks, receipts,
 		s.put(s.run("cp-pass", "review-1.json"), { head_sha: head, verdict: "pass", decided_at: iso(10), diff_stat: { truncated: false } });
 		s.put(s.run("cp-equiv", `review-equivalent-${head}.json`), { head_sha: head, verdict: "pass", decided_at: iso(10), diff_stat: { truncated: false } });
 		s.events("cp-tone", [{ type: "failure", payload: { reason: "Provider/model 503" } }, { type: "ci_observed", payload: { event: "ci_failed", reason: "Test failure" } }, { type: "ci_observed", payload: { event: "ci_green" } }]);
-		const selected = { scope: "L", risk: "low", provenance: { scope: "inferred", risk: "explicit", secret: "private" }, rule: "latest rule", reasons: ["latest reason", 123], secret: "not-for-the-api" };
+		const selected = { scope: "L", risk: "low", provenance: { scope: "inferred", risk: "explicit", secret: "private" }, rule: "latest rule", reasons: ["latest reason", 123], secret: "not-for-the-api",
+			model: "openai/gpt-6.3-astra", driver: "pi", chosen_as: "failover", chosen_reason: "availability" };
 		s.put(s.run("cp-events", "events.jsonl"), [[iso(30), selected], [iso(90), routing]].map(([ts, payload]) => JSON.stringify({ source: "cp", job_id: "cp-events", ts, type: "routing_resolved", payload })).join("\n") + "\n");
 		const board = (slug: string, job_ids: string[], created_at: string) => s.put(join(LAYOUT.state, "boards", slug, "board.json"), { title: slug, job_ids, created_at });
 		for (const [slug, ids, at] of [["old", ["cp-report"], 500], ["new", ["cp-report"], 400], ["shared", ["cp-report", "cp-other"], 300], ["unrelated", ["cp-report-extra"], 200], ["unassigned", [], 100]] as const) {
@@ -254,7 +255,9 @@ test("P18-job-facts: Job detail's facts — CI, review, failure, asks, receipts,
 	}
 	const tone = await v.json<JobResponse>("/api/job/cp-tone");
 	assert.deepEqual(tone.timeline.map((e) => [e.label, e.tone]), [["Failed", "neutral"], ["CI red", "red"], ["CI green", "green"]], "provider failures are neutral; only ci_failed is red");
-	assert.deepEqual(pick(rows, "cp-events").routing_facts, { scope: "L", risk: "low", provenance: { scope: "inferred", risk: "explicit" }, rule: "latest rule", reasons: ["latest reason"] });
+	// cp-nxpu A8: the chosen-as pair, model and CLI reach the facts; a legacy record (cp-fleet below) carries none of them.
+	assert.deepEqual(pick(rows, "cp-events").routing_facts, { scope: "L", risk: "low", provenance: { scope: "inferred", risk: "explicit" }, rule: "latest rule", reasons: ["latest reason"],
+		model: "openai/gpt-6.3-astra", driver: "pi", chosen_as: "failover", chosen_reason: "availability" });
 	assert.equal(pick(rows, "cp-events").routing, "scope:L (inferred) · risk:low (explicit) · latest rule · latest reason");
 	assert.deepEqual(pick(rows, "cp-fleet").routing_facts, routing);
 	assert.deepEqual(pick(rows, "cp-partial").routing_facts, { scope: null, risk: "high", provenance: { scope: null, risk: "inferred" }, rule: null, reasons: [] });

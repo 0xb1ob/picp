@@ -226,6 +226,8 @@ export interface ViewerRoutingFacts {
  scope: string | null; risk: string | null;
  provenance: {scope: string | null; risk: string | null};
  rule: string | null; reasons: string[];
+ /** cp-nxpu: the routed model, its CLI and why it was chosen; absent on legacy records. */
+ model?: string; driver?: string; chosen_as?: "default" | "failover" | "human_request" | "configured"; chosen_reason?: string;
 }
 export interface ViewerJob extends FlightJob {
  board_lane_id?: string;

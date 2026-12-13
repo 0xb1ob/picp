@@ -17,7 +17,7 @@ const THINKING: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "
 const MODEL_PATTERN = "[^\\s/]+/\\S+";
 /** The "Custom…" option's value: never a model id, which always has a slash. */
 const CUSTOM = "custom";
-const MAX_FALLBACKS = 4;
+const MAX_FALLBACKS = 7;
 const PEOPLE_MODELS: SettingKey[] = ["models.parent_driver", "models.parent", "models.parent_thinking", "models.operator_driver", "models.operator", "models.operator_thinking"];
 const ROUTING: SettingKey[] = ["models.rubric", "workers.clis"];
 const CLI_LABEL: Record<string, string> = {pi: "pi", claude: "Claude CLI", codex: "Codex CLI"};
@@ -144,21 +144,21 @@ function ModelSelect({id, name, label, value, set, models, unset, required, disa
  </div>;
 }
 
-/** The "Add fallback" dropdown: picking a model appends it; "Custom…" takes a typed id, appended on change. */
+/** The "+ Allow model" dropdown: picking a model appends it; "Custom…" takes a typed id, appended on change. */
 function AddFallback({rowId, models, add, disabled}: {rowId: string; models: string[] | null | undefined; add: (model: string) => void; disabled: boolean}) {
  const [custom, setCustom] = useState(false);
  const list = models?.length ? models : null;
  return <div class="settings-model settings-chip settings-add">
-  <select aria-label={`Add a fallback to ${rowId}`} value={custom ? CUSTOM : ""} disabled={disabled} onChange={event => {
+  <select aria-label={`Allow a model on ${rowId}`} value={custom ? CUSTOM : ""} disabled={disabled} onChange={event => {
    const next = event.currentTarget.value;
    setCustom(next === CUSTOM);
    if (next && next !== CUSTOM) add(next);
   }}>
-   <option value="">Add fallback…</option>
+   <option value="">Allow model…</option>
    {list && <ModelGroups models={list}/>}
    <option value={CUSTOM}>Custom…</option>
   </select>
-  {custom && <input type="text" aria-label={`Add a fallback to ${rowId}: custom id`} pattern={MODEL_PATTERN} placeholder="provider/model" disabled={disabled} spellcheck={false} onChange={event => {
+  {custom && <input type="text" aria-label={`Allow a model on ${rowId}: custom id`} pattern={MODEL_PATTERN} placeholder="provider/model" disabled={disabled} spellcheck={false} onChange={event => {
    const added = event.currentTarget.value.trim();
    if (!added) return;
    setCustom(false);
@@ -188,8 +188,12 @@ type RowCli = {auto: Cli | undefined; offered: Cli[]; enabled: string[]};
 
 /** `choicesOf` filter each row's model and thinking by its CLI; fallbacks keep pi's whole list. */
 function Rubric({rows, original, setRow, disabled, models, choicesOf, cliOf, errors}: {rows: RoutingRule[]; original: RoutingRule[]; setRow: (index: number, patch: Partial<RoutingRule>) => void; disabled: boolean; models: string[] | null | undefined; choicesOf: (row: RoutingRule) => CliChoices; cliOf: (row: RoutingRule) => RowCli; errors: (string | null)[]}) {
- return <ol class="settings-rules"><li class="settings-rules-head" aria-hidden="true"><span>Rule</span><span>Model</span><span>Fallbacks, in order</span><span>Thinking</span><span>CLI</span></li>{rows.map((row, index) => {
+ return <ol class="settings-rules"><li class="settings-rules-head" aria-hidden="true"><span>Rule</span><span>Default</span><span>Allowed on request (failover order)</span><span>Thinking</span><span>CLI</span></li>{rows.map((row, index) => {
   const fallbacks = row.fallbacks ?? [];
+  const drivers = row.drivers ?? {};
+  // cp-nxpu: an allowed model's CLI pin follows its model; Auto drops the key.
+  const pins = (list: string[], model?: string, cli?: string) => ({drivers: Object.fromEntries([...Object.entries(drivers).filter(([key]) => key !== model), ...(model && cli ? [[model, cli] as [string, string]] : [])]
+   .filter(([key]) => list.includes(key))) as Record<string, Cli>});
   const error = errors[index];
   const choices = choicesOf(row);
   const {auto, offered, enabled} = cliOf(row);
@@ -198,12 +202,17 @@ function Rubric({rows, original, setRow, disabled, models, choicesOf, cliOf, err
    : choices.cli === "codex" && choices.native && !choices.native.test(row.model) ? "not a Codex model" : undefined;
   return <li key={row.id} class={`settings-rule${rowEdited(row, original[index]) ? " settings-rule-edited" : ""}${error ? " settings-rule-invalid" : ""}`}>
   <div class="settings-rule-head">{ROW_LABEL[row.id] && <strong class="settings-rule-name">{ROW_LABEL[row.id]}</strong>}<code>{row.id}</code><span class="settings-chips" title={row.note}>{[row.role, row.scope?.join("/"), row.risk && `risk:${row.risk}`, row.project].filter(Boolean).join(" · ")}</span></div>
-  <label><span class="settings-label">Model</span><ModelSelect label={`Model of ${row.id}`} value={row.model} set={model => setRow(index, {model})} models={choices.models} required disabled={disabled} outside={outside}/><ModelNote models={models} values={[row.model]}/></label>
-  <div class="settings-fallbacks" role="group" aria-label={`Fallbacks of ${row.id}`}><span class="settings-label">Fallbacks</span>
-   {fallbacks.map((fallback, at) => <span key={at} class="settings-chip">
-    <ModelSelect name={`Fallback ${at + 1} of ${row.id}`} label={`Fallback ${at + 1} of ${row.id}`} value={fallback} set={next => setRow(index, {fallbacks: fallbacks.map((item, i) => i === at ? next : item)})} models={models} required disabled={disabled}/>
-    <button type="button" aria-label={`Remove fallback ${fallback || at + 1} from ${row.id}`} disabled={disabled} onClick={() => setRow(index, {fallbacks: fallbacks.filter((_, i) => i !== at)})}>×</button>
-   </span>)}
+  <label><span class="settings-label">Default</span><ModelSelect label={`Model of ${row.id}`} value={row.model} set={model => setRow(index, {model})} models={choices.models} required disabled={disabled} outside={outside}/><ModelNote models={models} values={[row.model]}/></label>
+  <div class="settings-fallbacks" role="group" aria-label={`Allowed models of ${row.id}`}><span class="settings-label">Allowed on request (failover order)</span>
+   {fallbacks.map((fallback, at) => { const pin = drivers[fallback]; return <span key={at} class="settings-chip">
+    <ModelSelect name={`Allowed model ${at + 1} of ${row.id}`} label={`Allowed model ${at + 1} of ${row.id}`} value={fallback} set={next => { const list = fallbacks.map((item, i) => i === at ? next : item); setRow(index, {fallbacks: list, ...pins(list, next, pin)}); }} models={models} required disabled={disabled}/>
+    <select aria-label={`CLI of ${fallback || `allowed model ${at + 1}`} in ${row.id}`} class="settings-chip-cli" value={pin ?? ""} disabled={disabled} onChange={event => setRow(index, pins(fallbacks, fallback, event.currentTarget.value))}>
+     <option value="">Auto</option>
+     {pin && !enabled.includes(pin) && <option value={pin}>{CLI_LABEL[pin]} (unchecked)</option>}
+     {enabled.map(cli => <option key={cli} value={cli}>{CLI_LABEL[cli] ?? cli}</option>)}
+    </select>
+    <button type="button" aria-label={`Remove allowed model ${fallback || at + 1} from ${row.id}`} disabled={disabled} onClick={() => { const list = fallbacks.filter((_, i) => i !== at); setRow(index, {fallbacks: list, ...pins(list)}); }}>×</button>
+   </span>; })}
    {fallbacks.length < MAX_FALLBACKS && <AddFallback rowId={row.id} models={models} disabled={disabled} add={added => { if (!fallbacks.includes(added)) setRow(index, {fallbacks: [...fallbacks, added]}); }}/>}
    <ModelNote models={models} values={fallbacks}/></div>
   <label><span class="settings-label">Thinking</span><select value={row.thinking ?? ""} disabled={disabled} onChange={event => setRow(index, {thinking: (event.currentTarget.value || undefined) as ThinkingLevel | undefined})}>
@@ -284,6 +293,11 @@ export function Settings({view, children}: {view: SettingsView; children?: Compo
    const edited: RoutingRule = {...row, ...patch};
    if (!edited.thinking) delete edited.thinking;
    if (!edited.fallbacks?.length) delete edited.fallbacks;
+   // As with driver: an emptied pin map on a row that had one sends null.
+   if (!Object.keys(edited.drivers ?? {}).length) {
+    if (original[index]?.drivers) (edited as {drivers?: Record<string, string> | null}).drivers = null;
+    else delete edited.drivers;
+   }
    // An absent driver keeps the saved pin: Auto on a pinned rule sends null.
    if (!edited.driver) {
     if (original[index]?.driver) (edited as {driver?: string | null}).driver = null;
