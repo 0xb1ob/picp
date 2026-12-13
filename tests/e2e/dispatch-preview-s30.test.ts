@@ -6,6 +6,7 @@ import { CommandPost } from "../../src/command-post.ts";
 import { isoTimestamp, LAYOUT, paths } from "../../src/contracts.ts";
 import { dispatchS29 } from "../harness/dispatch-s29.ts";
 import { routeNamed, git, REPO_ROOT } from "../harness/index.ts";
+import { seedOperatorPick } from "../harness/operator-pick.ts";
 import { EscalationStore } from "../../src/escalation.ts";
 
 test("preview: the same request dispatched afterwards lands on exactly what the preview said", { timeout: 120_000 }, async (t) => {
@@ -107,7 +108,7 @@ test("preview: a routing refusal is reported, not thrown, and an open blocker is
 	const ends = await b.run([
 		{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "ship it", dry_run: true } }] },
 		{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "ship it", model: "forbidden/model", dry_run: true } }] },
-		{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "ship it", model, thinking: "xhigh", dry_run: true } }] },
+		{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "ship it", model, operator_quote: seedOperatorPick(b.home, model, { jobId: job.id }), thinking: "xhigh", dry_run: true } }] },
 		{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "a", task_file: "/nowhere", dry_run: true } }] },
 		{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: "cp-nope", task: "a", dry_run: true } }] },
 	]);

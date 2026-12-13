@@ -76,7 +76,7 @@ test(title, { skip: !treehouseAvailable(), timeout: 120_000 }, async (t) => {
 	assert.match(JSON.stringify(ends[35]!.result), /queue is full/);
 	const queue = JSON.parse(readFileSync(join(home.path, LAYOUT.dispatchQueueFile), "utf8"));
 	assert.deepEqual(queue.entries.map((entry: { job_id: string }) => entry.job_id), jobs.slice(1, 33).map((job) => job.id));
-	assert.deepEqual(queue.entries[0].request, { task: "hold 1", model: workerModels[1], skills: ["tdd-x", "writing-plans"] });
+	assert.deepEqual(queue.entries[0].request, { task: "hold 1", model: workerModels[1], skills: ["tdd-x", "writing-plans"], model_from: "parent" });
 	assert.equal("skills" in queue.entries[1].request, false);
 	for (let n = 36; n < 68; n++) {
 		assert.notEqual(ends[n]!.isError, true, JSON.stringify(ends[n]));
