@@ -272,3 +272,25 @@ test("P11d-diff-final-fix: past the review cap, only the one operator-approved f
 	assert.match(done.message, new RegExp(`operator-approved final fix at ${fixed.slice(0, 12)}`));
 	assert.equal(s.spent(), spent, "no sixth review is ever spent");
 });
+
+test("P11d-diff-cap-override: an approved override at the capped head outranks replaying its fresh fifth escalation", { timeout: 180_000 }, async (t) => {
+	const s = await stack(t);
+	const { jobId, researchId, plan } = await s.seed();
+	const prUrl = "https://github.com/o/r/pull/8";
+	await s.post.fleet.patch(jobId, { receipts: [{ kind: "pr", status: "open", title: "PR", url: prUrl }] });
+	plan({ enabled: true });
+	const first = await s.review(jobId, REVISE);
+	for (let attempt = 2; attempt <= REVIEW_MAX_ATTEMPTS; attempt += 1) {
+		const last = attempt === REVIEW_MAX_ATTEMPTS;
+		s.rewrite(first, attempt, { verdict: last ? "escalate" : "revise", cause: last ? "policy" : null, reasons: [`attempt ${attempt}`] });
+	}
+	const spent = s.spent();
+	assert.notEqual((await s.post.advancePipeline(researchId)).state, "done", "the fifth escalation replays on its own head");
+	const store = new CheckpointStore(s.home, { kind: "final_fix" });
+	store.request({ jobId, scope: first.head_sha, prUrl, question: "merge past the cap?" });
+	store.decide(jobId, true, { by: "operator-quote", basis: { operator_quote: "merge it" }, scope: first.head_sha });
+	const done = await s.post.advancePipeline(researchId);
+	assert.equal(done.state, "done", done.message);
+	assert.match(done.message, new RegExp(`operator-approved cap override at ${first.head_sha.slice(0, 12)}`));
+	assert.equal(s.spent(), spent, "no sixth review is ever spent");
+});

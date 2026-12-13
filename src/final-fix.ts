@@ -428,11 +428,12 @@ function overrideScope(head: string): string | undefined {
 }
 
 /**
- * cp_integrate, on every observed open-PR head, before any review check: every other head's override is void for good
- * (journaled, then removed), so a return to an approved sha asks afresh. Throws rather than leave an approval standing.
+ * cp_integrate, on every observed PR head (before any review check, and on every result): every other head's override
+ * is void for good (journaled, then removed), so a return to an approved sha asks afresh. A non-sha head voids nothing.
  */
 export function voidCapOverrides(home: string, jobId: string, head: string): void {
-	const scope = head.trim().toLowerCase();
+	const scope = overrideScope(head);
+	if (!scope) return;
 	const store = new CheckpointStore(home, { kind: "final_fix" });
 	for (const other of store.list()) {
 		if (other.job_id !== jobId || !other.scope || overrideScope(other.scope) !== other.scope || other.scope === scope) continue;

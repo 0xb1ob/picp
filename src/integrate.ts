@@ -1772,6 +1772,7 @@ export class Integrator {
 		bumpResolve?: boolean;
 		endState?: EndState;
 	}): IntegrateResult {
+		if (input.headSha) voidCapOverrides(this.#options.home, input.jobId, input.headSha); // re-read heads too
 		const prior = this.get(input.jobId);
 		const at = isoTimestamp(this.#now());
 		const facts = input.facts.slice(-20).map((fact) => fact.slice(0, 400));

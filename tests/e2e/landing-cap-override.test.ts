@@ -60,6 +60,21 @@ async function merges(s: Stack, live: Live, head: string) {
 	assert.ok(!s.provider.requests().some((request) => JSON.stringify(request.body.messages).includes("Review the diff")), "no sixth reviewer");
 }
 
+/** Approve H2; the first PR read sees H2, the permission re-read H3: that alone voids H2's approval for good. */
+async function permissionReadMoves(s: Stack, live: Live, head: string, number: number) {
+	await refusedThenQuoted(s, live, head, number, QUOTE, false);
+	const h3 = "3".repeat(40);
+	const view = json({ number, url: live.prUrl, state: "OPEN", headRefName: live.jobId, headRefOid: h3, baseRefName: "main", mergeStateStatus: "CLEAN", mergeable: "MERGEABLE", isDraft: false });
+	s.setGh({ integration: true, runs: [run(number, head, "completed", "success")], routes: [{ match: "pr view", replies: [{ pass: true }, view] }] });
+	const moved = await s.post.integrate({ jobId: live.jobId });
+	assert.deepEqual([moved.next, moved.head_sha], ["wait", h3], JSON.stringify(moved));
+	assert.ok(moved.facts.some((fact) => fact.includes("during the permission check")), JSON.stringify(moved.facts));
+	assert.ok(!s.ghCalls().some((call) => call.startsWith("pr merge")));
+	assert.equal(overrides(s).get(live.jobId, { scope: head }), undefined, "the re-read's H3 removed H2's approval");
+	assert.match(readFileSync(join(s.home, capOverrideVoidFile(live.jobId)), "utf8"), new RegExp(`the head moved to ${h3} after ${head}`));
+	await refused(s, live, head, number);
+}
+
 /** Approve H2; a move (a new push, or back to capped H1) voids it for good, so H2 restored needs a fresh quote. */
 async function overrideLands(s: Stack, live: Live, head: string, number: number, detour: "push" | "capped") {
 	await refusedThenQuoted(s, live, head, number, QUOTE, true);
@@ -98,6 +113,7 @@ test("cap override: a merge-only head after a fifth pass lands only on an operat
 	const twin = `${head.slice(0, 12)}${head.slice(12).replace(/./g, (c) => (c === "0" ? "1" : "0"))}`;
 	overrides(s).request({ jobId: live.jobId, scope: twin, prUrl: live.prUrl, question: "twin" });
 	overrides(s).decide(live.jobId, true, { by: "operator-quote", scope: twin, basis: { operator_quote: QUOTE } });
+	await permissionReadMoves(s, live, head, 231);
 	await overrideLands(s, live, head, 231, "push");
 });
 

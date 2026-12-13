@@ -1674,6 +1674,9 @@ export class PipelineRunner {
 		const fresh = last !== undefined && head !== undefined && last.head_sha === head && (!last.diff_stat.truncated || last.cause === "policy");
 		let verdict: DiffVerdict | undefined = matchingPass ?? (fresh && nextAction(last) !== "retry" ? last : undefined);
 		let outcome: DiffReviewOutcome | undefined;
+		// Past the cap, an operator override for this exact head outranks replaying its own fresh non-pass.
+		const capJob = matchingPass || !head || prior.decisions.length < REVIEW_MAX_ATTEMPTS ? undefined : this.#options.fleet.get(shipId);
+		if (head && capJob && capOverrideApproved(this.#options.home, capJob, head)) return { note: ` operator-approved cap override at ${head.slice(0, 12)} — not a reviewer pass.` };
 
 		if (!verdict) {
 			if (!reviewer) {
@@ -1711,7 +1714,6 @@ export class PipelineRunner {
 				const job = this.#options.fleet.get(shipId);
 				const fix = job ? resolveFinalFix(this.#options.home, job, head) : undefined;
 				if (fix?.state === "accepted") return { note: ` ${fix.reason}.` };
-				if (job && capOverrideApproved(this.#options.home, job, head)) return { note: ` operator-approved cap override at ${head.slice(0, 12)} — not a reviewer pass.` };
 				return {
 					held: this.#reviewHold(
 						record,
