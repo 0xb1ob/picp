@@ -79,7 +79,7 @@ test("S1 native: a claude row runs native with its model and effort; peers and o
 		{ kind: "tool_calls", calls: [dispatch(a.id), dispatch(b.id)] },
 		{ kind: "tool_calls", calls: [dispatch(peer.id)] },
 		{ kind: "tool_calls", calls: [dispatch(plain.id, { scope: "L" })] },
-		{ kind: "tool_calls", calls: [dispatch(override.id, { model: h.piModel })] },
+		{ kind: "tool_calls", calls: [dispatch(override.id, { model: h.piModel, operator_quote: seedOperatorPick(h.b.home, h.piModel, { jobId: override.id }) })] },
 	], h.env)) as Tool[];
 	const dispatches = ends.filter((end) => end.toolName === "cp_dispatch");
 	const native = [a, b].map((job) => h.fleet(job.id)).filter((record) => record?.worker.driver === "claude");
@@ -474,7 +474,7 @@ test("S3 carry: real opus and sonnet turns clear no-reset blocks by family; seve
 	const turn = async (model: string) => {
 		const job = await h.job();
 		await h.b.closeParents();
-		const ends = (await h.b.run([{ kind: "tool_calls", calls: [dispatch(job.id, { driver: "claude", model })] }], h.env)) as Tool[];
+		const ends = (await h.b.run([{ kind: "tool_calls", calls: [dispatch(job.id, { driver: "claude", model, operator_quote: seedOperatorPick(h.b.home, model, { jobId: job.id }) })] }], h.env)) as Tool[];
 		const end = ends.find((e) => e.toolName === "cp_dispatch");
 		assert.notEqual(end?.isError, true, text(end));
 		assert.deepEqual([h.fleet(job.id)?.worker.driver, h.fleet(job.id)?.worker.model], ["claude", model]);
@@ -536,7 +536,7 @@ test("J5 fallback walk: a blocked explicit opus override never runs the row's so
 	mkdirSync(dirname(nativeAvailabilityFile(h.b.home)), { recursive: true });
 	writeFileSync(nativeAvailabilityFile(h.b.home), JSON.stringify({ version: 1, windows: { seven_day_opus: { status: "rejected", observed_at: Date.now(), resets_at: Date.now() + 3_600_000 } }, seen: [] }));
 	const job = await h.job();
-	const ends = (await h.b.run([{ kind: "tool_calls", calls: [dispatch(job.id, { model: opus, dry_run: true })] }], h.env)) as Tool[];
+	const ends = (await h.b.run([{ kind: "tool_calls", calls: [dispatch(job.id, { model: opus, operator_quote: seedOperatorPick(h.b.home, opus, { jobId: job.id }), dry_run: true })] }], h.env)) as Tool[];
 	const end = ends.find((e) => e.toolName === "cp_dispatch");
 	const details = end?.result.details as { decision?: unknown; error?: string } | undefined;
 	assert.notEqual(end?.isError, true, text(end));

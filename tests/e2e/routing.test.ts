@@ -782,15 +782,17 @@ test("P16-route-effort: rows, profiles and overrides set the effort, pi's metada
 	const models: Record<string, Meta> = { big: all, small: all, fable: all, capped: ["off", "minimal", "low", "high", "xhigh", "max"], "no-reasoning": "inert", nothing: [],
 		"no-xhigh": ["off", "minimal", "low", "medium", "high"] };
 	const rows = (...rubric: unknown[]) => () => routing(b.home, { allow: ["**"], rubric });
+	// PR-2: a planner model other than the row default is the human's pick (a preview never spends it).
+	const asked = (model: string) => ({ model, operator_quote: seedOperatorPick(b.home, model) });
 	const { previews: [rowed, direct, effortOnly, profiled, rowCapped, rowInert] } = await parent(b, { models, env: { ANTHROPIC_API_KEY: "sk-ant-test" }, phases: [
 		{ before: rows({ id: "risky", role: "implementer", risk: "high", model: "mock/big", thinking: "xhigh" }, { id: "small", role: "implementer", scope: ["S"], model: "mock/small" }),
 			calls: [{ job_id: ship, task: "t", risk: "high" }, { job_id: ship, task: "t", scope: "S", risk: "low" }] },
 		{ before: () => { rows({ id: "planner-default", role: "planner", model: "mock/fable" })(); routeNamed(b.home, ["mock/fable", "mock/capped", "mock/no-reasoning", "mock/nothing", "mock/no-xhigh"]); },
 			calls: [{ job_id: plan, task: "t" }, { job_id: plan, task: "t", model: "mock/fable", thinking: "xhigh" }, { job_id: plan, task: "t", model: "mock/fable" },
-			{ job_id: plan, task: "t", model: "mock/capped" }, { job_id: plan, task: "t", profile: "gate-reviewer", model: "mock/no-reasoning" },
-			{ job_id: plan, task: "t", model: "mock/no-reasoning", thinking: "high" }, { job_id: ship, task: "t", model: "mock/nothing" }, { job_id: plan, task: "t", model: "mock/nothing" },
-			{ job_id: plan, task: "t", profile: "gate-reviewer", model: "mock/nothing" }, { job_id: plan, task: "t", model: "mock/nothing", thinking: "high" },
-			{ job_id: plan, task: "t", model: "mock/no-xhigh", thinking: "xhigh" }, { job_id: plan, task: "t", model: "mock/fable", thinking: "max" }] },
+			{ job_id: plan, task: "t", ...asked("mock/capped") }, { job_id: plan, task: "t", profile: "gate-reviewer", model: "mock/no-reasoning" },
+			{ job_id: plan, task: "t", ...asked("mock/no-reasoning"), thinking: "high" }, { job_id: ship, task: "t", model: "mock/nothing" }, { job_id: plan, task: "t", ...asked("mock/nothing") },
+			{ job_id: plan, task: "t", profile: "gate-reviewer", model: "mock/nothing" }, { job_id: plan, task: "t", ...asked("mock/nothing"), thinking: "high" },
+			{ job_id: plan, task: "t", ...asked("mock/no-xhigh"), thinking: "xhigh" }, { job_id: plan, task: "t", model: "mock/fable", thinking: "max" }] },
 		{ before: rows({ id: "risky-any", role: "planner", risk: "high", model: "mock/fable", thinking: "high" }), calls: [{ job_id: plan, task: "t", risk: "high", thinking: "xhigh" }] },
 		{ before: rows({ id: "reviews", role: "planner", model: "mock/capped", thinking: "medium" }), calls: [{ job_id: plan, task: "t" }] },
 		{ before: rows({ id: "reviews", role: "planner", model: "mock/capped", thinking: "low" }), calls: [{ job_id: plan, task: "t" }] },

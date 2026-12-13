@@ -89,7 +89,7 @@ test(title, { skip: !treehouseAvailable(), timeout: 120_000 }, async (t) => {
 	const armed = JSON.parse(readFileSync(join(home.path, LAYOUT.armedDispatchFile), "utf8"));
 	assert.equal(armed.entries.length, 32);
 	assert.equal(armed.entries.at(-1).job_id, jobs[35]!.id);
-	assert.deepEqual(armed.entries.at(-1).request, { task: "newer", model: workerModels[35] });
+	assert.deepEqual(armed.entries.at(-1).request, { task: "newer", model: workerModels[35], model_from: "parent" });
 	assert.deepEqual(armed.entries.at(-1).blockers, [jobs[0]!.id]);
 	assert.equal(provider.remaining("s28-queue-parent"), 0);
 	if (fence === "none") {
