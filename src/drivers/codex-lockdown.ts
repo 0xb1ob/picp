@@ -94,6 +94,36 @@ export function codexLockdownVerdict(surface: CodexSurface): CodexLockdown {
 	return { verdict: "refused", seen, extra, refusal: `Refused: the Codex CLI lockdown failed: ${reasons.join("; ")}. The run was stopped before any tool ran.` };
 }
 
+export interface CodexImageSurface extends Pick<CodexSurface, "codexHome" | "hooks" | "mcpServers" | "skills" | "features" | "config" | "profile" | "thread"> {
+	/** `account/read`'s type only: the image turn runs on a ChatGPT sign-in, never a metered API key. */
+	accountType: string | undefined;
+}
+
+/** The image turn's read-back: no hook or MCP server, `image_generation` on, `shell_tool` and picp's off-list off. */
+export function codexImageLockdownVerdict(surface: CodexImageSurface): CodexLockdown {
+	const hooks = surface.hooks.data.flatMap((entry) => entry.hooks).length + surface.hooks.data.reduce((sum, entry) => sum + entry.errors.length, 0);
+	const skills = surface.skills.data.flatMap((entry) => entry.skills);
+	const sources = surface.thread?.response.instructionSources ?? [];
+	const enabled = new Map(surface.features.map((feature) => [feature.name, feature.enabled]));
+	const off = [...CODEX_OFF_FEATURES.filter((name) => name !== "image_generation"), "shell_tool"];
+	const wrong = off.filter((name) => enabled.get(name) !== false).length + (enabled.get("image_generation") === true ? 0 : 1);
+	const seen = { hooks, mcpServers: surface.mcpServers.data.length, skills: skills.length, instructionSources: sources.length, features: surface.features.filter((f) => f.enabled).length };
+	const extra = {
+		hooks, mcpServers: surface.mcpServers.data.length, skills: skills.filter((skill) => skill.scope !== "system" || !CODEX_BUILTIN_SKILLS.includes(skill.name)).length,
+		instructionSources: sources.length, features: wrong,
+	};
+	const loaded = Object.entries(extra).filter(([, count]) => count > 0);
+	const reasons = [
+		...(resolve(surface.codexHome.reported) !== resolve(surface.codexHome.passed) ? ["the CLI runs on another Codex home than picp passed"] : []),
+		...(surface.accountType === "chatgpt" ? [] : [`the Codex sign-in is ${surface.accountType === undefined ? "absent" : "not a ChatGPT plan"}; the image turn never bills an API key`]),
+		...(loaded.length > 0 ? [`it loaded a surface the image turn did not pass (${loaded.map(([key, count]) => `${key} ${count}`).join(", ")})`] : []),
+		...webSearchReasons(surface.config),
+		...threadReasons(surface.thread, surface.profile),
+	];
+	if (reasons.length === 0) return { verdict: "ok", seen, extra };
+	return { verdict: "refused", seen, extra, refusal: `Refused: the Codex image lockdown failed: ${reasons.join("; ")}. No image was requested.` };
+}
+
 /** D4: hosted web search reads back `disabled`, set by picp's own session flag. */
 function webSearchReasons(config: ConfigReadResponse): string[] {
 	const value = config.config.web_search;

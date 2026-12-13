@@ -1,4 +1,5 @@
 import { useState } from "preact/hooks";
+import type { SessionEntry } from "../../src/viewer/api-types.ts";
 import { uploadUrl } from "../control.ts";
 
 /**
@@ -17,4 +18,17 @@ export function TranscriptImages({ids}: {ids: string[]}) {
     </button>}
   </li>)}
  </ul>;
+}
+
+/**
+ * A `cp_image` result: one lazy thumbnail with the preset's alt text, linked to the full-size PNG. A file the report
+ * route no longer serves reads "image unavailable". Nothing moves: the image check refuses animated PNGs.
+ */
+export function GeneratedImage({image}: {image: NonNullable<SessionEntry["generated_image"]>}) {
+ const [gone,setGone]=useState(false);
+ return <figure class="session-generated">
+  {gone ? <span class="session-image-expired">image unavailable</span>
+   : <a href={image.src} target="_blank" rel="noopener noreferrer"><img class="session-image" src={image.src} alt={image.alt} width={image.width} height={image.height} loading="lazy" decoding="async" onError={()=>setGone(true)}/></a>}
+  <figcaption>{image.alt}</figcaption>
+ </figure>;
 }

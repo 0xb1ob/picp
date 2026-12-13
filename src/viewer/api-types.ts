@@ -58,6 +58,8 @@ export interface SessionEntry {
  bridge?: {kind:string; job:string|null; id:string|null; receipt:string|null} | null;
  /** The assistant message's recorded `usage.cost.total`, on its first entry (Stats Parent panel). */
  cost_usd?: number;
+ /** A successful `cp_image` call: its job's verified PNG (the side run's receipt), served by the report files route. */
+ generated_image?: {src: string; alt: string; width: number; height: number};
 }
 /** An operator ask as its card renders inline in the Full transcript; state comes from the ask journal only. */
 export interface TranscriptAsk {

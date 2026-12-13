@@ -755,7 +755,8 @@ test("P17-composer: open asks render no decisions panel in the chat; it sends, s
 	assert.deepEqual([labels(tab), tab.$$(".session-ask-pointer").length], [[], 1], "the open ask's options are no chips in the chat");
 	// The phone ⊙ Session sheet (design screen 20) replaced the ⋯ sheet; screen 13's bar reads the state, no dot.
 	await tab.find("header.session-bar .session-bar-state", (s) => s.textContent === "Idle");
-	const sheet = await tab.find("header.session-bar details.session-menu-sheet");
+	// The sheet's Restart reads the shell's own control poll, not the bar's: wait for it, or a loaded runner races it.
+	const sheet = await tab.find("header.session-bar details.session-menu-sheet", (s) => !!s.querySelector(".session-menu-restart"));
 	assert.deepEqual([sheet.querySelector("summary")?.getAttribute("aria-label"), !!sheet.querySelector(".session-menu-restart .operator-restart-button"), tab.$("header.session-bar .session-bar-sub .session-dot")], ["Session menu", true, null], "the ⊙ sheet");
 	assert.deepEqual([[404, 401, 403].includes(tab.requests.find((r) => r.path === "/api/devices/notices")?.status ?? 0), tab.$(".device-notices")?.outerHTML], [true, undefined], "off: no notices");
 

@@ -147,7 +147,9 @@ export type ThreadItem =
 		type: "mcpToolCall"; id: string; server: string; tool: string; status: "inProgress" | "completed" | "failed"; arguments?: unknown;
 		result?: { content?: Array<{ type: string; text?: string }> } | null; error?: { message?: string } | null;
 	}
-	| { type: "imageView" | "subAgentActivity" | "collabAgentToolCall" | "webSearch" | "imageGeneration" | "sleep"; id: string };
+	/** The built-in image tool's item (T3's schema): picp reads only a `completed` one's `savedPath`, never `result`. */
+	| { type: "imageGeneration"; id: string; status?: string; savedPath?: string | null }
+	| { type: "imageView" | "subAgentActivity" | "collabAgentToolCall" | "webSearch" | "sleep"; id: string };
 
 /** `cwd` is the call's working directory (a model `workdir` moves it); `command` is the shell-wrapped form (E16). */
 export interface CommandApprovalParams {

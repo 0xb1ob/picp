@@ -46,7 +46,7 @@ export const isOwn = (e: SessionEntry) => e.kind === "via" || OWN.has(e.who);
  * Activity: tool steps, every cp-bridge relay row, a NO-NEWS reply and a folded reply (a guard-blocked draft or a
  * NO-ASK/NO-PROJECT acknowledgement), hidden by default behind the Activity toggle.
  */
-export const isActivity = (e: SessionEntry) => e.kind === "tool" || (e.kind === "system" && e.tag === "bridge") || (e.kind === "say" && !isOwn(e) && isNoNewsReply(e.text))
+export const isActivity = (e: SessionEntry) => (e.kind === "tool" && !e.generated_image) || (e.kind === "system" && e.tag === "bridge") || (e.kind === "say" && !isOwn(e) && isNoNewsReply(e.text))
  || (e.kind === "say" && !!e.collapsed);
 /** A wake-up: a cp-bridge relay row (an escalation is not one) or a NO-NEWS reply; the hint and menu count these. */
 export const isWake = (e: SessionEntry) => (e.kind === "system" && e.tag === "bridge" && e.bridge?.kind !== "escalation")
@@ -64,11 +64,13 @@ export function rows(entries: SessionEntry[], days: Map<string,string>, order?: 
  let prev: SessionEntry | undefined;
  for (const e of entries) {
   const tail = out.at(-1);
-  const joins = e.kind === "tool" && prev !== undefined && !days.has(e.id)
+  // A generated image is a result the operator asked for: its own row, never folded into a step run.
+  const step = e.kind === "tool" && !e.generated_image;
+  const joins = step && prev !== undefined && !days.has(e.id)
    && (!order || order.get(e.id) === (order.get(prev.id) ?? NaN) + 1);
   if (joins && tail?.kind === "steps") tail.entries.push(e);
   else if (joins && tail?.kind === "entry" && tail.entry.kind === "system" && tail.entry.bridge) out[out.length-1] = {kind:"steps",key:tail.entry.id,notice:tail.entry,entries:[e]};
-  else out.push(e.kind === "tool" ? {kind:"steps",key:e.id,notice:null,entries:[e]} : {kind:"entry",entry:e});
+  else out.push(step ? {kind:"steps",key:e.id,notice:null,entries:[e]} : {kind:"entry",entry:e});
   prev = e;
  }
  return out;

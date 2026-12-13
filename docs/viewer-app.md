@@ -416,6 +416,11 @@ the operator steers its own running session (docs/contracts.md §Dashboard contr
   bubble's width (at most 70vh tall), a second tap closes it. A file the route
   answers 404 for (the 7-day sweep, a cleaned `/tmp`) swaps its tile for the text
   "image expired". Styles: `.session-image*` in `screens/sessions.css`.
+- **Generated images** (cp-codex-imagegen-nplh; native-drivers.md §Codex image generation): a `cp_image` call whose
+  job has `image-1/receipt.json` carries `generated_image` (`SessionEntry`) and shows a lazy thumbnail (at most
+  240 px) with the preset's alt text and a caption, linked to full size, and is not folded into Activity. Nothing
+  animates (APNG is refused upstream), so reduced motion needs no override. A 404 shows "image unavailable".
+  Styles: `.session-generated*`.
 - **Text attachments** (cp-chat-text-uploads-idox; docs/contracts.md §Image attachments): `.txt`, `.md`, `.html` and
   `.json` join images in the native multiple-file picker when the running bridge advertises `files: true`; drop and
   paste use the same upload flow. Text files show removable filename/size chips with 44 px targets. The server validates
@@ -920,7 +925,8 @@ re-enables the dock and the modal reopens with the text. The stage's
 Jobs/Reports/Schedules/More rows, then (off Chat) the Projects and Fleet group headers — Fleet expands to the in-flight
 jobs from `/api/overview`, read only on expand — and the status foot. Chat and worker routes put the same Projects and
 Fleet groups below that head (design `.ni` project rows, `.fi` fleet rows titled from `/api/jobs`; a worker's Projects
-start folded) and the status foot at the end; the phone drawer keeps the Chats list. It has no
+start folded) and the status foot at the end; the phone drawer keeps the Operator row and project rows, then the same
+Fleet rows (cp-fleet-drawer-phone-82z4). It has no
 icon nav at the foot (cp-unify-sidebar). The phone's Conversations drawer (`ShellContext.drawer`: `head`, `nav`) keeps
 the brand with a search icon on top (design `.cvh`) and Chat/Jobs/More as icons at its foot (design `.inav`), each link
 keeping its href, label (visually hidden, also its title) and the awaiting count on Chat.
@@ -939,8 +945,11 @@ and drops the job and sheet state. The desktop header's right side is the contex
 `components/FleetGroups.tsx`) groups its workers under one header button per non-empty group, in this order: In
 progress, Automated review, Waiting for team, Stuck, Done. Each header shows its count and toggles `aria-expanded`; a
 collapsed group renders no rows. A header is the Apple v2 disclosure: a chevron (⌄ open, › collapsed, rotating only
-without `prefers-reduced-motion`), the smaller muted label and the count; on the desktop rail they sit in the rows'
-dot, title and elapsed columns. The collapsed set persists in localStorage `cp-sessions-fleet-collapsed` (a JSON
+without `prefers-reduced-motion`), the smaller muted label and the count, sitting in the rows' dot, title and elapsed
+columns. Both surfaces draw one Fleet row (Apple v2 `.fi`, cp-fleet-drawer-phone-82z4): a status dot (green working,
+a hollow blue ring held, grey for an idle parent), the job title ellipsised, the elapsed time at the right and the job
+id in mono below; the phone drawer insets it 10 px like the rail and makes rows and headers 44 px tall to tap. FG-10
+pins the rows on both surfaces and the served CSS for the chevron, reduced motion and the shared columns. The collapsed set persists in localStorage `cp-sessions-fleet-collapsed` (a JSON
 array, Done alone when absent or invalid), and the group holding the open worker always renders open. The server
 (`src/viewer/fleet-groups.ts`) attaches `fleet_group: {group, reason}` to each `/api/sessions` worker and adds
 `done_workers`: the recent done rows (at most `RECENT_LIMIT`, 10), which link to the job page. It reads `fleet.json`,

@@ -83,14 +83,14 @@ const UNGATED_ITEMS: readonly string[] = ["imageView", "subAgentActivity", "coll
 
 const CLIENT_INFO = { clientInfo: { name: "picp", version: "0.0.0" }, capabilities: { experimentalApi: true } };
 
-async function initialize(rpc: CodexRpc): Promise<InitializeResponse> {
+export async function initialize(rpc: CodexRpc): Promise<InitializeResponse> {
 	const init = await rpc.request<InitializeResponse>(M.initialize, CLIENT_INFO);
 	rpc.notify(M.initialized);
 	return init;
 }
 
 /** Every page of `experimentalFeature/list`; a cursor that repeats ends the walk. */
-async function listFeatures(rpc: CodexRpc): Promise<ExperimentalFeature[]> {
+export async function listFeatures(rpc: CodexRpc): Promise<ExperimentalFeature[]> {
 	const features: ExperimentalFeature[] = [];
 	const cursors = new Set<string>();
 	for (let cursor: string | undefined; ; ) {
@@ -117,7 +117,7 @@ async function listMcp(rpc: CodexRpc, threadId: string): Promise<ListMcpServerSt
 }
 
 /** Ends an app-server: stdin close, then a grace, then SIGKILL of the own child; the observed exit either way. */
-async function closeRpc(rpc: CodexRpc): Promise<CodexRpcExit & { killedByDriver: boolean }> {
+export async function closeRpc(rpc: CodexRpc): Promise<CodexRpcExit & { killedByDriver: boolean }> {
 	rpc.closeInput();
 	const first = await Promise.race([rpc.exited, sleep(EXIT_GRACE_MS, undefined, { ref: false })]);
 	if (first !== undefined) return { ...first, killedByDriver: false };

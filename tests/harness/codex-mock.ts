@@ -25,7 +25,8 @@ export type FakeCodexStep =
 	| { kind: "rateLimits"; rateLimits: unknown }
 	| { kind: "fail"; errorInfo?: unknown; message?: string }
 	| { kind: "mcp"; server: string; tool: string; arguments?: unknown; hook?: "run" | "skip" | "kill" | "stall" | "unlink" }
-	| { kind: "resource"; server: string; uri: string; hook?: "run" | "skip" | "kill" | "stall" | "unlink" };
+	| { kind: "resource"; server: string; uri: string; hook?: "run" | "skip" | "kill" | "stall" | "unlink" }
+	| { kind: "image"; bytes?: "png" | "bad" | "apng"; status?: string; path?: "outside" };
 export interface FakeCodexScript { knobs?: Record<string, unknown>; turns?: FakeCodexStep[][] }
 
 export function writeCodexScript(file: string, script: FakeCodexScript): void {

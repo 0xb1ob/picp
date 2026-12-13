@@ -97,12 +97,13 @@ test("P19-ctx-views: Sessions carries operator, parent and worker context; Jobs 
 	assert.equal((((await view("/api/jobs")).jobs as Json[]).find((j) => j.id === "cp-one")!.context as Json).tokens, 204_200);
 	assert.equal((((await view("/api/map")).nodes as Json[]).find((n) => n.id === "cp-one")!.context as Json).tokens, 204_200);
 
-	const tab = await drawer(t, d);
-	await tab.find(".workspace-sessions .session-ctx.ctx-warn");
-	const titles = tab.$$(".session-ctx").map((s) => s.getAttribute("title"));
-	assert.ok(titles.includes("204,200 tokens used · model max 272,000 (75%)") && titles.some((title) => /^136,000 tokens used · .*model max 272,000 \(50%\)$/.test(title ?? "")), `worker and parent figures: ${titles}`);
-	// Apple v2 X2: the drawer's Chats rows carry the chips; the operator's n/a is also pinned on its heading (below).
-	assert.doesNotMatch(tab.$("dialog.workspace-sessions")!.innerHTML, /style=/, "the ctx chips carry no inline style");
+	// Each session's heading carries its chip (the drawer's Fleet rows carry none since cp-fleet-drawer-phone-82z4).
+	const headings = [];
+	for (const hash of ["#sessions?view=workers&id=cp-one", "#sessions?view=parent"]) headings.push(await (await d.open(hash)).find(".session-heading .session-ctx"));
+	const [mine, theirs] = headings.map((h) => [h.className, h.getAttribute("title")]);
+	assert.deepEqual(mine, ["session-ctx ctx-warn", "204,200 tokens used · model max 272,000 (75%)"], "the worker's figures");
+	assert.match(String(theirs![1]), /^136,000 tokens used · .*model max 272,000 \(50%\)$/, "the parent's figures");
+	assert.ok(headings.every((h) => !/style=/.test(h.closest(".session-heading")!.innerHTML)), "the ctx chips carry no inline style");
 	const you = await d.open("#sessions?view=you");
 	const heading = await you.find(".session-heading .session-ctx");
 	assert.deepEqual([heading.className, heading.getAttribute("title"), heading.textContent], ["session-ctx ctx-unknown", "context n/a", "ctx n/a"], "the heading shows ctx n/a, never 0");
@@ -147,11 +148,16 @@ test("P19-ctx-model: the latest model_change and thinking_level_change, else the
 	assert.deepEqual([(you.operator_context as Json).model, (you.operator_context as Json).thinking], ["anthropic/claude-x", "high"], "the latest of each");
 	const parent = (you.parent as Json).context as Json;
 	assert.deepEqual([parent.model, parent.thinking], ["openai/gpt-x", null], "the parent falls back to the bridge's model");
-	// The drawer's Operator row's sub-line is the operator's model; the parent's row carries its own.
-	const models = async () => (await drawer(t, d)).$$(".session-model").map((s) => s.textContent ?? "");
+	// The drawer's Operator row's sub-line is the operator's model; the phone Sessions list's CP parent row carries its own
+	//   (the drawer's Fleet rows carry no meta line since cp-fleet-drawer-phone-82z4).
+	const models = async () => {
+		const list = await d.open("#sessions?view=you&list=1");
+		const parent = await list.find(".sessions-list-row", (row) => row.textContent!.includes("CP parent"));
+		return [...(await drawer(t, d)).$$(".session-model").map((s) => s.textContent ?? ""), parent.querySelector(".sessions-list-sub")?.textContent ?? ""];
+	};
 	const first = await models();
 	assert.ok(first.includes("claude-x · high"), `operator model · thinking: ${first}`);
-	assert.ok(first.some((m) => /^gpt-x · (?:no )?recent activity$/.test(m)), `no thinking, no separator: ${first}`);
+	assert.ok(first.includes("gpt-x"), `no thinking, no separator: ${first}`);
 
 	write(join(at.sessions, "cp-parent.jsonl"), change);
 	write(join(at.home, "operator.jsonl"), line({ type: "session", id: "op" }));
@@ -159,7 +165,7 @@ test("P19-ctx-model: the latest model_change and thinking_level_change, else the
 	assert.deepEqual([((next.parent as Json).context as Json).model, ((next.parent as Json).context as Json).thinking], ["anthropic/claude-x", "high"]);
 	assert.deepEqual([(next.operator_context as Json).model, (next.operator_context as Json).thinking], [null, null]);
 	const second = await models();
-	assert.ok(second.some((m) => /^claude-x · high · (?:no )?recent activity$/.test(m)), `parent model · thinking: ${second}`);
+	assert.ok(second.includes("claude-x · high"), `parent model · thinking: ${second}`);
 	assert.ok(second.includes("model unknown"), `the operator's model is explicitly unknown: ${second}`);
 });
 
@@ -179,17 +185,19 @@ test("P19-ctx-thinking: a worker's thinking comes from its session, else its rou
 	assert.deepEqual(thinking, ["medium", "high", "minimal", undefined]);
 	assert.equal((await view("/api/sessions?view=workers&id=cp-a")).subtitle, "gpt-x · medium");
 	assert.equal((await view("/api/sessions?view=workers&id=cp-d")).subtitle, "gpt-x", "unknown thinking is omitted");
-	const tab = await drawer(t, d);
-	await tab.find(".workspace-sessions .session-choice-nested .session-model");
-	const metas = tab.$$(".session-model").map((s) => s.textContent);
-	for (const meta of ["gpt-x · medium", "gpt-x · high", "gpt-x · minimal", "gpt-x"]) assert.ok(metas.includes(`${meta} · no run status`), `${meta}: ${metas}`);
+	// The worker's About Model fact (the drawer's Fleet rows carry no meta line since cp-fleet-drawer-phone-82z4).
+	const model = async (id: string) => {
+		const tab = await d.open(`#sessions?view=workers&id=${id}`);
+		tab.click(await tab.find(".session-about-open"));
+		return (await tab.find(".about-job-facts dt", (dt) => dt.textContent === "Model")).nextElementSibling?.textContent;
+	};
+	const metas = [];
+	for (const id of ["cp-a", "cp-b", "cp-c", "cp-d"]) metas.push(await model(id));
+	assert.deepEqual(metas, ["gpt-x · medium", "gpt-x · high", "gpt-x · minimal", "gpt-x"]);
 
 	write(join(at.stateDir, "fleet.json"), { jobs: [job("cp-e", {}, at.file("e", change))] });
 	assert.equal((await view("/api/sessions?view=workers&id=cp-e")).subtitle, "claude-x · high", "a model switched inside the session wins");
-	const switched = await drawer(t, d);
-	await switched.find(".workspace-sessions .session-choice-nested .session-model");
-	assert.deepEqual(switched.$$(".session-model").map((s) => s.textContent).filter((m) => m?.includes("no run status")), ["claude-x · high · no run status"]);
-	assert.ok(!switched.$$("small").some((s) => /gpt-x/.test(s.textContent ?? "")), "the row and the subtitle agree");
+	assert.equal(await model("cp-e"), "claude-x · high", "the About fact and the subtitle agree");
 });
 
 test("P19-ctx-long: past SCAN_BYTES the head's model and thinking fill what the tail lacks; the tail wins", { timeout: 120_000 }, async (t) => {
