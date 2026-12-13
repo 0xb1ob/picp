@@ -5,6 +5,7 @@ import { type Static, Type } from "typebox";
 import { type Delivery, DeliverySchema, IsoTimestampSchema, JobIdSchema } from "./core.ts";
 import { type JobRouting, JobRoutingSchema } from "./routing.ts";
 import { DiffReviewConfigSchema, QualityConfigSchema } from "./reviews.ts";
+import { OperatorModelPickReferenceSchema } from "./operator-model-pick.ts";
 import type { Replace } from "./internal.ts";
 
 // ---------------------------------------------------------------------------
@@ -88,6 +89,12 @@ export const PipelineRecordSchema = Type.Object(
 		wall_clock_seconds: Type.Optional(Type.Integer({ minimum: 1 })),
 		/** Operator-named implementer model; absent leaves routing to the rubric. */
 		implementer_model: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+		/** PR-2: the human's `cp_parent model_pick` reference for the planner's model, as `cp_pipeline start` verified it. */
+		operator_quote: Type.Optional(OperatorModelPickReferenceSchema),
+		/** PR-2: the same for `implementer_model`; passed to the implementer's first dispatch, which claims it. */
+		implementer_operator_quote: Type.Optional(OperatorModelPickReferenceSchema),
+		/** PR-2: `implementer_model` came from the parent's tool, so its dispatch runs the human-choice check. */
+		implementer_model_from: Type.Optional(Type.Literal("parent")),
 		/** Per-job opt-in for the T22 quality pass. Absent means off. */
 		quality: Type.Optional(QualityConfigSchema),
 		/** Per-job opt-in for the post-implementation diff-review gate. Absent means off. */

@@ -40,6 +40,8 @@ export interface DispatchRequest extends PickRequest {
 	recordedRisk?: PipelineRecordedRisk;
 	driver?: DriverContext["explicit"];
 	model?: string;
+	/** PR-2: set only by the parent's tools; such a model other than the row default needs the human's pick. */
+	modelFrom?: "parent";
 	thinking?: ThinkingLevel;
 	profile?: string;
 	base?: string;

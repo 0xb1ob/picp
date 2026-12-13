@@ -98,10 +98,14 @@ export function chosenFields(d: RoutingDecision): Pick<RoutingDecision, "chosen_
 	return { ...(d.chosen_as ? { chosen_as: d.chosen_as } : {}), ...(d.chosen_reason ? { chosen_reason: d.chosen_reason } : {}) };
 }
 
-/** cp-nxpu: why the job runs on `d.model`: a human pick, a configured model, the row's default, or a failover. */
-export function withChosenAs(d: RoutingDecision, config: RoutingConfig, picked: boolean, schedulePin: boolean): RoutingDecision {
+/**
+ * cp-nxpu: why the job runs on `d.model`: a human pick, a configured model, the row's default, or a failover.
+ * PR-2: `parentDefault` is the parent's tool naming its row's default, which is still the default.
+ */
+export function withChosenAs(d: RoutingDecision, config: RoutingConfig, picked: boolean, schedulePin: boolean, parentDefault = false): RoutingDecision {
 	const { chosen_reason: resolverReason, ...rest } = d;
 	if (picked) return { ...rest, chosen_as: "human_request" };
+	if (parentDefault) return { ...rest, chosen_as: "default" };
 	if (schedulePin || d.source === "override") return { ...rest, chosen_as: "configured", chosen_reason: schedulePin ? "schedule pin" : "explicit model" };
 	const row = config.rubric.find((each) => each.id === d.rule);
 	if (!row || row.model === d.model) return { ...rest, chosen_as: "default" };

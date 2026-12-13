@@ -4,7 +4,7 @@
 import { type Delivery, type FleetRecord, isScriptFleetRecord, type JobKind, type Role, type RoutingConfig, type RoutingDecision, type RoutingDriver, type RoutingRule } from "./contracts.ts";
 import { liveNativeJobs, nativeBaseEnv, NativeDriverError, type NativeRefusal, nativeSlotRefusal, nativeThinkingEnv } from "./drivers/claude.ts";
 import { nativeDriverSpec, type NativeDriverSpec, providerCli, rowCli, runs } from "./drivers/registry.ts";
-import { deniedFor, type ModelProbe, pickModel, resolveWithCapacity, type RouteRequest, RoutingError, unserviceableEffort } from "./routing.ts";
+import { deniedFor, type ModelProbe, pickModel, resolveWithCapacity, type RouteRequest, rowDefault, unserviceableEffort } from "./routing.ts";
 import { isVerifiedPick } from "./operator-model-pick.ts";
 export { observeNative } from "./native-availability-observer.ts";
 export { NativeDriverError };
@@ -70,7 +70,8 @@ export async function resolveDriverRoute(
 	const locked = prior && !isScriptFleetRecord(prior) ? (prior.worker.driver ?? "pi") : undefined;
 	const enabled = checkedClis(ctx.home);
 	// The CLI settings bind this job to: the model's provider CLI, else its row's pin or Auto CLI (no row is pi).
-	const configuredRow = overrideRow(route, config);
+	// J4: only the row's `driver` is read; the J5 walk reads its fallbacks only without an override.
+	const configuredRow = rowDefault(config, route);
 	// cp-nxpu: a human's pick of a row's allowed model runs on that model's own CLI pin (`drivers`).
 	const pickPin = route.override !== undefined && isVerifiedPick(route.pick, route.override) && configuredRow?.fallbacks?.includes(route.override)
 		? entryCli(configuredRow, route.override) : undefined;
@@ -246,19 +247,6 @@ const piUnchecked = (jobId: string, what: string): NativeDriverError =>
 
 const rowOf = (picked: ReturnType<typeof pickModel>, config: RoutingConfig) =>
 	picked.source === "rubric" ? config.rubric.find((row) => row.id === picked.rule) : undefined;
-
-/**
- * J4: the row the role would get without the override; only its `driver` is read. No row (or a refused one) is pi.
- * The J5 walk reads a row's fallbacks only without an override: an explicit model is never substituted.
- */
-function overrideRow(route: RouteRequest, config: RoutingConfig): RoutingConfig["rubric"][number] | undefined {
-	try {
-		return rowOf(pickModel({ ...route, override: undefined }, config), config);
-	} catch (error) {
-		if (error instanceof RoutingError) return undefined;
-		throw error;
-	}
-}
 
 /** `pickModel` skips role deny for a row with fallbacks (the pi walk filters there): check the native primary. */
 function denyRefusal(config: RoutingConfig, role: Role, model: string): { category: NativeRefusal; why: string } | undefined {

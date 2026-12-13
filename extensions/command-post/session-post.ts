@@ -419,6 +419,7 @@ export function createSessionPost(pi: ExtensionAPI, s: SessionState, wakeups: Wa
 		project?: string;
 		question: string;
 		model?: string;
+		modelFrom?: "parent";
 		thinking?: ThinkingLevel;
 		operatorQuote?: OperatorModelPickReference;
 		registry?: unknown;
@@ -445,7 +446,7 @@ export function createSessionPost(pi: ExtensionAPI, s: SessionState, wakeups: Wa
 				askQuestion: true,
 				scope: "S",
 				risk: "low",
-				...(request.model ? { model: request.model } : {}),
+				...(request.model ? { model: request.model, ...(request.modelFrom ? { modelFrom: request.modelFrom } : {}) } : {}),
 				...(request.thinking ? { thinking: request.thinking } : {}),
 				...(request.operatorQuote ? { operatorQuote: request.operatorQuote } : {}),
 			});
@@ -457,7 +458,7 @@ export function createSessionPost(pi: ExtensionAPI, s: SessionState, wakeups: Wa
 			try {
 				position = post.dispatchQueue.enqueue(issue.id, {
 					task: question, scope: "S", risk: "low",
-					...(request.model ? { model: request.model } : {}),
+					...(request.model ? { model: request.model, ...(request.modelFrom ? { model_from: request.modelFrom } : {}) } : {}),
 					...(request.thinking ? { thinking: request.thinking } : {}),
 					...(request.operatorQuote ? { operator_quote: request.operatorQuote } : {}),
 				}, waitingDriver(error));

@@ -15,6 +15,9 @@ import type { PolicyAction } from "../../src/schedule-run-fire.ts";
 import { Type } from "typebox";
 import type { Delivery, JobKind } from "../../src/contracts.ts";
 import { requireOperatorQuote } from "../../src/decide.ts";
+import { quoteNamesModel } from "../../src/operator-model-pick.ts";
+import { routedModels } from "../../src/routed-models.ts";
+import { loadRoutingConfig } from "../../src/routing.ts";
 import { DEFAULT_TOKEN_CEILING, loadMandateDefaults } from "../../src/mandate-defaults.ts";
 import { operation } from "../../src/loop-stall.ts";
 import { githubRepoFromCloneUrl } from "../../src/mandate.ts";
@@ -49,6 +52,19 @@ function quotedAction(quote: string, names: { id?: string; name: string }, tc: P
 	if (!(names.id !== undefined && namesToken(said, names.id, "")) && !namesToken(said, names.name, "i")) throw new Error("the operator quote must name this schedule as a whole token");
 	const quote_sha = createHash("sha256").update(verified.source).digest("hex").slice(0, 12);
 	return { saved_by: verified.decidedBy as PolicyAction["saved_by"], provenance: { channel: "cp_schedule", tool_call_id: toolCallId, quote_sha, ...(verified.provenance ?? {}) } };
+}
+
+/**
+ * PR-2: a schedule model no rubric row for `project` has as its default is pinned only when the verified operator quote on
+ * this call names it (`quoteNamesModel`); an unrouted one keeps its own refusal. Dashboard-saved pins never reach here.
+ */
+function requireScheduleModel(home: string, project: string, model: string | undefined, said: () => string | undefined, action: string): void {
+	const config = loadRoutingConfig(home);
+	if (model === undefined || !routedModels(config).includes(model) || config.rubric.some((row) => row.model === model && (row.project ?? project) === project)) return;
+	const quote = said();
+	if (quote !== undefined && quoteNamesModel(quote, model)) return;
+	throw new Error(`model_not_human_requested: ${model} is no rubric rule's default for ${project}, so cp_schedule ${action} pins it only when the human ` +
+		"requests it: pass their verbatim sentence naming the model as operator_quote — or omit model to let routing decide.");
 }
 
 export function registerScheduleTools(
@@ -198,7 +214,7 @@ export function registerScheduleTools(
 		action: StringEnum(["add", "list", "enable", "disable", "remove", "run_now", "update", "policy", "adopt", "deactivate", "projects"]),
 		id: Type.Optional(Type.String({ description: "Schedule id" })),
 		revision: Type.Optional(Type.Integer({ minimum: 0, description: "Expected policy/base revision; required for adopt; optional on run_now (a stale one refuses)" })),
-		operator_quote: Type.Optional(Type.String({ maxLength: RUN_NOW_QUOTE_MAX, description: "add, adopt, deactivate: the operator's verbatim sentence naming the schedule (id or name)" })),
+		operator_quote: Type.Optional(Type.String({ maxLength: RUN_NOW_QUOTE_MAX, description: "add, adopt, deactivate: the operator's verbatim sentence naming the schedule (id or name); add/run_now: it must also name a model that is no rubric rule's default" })),
 		name: Type.Optional(Type.String()),
 		project: Type.Optional(Type.String()),
 		limits: Type.Optional(Type.Object({
@@ -210,12 +226,12 @@ export function registerScheduleTools(
 		projects: Type.Optional(Type.Array(Type.String(), { description: "add (ship/pr only) or projects action: the fan-out list; it must include the home `project`. One pr child per target project, skipped while an earlier child of this schedule there is open" })),
 		gate: Type.Optional(Type.String({ description: "add with projects: a read-only research gate run first in the home project; it writes the targets (a subset of projects, each with params)" })),
 		overrides: Type.Optional(Type.Object({
-			model: Type.Optional(Type.String({ description: "model for every stage of this run; must be named in data/routing.json. Omit: routing decides." })),
+			model: Type.Optional(Type.String({ description: "model for every stage of this run; must be named in data/routing.json, and one no rule has as its default needs operator_quote naming it. Omit: routing decides." })),
 			thinking: Type.Optional(StringEnum([...RUN_THINKING_LEVELS])), driver: Type.Optional(StringEnum([...RUN_DRIVERS])),
 			parallelism: Type.Optional(Type.Integer({ minimum: 1, maximum: 32 })),
 		}, { additionalProperties: false, description: "native run_now only: this run's execution, frozen at start; each wins over the saved run_defaults" })),
 		run_defaults: Type.Optional(Type.Object({
-			model: Type.Optional(Type.String({ description: "provider/model named in data/routing.json" })),
+			model: Type.Optional(Type.String({ description: "provider/model named in data/routing.json; one no rule has as its default needs operator_quote naming it" })),
 			thinking: Type.Optional(StringEnum([...RUN_THINKING_LEVELS])), driver: Type.Optional(StringEnum([...RUN_DRIVERS], { description: "worker CLI every job runs on, else dispatch refuses" })),
 		}, { additionalProperties: false, description: "native add: saved model, thinking and driver for every run; a run_now override wins" })),
 		cron: Type.Optional(Type.String({ description: "minute hour day-of-month month day-of-week" })),
@@ -238,7 +254,7 @@ export function registerScheduleTools(
 		description:
 			"Saved schedules: `add` a cron line (5 fields + IANA tz), a watch (a tracked script run every N seconds in the project's " +
 			"canonical clone, firing on exit 0 or on changed stdout) or manual (Run now only); `list`, `enable`, `disable`, `remove`; " +
-			"`run_now` fires one schedule now (optional revision and overrides {model, thinking, driver, parallelism}, frozen for that run; no quote); " +
+			"`run_now` fires one schedule now (optional revision and overrides {model, thinking, driver, parallelism}, frozen for that run; a quote only for a non-default model); " +
 			"`update` changes a schedule's skill, description, title, kind or delivery under add's rules (refused while a run is open). " +
 			"`policy` previews saved settings; `adopt` (with revision) and `deactivate` require a single-use operator quote naming the schedule. " +
 			"`add` saves a native policy (operator_quote naming the new schedule, optional limits and run_defaults {model, thinking, driver}): its saved revision authorizes every run, with no grant, quote or risk ask per run. " +
@@ -253,7 +269,7 @@ export function registerScheduleTools(
 		promptGuidelines: [
 			"A cp-schedule wake-up (pr schedules) names a created job: call cp_next and act on it like any other ready job; answer/board/local scheduled jobs are the schedule runner's and a native pipeline is started by the host, never dispatch them yourself.",
 			"A cp-schedule wake naming a parent-expanded run is yours: follow the skill it names (cp-pr-review, cp-org-pr-review, or cp-self-review for a legacy run still draining) — create its jobs with label schedule:<id>, comment `expanded: …` on the anchor, dispatch them as the skill says; never dispatch the deferred anchor; close it once the synthesis job is torn down. A native cp-self-review run sends no such wake: the schedule runner creates, dispatches and tears down its seven jobs in code, so never create, dispatch or tear them down yourself.",
-			"A schedule (add on the operator's sentence naming it) is authorized by its saved native policy: its runs need no grant, quote or risk:high ask, and a merge, an undeclared kind or a ship under a report-only policy is refused in code — never ask about them. run_now needs no quote, but only when the operator asks for it.",
+			"A schedule (add on the operator's sentence naming it) is authorized by its saved native policy: its runs need no grant, quote or risk:high ask, and a merge, an undeclared kind or a ship under a report-only policy is refused in code — never ask about them. run_now needs no quote, but only when the operator asks for it; a model no rubric rule has as its default needs the operator's sentence naming it as operator_quote.",
 			"A schedule left without an active native revision by the startup migration (needs setup, needs scope edit, or an operator stop preserved) never fires: relay its reason; the operator saves or adopts a native revision. Never issue a grant for a schedule.",
 		],
 		parameters,
@@ -274,6 +290,8 @@ export function registerScheduleTools(
 				if (unknown.length) throw new Error(`cp_schedule add refused: unknown parameter ${unknown.join(", ")}; a schedule's bounds are its saved policy, with nothing to opt into`);
 				if (params.gate !== undefined && !params.projects) throw new Error("cp_schedule add refused: gate needs projects");
 				const fanout = params.projects ? { fanout: { projects: params.projects, ...(params.gate !== undefined ? { gate: params.gate } : {}) } } : {};
+				// quotedAction verifies the same quote next.
+				requireScheduleModel(deps.commandPost().home, need("project"), params.run_defaults?.model, () => params.operator_quote, "add");
 				const native = { action: quotedAction(need("operator_quote"), { name: need("name") }, tc, toolCallId), limits: params.limits ?? {}, ...(params.run_defaults ? { run_defaults: params.run_defaults } : {}), ...fanout };
 				const added = await s.add({
 					name: need("name"), project: need("project"), native, title: need("title"),
@@ -300,9 +318,12 @@ export function registerScheduleTools(
 			else if (params.action === "run_now") {
 				// The fleet owner only; the saved native revision authorizes the run, so no quote is read.
 				if (!holdsLock()) throw new Error("cp_schedule run_now refused: this session does not hold the parent lock; only the parent that owns the fleet fires a schedule");
-				const id = need("id");
-				if (!s.list().some((entry) => entry.id === id)) throw new Error(`cp_schedule run_now refused: no schedule ${id}`);
-				const ignored = params.operator_quote !== undefined ? "\nnote: operator_quote is ignored; the saved native policy authorizes the run" : "";
+				const id = need("id"), schedule = s.list().find((entry) => entry.id === id);
+				if (!schedule) throw new Error(`cp_schedule run_now refused: no schedule ${id}`);
+				// The quote is read only for a non-default model; the saved native policy authorizes the run itself.
+				requireScheduleModel(deps.commandPost().home, schedule.project, params.overrides?.model, () => params.operator_quote === undefined ? undefined
+					: requireOperatorQuote(params.operator_quote, { operatorTexts: tc.operatorTexts() }).stored.operator_quote, "run_now");
+				const ignored = params.operator_quote !== undefined && params.overrides?.model === undefined ? "\nnote: operator_quote is ignored; the saved native policy authorizes the run" : "";
 				const event = await s.fireNow(id, {
 					via: "cp_schedule", tool_call_id: toolCallId,
 					...(params.revision !== undefined ? { revision: params.revision } : {}), ...(params.overrides ? { overrides: params.overrides } : {}),

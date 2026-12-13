@@ -2,7 +2,7 @@
 
 import { Value } from "typebox/value";
 import { ReviewerModelSchema, RISKS, type Role, ROLES, type RoutingConfig, SCOPES } from "./contracts.ts";
-import { boundedList, RoutingError } from "./routing.ts";
+import { boundedList, type RouteRequest, rowDefault, RoutingError } from "./routing.ts";
 
 /** Every rubric row's `model` and `fallbacks`, in file order, de-duplicated. */
 export function routedModels(config: RoutingConfig): string[] {
@@ -20,6 +20,22 @@ export function unroutedMessage(config: RoutingConfig, model: string, where: str
 		`already names (a rubric row's model or fallbacks), so it is refused, never substituted. Omit the model to let ` +
 		`routing decide, or add ${model} to a rubric row in data/routing.json (dashboard Settings → models). ` +
 		`Routed: ${boundedList(routedModels(config), { max: 8, cap: 400, separator: ", " }) || "(none)"}.`;
+}
+
+/**
+ * PR-2: a parent may name only the matched row's default; another model needs the human's pick (`picked`). Undefined
+ * with no matched row, or for an unrouted model (its own `unrouted` refusal names the fix).
+ */
+export function humanChoiceRefusal(config: RoutingConfig, route: RouteRequest, model: string, picked: boolean): RoutingError | undefined {
+	const row = rowDefault(config, route);
+	if (picked || !row || row.model === model || !routedModels(config).includes(model)) return undefined;
+	return new RoutingError(humanChoiceMessage(model, `${route.profile.frontmatter.role} (rule ${row.id})`, `the default ${row.model}`), { refusal: "model_not_human_requested", rule: row.id });
+}
+
+/** B1's refusal; `where` names the role and rule (or a schedule's project) and `fallback` what omitting the model runs. */
+export function humanChoiceMessage(model: string, where: string, fallback: string): string {
+	return `model_not_human_requested: ${model} is allowed for ${where} only when the human requests it: ask them to run ` +
+		`cp_parent model_pick, then pass operator_quote — or omit model to use ${fallback}.`;
 }
 
 /** A reviewer preference's write-time check; a malformed value passes through to its store's own schema refusal. */

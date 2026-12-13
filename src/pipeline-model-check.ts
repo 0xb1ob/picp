@@ -1,10 +1,12 @@
 /** The advance/recover entry check: every stored model a step could spawn on must be one data/routing.json routes. */
 
-import { LAYOUT, paths, type PipelineRecord, type QualityConfig } from "./contracts.ts";
+import { LAYOUT, type OperatorModelPickReference, paths, type PipelineRecord, type QualityConfig, type TaskImpact } from "./contracts.ts";
+import type { Dispatcher } from "./dispatch.ts";
 import type { FleetStore } from "./fleet.ts";
 import type { MandateStore } from "./mandate.ts";
 import { ProjectRegistry } from "./projects.ts";
 import { isEnabled, resolveQualityConfig } from "./quality.ts";
+import { replayJobPick } from "./operator-model-pick.ts";
 import { requireRouted } from "./routed-models.ts";
 import { loadRoutingConfig } from "./routing.ts";
 import { selectReviewerModel } from "./reviewer-model.ts";
@@ -67,4 +69,33 @@ export function requireStartModelsRouted(home: string, models: Record<string, st
 	if (present.length === 0) return;
 	const config = loadRoutingConfig(home);
 	for (const [where, model] of present) requireRouted(config, model, `cp_pipeline start ${where}`);
+}
+
+type PipelinePick = { modelFrom?: "parent"; operatorQuote?: OperatorModelPickReference };
+
+/**
+ * PR-2 at `cp_pipeline start`/`advance`, before anything is written: a parent-named planner or implementer model other
+ * than its row's default (from the task's own axes) needs the human's quote. Each job's dispatch re-checks.
+ */
+export function requireHumanChoices(dispatcher: Pick<Dispatcher, "requireHumanChoice">, job: { project: string; impact?: TaskImpact },
+	picks: { planner?: [model: string | undefined, PipelinePick]; implementer?: [model: string | undefined, PipelinePick] }): void {
+	const axes = { ...(job.impact?.routing.scope ? { scope: job.impact.routing.scope } : {}), ...(job.impact?.routing.risk ? { risk: job.impact.routing.risk } : {}) };
+	for (const [kind, entry] of [["research", picks.planner], ["ship", picks.implementer]] as const) {
+		if (entry?.[1].modelFrom === "parent") dispatcher.requireHumanChoice({ project: job.project, kind, ...axes }, entry[0], entry[1].operatorQuote !== undefined);
+	}
+}
+
+/** The record's implementer pin with its quote and origin; none without a model. */
+export function implementerPin(pin: Pick<PipelineRecord, "implementer_model" | "implementer_operator_quote" | "implementer_model_from">):
+	Pick<PipelineRecord, "implementer_model" | "implementer_operator_quote" | "implementer_model_from"> {
+	if (!pin.implementer_model) return {};
+	return { implementer_model: pin.implementer_model, ...(pin.implementer_operator_quote ? { implementer_operator_quote: pin.implementer_operator_quote } : {}),
+		...(pin.implementer_model_from ? { implementer_model_from: pin.implementer_model_from } : {}) };
+}
+
+/** The implementer dispatch's origin and quote; once its job claimed the pick, a re-dispatch replays it instead. */
+export function implementerPick(home: string, record: PipelineRecord): PipelinePick {
+	if (!record.implementer_model) return {};
+	const quote = record.implementer_operator_quote && !replayJobPick(home, record.ship_id) ? { operatorQuote: record.implementer_operator_quote } : {};
+	return { ...(record.implementer_model_from ? { modelFrom: record.implementer_model_from } : {}), ...quote };
 }

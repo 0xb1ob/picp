@@ -161,11 +161,15 @@ const REFUSAL_SUMMARY: Readonly<Record<RoutingRefusal, string>> = Object.freeze(
 	effort: "effort the model cannot serve",
 	exhausted: "every candidate refused",
 	unrouted: "model data/routing.json does not route",
+	model_not_human_requested: "a non-default model the human did not request",
 });
 
 function refusalFix(refusal: RoutingRefusal | undefined, who: string): string {
 	if (refusal === "unrouted") {
 		return `an explicit model must be one a rubric row in ${LAYOUT.routingFile} already names: omit the model to let routing decide, or add it to a row's \`model\` or \`fallbacks\`; a role no row routes needs a row for that role (defaults/routing.role-defaults.json has one)`;
+	}
+	if (refusal === "model_not_human_requested") {
+		return "the parent may name only the matched rule's default: omit the model, or have the human run cp_parent model_pick and pass its operator_quote";
 	}
 	if (refusal === "allowlist") {
 		return `the row fired and \`deny_by_role.<role>\` in ${LAYOUT.routingFile} matches its model: narrow that pattern, or point the row at a model this role may use (nothing here is unauthenticated — the model was never tried)`;

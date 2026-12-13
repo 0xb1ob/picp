@@ -24,6 +24,10 @@ const OperatorQuoteParam = Type.Object(OperatorModelPickReferenceSchema.properti
 		"Never invent, edit or reuse one: it is verified against the human's own message and honoured once for this job only.",
 });
 
+/** PR-2: the human-choice rule, stated where the parent picks a model. */
+export const MODEL_PARAM = "Omit: routing decides (data/routing.json). An explicit model must already be named there, else refused; " +
+	"one other than the matched rule's default runs only when the human asked for it: pass the operator_quote their cp_parent model_pick returned.";
+
 export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): void {
 	const { commandPost, askQuestion } = deps;
 	const toolContext = (ctx: ExtensionContext) => toolContextOf(deps, ctx);
@@ -57,7 +61,7 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 				Type.String({ description: "Registered project name" }),
 			),
 			question: Type.String({ description: "The question, as the operator asked it. It becomes the job title and the worker's task." }),
-			model: Type.Optional(Type.String({ description: "Omit: routing decides (data/routing.json). An explicit model must already be named there, else refused." })),
+			model: Type.Optional(Type.String({ description: MODEL_PARAM })),
 			thinking: Type.Optional(StringEnum([...THINKING_LEVELS], { description: "Explicit effort override" })),
 			operator_quote: Type.Optional(OperatorQuoteParam),
 		}),
@@ -67,7 +71,7 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 			const result = await askQuestion({
 				...(params.project ? { project: params.project } : {}),
 				question: params.question,
-				...(params.model ? { model: params.model } : {}),
+				...(params.model ? { model: params.model, modelFrom: "parent" as const } : {}),
 				...(params.thinking ? { thinking: params.thinking as ThinkingLevel } : {}),
 				...(params.operator_quote ? { operatorQuote: params.operator_quote } : {}),
 				registry: tc.registry,
@@ -130,7 +134,7 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 				description: "Explicit files frozen before lease. Relative paths start in the project clone; absolute paths may also name state/artifacts or operator/inputs. No globbing, secrets or traversal." })),
 			scope: Type.Optional(StringEnum([...SCOPES], { description: SCOPE_CRITERIA })),
 			risk: Type.Optional(StringEnum([...RISKS], { description: RISK_CRITERIA })),
-			model: Type.Optional(Type.String({ description: "Omit: routing decides (data/routing.json). An explicit model must already be named there, else refused." })),
+			model: Type.Optional(Type.String({ description: MODEL_PARAM })),
 			operator_quote: Type.Optional(OperatorQuoteParam),
 			thinking: Type.Optional(
 				StringEnum([...THINKING_LEVELS], {
@@ -208,7 +212,7 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 					...(params.attachments ? { attachments: params.attachments } : {}),
 					...(params.scope ? { scope: params.scope as "S" | "M" | "L" } : {}),
 					...(params.risk ? { risk: params.risk as "low" | "high" } : {}),
-					...(params.model ? { model: params.model } : {}),
+					...(params.model ? { model: params.model, modelFrom: "parent" as const } : {}),
 					...(params.thinking ? { thinking: params.thinking as ThinkingLevel } : {}),
 					...(params.profile ? { profile: params.profile } : {}),
 					...(params.driver ? { driver: params.driver as "pi" | "claude" | "codex" } : {}),
@@ -230,6 +234,7 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 			let result: Awaited<ReturnType<typeof post.dispatch>>;
 			let stage: (() => string) | undefined;
 			const deferred = () => stage ? { approved_generation: stage() } : {};
+			const parentModel = params.model ? { model_from: "parent" as const } : {};
 			try {
 				result = await post.dispatch({
 					jobId: params.job_id,
@@ -239,7 +244,7 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 					...(params.attachments ? { attachments: params.attachments } : {}),
 					...(params.scope ? { scope: params.scope as "S" | "M" | "L" } : {}),
 					...(params.risk ? { risk: params.risk as "low" | "high" } : {}),
-					...(params.model ? { model: params.model } : {}),
+					...(params.model ? { model: params.model, modelFrom: "parent" as const } : {}),
 					...(params.thinking ? { thinking: params.thinking as ThinkingLevel } : {}),
 					...(params.profile ? { profile: params.profile } : {}),
 					...(params.driver ? { driver: params.driver as "pi" | "claude" | "codex" } : {}),
@@ -257,7 +262,7 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 					let armed: { rearmed: boolean };
 					try {
 						checkStoredPick(post.home, params.job_id, params.model, params.operator_quote, params.driver as "pi" | "claude" | "codex" | undefined);
-						armed = post.armedDispatches.arm(params.job_id, { ...request, ...deferred() } as QueuedDispatchRequest, error.blockers);
+						armed = post.armedDispatches.arm(params.job_id, { ...request, ...deferred(), ...parentModel } as QueuedDispatchRequest, error.blockers);
 					} catch (armError) {
 						// The blocked refusal stands; why it was not armed is named on it.
 						error.message += ` (not armed: ${(armError as Error).message.split("\n")[0]})`;
@@ -276,7 +281,7 @@ export function registerDispatchTools(pi: ExtensionAPI, deps: ExtensionDeps): vo
 				let position: number;
 				try {
 					checkStoredPick(post.home, params.job_id, params.model, params.operator_quote, params.driver as "pi" | "claude" | "codex" | undefined);
-					position = post.dispatchQueue.enqueue(params.job_id, { ...request, ...deferred() } as QueuedDispatchRequest, waitingDriver(error));
+					position = post.dispatchQueue.enqueue(params.job_id, { ...request, ...deferred(), ...parentModel } as QueuedDispatchRequest, waitingDriver(error));
 				} catch (queueError) {
 					// Today's refusal stands; the queue failure is named on it.
 					(error as Error).message += ` (not queued: ${(queueError as Error).message.split("\n")[0]})`;
