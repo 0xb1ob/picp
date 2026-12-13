@@ -403,8 +403,8 @@ export async function finalFixGate(
 	}
 	if (fix.state === "promoted") return { next: "resolve", fact: "review: promoted final fix", reason: fix.reason };
 	if (fix.state !== "approved") {
-		// At the capped head a live final fix stays the only exit; a void one leaves the head its own merge override.
-		const actionable = fix.state !== "none" && fix.state !== "invalid" && same(head, fix.capped.head_sha);
+		// At the capped head a pending final fix is the only exit; a void or declined one leaves the head its own override.
+		const actionable = fix.state === "pending" && same(head, fix.capped.head_sha);
 		const override = actionable ? undefined : capOverrideGate(home, { job, head, prUrl, facts, ...(fix.state === "none" ? {} : { fixReason: fix.reason }) });
 		if (override || fix.state === "none") return override;
 		return { next: "surface", fact: `review: ${fix.state} final fix`, reason: fix.reason };
@@ -428,15 +428,14 @@ function overrideScope(head: string): string | undefined {
 }
 
 /**
- * On every observed PR head (cp_integrate's reads and results, the pipeline's pushed-head read): every other head's
- * override is void for good (journaled, then removed), so a return to an approved sha asks afresh. A non-sha head
- * voids nothing; `null` (a server-side update moved the head to a sha not yet read) voids every override of the job.
+ * On every observed head of a capped job, void (journal, then remove) its other heads' overrides for good.
+ * A non-sha head voids nothing; `null` (a server-side update to an unread sha) voids every override of the job.
  */
 export function voidCapOverrides(home: string, jobId: string, head: string | null): void {
 	const scope = head === null ? null : overrideScope(head);
-	if (scope === undefined) return;
+	if (scope === undefined || !existsSync(join(home, paths.reviewFile(jobId, REVIEW_MAX_ATTEMPTS)))) return;
 	const store = new CheckpointStore(home, { kind: "final_fix" });
-	for (const other of store.list()) {
+	for (const other of store.list(jobId)) {
 		if (other.job_id !== jobId || !other.scope || overrideScope(other.scope) !== other.scope || other.scope === scope) continue;
 		const reason = `${scope ? `the head moved to ${scope}` : "a server-side update moved the head"} after ${other.scope} was asked`;
 		mkdirSync(join(home, paths.runDir(jobId)), { recursive: true });

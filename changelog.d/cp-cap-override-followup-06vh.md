@@ -1,0 +1,1 @@
+- Review cap: declining the final fix on the unchanged capped head now raises that head's own merge override, which lands only on a fresh operator quote; cap-override voiding now skips uncapped jobs and reads only the job's own checkpoints.

@@ -217,3 +217,20 @@ test("cap override: a final fix reported on the unmoved capped head leaves that 
 	await refusedThenQuoted(s, live, live.head, 237, QUOTE, true);
 	await merges(s, live, live.head);
 });
+
+// Declining another round on the unchanged capped head used to hide its merge checkpoint: landing it was impossible.
+// The decline is no merge answer: that head merges only on a fresh operator quote for its own override.
+test("cap override: a declined final fix leaves the capped head an operator-only override", { skip: SKIP, timeout: 300_000 }, async (t) => {
+	const s = await startStack(t);
+	const live = await s.held("cap override declined fix", 239);
+	for (let attempt = 1; attempt <= 5; attempt++) writeWindowPass(s.home, live.jobId, live.head, "2026-01-01T00:00:00Z", { attempt, verdict: "escalate", cause: "policy", model: "mock/reviewer", reasons: ["capped finding"] });
+	const scope = live.head.slice(0, 12);
+	overrides(s).request({ jobId: live.jobId, scope, prUrl: live.prUrl, question: "One final fix", evidence: ["capped finding"] });
+	overrides(s).decide(live.jobId, false, { by: "operator-quote", scope, basis: { operator_quote: "No more rounds." } });
+	const supersessions = s.post.fleet.require(live.jobId).supersessions;
+	assert.match((await refused(s, live, live.head, 239)).reason, /declined/);
+	assert.equal(overrides(s).get(live.jobId, { scope })?.decision, "declined", "the promotion checkpoint stays apart");
+	await refusedThenQuoted(s, live, live.head, 239, QUOTE, true);
+	await merges(s, live, live.head);
+	assert.equal(s.post.fleet.require(live.jobId).supersessions, supersessions, "a declined final fix never promotes");
+});
