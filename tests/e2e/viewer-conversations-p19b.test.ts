@@ -332,14 +332,24 @@ test("P19-sessions-render: the operator helper, project and bridge chips, the 鈯
 	const fleet = await d.open("#sessions?view=workers&id=cp-run");
 	await fleet.waitText(/Fleet2 running/);
 	assert.ok(fleet.$(".session-dot-working") && fleet.$(".session-dot-held") && !fleet.$(".session-dot-waiting"), "audit P2 #14: held-idle is live; a running worker shows its run phase");
-	// Apple v2 X2: the desktop rail's rows carry no meta line; the chat's Conversations drawer keeps the Chats rows.
+	// Apple v2 X2: no Fleet row carries a meta line, on the rail or in the drawer (cp-fleet-drawer-phone-82z4); the
+	//   phone context sheet's In flight list names each live worker's model and observed run phase.
+	const sheet = await d.open("#sessions?view=you&transcript=1");
+	browserShims(t, sheet);
+	sheet.click(await sheet.find(".workspace-context-open"));
+	await sheet.find("dialog.workspace-context-sheet[open] .workspace-context-job");
+	const runs = Object.fromEntries(sheet.$$(".workspace-context-job").map((li) => [li.querySelector("code")?.getAttribute("title"),
+		`${[...li.querySelectorAll("dt")].find((dt) => dt.textContent === "Model")?.nextElementSibling?.textContent} 路 ${li.querySelector(".workspace-context-job-status")?.textContent}`]));
+	assert.equal(runs["cp-run"], "m 路 working", "S8: the short model with the observed run phase");
+	assert.doesNotMatch(sheet.text(), /waiting 路 m|m 路 waiting/);
+	assert.deepEqual(Object.fromEntries(Object.entries(runs).map(([id, text]) => [id, String(text).split(" 路 ").at(-1)])), { "cp-run": "working", "cp-idle": "idle" }, "the live workers' run phases");
+	// cp-new has no run phase, so it is not live: its drawer row is a grey dot and never reads its fleet `waiting`.
 	const drawer = await d.open("#sessions?view=you&transcript=1");
 	browserShims(t, drawer);
 	drawer.click(await drawer.find(".session-bar .workspace-sessions-open"));
-	await drawer.find("dialog.workspace-sessions[open] .session-choice-nested");
-	assert.ok(drawer.$$("small.session-model").some((s) => s.textContent === "m 路 working"), "S8: the short model with the observed run phase");
-	assert.doesNotMatch(drawer.text(), /waiting 路 m/);
-	assert.deepEqual(drawer.$$(".session-choice-nested small.session-model").map((s) => s.textContent?.split(" 路 ").at(-1)), ["working", "no run status", "idle", "exited"], "an unknown run phase reads 'no run status', never 'waiting'");
+	const unknown = await drawer.find('dialog.workspace-sessions[open] .shell-fleet-row[title="cp-new"]');
+	assert.deepEqual([unknown.querySelector(".session-dot")?.className, /waiting/.test(unknown.textContent ?? "")], ["session-dot session-dot-unknown", false],
+		"an unknown run phase never reads 'waiting'");
 });
 
 test("P19-render-states: an awaiting ask's markup is text, its untimestamped trace hidden; Files' empty, escaped, oversized and binary states", { timeout: 120_000 }, async (t) => {

@@ -94,8 +94,7 @@ async function sessions(d: Awaited<ReturnType<typeof viewer>>, path = PARENT): P
 const shown = (tab: Tab, scope: string) => tab.$$(`${scope} .fleet-group`).map((g) => ({
 	group: g.getAttribute("data-group"), name: g.querySelector(".fleet-group-name")?.textContent,
 	count: g.querySelector(".fleet-group-count")?.textContent, open: g.querySelector(".fleet-group-head")?.getAttribute("aria-expanded"),
-	// The phone drawer's Chats rows name the id on <strong>; the desktop rail's rows (Apple v2 `.fi`) on the row itself.
-	rows: [...g.querySelectorAll(".session-choice strong, .shell-fleet-row")].map((s) => s.getAttribute("title")),
+	rows: [...g.querySelectorAll(".shell-fleet-row")].map((s) => s.getAttribute("title")),
 }));
 const CATEGORY_DOM = [
 	{ group: "in_progress", name: "In progress", count: "1", open: "true", rows: ["cp-live-a1b2"] },
@@ -129,6 +128,57 @@ test("FG-1: the Fleet groups each job by recorded state, in order, with counts, 
 	phone.click(await phone.find(".session-bar .workspace-sessions-open"));
 	await phone.find("dialog.workspace-sessions[open] .fleet-group");
 	assert.deepEqual(shown(phone, ".workspace-sessions"), CATEGORY_DOM, "phone Conversations drawer");
+});
+
+/** Each Fleet row of `scope` by its title: the dot's class, then the row's child classes and texts. */
+const fleetRows = (tab: Tab, scope: string) => Object.fromEntries(tab.$$(`${scope} .shell-fleet .shell-fleet-row`).map((a) =>
+	[a.getAttribute("title"), [...a.children].map((c) => `${c.className}${c.textContent ? `:${c.textContent}` : ""}`)]));
+const FLEET_ROWS = {
+	"CP parent": ["session-dot session-dot-unknown", "shell-fleet-title:CP parent", "shell-fleet-time:idle"],
+	"cp-live-a1b2": ["session-dot session-dot-working", "shell-fleet-title:cp-live-a1b2", "shell-fleet-time:9h 0m", "shell-fleet-id:cp-live-a1b2"],
+	"cp-owed-c3d4": ["session-dot session-dot-held", "shell-fleet-title:cp-owed-c3d4", "shell-fleet-time:9h 0m", "shell-fleet-id:cp-owed-c3d4"],
+};
+
+// Scenario FG-10 (cp-fleet-drawer-phone-82z4): Given the CATEGORIES fleet, When the desktop rail and the phone drawer
+//   render, Then both draw the same rows (dot, title, elapsed, mono id; green, blue ring, grey parent) and heads in one
+//   `.shell-fleet`, and the served CSS turns the chevron › collapsed and ⌄ open, rotates it only without reduced motion,
+//   and puts heads and rows on one grid outside every width query. Control: the legacy drawer rows fail the first two.
+test("FG-10: the phone drawer's Fleet is the desktop rail's: rows, chevrons, reduced motion and columns", { timeout: 120_000 }, async (t) => {
+	const d = await viewer(t, { at: PINNED, seed: CATEGORIES });
+	const desk = await d.open("#sessions?view=parent");
+	await desk.find(".session-sidebar .fleet-group");
+	const phone = await d.open("#sessions?view=you&transcript=1");
+	browserShims(t, phone);
+	phone.click(await phone.find(".session-bar .workspace-sessions-open"));
+	await phone.find("dialog.workspace-sessions[open] .fleet-group");
+	for (const [surface, tab, scope] of [["desktop", desk, ".session-sidebar"], ["phone", phone, ".workspace-sessions"]] as const) {
+		const rows = await until(() => fleetRows(tab, scope), (r) => r["cp-owed-c3d4"]?.[2] === "shell-fleet-time:9h 0m", `${surface}: the /api/jobs elapsed join`);
+		assert.deepEqual(Object.fromEntries(Object.keys(FLEET_ROWS).map((k) => [k, rows[k]])), FLEET_ROWS, `${surface}: dot, title, elapsed, id`);
+		assert.deepEqual(tab.$$(`${scope} .shell-fleet .fleet-group-head`).map((h) => [...h.children].map((c) => c.className)),
+			Array(5).fill(["fleet-group-chevron", "fleet-group-name", "fleet-group-count"]), `${surface}: heads share the rows' container`);
+		assert.equal(tab.$$(`${scope} .role-badge, ${scope} .session-choice-nested, ${scope} .session-model`).filter((e) => e.closest(".shell-fleet")).length, 0, `${surface}: no legacy row parts`);
+	}
+	assert.deepEqual(fleetRows(phone, ".workspace-sessions"), fleetRows(desk, ".session-sidebar"), "the same rows on both surfaces");
+
+	const css = (await d.get(String(/<link rel="stylesheet" href="([^"]+)"/.exec((await d.get("/")).text)?.[1]))).text;
+	const media = [...css.matchAll(/@media([^{]*)\{((?:[^{}]*\{[^{}]*\})*)[^{}]*\}/g)];
+	const blocks = (query: RegExp) => media.filter((m) => query.test(m[1]!)).map((m) => m[2]!).join("");
+	const top = media.reduce((sheet, m) => sheet.replace(m[0], ""), css);
+	const rule = (sheet: string, selector: string) => [...sheet.matchAll(/(?<=^|[{}])([^{}@]+)\{([^{}]*)\}/g)].filter((m) => m[1] === selector).map((m) => m[2]).join(";");
+	assert.match(rule(top, ".fleet-group-chevron"), /transform:rotate\(45deg\);transition:transform \.15s ease/, "› collapsed, turning in 150 ms");
+	assert.equal(rule(top, ".fleet-group-head[aria-expanded=true]>.fleet-group-chevron"), "transform:rotate(135deg)", "⌄ open");
+	assert.match(rule(blocks(/min-width: ?900px/), ".shell-group-chevron"), /transform:rotate\(45deg\);transition:transform \.15s ease/, "the rail's Fleet header turns too");
+	const reduced = blocks(/prefers-reduced-motion: ?reduce/);
+	assert.deepEqual([rule(reduced, ".fleet-group-chevron"), rule(reduced, ".shell-group-chevron")], ["transition:none", "transition:none"], "no turn under reduced motion");
+	const grid = /display:grid;grid-template-columns:8px minmax\(0,1fr\) auto;column-gap:10px;align-items:center;/;
+	for (const selector of [".fleet-group-head", ".shell-fleet-row"]) {
+		assert.match(rule(top, selector), grid, `${selector}: dot, title, elapsed columns on both surfaces`);
+		assert.match(rule(top, selector), /padding:6px 8px;/, `${selector}: the same 8 px inset`);
+	}
+	assert.match(rule(top, ".fleet-group-chevron"), /^justify-self:center;/, "the chevron centred in the dot column");
+	assert.match(rule(top, ".shell-fleet-id"), /^grid-column:2;/, "the id under the title");
+	assert.doesNotMatch(blocks(/./), /(?:\.fleet-group-head|\.shell-fleet-row)\{[^}]*padding/, "no width query moves a head or row off the columns");
+	assert.equal(rule(top, ".workspace-sessions-list .shell-fleet"), "margin:0 10px", "the drawer insets the Fleet like the rail");
 });
 
 /** One Stuck job per rule ST-1…ST-10 (two for ST-7, ST-8 and ST-9). */

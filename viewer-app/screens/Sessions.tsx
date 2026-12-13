@@ -21,7 +21,7 @@ import { TranscriptImages } from "../components/TranscriptImages.tsx";
 import { TranscriptFiles } from "../components/TranscriptFiles.tsx";
 import { TranscriptSkills } from "../components/TranscriptSkills.tsx";
 import { PendingBubble } from "../components/PendingBubble.tsx";
-import { DriverBadge, RoleBadge } from "../components/JobSignals.tsx";
+import { DriverBadge } from "../components/JobSignals.tsx";
 import { FleetGroups } from "../components/FleetGroups.tsx";
 import { transcriptHasSend } from "../pending-sends.ts";
 import { ShellContext } from "../components/Shell.tsx";
@@ -450,13 +450,11 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
   {activity > 0 && !showTools && <button type="button" class="session-menu-row session-activity-toggle" aria-pressed={showActivity} aria-label={showActivity ? "Hide wake-ups" : `Show wake-ups (${wakes})`} title={showActivity ? "Hide wake-ups" : `Show wake-ups (${wakes})`} onClick={toggleActivity}><Icon name="activity" size={15}/><span>Show wake-ups</span><span class="session-menu-r">{wakes}</span></button>}
   {data.selected === "parent" && <ParentRestart status={shell.control?.status}/>}
  </> : undefined;
- /** A Chats row: avatar (none on a worker nested under CP parent), name, dot, ctx, recorded time, one meta line. */
- const row=(href:string,label:string,meta:string,selected:boolean,{avatar,phase,at,context,preview=false,role,note}:{avatar?:string;phase?:string;at?:string | undefined;context?:ContextUsage | null | undefined;preview?:boolean;role?:Worker["worker_role"] | null;note?:string | undefined})=><a href={href} aria-current={selected ? "page" : undefined} class={avatar ? "session-choice" : "session-choice session-choice-nested"}>
-  {avatar && <span class={`session-avatar${avatar === "OP" ? " session-avatar-bot" : ""}`} aria-hidden="true">{avatar}</span>}
-  <span class="session-choice-head"><strong title={label}>{label}</strong>{phase && <span class={`session-dot session-dot-${phase}`}/>}
-   {role !== undefined && <RoleBadge role={role}/>}<CtxPct usage={context}/>{dayKey(at) && <time class="session-time" dateTime={at} title={stamp(at!,true)}>{time(at!)}</time>}</span>
-  <small class={preview ? "session-model session-preview" : "session-model"}>{meta}</small>
-  {note && <small class="session-stuck-reason" title={note}>{note}</small>}</a>;
+ /** The drawer's Operator row: avatar, name, ctx, recorded time, one meta line or a two-line preview. */
+ const row=(href:string,label:string,meta:string,selected:boolean,{avatar,at,context,preview=false}:{avatar:string;at?:string | undefined;context?:ContextUsage | null | undefined;preview?:boolean})=><a href={href} aria-current={selected ? "page" : undefined} class="session-choice">
+  <span class={`session-avatar${avatar === "OP" ? " session-avatar-bot" : ""}`} aria-hidden="true">{avatar}</span>
+  <span class="session-choice-head"><strong title={label}>{label}</strong><CtxPct usage={context}/>{dayKey(at) && <time class="session-time" dateTime={at} title={stamp(at!,true)}>{time(at!)}</time>}</span>
+  <small class={preview ? "session-model session-preview" : "session-model"}>{meta}</small></a>;
  const open=data.open_asks ?? [];
  const context=data.selected === "you" ? data.operator_context : data.selected === "parent" ? data.parent.context : data.workers.find(w=>w.id===data.session_id)?.context;
  const live=filterable && !history ? liveReply(control?.status,data.entries) : null;
@@ -487,11 +485,6 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  // The Fleet count, the drawer's live set and the phone list read one filtered array.
  const fleetLive=data.workers.filter(countedLive);
  const projectRows=(you:string,rail=false)=><ProjectRows names={data.projects ?? []} selection={selection} filterable={filterable} you={you} rail={rail}/>;
- /** Chats: the phone's Conversations drawer, whose href keeps the selection (the desktop draws `rail`). */
- const chats=(you:string)=><><section aria-label="Operator">{row(you,"Operator",history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),data.selected === "you",{avatar:"OP",at:last?.at,context:preview ? null : data.operator_context,preview:!!preview})}{projectRows(you)}</section>
-  <section><h2>Fleet<span>{fleetLive.length} running</span></h2>{row(sessionHref("parent"),"CP parent",`${modelText(data.parent.context ?? {})} · ${data.parent.live ? "recent activity" : "no recent activity"}`,data.selected === "parent",{avatar:"CP",phase:data.parent.live ? "working" : "unknown",at:data.parent.last_activity,context:data.parent.context})}<FleetGroups workers={data.workers} done={data.done_workers ?? []} selected={data.selected === "workers" ? data.session_id : null} row={(w,note,href)=>row(href ?? sessionHref("workers",w.id),w.id,`${modelText({model:w.context?.model ?? w.model,thinking:w.thinking})} · ${workerPhase(w)}`,data.session_id === w.id,
-   {phase:workerDot(w),at:w.last_activity,context:w.context,role:w.worker_role ?? null,note})}/>
-   {!data.workers.length && !data.done_workers?.length && <p>No workers</p>}</section></>;
  // One /api/jobs read feeds the rail's titles and elapsed times and the chat's Jobs/context surfaces.
  const jobs=useScreenData<JobsResponse>("/api/jobs","/api/stream?view=jobs");
  const titled=new Map((jobs.data?.jobs ?? []).map(j=>[j.id,j]));
@@ -500,13 +493,19 @@ useViewportFit(()=>{if(follow.current) scrollToEnd();});
  const railRow=(href:string,title:string,right:string,dot:string,selected:boolean,id?:string,note?:string)=><a href={href} class="shell-fleet-row" aria-current={selected ? "page" : undefined} title={id ?? title}>
   <span class={`session-dot session-dot-${dot}`} aria-hidden="true"/><span class="shell-fleet-title">{title}</span><span class="shell-fleet-time">{right}</span>
   {id && <code class="shell-fleet-id">{id}</code>}{note && <small class="shell-fleet-id session-stuck-reason" title={note}>{note}</small>}</a>;
+ /** The Fleet's rows under CP parent, the same on the desktop rail and in the phone drawer. */
+ const fleetRows=()=><>{railRow(sessionHref("parent"),"CP parent",data.parent.live ? "active" : "idle",data.parent.live ? "working" : "unknown",data.selected === "parent")}
+  <FleetGroups workers={data.workers} done={data.done_workers ?? []} selected={data.selected === "workers" ? data.session_id : null} row={(w,note,href)=>{const j=titled.get(w.id), at=j?.elapsed_seconds;
+   return railRow(href ?? sessionHref("workers",w.id),j?.title ?? w.id,at !== null && at !== undefined ? elapsed(at) : dayKey(w.last_activity) ? time(w.last_activity!) : "",workerDot(w),data.session_id === w.id,w.id,note);}}/></>;
  /** The desktop rail's groups on Chat and worker routes: the same Projects/Fleet headers as every other page. */
  const rail=<section class="shell-groups" aria-label="Projects and fleet">{projectRows(sessionHref("you"),true)}
   <button type="button" class="shell-group" aria-expanded={fleetOpen} aria-controls={fleetId} onClick={()=>setFleetOpen(!fleetOpen)}><span class="shell-group-chevron" aria-hidden="true"/>Fleet<span class="shell-nav-count">{fleetLive.length} running</span></button>
-  {fleetOpen && <div id={fleetId} class="shell-fleet">{railRow(sessionHref("parent"),"CP parent",data.parent.live ? "active" : "idle",data.parent.live ? "working" : "unknown",data.selected === "parent")}
-   <FleetGroups workers={data.workers} done={data.done_workers ?? []} selected={data.selected === "workers" ? data.session_id : null} row={(w,note,href)=>{const j=titled.get(w.id), at=j?.elapsed_seconds;
-    return railRow(href ?? sessionHref("workers",w.id),j?.title ?? w.id,at !== null && at !== undefined ? elapsed(at) : dayKey(w.last_activity) ? time(w.last_activity!) : "",workerDot(w),data.session_id === w.id,w.id,note);}}/>
+  {fleetOpen && <div id={fleetId} class="shell-fleet">{fleetRows()}
    {!data.workers.length && !data.done_workers?.length && <p class="shell-fleet-note">No workers</p>}</div>}</section>;
+ /** Chats: the phone's Conversations drawer, whose href keeps the selection (the desktop draws `rail`). */
+ const chats=(you:string)=><><section aria-label="Operator">{row(you,"Operator",history ? "Historical transcript" : preview || modelText(data.operator_context ?? {}),data.selected === "you",{avatar:"OP",at:last?.at,context:preview ? null : data.operator_context,preview:!!preview})}{projectRows(you)}</section>
+  <section><h2>Fleet<span>{fleetLive.length} running</span></h2><div class="shell-fleet">{fleetRows()}</div>
+   {!data.workers.length && !data.done_workers?.length && <p>No workers</p>}</section></>;
  const workspace=useWorkspaceSurfaces(filterable,selection,{session:data.operator_session ?? null,live:fleetLive,chats,jobs});
  // Live counts held and idle workers too; the strip calls working only a recorded `working` run.
  const working=fleetLive.filter(w=>w.run_phase === "working");

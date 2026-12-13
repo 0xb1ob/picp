@@ -131,6 +131,9 @@
 .workspace-sessions-list h2 { display: flex; margin: 0; padding: 14px 18px 6px; font-size: 11px; font-weight: 500; color: var(--dim); }
 .workspace-sessions-list h2 > span { margin-left: auto; font-weight: 400; }
 .workspace-sessions-list p { margin: 0; padding: 10px 18px; font-size: 12px; color: var(--muted); }
+/* The rail's Fleet rows and group heads (sessions.css), 10 px in like the rail and 44 px tall to tap. */
+.workspace-sessions-list .shell-fleet { margin: 0 10px; }
+.workspace-sessions-list :is(.shell-fleet-row, .fleet-group-head) { min-height: 44px; }
 /* The drawer wears the rail's chrome: brand and search on top, the icon navigation in 44 px targets at its foot. */
 .workspace-sessions-head > .shell-rail-head { flex: 1; }
 .workspace-sessions-head .shell-rail-head > .shell-rail-search { width: 44px; height: 44px; }
