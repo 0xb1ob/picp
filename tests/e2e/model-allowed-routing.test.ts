@@ -4,15 +4,18 @@
  * (tests/harness/codex-worker.ts); pi's registry is stubbed at its edge.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { CommandPost } from "../../src/command-post.ts";
-import { isoTimestamp, LAYOUT } from "../../src/contracts.ts";
+import { isoTimestamp, LAYOUT, type OperatorModelPickReference } from "../../src/contracts.ts";
 import type { DispatchPreview } from "../../src/dispatch.ts";
 import { OBSERVATION_EVENT } from "../../src/drivers/claude-observation.ts";
 import { codexAvailabilityFile, recordCodexObservation } from "../../src/native-availability.ts";
+import { modelPicksDir } from "../../src/operator-model-pick.ts";
 import { codexWorkerHome, FAKE_CODEX_REF } from "../harness/codex-worker.ts";
+import { dispatchS29 } from "../harness/dispatch-s29.ts";
 import { readFleet, readRunEvents, REPO_ROOT, treehouseAvailable, waitFor } from "../harness/index.ts";
 import { seedOperatorPick } from "../harness/operator-pick.ts";
 
@@ -104,4 +107,63 @@ test("allowed models: default first, failover in order, per-model CLI for picks 
 	assert.deepEqual([resolved.chosen_as, resolved.chosen_reason], ["failover", failover.decision?.chosen_reason]);
 	// A6: the shipped template carries no `drivers`, so an existing routing.json needs no rewrite.
 	assert.doesNotMatch(readFileSync(join(REPO_ROOT, "defaults/routing.default.json"), "utf8"), /"drivers"/);
+});
+
+// PR-2 Scenario: Given rule implementer-default (default D, allowed Astra pinned to pi) and a real parent, Then Astra the
+//   parent names alone is refused on cp_dispatch, its preview, an armed dispatch and cp_ask; D named runs as Default; the
+//   human's pick runs Astra as Human request and a relaunch replays it; a parent-authored proof or a parent's driver
+//   refuses. Mock models on a pi-only home stand in for opus-5-5 and Astra.
+test("human choice: a non-default model the parent names runs only on the human's pick", { skip, timeout: 300_000 }, async (t) => {
+	const b = await dispatchS29(t);
+	const idle = [{ kind: "text" as const, text: "idle" }];
+	const def = b.provider.addScript("pr2-default", idle, { onExhausted: "repeat" });
+	const astra = b.provider.addScript("pr2-astra", idle, { onExhausted: "repeat" });
+	writeFileSync(join(b.home, LAYOUT.routingFile), JSON.stringify({ schema_version: 1, allow: ["mock/*"], rubric: [
+		{ id: "implementer-default", role: "implementer", model: def, fallbacks: [astra], drivers: { [astra]: "pi" } },
+		{ id: "planner-default", role: "planner", model: def },
+	] }));
+	const job = async () => (await b.ledger.create({ title: "pr2", project: "demo", delivery: "local", kind: "ship" })).id;
+	const [refused, armed, blocker, named, picked, parentPick] = [await job(), await job(), await job(), await job(), await job(), await job()];
+	await b.ledger.addDep(armed, blocker);
+	const quote = seedOperatorPick(b.home, astra, { jobId: picked });
+	const proof = (ref: OperatorModelPickReference) => join(modelPicksDir(b.home), `${ref.proof_id}.json`);
+	const base = seedOperatorPick(b.home, astra, { jobId: parentPick });
+	const forged = { ...base, proof_id: `omp-${"7".repeat(32)}` };
+	const original = JSON.parse(readFileSync(proof(base), "utf8"));
+	writeFileSync(proof(forged), JSON.stringify({ ...original, proof_id: forged.proof_id, source: { ...original.source, session_file: join(b.home, LAYOUT.sessions, "cp-parent.jsonl") } }));
+	const dispatch = (args: Record<string, unknown>) => ({ kind: "tool_calls" as const, calls: [{ name: "cp_dispatch", args: { task: "Do it.", ...args } }] });
+	const ends = await b.run([
+		dispatch({ job_id: refused, model: astra }),
+		dispatch({ job_id: refused, model: astra, dry_run: true }),
+		dispatch({ job_id: armed, model: astra }),
+		{ kind: "tool_calls", calls: [{ name: "cp_ask", args: { project: "demo", question: "What does the README say?", model: astra } }] },
+		dispatch({ job_id: named, model: def }),
+		dispatch({ job_id: parentPick, model: astra, operator_quote: forged }),
+		dispatch({ job_id: parentPick, model: astra, operator_quote: base, driver: "codex" }),
+		dispatch({ job_id: picked, model: astra, operator_quote: quote }),
+	]);
+	const said = ends.map((end) => [end.isError === true, JSON.stringify(end.result)] as const);
+	const refusal = (model: string) => new RegExp(`model_not_human_requested: ${model} is allowed for implementer \\(rule implementer-default\\) only when the human ` +
+		`requests it: ask them to run cp_parent model_pick, then pass operator_quote — or omit model to use the default ${def}\\.`);
+	// B1/B2: dispatch, preview, arming and cp_ask all refuse; the preview reports it, and nothing is armed or started.
+	for (const at of [0, 1, 2]) assert.match(said[at]![1], refusal(astra), `call ${at}`);
+	assert.equal(said[3]![0], true, said[3]![1]);
+	assert.match(said[3]![1], new RegExp(`model_not_human_requested: ${astra} is allowed for planner`));
+	assert.equal(existsSync(join(b.home, LAYOUT.armedDispatchFile)) ? JSON.parse(readFileSync(join(b.home, LAYOUT.armedDispatchFile), "utf8")).entries.length : 0, 0);
+	// B5: a parent-authored proof and a parent's driver are refused as before.
+	assert.match(said[5]![1], /operator_pick_parent_authored/);
+	assert.match(said[6]![1], /a parent's driver choice is not an override/);
+	// B3/B4: the default named runs as Default; the human's pick runs Astra on pi as Human request.
+	const row = (id: string) => waitFor(() => readFleet(b.home).jobs.find((each) => each.job_id === id), Boolean, { timeoutMs: 60_000, what: `${id}'s fleet row` });
+	const facts = (record: Awaited<ReturnType<typeof row>>) => [record?.worker.model, record?.routing?.driver ?? "pi", record?.routing?.chosen_as];
+	assert.deepEqual(facts(await row(named)), [def, "pi", "default"]);
+	assert.deepEqual(facts(await row(picked)), [astra, "pi", "human_request"]);
+	assert.equal(readFleet(b.home).jobs.some((each) => each.job_id === refused), false, "a refusal spawns nothing");
+	await b.closeParents();
+	// B4: a relaunch the parent asks with the same model and no quote replays the pick.
+	const p = b.ownPost(new CommandPost({ home: b.home, packageRoot: REPO_ROOT, holdsParentLock: () => true, parentEnv: { ...process.env, ...b.agent.env } }));
+	await p.tearDown(picked, { force: true });
+	execFileSync("git", ["-C", b.clone, "branch", "-D", picked], { stdio: "ignore" });
+	await p.dispatch({ jobId: picked, task: "Again.", model: astra, modelFrom: "parent", fetch: false });
+	assert.deepEqual(facts(p.fleet.get(picked)), [astra, "pi", "human_request"]);
 });

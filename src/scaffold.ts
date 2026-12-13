@@ -203,7 +203,7 @@ function routingDefaultStep(home: string, packageRoot: string): ScaffoldStep {
 	}
 }
 
-const ROLE_DEFAULTS_MIGRATION = "role-defaults-v1";
+export const ROLE_DEFAULTS_MIGRATION = "role-defaults-v1";
 
 /** One `state/routing-migrations.jsonl` line of the `role-defaults-v1` migration. */
 export interface RoleDefaultsJournalLine {

@@ -20,6 +20,7 @@ import {
 	paths,
 	type ReviewSurface,
 	MINIMAL_PLAN_SUMMARY,
+	type OperatorModelPickReference,
 	unreportedWorkPresent,
 	SCHEMA_VERSION,
 } from "../../src/contracts.ts";
@@ -293,6 +294,8 @@ interface Case {
 	keep?: boolean;
 	again?: boolean;
 	implementerModel?: string;
+	/** Started as the parent's tool does, with the human's pick for `implementerModel`. */
+	quote?: OperatorModelPickReference;
 	plan?: string;
 }
 
@@ -302,7 +305,8 @@ const planned = new WeakMap<Bench, number>();
 async function handoff(b: Bench, steps: ScriptStep[], c: Case) {
 	if (c.implementerModel) routeNamed(b.home, [c.implementerModel]);
 	const started = await b.post.startPipeline({ title: `case ${++cases}`, project: "demo", task: c.task, delivery: "local", fetch: false,
-		...(c.scope ? { scope: c.scope } : {}), ...(c.risk ? { risk: c.risk } : {}), ...(c.implementerModel ? { implementerModel: c.implementerModel } : {}) });
+		...(c.scope ? { scope: c.scope } : {}), ...(c.risk ? { risk: c.risk } : {}), ...(c.implementerModel ? { implementerModel: c.implementerModel } : {}),
+		...(c.quote ? { modelFrom: "parent" as const, implementerOperatorQuote: c.quote } : {}) });
 	const ids = { researchId: started.research_id, shipId: started.ship_id };
 	const nth = (planned.get(b) ?? 0) + 1;
 	planned.set(b, nth);
@@ -1583,6 +1587,9 @@ test("#648: an operator-named implementer model overrides the rubric at start, a
 	const plain = await handoff(b, steps, { task: BUMP, assessment: CONFIDENT });
 	assert.equal(plain.routed.source, "rubric");
 	assert.doesNotMatch(plain.evidence, /operator-named implementer model/);
+	// PR-2 B6: the parent's pin with the human's quote reaches the implementer's dispatch as the human's request.
+	const human = await handoff(b, steps, { task: BUMP, assessment: CONFIDENT, implementerModel: b.named, quote: seedOperatorPick(b.home, b.named) });
+	assert.deepEqual([human.routed.model, human.routed.chosen_as], [b.named, "human_request"]);
 });
 
 /** #648 follow-up: the cp_pipeline tool maps `start implementer_model` onto the record; recover no longer takes one. */
@@ -1596,8 +1603,15 @@ test("#648: cp_pipeline start carries implementer_model through the tool; recove
 	assert.equal(pinned.maxLength, 128, "the tool caps it like PipelineRecordSchema");
 	const call = (params: Record<string, unknown>) => tool.execute("c", params, undefined, undefined, { hasUI: false, modelRegistry: undefined });
 	routeNamed(b.home, [b.named]);
-	const started = (await call({ action: "start", title: "tool start", project: "demo", task: BUMP, delivery: "local", implementer_model: b.named })).details;
-	assert.equal(b.post.pipeline().store.require(started.research_id).implementer_model, b.named);
+	const start = { action: "start", title: "tool start", project: "demo", task: BUMP, delivery: "local", implementer_model: b.named };
+	// PR-2 B6: the parent's non-default implementer model needs the human's quote; refused, nothing starts.
+	const pipelines = () => b.post.pipeline().store.list().length;
+	await assert.rejects(call(start), new RegExp(`model_not_human_requested: ${b.named} is allowed for implementer \\(rule implementer\\) only when the human requests it`));
+	assert.equal(pipelines(), 0);
+	const quote = seedOperatorPick(b.home, b.named);
+	const started = (await call({ ...start, implementer_operator_quote: quote })).details;
+	assert.deepEqual([b.post.pipeline().store.require(started.research_id).implementer_model, b.post.pipeline().store.require(started.research_id).implementer_operator_quote],
+		[b.named, quote]);
 	routeNamed(b.home, ["mock/other"]);
 	await assert.rejects(call({ action: "recover", research_id: started.research_id, implementer_model: "mock/other" }), /recover takes no `implementer_model`/);
 	await assert.rejects(call({ action: "recover", research_id: started.research_id, implementer_model: null }),
@@ -1648,11 +1662,11 @@ test("D2-pipeline: a picked ship advances by observation, recovers on its replay
 	assert.deepEqual([b.post.pipeline().store.require(ids.researchId).implementer_model, readFileSync(taskFile, "utf8"), readFileSync(file, "utf8")], [undefined, task, routing]);
 	await b.post.tearDown(ids.shipId, { force: true });
 
-	// The pipeline tool takes no pick at all.
+	// PR-2 B6: the pipeline tool takes a quote only beside its own model pins; the pick above never became a pin.
 	const tools = new Map<string, { parameters: { properties: Record<string, unknown> } }>();
 	registerReviewTools({ registerTool: (tool: { name: string }) => tools.set(tool.name, tool as never) } as never,
 		{ commandPost: () => b.post, setLive: () => {}, refreshWidget: () => {} } as never);
-	assert.equal("operator_quote" in tools.get("cp_pipeline")!.parameters.properties, false);
+	assert.deepEqual(["operator_quote", "implementer_operator_quote"].map((key) => key in tools.get("cp_pipeline")!.parameters.properties), [true, true]);
 });
 
 test("P11d-plan-revise: a conversation revise re-gates the plan only once its artifact changes", { skip: SKIP, timeout: 300_000 }, async (t) => {

@@ -55,12 +55,13 @@ function quotedAction(quote: string, names: { id?: string; name: string }, tc: P
 }
 
 /**
- * PR-2: a schedule model no rubric row for `project` has as its default is pinned only when the verified operator quote on
- * this call names it (`quoteNamesModel`); an unrouted one keeps its own refusal. Dashboard-saved pins never reach here.
+ * PR-2: where rubric rows apply to `project`, a model none of them has as its default is pinned only when the verified
+ * operator quote on this call names it (`quoteNamesModel`); an unrouted one keeps its own refusal. Dashboard pins never reach here.
  */
 function requireScheduleModel(home: string, project: string, model: string | undefined, said: () => string | undefined, action: string): void {
 	const config = loadRoutingConfig(home);
-	if (model === undefined || !routedModels(config).includes(model) || config.rubric.some((row) => row.model === model && (row.project ?? project) === project)) return;
+	const rows = config.rubric.filter((row) => (row.project ?? project) === project);
+	if (model === undefined || !routedModels(config).includes(model) || rows.length === 0 || rows.some((row) => row.model === model)) return;
 	const quote = said();
 	if (quote !== undefined && quoteNamesModel(quote, model)) return;
 	throw new Error(`model_not_human_requested: ${model} is no rubric rule's default for ${project}, so cp_schedule ${action} pins it only when the human ` +
@@ -323,7 +324,8 @@ export function registerScheduleTools(
 				// The quote is read only for a non-default model; the saved native policy authorizes the run itself.
 				requireScheduleModel(deps.commandPost().home, schedule.project, params.overrides?.model, () => params.operator_quote === undefined ? undefined
 					: requireOperatorQuote(params.operator_quote, { operatorTexts: tc.operatorTexts() }).stored.operator_quote, "run_now");
-				const ignored = params.operator_quote !== undefined && params.overrides?.model === undefined ? "\nnote: operator_quote is ignored; the saved native policy authorizes the run" : "";
+				const ignored = params.operator_quote === undefined ? ""
+					: `\nnote: operator_quote ${params.overrides?.model === undefined ? "is ignored" : "only names the model"}; the saved native policy authorizes the run`;
 				const event = await s.fireNow(id, {
 					via: "cp_schedule", tool_call_id: toolCallId,
 					...(params.revision !== undefined ? { revision: params.revision } : {}), ...(params.overrides ? { overrides: params.overrides } : {}),

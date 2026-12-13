@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_ORIGIN, EMPTY_USAGE, isoTimestamp, LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
 import { routeNamed, COMMAND_POST_EXTENSION, git, readFleet, readRunEvents, startPiChild, treehouseAvailable, waitFor } from "../harness/index.ts";
+import { seedOperatorPick } from "../harness/operator-pick.ts";
 import { json, startStack } from "./landing-helpers.ts";
 
 for (const [kind, title] of [["queue", "S28: queued bound PR replays onto its existing branch"], ["armed", "S28: armed bound PR replays onto its existing branch"]] as const) {
@@ -86,10 +87,12 @@ test("S28: manual dispatch supersedes its armed request after removing the block
 	const job = await f.post.ledger().create({ title: "dependent", project: "demo", kind: "ship", delivery: "local" });
 	await f.post.ledger().addDep(job.id, blocker.id);
 	const worker = f.provider.addScript("manual-worker", [{ kind: "hang" }]);
+	// PR-2: the template routes this role elsewhere, so the parent names the worker on the human's pick.
+	const quote = seedOperatorPick(f.home, worker, { jobId: job.id });
 	const model = f.provider.addScript("manual-parent", [
-		{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "manual task", model: worker } }] },
+		{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "manual task", model: worker, operator_quote: quote } }] },
 		{ kind: "tool_calls", calls: [{ name: "cp_job", args: { action: "dep_remove", job_id: job.id, blocker_id: blocker.id } }] },
-		{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "new manual task", model: worker } }] },
+		{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "new manual task", model: worker, operator_quote: quote } }] },
 		{ kind: "text", text: "started" },
 	]);
 	f.agentDir.writeModels(f.provider);

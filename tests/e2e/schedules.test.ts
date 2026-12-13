@@ -155,6 +155,9 @@ function dashboard(stateDir: string) {
 	return { file, request, state, answered, ask, types };
 }
 
+/** PR-2 B7: a scripted run model is no rubric rule's default, so the operator names it; their prompt carries this sentence. */
+const runOn = (model: string): string => `Run it on ${model} now.`;
+
 const ORIGIN = "https://cp.example.ts.net";
 
 /** The Schedules page's own viewer on this home (--require-tailnet): GET a JSON route, or POST one with the token. */
@@ -179,7 +182,7 @@ test("P13 cp_schedule add and run_now: a naming quote saves an active native rev
 	const add = (id: string, name: string, extra: Record<string, unknown> = {}) => schedule(id, {
 		action: "add", name, project: "demo", manual: true, title: `${name} fix`, kind: "ship", delivery: "pr", operator_quote: `Add the ${name} schedule.`, ...extra,
 	});
-	const prompt = "P13: please add a schedule. Add the nightlyish schedule. Run NIGHTLY. Add the (a+b) schedule. Add the spare schedule.";
+	const prompt = "P13: please add a schedule. Add the nightlyish schedule. Run NIGHTLY. Add the (a+b) schedule. Add the spare schedule. Run it on mock/fast now.";
 	routeNamed(h.home, ["mock/fast"], { seed: "template" });
 	const parent = await h.parent(prompt, [
 		{ kind: "tool_calls", calls: [
@@ -194,7 +197,7 @@ test("P13 cp_schedule add and run_now: a naming quote saves an active native rev
 			add("spare", "spare"),
 		] },
 		{ kind: "tool_calls", calls: [
-			schedule("run-1", () => ({ action: "run_now", id: h.idOf("nightly"), operator_quote: "never said by anyone", overrides: { model: "mock/fast", parallelism: 1 } })),
+			schedule("run-1", () => ({ action: "run_now", id: h.idOf("nightly"), operator_quote: "Run it on mock/fast now.", overrides: { model: "mock/fast", parallelism: 1 } })),
 		] },
 		{ kind: "tool_calls", calls: [
 			schedule("run-1", () => ({ action: "run_now", id: h.idOf("nightly") })),
@@ -219,7 +222,8 @@ test("P13 cp_schedule add and run_now: a naming quote saves an active native rev
 	assert.equal(policy.limits.parallelism, 2);
 
 	const fired = assertCall(results, "run-1", "ok", new RegExp(`schedule nightly \\(${id}\\) fired: created cp-\\S+ under run .*run now via cp_schedule \\(run-1\\)`));
-	assert.match(fired, /operator_quote is ignored; the saved native policy authorizes the run/);
+	// PR-2 B7: the quote names the non-default model; it still authorizes nothing.
+	assert.match(fired, /operator_quote only names the model; the saved native policy authorizes the run/);
 	const run = h.runs().openRun(id);
 	assert.ok(run);
 	assert.equal(run.start_key, "cp_schedule:run-1");
@@ -310,14 +314,14 @@ test("P13 runner-owned fires: answer, board and local runs are dispatched in cod
 	const unblock = () => { if (!existsSync(stash)) return; rmSync(pipelines, { force: true }); renameSync(stash, pipelines); };
 	t.after(unblock);
 	routeNamed(h.home, [worker], { seed: "template" });
-	const parent = await h.parent(`P13: ${names.map((name) => `Add the ${name} schedule.`).join(" ")}`, [
+	const parent = await h.parent(`P13: ${names.map((name) => `Add the ${name} schedule.`).join(" ")} ${runOn(worker)}`, [
 		{ kind: "tool_calls", calls: names.map((name) => schedule(`add-${name}`, {
 			action: "add", name, project: "demo", manual: true, title: `${name} task`, kind: recipes[name][0], delivery: recipes[name][1], operator_quote: `Add the ${name} schedule.`,
 			...(name === "answer-run" ? { description: "Summarise yesterday's merges." } : {}),
 		})) },
-		{ kind: "tool_calls", calls: names.filter((name) => name !== "blocked-run").map((name) => schedule(`run-${name}`, () => ({ action: "run_now", id: h.idOf(name), overrides: { model: worker } }))) },
+		{ kind: "tool_calls", calls: names.filter((name) => name !== "blocked-run").map((name) => schedule(`run-${name}`, () => ({ action: "run_now", id: h.idOf(name), overrides: { model: worker }, operator_quote: runOn(worker) }))) },
 		// The pipeline store turns unwritable before the last fire: its start fails after the run and anchor exist.
-		{ kind: "tool_calls", calls: [schedule("run-blocked-run", () => { block(); return { action: "run_now", id: h.idOf("blocked-run"), overrides: { model: worker } }; })] },
+		{ kind: "tool_calls", calls: [schedule("run-blocked-run", () => { block(); return { action: "run_now", id: h.idOf("blocked-run"), overrides: { model: worker }, operator_quote: runOn(worker) }; })] },
 	]);
 	const results = ends(parent);
 	await waitFor(() => wakes(parent).some((wake) => /could not start its pipeline/.test(JSON.stringify(wake.message))), Boolean, { timeoutMs: 20_000, what: "the failed pipeline start's wake" });
@@ -379,11 +383,12 @@ function pipelineRoles(h: Home, name: string, go?: string): string {
 }
 
 /** Adds and runs native pipeline schedule `name`, and `also` with its planner pinned by a run override when given. */
-const runPipeline = (h: Home, name: string, also?: { name: string; model: string }) => h.parent(`P13: Add the ${name} schedule.${also ? ` Add the ${also.name} schedule.` : ""}`, [
+// PR-2: the override is no rule's default, so the operator's sentence naming it rides on run_now.
+const runPipeline = (h: Home, name: string, also?: { name: string; model: string }) => h.parent(`P13: Add the ${name} schedule.${also ? ` Add the ${also.name} schedule. Run it on ${also.model} now.` : ""}`, [
 	{ kind: "tool_calls", calls: [name, ...(also ? [also.name] : [])].map((each) => schedule(`add-${each}`, { action: "add", name: each, project: "demo", manual: true,
 		title: `${each} task`, kind: "research", delivery: "pipeline", operator_quote: `Add the ${each} schedule.` })) },
 	{ kind: "tool_calls", calls: [schedule("run", () => ({ action: "run_now", id: h.idOf(name) })),
-		...(also ? [schedule("run-also", () => ({ action: "run_now", id: h.idOf(also.name), overrides: { model: also.model } }))] : [])] },
+		...(also ? [schedule("run-also", () => ({ action: "run_now", id: h.idOf(also.name), overrides: { model: also.model }, operator_quote: `Run it on ${also.model} now.` }))] : [])] },
 ]);
 
 test("P13 native pipeline (#444): a done plan reports next=advance and its gate starts in code, with no parent turn and no planner teardown", { timeout: 240_000 }, async (t) => {
@@ -506,7 +511,7 @@ test("P13 held parent: a pr fire's job and run exist before the held wake is rel
 	const usage = { prompt_tokens: 1000, completion_tokens: 1 };
 	const add = (name: string, kind: string, delivery: string, extra: Record<string, unknown> = {}) => schedule(`add-${name}`, { action: "add", name, project: "demo", manual: true, title: `${name} task`, kind, delivery, operator_quote: `Add the ${name} schedule.`, ...extra });
 	routeNamed(h.home, [worker], { seed: "template" });
-	const parent = await h.parent("P13: Add the pr-run schedule. Add the answer-run schedule. Add the review-run schedule.", [
+	const parent = await h.parent(`P13: Add the pr-run schedule. Add the answer-run schedule. Add the review-run schedule. ${runOn(worker)}`, [
 		{ kind: "tool_calls", calls: [
 			add("pr-run", "ship", "pr"), add("answer-run", "research", "answer"),
 			add("review-run", "research", "local", { skill: "cp-org-pr-review", description: "org: acme" }),
@@ -515,7 +520,7 @@ test("P13 held parent: a pr fire's job and run exist before the held wake is rel
 		{ kind: "tool_calls", calls: [{ name: "bash", args: { command: "node -e 'setTimeout(() => {}, 2000)'" } }], usage },
 		{ kind: "tool_calls", usage, calls: [
 			schedule("pr", () => ({ action: "run_now", id: h.idOf("pr-run") })),
-			schedule("answer", () => ({ action: "run_now", id: h.idOf("answer-run"), overrides: { model: worker } })),
+			schedule("answer", () => ({ action: "run_now", id: h.idOf("answer-run"), overrides: { model: worker }, operator_quote: runOn(worker) })),
 			schedule("review", () => ({ action: "run_now", id: h.idOf("review-run") })),
 		] },
 		{ kind: "tool_calls", usage, calls: [schedule("again", () => ({ action: "run_now", id: h.idOf("pr-run") }))] },
@@ -1222,12 +1227,12 @@ test("P13c runner reports: answer and script runs are torn down in code with one
 	const recipes = { ask: ["research", "answer", answer], tidy: ["ship", "local", local], scripted: ["ship", "local", undefined] } as const;
 	const names = Object.keys(recipes) as Array<keyof typeof recipes>;
 	routeNamed(h.home, [answer, local], { seed: "template" });
-	const parent = await h.parent(`P13c: ${names.map((name) => `Add the ${name} schedule.`).join(" ")} ${TICKER_QUOTE}`, [
+	const parent = await h.parent(`P13c: ${names.map((name) => `Add the ${name} schedule.`).join(" ")} ${TICKER_QUOTE} ${runOn(answer)} ${runOn(local)}`, [
 		{ kind: "tool_calls", calls: [...names.map((name) => schedule(`add-${name}`, {
 			action: "add", name, project: "demo", manual: true, title: `${name} task`, kind: recipes[name][0], delivery: recipes[name][1], operator_quote: `Add the ${name} schedule.`,
 			...(name === "scripted" ? { script_path: "scripts/tidy.sh", description: "ignored" } : {}),
 		})), addTicker] },
-		{ kind: "tool_calls", calls: names.map((name) => schedule(`run-${name}`, () => ({ action: "run_now", id: h.idOf(name), ...(recipes[name][2] ? { overrides: { model: recipes[name][2] } } : {}) }))) },
+		{ kind: "tool_calls", calls: names.map((name) => schedule(`run-${name}`, () => ({ action: "run_now", id: h.idOf(name), ...(recipes[name][2] ? { overrides: { model: recipes[name][2] }, operator_quote: runOn(recipes[name][2]) } : {}) }))) },
 	]);
 	for (const name of names) assertCall(ends(parent), `run-${name}`, "ok", /fired: created cp-/);
 	const ask = anchorOf("ask"), tidy = anchorOf("tidy"), scripted = anchorOf("scripted");
@@ -1288,9 +1293,9 @@ test("P13c result cards: a migration conflict keeps the card queued with its err
 		return { job_id: id, kind: "research", status: "done", summary: "No merges yesterday.", artifact_path: report };
 	} }] }, { kind: "hang" }]);
 	routeNamed(h.home, [answer], { seed: "template" });
-	const parent = await h.parent(`P13c: Add the ask schedule. ${TICKER_QUOTE}`, [
+	const parent = await h.parent(`P13c: Add the ask schedule. ${TICKER_QUOTE} ${runOn(answer)}`, [
 		{ kind: "tool_calls", calls: [schedule("add", { action: "add", name: "ask", project: "demo", manual: true, title: "ask task", kind: "research", delivery: "answer", operator_quote: "Add the ask schedule." }), addTicker] },
-		{ kind: "tool_calls", calls: [schedule("run", () => ({ action: "run_now", id: h.idOf("ask"), overrides: { model: answer } }))] },
+		{ kind: "tool_calls", calls: [schedule("run", () => ({ action: "run_now", id: h.idOf("ask"), overrides: { model: answer }, operator_quote: runOn(answer) }))] },
 	]);
 	assertCall(ends(parent), "run", "ok", /fired: created cp-/);
 	const queued = await waitFor(() => runOf()?.result, (result) => result?.error !== undefined, { timeoutMs: 120_000, what: "the queued card's error" });
@@ -1347,7 +1352,7 @@ test("P13c native policy and run options: add saves a report-only revision 1 or 
 	});
 	const names = ["nightly", "pipe", "scripted", "broken"];
 	routeNamed(h.home, [worker], { seed: "template" });
-	const parent = await h.parent(`P13c: ${names.map((name) => `Add the ${name} schedule.`).join(" ")}`, [
+	const parent = await h.parent(`P13c: ${names.map((name) => `Add the ${name} schedule.`).join(" ")} ${runOn(worker)}`, [
 		{ kind: "tool_calls", calls: [
 			add("nightly", "nightly", { limits: { parallelism: 2 }, description: "Summarize the day." }),
 			add("dup", "nightly"),
@@ -1359,10 +1364,10 @@ test("P13c native policy and run options: add saves a report-only revision 1 or 
 		{ kind: "tool_calls", calls: [
 			{ ...add("fixed", "broken"), args: () => { rmSync(policies, { recursive: true }); renameSync(`${policies}.stash`, policies); return add("fixed", "broken").args as Record<string, unknown>; } },
 			schedule("huge", () => ({ action: "run_now", id: h.idOf("nightly"), overrides: { parallelism: 99 } })),
-			schedule("script-model", () => ({ action: "run_now", id: h.idOf("scripted"), overrides: { model: worker } })),
+			schedule("script-model", () => ({ action: "run_now", id: h.idOf("scripted"), overrides: { model: worker }, operator_quote: runOn(worker) })),
 			schedule("unrouted", () => ({ action: "run_now", id: h.idOf("nightly"), overrides: { model: "mock/unrouted" } })),
 		] },
-		{ kind: "tool_calls", calls: [schedule("run", () => ({ action: "run_now", id: h.idOf("nightly"), overrides: { model: worker, thinking: "off", parallelism: 1 } }))] },
+		{ kind: "tool_calls", calls: [schedule("run", () => ({ action: "run_now", id: h.idOf("nightly"), overrides: { model: worker, thinking: "off", parallelism: 1 }, operator_quote: runOn(worker) }))] },
 	]);
 	const results = ends(parent);
 	assertCall(results, "nightly", "ok", /native policy revision 1 saved and active/);
@@ -1417,18 +1422,20 @@ test("MP run defaults: a saved model, thinking and driver reach every run's disp
 	const worker = h.model("worker", [{ kind: "text", text: "MP worker received." }]);
 	const saved = h.model("saved", [{ kind: "text", text: "MP saved model received." }]);
 	routeNamed(h.home, [worker, saved], { seed: "template" });
+	// PR-2 B7: a saved model that is no rule's default rides on the add quote, which names it.
+	const said = (name: string) => `Add the ${name} schedule${name === "claude" ? "" : ` on ${saved} now`}.`;
 	const add = (name: string, run_defaults: Record<string, unknown>, extra: Record<string, unknown> = {}) => schedule(name, {
-		action: "add", name, project: "demo", manual: true, title: `${name} report`, kind: "research", delivery: "answer", operator_quote: `Add the ${name} schedule.`, run_defaults, ...extra,
+		action: "add", name, project: "demo", manual: true, title: `${name} report`, kind: "research", delivery: "answer", operator_quote: said(name), run_defaults, ...extra,
 	});
 	const names = ["saved", "overridden", "claude", "scripted"];
-	const parent = await h.parent(`MP: ${names.map((name) => `Add the ${name} schedule.`).join(" ")}`, [
+	const parent = await h.parent(`MP: ${names.map(said).join(" ")} ${runOn(worker)}`, [
 		{ kind: "tool_calls", calls: [
 			add("saved", { model: saved, thinking: "off" }), add("overridden", { model: saved, thinking: "off" }), add("claude", { driver: "claude" }),
 			add("scripted", { model: saved }, { kind: "ship", delivery: "local", script_path: "scripts/tidy.sh" }),
 		] },
 		{ kind: "tool_calls", calls: [
 			schedule("run-saved", () => ({ action: "run_now", id: h.idOf("saved") })),
-			schedule("run-overridden", () => ({ action: "run_now", id: h.idOf("overridden"), overrides: { model: worker } })),
+			schedule("run-overridden", () => ({ action: "run_now", id: h.idOf("overridden"), overrides: { model: worker }, operator_quote: runOn(worker) })),
 			schedule("run-claude", () => ({ action: "run_now", id: h.idOf("claude") })),
 		] },
 	]);
@@ -1485,12 +1492,12 @@ test("MP gate: a read-only gate picks 2 of 3 listed projects, exactly those get 
 	} }] }]);
 	routeNamed(h.home, [gate], { seed: "template" });
 	const fanout = { gate: "Pick the projects with a firing alert.", limits: { child_jobs: 6 } };
-	const parent = await h.parent("MP: Add the unhomed schedule. Add the multi schedule.", [
+	const parent = await h.parent(`MP: Add the unhomed schedule. Add the multi schedule. ${runOn(gate)}`, [
 		{ kind: "tool_calls", calls: [
 			fanoutOf(h, "unhomed").add("unhomed", { projects: ["a", "b"], ...fanout }),
 			add("multi", { projects: ["demo", "a", "b"], ...fanout }),
 		] },
-		{ kind: "tool_calls", calls: [schedule("run", () => ({ action: "run_now", id: h.idOf("multi"), overrides: { model: gate, thinking: "off" } }))] },
+		{ kind: "tool_calls", calls: [schedule("run", () => ({ action: "run_now", id: h.idOf("multi"), overrides: { model: gate, thinking: "off" }, operator_quote: runOn(gate) }))] },
 		{ kind: "text", text: "Started." },
 		// The expansion's one wake runs this turn.
 		{ kind: "tool_calls", calls: [{ id: "label", name: "cp_job", args: () => ({ action: "create", project: "x", kind: "ship", delivery: "pr", title: "x by hand", labels: [`schedule:${h.idOf("multi")}`] }) }] },
@@ -1541,10 +1548,10 @@ test("MP gate edges: an oversized targets file or an undelivered gate drops the 
 	} }] }]);
 	routeNamed(h.home, [oversized], { seed: "template" });
 	const gated = { projects: ["demo", "a"], gate: "Pick.", limits: { child_jobs: 4 } };
-	const parent = await h.parent("MP: Add the bad schedule. Add the lost schedule. Add the parked schedule.", [
+	const parent = await h.parent(`MP: Add the bad schedule. Add the lost schedule. Add the parked schedule. ${runOn(oversized)}`, [
 		{ kind: "tool_calls", calls: [bad.add("add-bad", gated), lost.add("add-lost", gated), parked.add("add-parked", { projects: ["demo", "a"], limits: { child_jobs: 3 } })] },
 		{ kind: "tool_calls", calls: [
-			schedule("run-bad", () => ({ action: "run_now", id: h.idOf("bad"), overrides: { model: oversized, thinking: "off" } })),
+			schedule("run-bad", () => ({ action: "run_now", id: h.idOf("bad"), overrides: { model: oversized, thinking: "off" }, operator_quote: runOn(oversized) })),
 			// A worker CLI this home does not run: the gate's dispatch is refused, so it never starts.
 			schedule("run-lost", () => ({ action: "run_now", id: h.idOf("lost"), overrides: { driver: "claude" } })),
 		] },
@@ -1608,9 +1615,9 @@ test("MP caps: a child over child_usd is refused while a sibling is admitted, an
 	const worker = h.model("worker", [{ kind: "tool_calls", calls: [{ name: "bash", args: { command: "true" } }], usage: { prompt_tokens: 3, completion_tokens: 0 } }, { kind: "hang" }]);
 	routeNamed(h.home, [worker], { seed: "template" });
 	const dispatch = (id: string, project: string): MockToolCall => ({ id, name: "cp_dispatch", args: () => ({ job_id: member(runs()[0], `target:${project}`), task: "Fix it." }) });
-	const parent = await h.parent("MP: Add the caps schedule.", [
+	const parent = await h.parent(`MP: Add the caps schedule. ${runOn(worker)}`, [
 		{ kind: "tool_calls", calls: [add("add", { projects: ["demo", "a", "b"], limits: { usd: 10, child_usd: 2, child_jobs: 4 } })] },
-		{ kind: "tool_calls", calls: [schedule("run", () => ({ action: "run_now", id: h.idOf("caps"), overrides: { model: worker, thinking: "off" } }))] },
+		{ kind: "tool_calls", calls: [schedule("run", () => ({ action: "run_now", id: h.idOf("caps"), overrides: { model: worker, thinking: "off" }, operator_quote: runOn(worker) }))] },
 		{ kind: "text", text: "Started." },
 		{ kind: "text", text: "Noted the expansion." },
 		{ kind: "tool_calls", calls: [dispatch("over-child", "a")] },
@@ -1658,7 +1665,7 @@ test("MP projects: single-project unchanged, converted and edited in place by qu
 	const revision = () => h.runs().policyRecord(h.idOf("solo"))!.revisions.at(-1)!.revision;
 	const edit = (callId: string, projects: string[], quote?: string) => schedule(callId, () => ({ action: "projects", id: h.idOf("solo"), revision: revision(), projects, ...(quote ? { operator_quote: quote } : {}) }));
 	// A quote is single-use per operator message, so each fresh quote arrives in its own prompt.
-	const parent = await h.parent("MP: Add the solo schedule. Add the gated schedule.", [
+	const parent = await h.parent(`MP: Add the solo schedule. Add the gated schedule. ${runOn(silent)}`, [
 		{ kind: "tool_calls", calls: [solo.add("solo", { limits: { child_jobs: 3 } }), gated.add("gated", { projects: ["demo", "a"], gate: "Pick.", limits: { child_jobs: 4 } })] },
 		{ kind: "tool_calls", calls: [schedule("solo-1", () => ({ action: "run_now", id: h.idOf("solo") }))] },
 		{ kind: "tool_calls", calls: [schedule("solo-2", () => ({ action: "run_now", id: h.idOf("solo") }))] },
@@ -1674,7 +1681,7 @@ test("MP projects: single-project unchanged, converted and edited in place by qu
 		{ kind: "tool_calls", calls: [edit("add-unquoted", ["demo", "a"])] },
 		{ kind: "tool_calls", calls: [edit("add-quoted", ["demo", "a"], "Add a back to solo.")] },
 		{ kind: "tool_calls", calls: [edit("reused", ["demo", "a", "b"], "Add a back to solo.")] },
-		{ kind: "tool_calls", calls: [schedule("gated-run", () => ({ action: "run_now", id: h.idOf("gated"), overrides: { model: silent, thinking: "off" } }))] },
+		{ kind: "tool_calls", calls: [schedule("gated-run", () => ({ action: "run_now", id: h.idOf("gated"), overrides: { model: silent, thinking: "off" }, operator_quote: runOn(silent) }))] },
 		{ kind: "text", text: "Edited." },
 		{ kind: "tool_calls", calls: [schedule("remove-gated", () => ({ action: "remove", id: h.idOf("gated") })), schedule("remove-solo", () => ({ action: "remove", id: h.idOf("solo") }))] },
 		{ kind: "text", text: "Removed." },
@@ -1730,20 +1737,21 @@ async function selfReviewHome(t: TestContext, env?: NodeJS.ProcessEnv) {
 	routeNamed(h.home, [reader], { seed: "template" });
 	const fleetOf = (id: string) => (existsSync(join(h.stateDir, "fleet.json")) ? readFleet(h.home).jobs : []).find((job) => job.job_id === id);
 	const add = schedule("add", { action: "add", name: "self-review", project: "demo", manual: true, title: "Self-review", kind: "research", delivery: "local", skill: "cp-self-review", limits: { parallelism: 2, child_jobs: 8 }, operator_quote: "Add the self-review schedule." });
-	const runNow = (callId: string, parallelism?: number) => schedule(callId, () => ({ action: "run_now", id: h.idOf("self-review"), overrides: { model: reader, thinking: "off", ...(parallelism ? { parallelism } : {}) } }));
+	const runNow = (callId: string, parallelism?: number) => schedule(callId, () => ({ action: "run_now", id: h.idOf("self-review"), overrides: { model: reader, thinking: "off", ...(parallelism ? { parallelism } : {}) }, operator_quote: runOn(reader) }));
+	const prompt = `P13c: Add the self-review schedule. ${runOn(reader)}`;
 	const admitted = () => waitFor(roleIds, (found) => Object.keys(found).length === 7, { timeoutMs: 30_000, what: "seven roles admitted" });
 	/** Waits for the run to close; on a timeout, names every role's fleet phase and ledger status, and S1's failure. */
 	const closed = (what: string, sample: () => void = () => {}) => waitFor(() => run(), (entry) => { sample(); return entry.phase === "closed"; }, { timeoutMs: 120_000, what }).catch((error: Error) => {
 		const jobs = h.ledger.read().jobs, state = (id: string) => `${fleetOf(id)?.phase ?? "no-fleet"}/${jobs.find((job) => job.id === id)?.status}`;
 		throw new Error(`${error.message.slice(0, 300)}; ${Object.entries(roleIds()).map(([role, id]) => `${role} ${state(id)}`).join(", ")}; S1 failure ${JSON.stringify(fleetOf(roleIds().S1!)?.failure)}`);
 	});
-	return { h, run, roleIds, fleetOf, add, runNow, admitted, closed };
+	return { h, run, roleIds, fleetOf, add, runNow, admitted, closed, prompt };
 }
 
 // Measured with 6 CPU burners on 6 cores and no tailnet: the run closes in 15.6-18.3 s; the 120 s wait is the margin.
 test("P13c native self-review: six readers and one synthesis run in code within parallelism and close the anchor with no wake", { timeout: 300_000 }, async (t) => {
-	const { h, run, fleetOf, add, runNow, admitted, closed } = await selfReviewHome(t);
-	const parent = await h.parent("P13c: Add the self-review schedule.", [
+	const { h, run, fleetOf, add, runNow, admitted, closed, prompt } = await selfReviewHome(t);
+	const parent = await h.parent(prompt, [
 		{ kind: "tool_calls", calls: [add] },
 		{ kind: "tool_calls", calls: [runNow("run")] },
 		{ kind: "tool_calls", calls: [
@@ -1790,9 +1798,9 @@ test("P13c native self-review: six readers and one synthesis run in code within 
 });
 
 test("P13c native self-review: a reader dropped by the parent before it starts drops S1, and the run closes partial", { timeout: 300_000 }, async (t) => {
-	const { h, run, roleIds, fleetOf, add, runNow, admitted, closed } = await selfReviewHome(t);
+	const { h, run, roleIds, fleetOf, add, runNow, admitted, closed, prompt } = await selfReviewHome(t);
 	// Parallelism 1: L5 and L6 start only after four readers report, long after the parent's turn; L5 closes failed.
-	const parent = await h.parent("P13c: Add the self-review schedule.", [
+	const parent = await h.parent(prompt, [
 		{ kind: "tool_calls", calls: [add] },
 		{ kind: "tool_calls", calls: [runNow("run", 1)] },
 		{ kind: "text", text: "Started." },
@@ -1850,8 +1858,8 @@ if (worker) child.stdout.setEncoding("utf8").on("data", (chunk) => {
 });
 `);
 	chmodSync(join(bin, "pi"), 0o755);
-	const { h, run, add, runNow, admitted, closed } = await selfReviewHome(t, { PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` });
-	const parent = await h.parent("P13c: Add the self-review schedule.", [
+	const { h, run, add, runNow, admitted, closed, prompt } = await selfReviewHome(t, { PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` });
+	const parent = await h.parent(prompt, [
 		{ kind: "tool_calls", calls: [add] },
 		{ kind: "tool_calls", calls: [runNow("run")] },
 		{ kind: "text", text: "Started." },
@@ -1877,15 +1885,20 @@ test("D2-schedule: a pinned native run honours a pick, never stores it, and its 
 		{ id: "implementer", role: "implementer", model: rubric }, { id: "pins", role: "implementer", project: "__pins__", model: pin }] }));
 	const quote = seedOperatorPick(h.home, picked);
 	const add = (name: string) => schedule(`add-${name}`, { action: "add", name, project: "demo", manual: true, title: `${name} task`, kind: "ship", delivery: "pr", operator_quote: `Add the ${name} schedule.` });
-	const first = await h.parent("P13: Add the pr-run schedule. Add the other-run schedule.", [
+	// PR-2 B7: the pin is no demo rule's default, so run_now needs the operator's sentence naming it.
+	const runBoth = `Run both on ${pin} now.`;
+	const runNow = (name: string, quote?: string) => schedule(`run-${name}${quote ? "" : "-unsaid"}`, () => ({ action: "run_now", id: h.idOf(name), overrides: { model: pin }, ...(quote ? { operator_quote: quote } : {}) }));
+	const first = await h.parent(`P13: Add the pr-run schedule. Add the other-run schedule. ${runBoth}`, [
 		{ kind: "tool_calls", calls: [add("pr-run"), add("other-run")] },
-		{ kind: "tool_calls", calls: ["pr-run", "other-run"].map((name) => schedule(`run-${name}`, () => ({ action: "run_now", id: h.idOf(name), overrides: { model: pin } }))) },
+		{ kind: "tool_calls", calls: [runNow("pr-run")] },
+		{ kind: "tool_calls", calls: ["pr-run", "other-run"].map((name) => runNow(name, runBoth)) },
 		{ kind: "tool_calls", calls: [
 			{ id: "picked", name: "cp_dispatch", args: () => ({ job_id: job("pr-run"), task: "Fix it.", model: picked, operator_quote: quote }) },
 			{ id: "other", name: "cp_dispatch", args: () => ({ job_id: job("other-run"), task: "Fix it." }) },
 		] },
 	]);
 	const results = ends(first);
+	assertCall(results, "run-pr-run-unsaid", "refused", new RegExp(`model_not_human_requested: ${pin} is no rubric rule's default for demo`));
 	assertCall(results, "picked", "ok", /cp-/);
 	assertCall(results, "other", "ok", /cp-/);
 	const [prJob, otherJob] = [job("pr-run"), job("other-run")];
