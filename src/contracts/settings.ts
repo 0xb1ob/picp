@@ -225,7 +225,7 @@ export const SETTING_FIELDS: readonly SettingField[] = deepFreeze([
 		operator_busy_delivery: { file_key: "busy_delivery", type: "enum", enum: ["steer", "queue"], default: "steer", label: "While the operator is busy", help: "steer: a message sent mid-turn joins the running turn at its next tool boundary. queue: it waits until the turn ends, editable until then. Applies to the next message; any other value is steer." },
 	}),
 	...group("models", "routing", { applies: "next_dispatch", on_invalid: "refuse" }, {
-		rubric: { file_key: "rubric", type: "rubric", max_items: 64, default: [], label: "Worker models", help: "Model, fallbacks, thinking and CLI per rubric row (Auto, or a pin to one checked worker CLI); restore puts back the shipped rows." },
+		rubric: { file_key: "rubric", type: "rubric", max_items: 64, default: [], label: "Worker models", help: "Default model, models allowed on failover or on the human's request (each with its CLI), thinking and row CLI; restore puts back the shipped rows." },
 	}),
 	...group("models", "parent", { applies: "next_parent_start", on_invalid: "default" }, {
 		parent: { file_key: "model", env: "CP_PARENT_MODEL", type: "model_ref", default: null, label: "Parent model", help: "Switches the running parent when its current turn ends; else the next start. A later Settings change beats an earlier cp_parent model. Beats CP_PARENT_MODEL and the saved control model. Empty unsets it." },
@@ -257,7 +257,7 @@ export const SETTING_FIELDS: readonly SettingField[] = deepFreeze([
 	...group("capacity", "capacity", { applies: "next_quota_read", on_invalid: "disable" }, {
 		five_hour: { file_key: "quota.five_hour", type: "number", minimum: 0, maximum: 100, default: 90, label: "Five-hour quota threshold (%)", help: "Five-hour window utilization at which a provider counts as tight." },
 		seven_day: { file_key: "quota.seven_day", type: "number", minimum: 0, maximum: 100, default: 85, label: "Seven-day quota threshold (%)", help: "Seven-day window utilization at which a provider counts as tight." },
-		balance_margin: { file_key: "quota.balance_margin", type: "nullable_number", default: 10, label: "Balance margin", help: "Balance margin before a provider counts as tight; null turns the balance check off." },
+		balance_margin: { file_key: "quota.balance_margin", type: "nullable_number", default: 10, label: "Balance margin", help: "Balance margin before a provider counts as tight; applies only among allowed models when the default is unavailable. null turns the balance check off." },
 	}),
 	...group("maintenance", "update", { applies: "next_update_run", on_invalid: "disable" }, {
 		update_enabled: { file_key: "enabled", type: "boolean", default: false, label: "Automatic updates", help: "Whether the daemon updates this home on its own." },
@@ -306,7 +306,11 @@ const FIELD_BY_KEY = new Map<string, SettingField>(SETTING_FIELDS.map((field) =>
 
 /** A rubric row as a Settings write sends it: `driver: null` is an explicit Auto; an absent `driver` keeps the pin. */
 const RubricEditRowSchema = Type.Object(
-	{ ...RoutingRuleSchema.properties, driver: Type.Optional(Type.Union([RoutingDriverSchema, Type.Null()])) },
+	{
+		...RoutingRuleSchema.properties,
+		driver: Type.Optional(Type.Union([RoutingDriverSchema, Type.Null()])),
+		drivers: Type.Optional(Type.Union([RoutingRuleSchema.properties.drivers, Type.Null()])),
+	},
 	{ additionalProperties: false },
 );
 

@@ -4,8 +4,8 @@
  * effort gate every candidate before any lease. Explicit overrides never fall
  * back or change effort. Unknown model metadata is not a refusal.
  *
- * Capacity is advisory: after those gates, a complete admin snapshot ranks
- * providers by free slots; otherwise the reader uses the waiting fleet count,
+ * Capacity is advisory: a default that passes the gates wins (D-3); only once it is out a complete admin
+ * snapshot ranks the other allowed models by free slots; otherwise the reader uses the waiting fleet count,
  * then original candidate order when unknown or tied. No capacity score is a
  * refusal, and an existing worker never changes model mid-session.
  *
@@ -123,6 +123,8 @@ export function loadRoutingConfig(home: string): RoutingConfig {
 	if (duplicates.length > 0) {
 		throw new RoutingError(`${file} ${describeDuplicateRubricIds(result.value, duplicates)}`);
 	}
+	const stray = result.value.rubric.find((row) => Object.keys(row.drivers ?? {}).some((model) => !row.fallbacks?.includes(model)));
+	if (stray) throw new RoutingError(`${file} rubric row ${stray.id}: every \`drivers\` key must be one of that row's \`fallbacks\``);
 	return result.value;
 }
 
@@ -695,16 +697,21 @@ export function resolveModel(request: RouteRequest, config: RoutingConfig, probe
 			const entry = availableScores[name];
 			return entry && entry.source !== "unknown" ? entry.score : -Infinity;
 		};
-		// Prefer free admin slots in rubric order, subject to quota balancing below.
+		// D-3 (cp-nxpu): a usable default always wins; zero admin free slots counts as unavailable.
+		const first = picked.candidates[0]!;
+		const saturated = availableScores[provider(first)]?.source === "admin" && capacityScore(provider(first)) <= 0;
+		const usable = eligible[0] === first && !saturated;
+		const pool = eligible[0] === first && saturated && eligible.length > 1 ? eligible.slice(1) : eligible;
+		// Among the other allowed models: free admin slots in rubric order, subject to quota balancing below.
 		// When none is free, the most free wins (ties keep rubric order).
-		const healthy = eligible.filter((model) => !quota?.providers.find((row) => row.provider === provider(model))?.tight);
-		const ranked = healthy.length ? healthy : eligible;
+		const healthy = usable ? [] : pool.filter((model) => !quota?.providers.find((row) => row.provider === provider(model))?.tight);
+		const ranked = healthy.length ? healthy : pool;
 		const free = ranked.filter((model) => availableScores[provider(model)]?.source === "admin" && capacityScore(provider(model)) > 0);
-		let selected = free[0]
+		let selected = usable ? first : free[0]
 			?? ranked.reduce((best, model) => capacityScore(provider(model)) > capacityScore(provider(best)) ? model : best);
 		const margin = quota?.balance_margin === undefined ? DEFAULT_BALANCE_MARGIN : quota.balance_margin;
 		const weekly = (model: string) => quota?.providers.find((row) => row.provider === provider(model))?.seven_day;
-		if (healthy.length && free.length > 1 && margin !== null && margin >= 0 && weekly(selected) !== undefined) {
+		if (!usable && healthy.length && free.length > 1 && margin !== null && margin >= 0 && weekly(selected) !== undefined) {
 			const lowest = free.reduce((best, model) => (weekly(model) ?? Infinity) < weekly(best)! ? model : best, selected);
 			if (weekly(selected)! - weekly(lowest)! > margin) {
 				quota = { ...quota!, balance_reason: `quota balance: ${provider(selected)} 7d=${weekly(selected)} vs ${provider(lowest)} 7d=${weekly(lowest)} (margin ${margin}) -> ${provider(lowest)}` };
@@ -724,6 +731,7 @@ export function resolveModel(request: RouteRequest, config: RoutingConfig, probe
 			...(picked.thinking ? { thinking: picked.thinking } : {}),
 			...(request.thinking ? { requested_thinking: request.thinking } : {}),
 			...(skipped.length ? { attempted: skipped } : {}),
+			...(saturated && selected !== first ? { chosen_reason: "saturated" } : {}),
 			...(capacity ? { capacity } : {}),
 			...(quota ? { quota } : {}),
 		};
