@@ -81,6 +81,7 @@ export function recordForwardedCi(input: ForwardedCiInput): CiObservation {
 
 /** Journal a native CI observation as a `ci_observed` run event; the viewer reads it for a parked head's CI. */
 export function recordCiObserved(runs: Pick<RunRegistry, "open">, jobId: string, observation: WatchObservation): void {
+	if (observation.event === "ci_green" && observation.conclusion === "skipped") return; // a skip wake is not a CI result
 	runs.open(jobId).cp("ci_observed", {
 		job_id: jobId,
 		event: observation.event,
