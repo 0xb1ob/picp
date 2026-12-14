@@ -172,8 +172,10 @@ test("P2a-stream-opens: the bench's route loop on a real stream opens it at most
 	const clockFrames = () => tab.streams.reduce((n, s) => n + s.data.length, 0) - tab.streams.length; // past each opening frame
 	const expected = () => 1 + tab.streams.length + clockFrames();
 	// A read queued behind a slow mount read starts only once that answers: wait for the counts, then hold them.
-	await until(() => ["/api/sessions", "/api/overview"].every((path) => reads(path) >= expected()), Boolean, "each screen's mount read plus one per open", 30_000);
+	const settled = () => until(() => ["/api/sessions", "/api/overview"].every((path) => reads(path) >= expected()), Boolean, "each screen's mount read plus one per open", 30_000);
+	await settled();
 	await sleep(1_500);
+	await settled(); // a clock frame in the sleep raises `expected()`; its read may still queue behind a running one
 	for (const path of ["/api/sessions", "/api/overview"]) assert.equal(reads(path), expected(), `${path}: its mount read plus one per open`);
 	const visits: number[] = []; // Board reads started per visit
 	const frames = () => tab.streams.reduce((n, s) => n + s.data.length, 0);
@@ -199,7 +201,8 @@ test("P2a-stream-opens: the bench's route loop on a real stream opens it at most
 	assert.ok(visits.some((n) => n === 1) && visits.every((n) => n <= 1), `at most one Board read per visit: ${visits}`);
 });
 
-test("P2a-grace-reconnect: a source that fails closed in the close grace leaves no stale backoff; a reader that comes back connects at once", { timeout: 120_000 }, async (t) => {
+// `block`: the page is blocked past the grace's due time, so its timer fires late (a big render).
+for (const block of [0, 1_200]) test(`P2a-grace-reconnect: a source that fails closed in the close grace leaves no stale backoff; a reader that comes back connects at once${block ? " (late grace timer)" : ""}`, { timeout: 120_000 }, async (t) => {
 	// PR #1009 review: the backoff an error scheduled in the grace survived the close; a rejoin waited it out (≤ 30 s).
 	// Negative control: without live-stream.ts clearing `reopen` when the grace timer fires, the rejoin waits ~6.7 s.
 	const d = await dashboard(t, { seed: (_stateDir, home) => {
@@ -233,7 +236,9 @@ test("P2a-grace-reconnect: a source that fails closed in the close grace leaves 
 	await until(() => stalled, (res) => res !== null, "the fourth reopen, unanswered", 10_000);
 	visible(tab, false); // the last reader leaves: the close grace (CLOSE_MS) starts
 	stalled!.writeHead(502); stalled!.end(); // inside the grace: the source closes and schedules an 8 s backoff
-	await sleep(1_300); // past CLOSE_MS: the source is closed
+	// A blocked page: the late timer runs first, then the 502 lands.
+	if (block) { for (const end = performance.now() + block; performance.now() < end;); await sleep(100); }
+	else await sleep(1_300); // past CLOSE_MS: the source is closed
 	mode = "pass";
 	const shownAt = performance.now();
 	visible(tab, true);

@@ -10,8 +10,8 @@ export const CLIENT_HEADER = {"x-cp-client": Array.from(crypto.getRandomValues(n
 const REOPEN_MS = 100;
 /** A route that renders a big list mounts its readers well after the old ones leave; the source waits for them. */
 const CLOSE_MS = 1000;
-/** A grace timer later than this was blocked, not idle. */
-const STALL_MS = 100;
+/** A grace timer later than this was blocked, not idle; a blocked page defers the close at most this many times. */
+const STALL_MS = 20, MAX_DEFERRALS = 3;
 const CLOSED = 2, OPEN = 1;
 
 type Subscriber = { views: readonly string[]; target: EventTarget };
@@ -86,12 +86,18 @@ function connect(): void {
 	source.addEventListener("error", onError);
 }
 
-/** The close grace; a timer that fires late means a blocked page (a big render) whose next readers are not mounted yet. */
-function graceTimer(): ReturnType<typeof setTimeout> {
+/** The close grace; a late timer is a blocked page whose next readers have not mounted, so defer (a few times). */
+function graceTimer(deferred = 0): ReturnType<typeof setTimeout> {
 	const due = performance.now() + CLOSE_MS;
 	return setTimeout(() => {
-		if (performance.now() - due > STALL_MS) { closing = graceTimer(); return; }
-		closing = undefined; attempt = 0; clearTimeout(reopen); reopen = undefined; close();
+		// An error's backoff in the grace is stale; a failed source goes now, a healthy one only once idle.
+		attempt = 0; clearTimeout(reopen); reopen = undefined;
+		if (performance.now() - due > STALL_MS && deferred < MAX_DEFERRALS) {
+			if (source?.readyState === CLOSED) close();
+			closing = graceTimer(deferred + 1);
+			return;
+		}
+		closing = undefined; close();
 	}, CLOSE_MS);
 }
 
@@ -106,7 +112,10 @@ function sync(): void {
 		closing ??= graceTimer();
 		return;
 	}
+	const rejoined = closing !== undefined;
 	clearTimeout(closing); closing = undefined;
+	// A source that failed closed in the grace holds a backoff no reader chose: readers back from zero connect at once.
+	if (rejoined && source?.readyState === CLOSED) { clearTimeout(reopen); reopen = undefined; attempt = 0; close(); }
 	// The first open waits only for the mounts of the same turn; a new view waits REOPEN_MS.
 	if (!source && reopen === undefined) schedule(0);
 	else if (source && wantedViews().join(",") !== key) schedule(REOPEN_MS);
