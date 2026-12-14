@@ -61,7 +61,8 @@ test("landing: only successful required jobs on the pushed head permit integrati
 });
 
 // Option B (cp-opxv): a draft-guarded PR workflow leaves skip-only runs on the head. A skip is never evidence,
-// with or without required contexts; only a successful same-path PR run on the head that skipped nothing replaces it.
+// with or without required contexts; an executed same-path PR run on the head replaces it, and the required gate alone
+// may pass a replacement that skipped a non-required job.
 test("landing: skip-only PR CI waits until an executed same-workflow PR run replaces it", { skip: SKIP, timeout: 300_000 }, async (t) => {
 	for (const required of [false, true]) await t.test(required ? "required contexts" : "no required contexts", async (t) => {
 		const s = await startStack(t);
@@ -79,17 +80,22 @@ test("landing: skip-only PR CI waits until an executed same-workflow PR run repl
 			["push-replacement", [skip, pr(932, "completed", "success", { event: "push" })], { 931: [job(1, "skipped")], 932: [job(2, "success")] }],
 			["other-workflow", [skip, pr(932, "completed", "success", { path: ".github/workflows/lint.yml" })], { 931: [job(1, "skipped")], 932: [job(2, "success")] }],
 			["replacement-running", [skip, pr(932, "in_progress", null)], { 931: [job(1, "skipped")], 932: [] }],
-			// Addendum (a): a skipped job never passes, even beside a successful one, so this run replaces nothing.
+			// The inverse: the ready run executed lint but skipped the test. Generic CI never counts a skip; the required
+			// gate drops the superseded draft skip and still blocks on the skipped required test.
 			["skip-beside-success", [skip, pr(932, "completed", "success")], { 931: [job(1, "skipped")], 932: [lint, job(3, "skipped")] }],
 			// A cancelled empty same-path run is no replacement, even beside a green push run's namesake job.
 			...(required ? [["cancelled-replacement", [skip, pr(932, "completed", "cancelled"), pr(933, "completed", "success", { event: "push" })], { 931: [job(1, "skipped")], 932: [], 933: [job(4, "success")] }] as Scenario] : []),
 			// A later run that executed but skipped the test is kept: an older green test beside it is not enough.
 			["older-green-mixed", [pr(931, "completed", "success"), pr(932, "completed", "success")], { 931: [job(1, "success")], 932: [lint, job(3, "skipped")] }],
-			["replaced", [skip, pr(932, "completed", "success")], { 931: [job(1, "skipped")], 932: [job(2, "success")] }],
+			// W7: the ready run passed the test and skipped a PR-excluded deploy; only the required gate may call that green.
+			["deploy-skipped", [skip, pr(932, "completed", "success")], { 931: [job(1, "skipped")], 932: [job(2, "success"), { ...job(3, "skipped"), name: "deploy" }] }],
+			...(required ? [] : [["replaced", [skip, pr(932, "completed", "success")], { 931: [job(1, "skipped")], 932: [job(2, "success")] }] as Scenario]),
 		];
 		const reasons: Record<string, RegExp | undefined> = {
 			"replacement-running": undefined,
 			"older-green-mixed": required ? /required check test not passed/ : /skipped a job; a skip is not evidence/,
+			"skip-beside-success": required ? /required check test not passed/ : /skipped a job; a skip is not evidence/,
+			"deploy-skipped": /skipped a job; a skip is not evidence/,
 		};
 		for (const [scenario, runs, jobs] of scenarios) {
 			const checks = Object.values(jobs).flat().filter((row) => row.name === "test").map((row) => ({ ...row, head_sha: live.head, app: { id: 15368 } }));
@@ -100,7 +106,7 @@ test("landing: skip-only PR CI waits until an executed same-workflow PR run repl
 				{ match: `/commits/${live.head}/check-runs?`, replies: [json([{ total_count: checks.length, check_runs: checks }])] },
 			] : [] });
 			const result = await s.integrate(live.jobId);
-			if (scenario === "replaced") {
+			if (scenario === "replaced" || (required && scenario === "deploy-skipped")) {
 				assert.equal(mergedCalls(result.calls).length, 1, `${scenario}: ${result.text}`);
 				assert.ok(result.calls.some((call) => call.includes(`--match-head-commit ${live.head}`)));
 				continue;

@@ -96,6 +96,19 @@ test("landing S02: aggregate CI and terminal PR facts preserve the current head"
 	assert.deepEqual(replaced.map((fact) => fact.event), ["ci_green"], "the executed replacement wakes");
 	s.post.confirmCi(replaced.map((fact) => fact.key));
 	assert.deepEqual((await observe([skipped, { ...skipped, id: 207, conclusion: "success" }], { state: "open", merged: false })).observations, [], "the replacement wakes once");
+	// A ready run that passed test but skipped a PR-excluded deploy wakes the continuation. The watch cannot tell
+	// required from optional, so the inverse wakes too; the required gate holds it (forge-ci skip-beside-success).
+	const executed = (id: number, test: string, deploy: string) => {
+		s.setGh({ jobs: { [id]: [{ id: id * 10, name: "test", status: "completed", conclusion: test }, { id: id * 10 + 1, name: "deploy", status: "completed", conclusion: deploy }] } });
+		return observe([skipped, { ...skipped, id, conclusion: "success" }], { state: "open", merged: false });
+	};
+	const deployed = (await executed(208, "success", "skipped")).observations;
+	assert.deepEqual(deployed.map((fact) => fact.event), ["ci_green"], "required test success beside a skipped deploy wakes");
+	s.post.confirmCi(deployed.map((fact) => fact.key));
+	const inverse = (await executed(209, "skipped", "success")).observations;
+	assert.deepEqual(inverse.map((fact) => fact.event), ["ci_green"], "the watch is a wake, not merge evidence");
+	s.post.confirmCi(inverse.map((fact) => fact.key));
+	s.setGh({ jobs: {} });
 	const mergedAt = "2026-08-31T17:55:07Z";
 	const merged = (await observe([run(204, live.head, "completed", "failure")], { merged: true, state: "closed", merge_commit_sha: "b".repeat(40), merged_at: mergedAt })).observations;
 	assert.equal(merged.length, 1, "a merge supersedes CI");

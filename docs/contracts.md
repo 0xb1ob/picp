@@ -3988,17 +3988,21 @@ zero-runs case below: it keeps the run list non-empty, so neither the
 no-CI-configured path nor the checkpoint fallback is reached. A *draft skip*
 (conclusion `skipped`, or a green conclusion with no jobs or only skipped jobs)
 makes `evaluateMergeAskCi` and the required-check gate wait (`in_progress`; no
-merge, merge ask, checkpoint or repair) until positive replacement evidence
-exists: a completed `pull_request` run with conclusion `success`, the same
-non-empty workflow path, the exact head sha, and at least one job, every one
-`success`. A push run, another workflow, an older head, a cancelled or empty
-run, a run that skipped a job, or GitHub's `CLEAN` never replaces it. Only the
-superseded draft skip, with its Actions-app check rows, is dropped. A *mixed*
-run (it executed, but skipped a job beside successful ones) is never dropped:
-generic green waits on it, and the required-check gate keeps its jobs, so a
-skipped required job blocks even beside an older green run. A real failure is
-normal red and repair, judged before the skip veto. Every required context needs
-an actual `success`; a skipped check never counts as passing, even alongside
+merge, merge ask, checkpoint or repair) until an executed replacement exists: a
+completed `pull_request` run with conclusion `success`, the same non-empty
+workflow path and the exact head sha, with at least one `success` job and every
+job `success` or `skipped`. A push run, another workflow, an older head, a
+cancelled run, a run with no executed job, or GitHub's `CLEAN` never replaces
+it. Only the superseded draft skip, with its Actions-app check rows, is dropped.
+A *mixed* run (it executed, but skipped a job beside successful ones) is
+ambiguous without declared required checks, so generic green waits on it. When
+branch rules name required contexts, the required-check gate decides instead: it
+keeps the mixed run's jobs, every required context needs an actual `success`, a
+skipped required job blocks (even beside an older green run), and a skipped
+non-required job (a PR-excluded deploy) is ignored. The CI watch cannot read
+required contexts, so a mixed run only wakes the continuation and
+`cp_integrate` re-judges it. A real failure is normal red and repair, judged
+before the skip veto. A skipped check never counts as passing, even alongside
 other successful jobs (addendum (a) on es-d04712, replacing the plan's "one
 successful job may replace a skip").
 

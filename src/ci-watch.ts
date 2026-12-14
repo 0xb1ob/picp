@@ -272,7 +272,7 @@ export function deriveCiEvents(facts: CiFacts): CiObservation[] {
 	// cp-gmy's evaluator, unforked: a completed run counts only when its headSha
 	// is the branch's current pushed head, and one unfinished run on that head
 	// defers the whole aggregate.
-	const verdict = evaluateMergeAskCi({ branch: facts.branch, head: { sha: head }, runs: facts.runs });
+	const verdict = evaluateMergeAskCi({ branch: facts.branch, head: { sha: head }, runs: facts.runs, optionalSkips: true });
 	if (verdict.ci === "green") {
 		return [at("ci_green", { reason: verdict.reason, conclusion: "success", ...rerunsOn(facts.runs, head) }, identity)];
 	}
@@ -317,7 +317,7 @@ export function ciRunIdentity(runs: readonly CiRun[], head: string): string {
 export function ciStateOf(facts: CiFacts): string {
 	const head = facts.pr?.head_sha?.trim() || facts.head.sha?.trim();
 	if (!head) return "unknown";
-	return evaluateMergeAskCi({ branch: facts.branch, head: { sha: head }, runs: facts.runs }).ci;
+	return evaluateMergeAskCi({ branch: facts.branch, head: { sha: head }, runs: facts.runs, optionalSkips: true }).ci;
 }
 
 // ---------------------------------------------------------------------------
