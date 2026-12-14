@@ -68,9 +68,10 @@ test("P18-parked-edges: review first, a garbage registry, an unreadable merge st
 	const view = (over: object) => ({ match: "pr view", replies: [json({ number: 191, url: live.prUrl, state: "OPEN", mergeable: "MERGEABLE", headRefName: live.jobId,
 		headRefOid: live.head, baseRefName: "main", isDraft: false, autoMergeRequest: null, mergeStateStatus: "CLEAN", ...over })] });
 	const rules = { match: "rules/branches", replies: [json([{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "ci" }] } }])] };
+	// Option B (cp-opxv): a reviewed DRAFT is readied before its merge state is read; this fixture's gh refuses the ready.
 	const verdicts: [string, boolean, object[], RegExp][] = [["CLEAN", true, [], /mergeStateStatus=CLEAN/], ["BEHIND", true, [], /behind/],
 		["BLOCKED", true, [view({ mergeStateStatus: "BLOCKED", reviewDecision: "REVIEW_REQUIRED" })], /reviewDecision=REVIEW_REQUIRED/],
-		["BLOCKED", false, [rules], /required check/], ["DRAFT", false, [], /draft/], ["UNKNOWN", false, [], /still computing/],
+		["BLOCKED", false, [rules], /required check/], ["DRAFT", false, [], /gh pr ready refused/], ["UNKNOWN", false, [], /still computing/],
 		["DIRTY", false, [], /conflict/]];
 	for (const [state, hands, routes, why] of verdicts) {
 		s.setGh({ integration: true, permission: state, runs: [ciRun(191, live.head, "completed", "success")], routes } as never);

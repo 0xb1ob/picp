@@ -1,5 +1,6 @@
 import type { ActionsRun } from "./actions-ci.ts";
 import type { CommandRunner } from "./merges.ts";
+import { prSkips, skipVetoReason } from "./merge-ask.ts";
 
 const query = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){defaultBranchRef{
   branchProtectionRule{requiresStatusChecks requiredStatusChecks{context app{databaseId}}}
@@ -84,7 +85,13 @@ export async function requiredCheckGate(cwd: string, run: CommandRunner, head: s
 	try { names = await requiredNames(gh); } catch { return { next: "retry", reason: "default branch required checks unreadable" } as const; }
 	if (!names.length) return;
 	const [statuses, checkRuns] = await Promise.all([commitChecks(gh, head, "status"), commitChecks(gh, head, "check-runs")]);
-	const jobs = runs.filter(r => r.headSha.toLowerCase() === head).flatMap(run => run.jobs.map(job => ({ run, job })));
+	// Only a superseded draft skip (and its Actions check rows) is dropped; a mixed run's skipped required job blocks.
+	const skips = prSkips(runs, head);
+	const stale = new Set(skips.superseded.flatMap(run => run.jobs.map(job => job.id)));
+	const jobs = runs.filter(r => r.headSha.toLowerCase() === head && !skips.superseded.includes(r)).flatMap(run => run.jobs.map(job => ({ run, job })));
+	// A required job the draft skip listed stays vetoed until a same-path PR run on the head ran it green (not a push).
+	const unproven = (context: string) => skips.superseded.find(skip => skip.jobs.some(job => job.name === context) && !runs.some(r => r.event === "pull_request"
+		&& r.workflowPath === skip.workflowPath && r.headSha.toLowerCase() === head && r.jobs.some(job => job.name === context && job.conclusion === "success")));
 	const waiting: string[] = [];
 	const failed = new Set<string>();
 	const failedRuns = new Set<ActionsRun>();
@@ -96,17 +103,20 @@ export async function requiredCheckGate(cwd: string, run: CommandRunner, head: s
 			continue;
 		}
 		const actions = jobs.filter(({ job }) => job.name === context && (integrationId == null || integrationId === ACTIONS_APP));
-		const external = integrationId === ACTIONS_APP ? [] : [...statuses ?? [], ...checkRuns ?? []].filter(check => check.name === context && (integrationId == null || check.app === integrationId));
+		const external = integrationId === ACTIONS_APP ? [] : [...statuses ?? [], ...checkRuns ?? []].filter(check => check.name === context && (integrationId == null || check.app === integrationId) && !(check.app === ACTIONS_APP && stale.has(check.id!)));
 		const states = actions.map(({ job }) => job.status === "completed" ? job.conclusion : "pending");
 		for (const { run, job } of actions) if (job.status === "completed" && red(job.conclusion)) failedRuns.add(run);
 		for (const check of external) {
 			states.push(check.state);
 			if (red(check.state) && !actions.some(({ job }) => check.app === ACTIONS_APP && check.id === job.id && red(job.conclusion))) externalFailure = true;
 		}
+		const skipped = integrationId === ACTIONS_APP || integrationId == null ? unproven(context) : undefined;
 		if (states.some(red)) failed.add(context);
+		else if (skipped) waiting.push(`required check ${context} not executed by a pull_request run of ${skipped.workflowPath}; a skip is not evidence`);
 		else if (integrationId === ACTIONS_APP && statuses.some(s => s.name === context && s.state !== "success")) waiting.push(`required check ${context} has a non-passing commit status`);
 		else if (!states.length || states.some(state => state !== "success")) waiting.push(`required check ${context} not passed`);
 	}
 	if (failed.size) return { next: "failed", reason: `required check ${[...failed].join(", ")} failed on ${head}`, runs: externalFailure ? [] : [...failedRuns] } as const;
+	if (skips.outstanding[0]) waiting.push(skipVetoReason(skips.outstanding[0], head));
 	return waiting.length ? { next: "wait", reason: `${waiting.join("; ")} on ${head}` } as const : { next: "green", reason: `all required checks passed on ${head}` } as const;
 }

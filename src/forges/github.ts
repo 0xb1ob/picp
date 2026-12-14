@@ -47,7 +47,7 @@ export async function githubReviewEvidence(cwd: string, pr: string, head: string
 		{ cwd, timeout: 15_000, maxBuffer: 512_000 }).then(({ stdout }) => JSON.parse(stdout));
 	let pull;
 	try {
-		pull = await view("url,body,baseRefName,headRefOid");
+		pull = await view("url,body,baseRefName,headRefOid,isDraft");
 		if (!/^[a-f0-9]{40}$/.test(pull.headRefOid) || typeof pull.body !== "string") throw new Error("invalid PR evidence");
 	} catch {
 		return { observed_base: undefined, ci: "fetch failure" };
@@ -56,6 +56,8 @@ export async function githubReviewEvidence(cwd: string, pr: string, head: string
 	const observed = { observed_base: typeof pull.baseRefName === "string" ? pull.baseRefName as string : null,
 		observed_head: pull.headRefOid as string, untrusted_pr_body: body.slice(0, 16000), truncated: body.length > 16000 };
 	if (head !== observed.observed_head) return { ...observed, ci: "stale SHA" };
+	// Option B: a draft's PR jobs skip by design, so its rollup is not read.
+	if (pull.isDraft === true) return { ...observed, ci: "CI deferred until ready" };
 	try {
 		const { headRefOid, statusCheckRollup: rollup } = await view("headRefOid,statusCheckRollup");
 		// A push between the two reads would pair this rollup with a newer head.
