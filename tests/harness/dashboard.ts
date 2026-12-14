@@ -3,7 +3,7 @@
  * The first browser harness: origin/main had none (baseline viewer tests used linkedom, P12 built none); P18 reuses it.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { type ClientRequest, request as httpRequest } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -34,6 +34,24 @@ export const freePort = (): Promise<number> => new Promise((done) => {
 		probe.close(() => done(port));
 	});
 });
+
+/**
+ * A free port below the kernel's ephemeral range: once freed, no concurrent listen(0) or connect() is handed it, so a
+ * child that binds it seconds later still finds it free (a freePort() port goes back to that pool on close).
+ */
+export async function unpooledPort(): Promise<number> {
+	const range = "/proc/sys/net/ipv4/ip_local_port_range";
+	const low = existsSync(range) ? Number(readFileSync(range, "utf8").trim().split(/\s+/)[0]) : 49152; // else IANA's
+	const span = Math.min(8_000, low - 1024);
+	if (!(span > 0)) throw new Error(`no ports below the ephemeral range (it starts at ${low})`);
+	for (;;) {
+		const port = low - 1 - Math.floor(Math.random() * span);
+		const free = await new Promise<boolean>((done) => {
+			const probe = createServer().once("error", () => done(false)).listen(port, "127.0.0.1", () => probe.close(() => done(true)));
+		});
+		if (free) return port;
+	}
+}
 
 /** One running `bin/cp-view`; `at` pins its clock (`CP_TEST_CLOCK_FILE`) so dated fixtures read the same every run. */
 export async function startViewer(t: Context, { home, requireTailnet = true, at, env = {} }: { home: string; requireTailnet?: boolean; at?: string; env?: Record<string, string> }) {
