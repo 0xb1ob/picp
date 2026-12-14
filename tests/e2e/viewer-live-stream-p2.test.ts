@@ -164,7 +164,9 @@ test("P2b-page-write: a page's composer send names the same client id as its str
 test("P2a-stream-opens: the bench's route loop on a real stream opens it at most 4 times, then never again", { timeout: 180_000 }, async (t) => {
 	// PR #1009 measured 10 opens before and 4 after; this loop is the bench's (tests/harness/dashboard-bench.ts).
 	// Negative control: with the close grace back at 100 ms, the Board's big render outlasts it and rounds 2-5 reopen.
-	const d = await dashboard(t, { seed: (stateDir, home) => seedBench(stateDir, home) });
+	const at = new Date(Math.floor(Date.now() / 30_000) * 30_000).toISOString();
+	const d = await dashboard(t, { at, seed: (stateDir, home) => seedBench(stateDir, home) });
+	d.pin(at); // a fresh 30 s clock bucket: no clock frame while the counts below are exact
 	const tab = await openTab(t, d.port, "#sessions", new Map(), undefined, {}, true, { liveStream: true });
 	await tab.waitText(/BENCH-LAST-ENTRY/);
 	const reads = (path: string) => tab.started.filter((r) => r === `GET ${path}`).length; // aborted reads count too

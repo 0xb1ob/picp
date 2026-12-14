@@ -10,8 +10,8 @@ export const CLIENT_HEADER = {"x-cp-client": Array.from(crypto.getRandomValues(n
 const REOPEN_MS = 100;
 /** A route that renders a big list mounts its readers well after the old ones leave; the source waits for them. */
 const CLOSE_MS = 1000;
-/** A grace timer later than this was blocked, not idle; a blocked page defers the close at most this many times. */
-const STALL_MS = 20, MAX_DEFERRALS = 3;
+/** After the grace, mounts a blocked page queued (effects flush within 100 ms of a commit) get one more turn. */
+const SETTLE_MS = 150;
 const CLOSED = 2, OPEN = 1;
 
 type Subscriber = { views: readonly string[]; target: EventTarget };
@@ -86,21 +86,6 @@ function connect(): void {
 	source.addEventListener("error", onError);
 }
 
-/** The close grace; a late timer is a blocked page whose next readers have not mounted, so defer (a few times). */
-function graceTimer(deferred = 0): ReturnType<typeof setTimeout> {
-	const due = performance.now() + CLOSE_MS;
-	return setTimeout(() => {
-		// An error's backoff in the grace is stale; a failed source goes now, a healthy one only once idle.
-		attempt = 0; clearTimeout(reopen); reopen = undefined;
-		if (performance.now() - due > STALL_MS && deferred < MAX_DEFERRALS) {
-			if (source?.readyState === CLOSED) close();
-			closing = graceTimer(deferred + 1);
-			return;
-		}
-		closing = undefined; close();
-	}, CLOSE_MS);
-}
-
 /**
  * Reopens once a new view is subscribed; closes the source CLOSE_MS after its last reader leaves (a route change
  * remounts its readers in that gap). Views a route left stay subscribed, so moving between routes never reconnects.
@@ -109,7 +94,9 @@ function sync(): void {
 	if (subscribers.size === 0) {
 		clearTimeout(reopen); reopen = undefined;
 		// A backoff an error scheduled in the grace is stale once closed: readers that rejoin connect at once.
-		closing ??= graceTimer();
+		closing ??= setTimeout(() => {
+			closing = setTimeout(() => { closing = undefined; attempt = 0; clearTimeout(reopen); reopen = undefined; close(); }, SETTLE_MS);
+		}, CLOSE_MS);
 		return;
 	}
 	const rejoined = closing !== undefined;
