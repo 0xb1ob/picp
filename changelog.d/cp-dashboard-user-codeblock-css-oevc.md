@@ -1,0 +1,1 @@
+- Dashboard: code blocks in your own (blue) chat bubble now use the page text colour, so a pasted code block is readable instead of white-on-white.
