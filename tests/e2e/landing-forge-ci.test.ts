@@ -60,8 +60,8 @@ test("landing: only successful required jobs on the pushed head permit integrati
 	}
 });
 
-// Option B (cp-opxv): a draft-guarded PR workflow leaves skip-only runs on the head. A skip is never evidence, with or
-// without required contexts; only a completed, executed pull_request run of the same workflow on the same head replaces it.
+// Option B (cp-opxv): a draft-guarded PR workflow leaves skip-only runs on the head. A skip is never evidence,
+// with or without required contexts; only a successful same-path PR run on the head that skipped nothing replaces it.
 test("landing: skip-only PR CI waits until an executed same-workflow PR run replaces it", { skip: SKIP, timeout: 300_000 }, async (t) => {
 	for (const required of [false, true]) await t.test(required ? "required contexts" : "no required contexts", async (t) => {
 		const s = await startStack(t);
@@ -71,18 +71,28 @@ test("landing: skip-only PR CI waits until an executed same-workflow PR run repl
 		const pr = (id: number, status: string, conclusion: string | null, over: Partial<RunRow> = {}) => run(id, live.head, status, conclusion, { event: "pull_request", path: ci, ...over });
 		const job = (id: number, conclusion: string) => ({ id, name: "test", status: "completed", conclusion });
 		const skip = pr(931, "completed", "success");
-		const scenarios: Array<[string, RunRow[], Record<string, Array<Record<string, unknown>>>]> = [
+		const lint = { ...job(2, "success"), name: "lint" };
+		type Scenario = [string, RunRow[], Record<string, Array<Record<string, unknown>>>];
+		const scenarios: Scenario[] = [
 			["skip-only", [skip], { 931: [job(1, "skipped")] }],
 			["skipped-no-jobs", [pr(931, "completed", "skipped")], { 931: [] }],
 			["push-replacement", [skip, pr(932, "completed", "success", { event: "push" })], { 931: [job(1, "skipped")], 932: [job(2, "success")] }],
 			["other-workflow", [skip, pr(932, "completed", "success", { path: ".github/workflows/lint.yml" })], { 931: [job(1, "skipped")], 932: [job(2, "success")] }],
 			["replacement-running", [skip, pr(932, "in_progress", null)], { 931: [job(1, "skipped")], 932: [] }],
 			// Addendum (a): a skipped job never passes, even beside a successful one, so this run replaces nothing.
-			["skip-beside-success", [skip, pr(932, "completed", "success")], { 931: [job(1, "skipped")], 932: [{ ...job(2, "success"), name: "lint" }, job(3, "skipped")] }],
+			["skip-beside-success", [skip, pr(932, "completed", "success")], { 931: [job(1, "skipped")], 932: [lint, job(3, "skipped")] }],
+			// A cancelled empty same-path run is no replacement, even beside a green push run's namesake job.
+			...(required ? [["cancelled-replacement", [skip, pr(932, "completed", "cancelled"), pr(933, "completed", "success", { event: "push" })], { 931: [job(1, "skipped")], 932: [], 933: [job(4, "success")] }] as Scenario] : []),
+			// A later run that executed but skipped the test is kept: an older green test beside it is not enough.
+			["older-green-mixed", [pr(931, "completed", "success"), pr(932, "completed", "success")], { 931: [job(1, "success")], 932: [lint, job(3, "skipped")] }],
 			["replaced", [skip, pr(932, "completed", "success")], { 931: [job(1, "skipped")], 932: [job(2, "success")] }],
 		];
+		const reasons: Record<string, RegExp | undefined> = {
+			"replacement-running": undefined,
+			"older-green-mixed": required ? /required check test not passed/ : /skipped a job; a skip is not evidence/,
+		};
 		for (const [scenario, runs, jobs] of scenarios) {
-			const checks = [{ ...job(1, "skipped"), head_sha: live.head, app: { id: 15368 } }, ...(scenario === "replaced" ? [{ ...job(2, "success"), head_sha: live.head, app: { id: 15368 } }] : [])];
+			const checks = Object.values(jobs).flat().filter((row) => row.name === "test").map((row) => ({ ...row, head_sha: live.head, app: { id: 15368 } }));
 			const rules = { data: { repository: { defaultBranchRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [{ type: "REQUIRED_STATUS_CHECKS", parameters: { requiredStatusChecks: [{ context: "test" }] } }] } } } } };
 			s.setGh({ integration: true, runs, jobs, routes: required ? [
 				{ match: "api graphql", replies: [json(rules)] },
@@ -98,7 +108,9 @@ test("landing: skip-only PR CI waits until an executed same-workflow PR run repl
 			assert.equal(result.record.next, "wait", `${scenario}: ${result.text}`);
 			assert.deepEqual(result.calls.filter((call) => /^pr (ready|merge) |^run rerun/.test(call)), [], scenario);
 			assert.ok(!result.record.facts.some((fact) => /^ci: (green|failed)/.test(fact)), `${scenario}: ${result.text}`);
-			if (scenario !== "replacement-running") assert.match(result.text, /skipped every job; a skip is not evidence/, scenario);
+			const reason = scenario in reasons ? reasons[scenario] : /skipped every job; a skip is not evidence/;
+			if (reason) assert.match(result.text, reason, scenario);
+			assert.deepEqual(mergedCalls(result.calls), [], scenario);
 			assert.equal(s.post.fleet.get(live.jobId)?.phase, "held", `${scenario}: no repair promotion`);
 			assert.equal(new CheckpointStore(s.home, { kind: "merge" }).get(live.jobId, { scope: live.head.slice(0, 12) }), undefined, `${scenario}: no merge checkpoint`);
 		}
@@ -552,8 +564,8 @@ test("landing S14: repository permission reports the allowlist and each blocked 
 		{ status: "BLOCKED", rules: { message: "forbidden" }, expected: /permission: pending \(unknown_block\)/ },
 		{ status: "BEHIND", expected: /permission: pending \(behind\)/ },
 		{ status: "DIRTY", expected: /permission: pending \(conflict\)/ },
-		{ status: "DRAFT", expected: /permission: pending \(draft\)/ },
-		// Option B: a reviewed draft is readied before permission is read; here gh refuses the ready.
+		// Option B: either draft signal readies a reviewed draft before CI or permission is read; here gh refuses it.
+		{ status: "DRAFT", expected: /gh pr ready refused/ },
 		{ status: "CLEAN", draft: true, expected: /gh pr ready refused/ },
 		{ status: "BLOCKED", rawRules: "not json at all", expected: /permission: pending \(unknown_block\)/ },
 		{ status: "BLOCKED", rawRules: "", expected: /permission: pending \(unknown_block\)/ },
@@ -579,6 +591,7 @@ test("landing S14: repository permission reports the allowlist and each blocked 
 		] });
 		const result = await s.integrate(live.jobId);
 		assert.match(result.text, row.expected, JSON.stringify(row));
+		if (row.draft || row.status === "DRAFT") assert.deepEqual(result.calls.filter((call) => /actions\/runs|requiresStatusChecks|\/rules\//.test(call)), [], "a draft reads no CI or rules");
 		if (row.status === "BLOCKED") assert.ok(result.calls.includes("api repos/{owner}/{repo}/rules/branches/main"));
 		if (row.baseAdvance) assert.equal(result.text.includes("rules: main requires up-to-date branches"), row.requiredUpdate === true);
 		assert.deepEqual(mergedCalls(result.calls), [], JSON.stringify(row));

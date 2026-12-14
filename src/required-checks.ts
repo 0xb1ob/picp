@@ -85,7 +85,7 @@ export async function requiredCheckGate(cwd: string, run: CommandRunner, head: s
 	try { names = await requiredNames(gh); } catch { return { next: "retry", reason: "default branch required checks unreadable" } as const; }
 	if (!names.length) return;
 	const [statuses, checkRuns] = await Promise.all([commitChecks(gh, head, "status"), commitChecks(gh, head, "check-runs")]);
-	// A superseded skip-only PR run (and its Actions check rows) is dropped; an outstanding one vetoes green below.
+	// Only a superseded draft skip (and its Actions check rows) is dropped; a mixed run's skipped required job blocks.
 	const skips = prSkips(runs, head);
 	const stale = new Set(skips.superseded.flatMap(run => run.jobs.map(job => job.id)));
 	const jobs = runs.filter(r => r.headSha.toLowerCase() === head && !skips.superseded.includes(r)).flatMap(run => run.jobs.map(job => ({ run, job })));

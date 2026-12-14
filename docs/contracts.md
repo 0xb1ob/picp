@@ -3957,14 +3957,15 @@ is). A draft cause (`isDraft: true` or `DRAFT`) never raises a merge-pending
 row or a `merge refused` escalation: with no pass on the current head (and no
 approved flagged diff or accepted final fix — the same `#reviewRequired` gate
 the merge takes) it returns `next: review`. **Review comes before CI (option
-B, cp-opxv).** Repositories skip their PR jobs on drafts, so an open draft is
-taken straight after the open/head/hazard/conflict/missing-head checks: no
+B, cp-opxv).** Repositories skip their PR jobs on drafts, so an open draft
+(either signal: `isDraft: true`, or `mergeStateStatus` `DRAFT` with `isDraft`
+absent or false — `readsDraft`, used by every step below) is taken straight after the open/head/hazard/conflict/missing-head checks: no
 main-red latch, Actions, required-check or workflow read happens first, and
 absent, pending or skipped checks never block its review. `cp_review` reports
 the matching draft's CI as `CI deferred until ready` and reads no rollup. Once
 the current head has a pass, `cp_integrate` (`src/integrate-ready.ts`) re-reads
-the PR and requires the same open draft head and branch with no armed
-auto-merge, reads the hold again, runs `gh pr ready <url>` once, re-reads the PR
+the PR and requires the same open draft head and an explicitly read matching
+branch (a view without one never readies) with no armed auto-merge, reads the hold again, runs `gh pr ready <url>` once, re-reads the PR
 and returns `next: advance` (the held-PR continuation calls again, and CI,
 permission and review are all re-read before the `--match-head-commit` merge).
 A PR another actor already readied re-enters those normal checks and is never
@@ -3982,17 +3983,21 @@ runs for an open draft (REST `draft`) and wakes nothing for it, and the held CI
 repair declines a draft before it probes and again on its confirming read.
 
 **A skip is not evidence (option B).** A completed `pull_request` run on the
-exact head that skipped anything (conclusion `skipped`, or a green conclusion
-with no jobs or with any skipped job, even beside successful ones) is neither
-green nor red, and is not the zero-runs case below: it keeps the run list
-non-empty, so neither the no-CI-configured path nor the checkpoint fallback is
-reached. `evaluateMergeAskCi` and the required-check gate both return a wait for
-it (`in_progress`; no merge, merge ask, checkpoint or repair) until a completed
-`pull_request` run of the same workflow file on the same sha that skipped
-nothing supersedes it; a push run, another workflow, an older head or GitHub's
-`CLEAN` never does. The superseded run, with its Actions-app check rows, is then
-dropped and the replacement is judged on its own jobs: a real failure there is
-normal red and repair, and an unfinished one waits. Every required context needs
+exact head that skipped anything is neither green nor red, and is not the
+zero-runs case below: it keeps the run list non-empty, so neither the
+no-CI-configured path nor the checkpoint fallback is reached. A *draft skip*
+(conclusion `skipped`, or a green conclusion with no jobs or only skipped jobs)
+makes `evaluateMergeAskCi` and the required-check gate wait (`in_progress`; no
+merge, merge ask, checkpoint or repair) until positive replacement evidence
+exists: a completed `pull_request` run with conclusion `success`, the same
+non-empty workflow path, the exact head sha, and at least one job, every one
+`success`. A push run, another workflow, an older head, a cancelled or empty
+run, a run that skipped a job, or GitHub's `CLEAN` never replaces it. Only the
+superseded draft skip, with its Actions-app check rows, is dropped. A *mixed*
+run (it executed, but skipped a job beside successful ones) is never dropped:
+generic green waits on it, and the required-check gate keeps its jobs, so a
+skipped required job blocks even beside an older green run. A real failure is
+normal red and repair, judged before the skip veto. Every required context needs
 an actual `success`; a skipped check never counts as passing, even alongside
 other successful jobs (addendum (a) on es-d04712, replacing the plan's "one
 successful job may replace a skip").

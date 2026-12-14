@@ -3,6 +3,7 @@ import type { IntegrateResult } from "./integrate.ts";
 import { ciRunRef, formatRunRef, rerunsOn } from "./ci-run-ref.ts";
 import { GREEN_CONCLUSIONS, ghCiRuns, readCiForHead, shaMatches } from "./merge-ask.ts";
 import { cancellationSignature } from "./ci-infra-rerun.ts";
+import { readsDraft } from "./integrate-ready.ts";
 import { statusRunner } from "./actions-ci.ts";
 import type { CommandRunner } from "./merges.ts";
 
@@ -20,7 +21,7 @@ export interface HeldFacts {
 	lead?: string;
 }
 
-type PrView = { ok: true; value: { state?: string; url?: string; headRefName?: string; headRefOid?: string; isDraft?: boolean } } | { ok: false; detail: string };
+type PrView = { ok: true; value: { state?: string; url?: string; headRefName?: string; headRefOid?: string; isDraft?: boolean; mergeStateStatus?: string } } | { ok: false; detail: string };
 type Repair = { facts: string[]; prUrl: string; headSha: string; reason: string; message: string };
 
 interface HeldPorts {
@@ -76,7 +77,7 @@ export async function advanceHeld(input: { jobId: string; record: FleetRecord; c
 		const head = /^[0-9a-f]{7,64}$/.test(raw) ? raw : undefined;
 		seen = { facts: [`gh: ${prUrl} is ${state || "in an unknown state"}${head ? ` at ${head.slice(0, 12)}` : ""}`], prUrl, ...(head ? { headSha: head } : {}) };
 		if (state !== "OPEN" || !head) return wait(`ci: not read — ${state !== "OPEN" ? `PR is ${state || "in an unknown state"}` : "no head"}`);
-		if (view.value.isDraft === true) return wait("ci: not read — the PR is a draft; its CI runs once it is marked ready");
+		if (readsDraft(view.value)) return wait("ci: not read — the PR is a draft; its CI runs once it is marked ready");
 		const read = await ghCiRuns({ cwd, exec: statusRunner(ports.run) })(head).then((runs) => ({ runs }), (error: Error) => ({ error }));
 		const pausedAfterCi = paused();
 		if (pausedAfterCi) return pausedAfterCi;
@@ -102,7 +103,7 @@ export async function advanceHeld(input: { jobId: string; record: FleetRecord; c
 		const pausedAfterConfirm = paused();
 		if (pausedAfterConfirm) return pausedAfterConfirm;
 		if (!confirmed.ok) return wait(`confirming PR read failed: ${confirmed.detail}`);
-		if (confirmed.value.state?.toUpperCase() !== "OPEN" || confirmed.value.headRefName !== record.branch || confirmed.value.headRefOid?.trim().toLowerCase() !== head || confirmed.value.isDraft === true) return wait("PR state, branch, head or draft status moved during the confirming read");
+		if (confirmed.value.state?.toUpperCase() !== "OPEN" || confirmed.value.headRefName !== record.branch || confirmed.value.headRefOid?.trim().toLowerCase() !== head || readsDraft(confirmed.value)) return wait("PR state, branch, head or draft status moved during the confirming read");
 		const blockedNow = eligible(prUrl, head);
 		if (blockedNow) return blockedNow;
 		const hazardNow = ports.hazard();

@@ -72,7 +72,7 @@ import { finalFixGate, finalFixMergeRefusal, voidCapOverrides } from "./final-fi
 import { atomicWriteJson } from "./json-store.ts";
 import { IntegrationHolds } from "./integration-hold.ts";
 import { advanceHeld } from "./integrate-held.ts";
-import { readyOnce } from "./integrate-ready.ts";
+import { firstLine, hexSha, readsDraft, readyOnce } from "./integrate-ready.ts";
 import { GITLAB_HELD_LEAD, observeGitlabMr } from "./integrate-gitlab.ts";
 import { changeRequestObserver, projectForge } from "./forge-runtime.ts";
 import { parseChangeRequestUrl } from "./forge-url.ts";
@@ -456,7 +456,7 @@ export class Integrator {
 			});
 		}
 		// Option B: a draft's PR jobs skip, so review and the one ready come before main-red or CI is read.
-		if (view.value.isDraft === true) return (await this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd })) ?? this.#ready({ jobId, branch, facts, prUrl, head, cwd });
+		if (readsDraft(view.value)) return (await this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd })) ?? this.#ready({ jobId, branch, facts, prUrl, head, cwd });
 		const mainCiScope = async (): Promise<MainCiScope> => (await this.#options.mainCiScope?.(record.project)) ?? { enforce: false, reason: "no main-CI scope wired" };
 		let observed: Promise<ActionsRun[]> | undefined;
 		const readRuns = () => (observed ??= retryTransientRead((timeoutMs) => ghCiRuns({ cwd, timeoutMs, exec: statusRunner((dir, bin, args, opts) => this.#run(dir, bin, args, opts)) })(head)));
@@ -1980,19 +1980,9 @@ export function isSalvageRef(ref: string): boolean {
 	);
 }
 
-/** A git object name, normalised, or `undefined` if it is not one. */
-function hexSha(value: string | undefined): string | undefined {
-	const sha = (value ?? "").trim().toLowerCase();
-	return /^[0-9a-f]{7,64}$/.test(sha) ? sha : undefined;
-}
-
 /** `AwaitingItem.decision` is bounded to `AWAITING_DECISION_MAX_CHARS` (100). */
 function boundedDecision(text: string): string {
 	return text.length <= AWAITING_DECISION_MAX_CHARS ? text : `${text.slice(0, AWAITING_DECISION_MAX_CHARS - 1)}…`;
-}
-
-function firstLine(result: { stdout: string; stderr: string }): string {
-	return ((result.stderr || result.stdout).trim().split("\n")[0] ?? "no output").slice(0, 300);
 }
 
 function prUrlFromReceipts(receipts: readonly { kind: string; url?: string }[] | undefined): string | undefined {

@@ -1087,12 +1087,15 @@ test("landing: held CI repairs the same real worker once while preserving an int
 	const holds = new IntegrationHolds(s.home);
 	holds.hold(live.jobId, "QA in progress");
 	holds.hold(peer.jobId, "peer QA");
-	// Option B: a held draft reads no CI and promotes no repair, even with a red run on its head.
-	s.setGh({ runs: [run(111, live.head, "completed", "failure")], routes: [{ match: `pr view ${live.prUrl}`, replies: [json({ number: 111, url: live.prUrl, state: "OPEN", headRefName: live.jobId, headRefOid: live.head, baseRefName: "main", isDraft: true })] }] });
-	const draft = await s.post.integrate({ jobId: live.jobId });
-	assert.equal(draft.next, "wait", JSON.stringify(draft.record));
-	assert.match(draft.record.facts.join("\n"), /no CI repair: ci: not read — the PR is a draft/);
-	assert.equal(s.post.integrator.get(live.jobId)?.resolve_attempts ?? 0, 0, "no draft repair");
+	// Option B: a held draft (either draft signal) reads no CI and promotes no repair, even with a red run on its head.
+	for (const signal of [{ isDraft: true }, { mergeStateStatus: "DRAFT" }]) {
+		const view = { number: 111, url: live.prUrl, state: "OPEN", headRefName: live.jobId, headRefOid: live.head, baseRefName: "main", ...signal };
+		s.setGh({ runs: [run(111, live.head, "completed", "failure")], routes: [{ match: `pr view ${live.prUrl}`, replies: [json(view)] }] });
+		const draft = await s.post.integrate({ jobId: live.jobId });
+		assert.equal(draft.next, "wait", JSON.stringify(draft.record));
+		assert.match(draft.record.facts.join("\n"), /no CI repair: ci: not read — the PR is a draft/);
+		assert.equal(s.post.integrator.get(live.jobId)?.resolve_attempts ?? 0, 0, "no draft repair");
+	}
 	// Operator decision: a cancellation-signature red under a hold waits for an unchanged rerun and promotes no repair.
 	s.setGh({ runs: [run(111, live.head, "completed", "failure")], jobs: { 111: [{ id: 1110, name: "suite", status: "completed", conclusion: "cancelled", steps: [] }] }, routes: [] });
 	const cancelled = await s.post.integrate({ jobId: live.jobId });

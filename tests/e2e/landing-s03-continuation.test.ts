@@ -368,9 +368,9 @@ test("landing S03: new CI attempts never duplicate a pending real reviewer", { s
 	assert.deepEqual(mergedCalls(s.ghCalls()), []);
 });
 
-// Option B (cp-opxv): a reported draft reaches the real reviewer with no CI on its head, is readied once after the pass,
-// then waits on its skip-only PR run. A later head on the ready PR is never readied again, and the old head's green
-// cannot merge it; only executed CI on the new sha, with its own review, permits the one --match-head-commit merge.
+// Option B (cp-opxv): a reported draft reaches the real reviewer with no CI on its head, is readied once after
+// the pass, then waits on its skip-only PR run. A later head on the ready PR is never readied again, and the old
+// head's green cannot merge it; only executed CI on the new sha, with its own review, permits the one merge.
 test("landing S03: a reported draft is reviewed before CI, readied once, and each later head needs its own CI", { skip: SKIP, timeout: 600_000 }, async (t) => {
 	const s = await startStack(t, { continuation: true });
 	let jobId = "";

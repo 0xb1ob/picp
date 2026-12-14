@@ -308,24 +308,24 @@ export interface MergeAskSubject {
 /** Conclusions that mean "this run says the head is fine to merge". */
 export const GREEN_CONCLUSIONS: ReadonlySet<string> = new Set(["success", "neutral", "skipped"]);
 
-/** Addendum (a): a completed green-looking `pull_request` run that is skipped, has no jobs, or skipped any job. */
-function skipOnly(run: CiRun): boolean {
-	const conclusion = (run.conclusion ?? "").toLowerCase();
-	if (run.event !== "pull_request" || run.status !== "completed") return false;
-	return conclusion === "skipped" || (GREEN_CONCLUSIONS.has(conclusion) && !!run.jobs && (!run.jobs.length || run.jobs.some((job) => job.conclusion?.toLowerCase() === "skipped")));
+/** Addendum (a): a completed green-looking `pull_request` run that skipped every job (`draft`) or some (`mixed`). */
+function skipKind(run: CiRun): "draft" | "mixed" | undefined {
+	const conclusion = (run.conclusion ?? "").toLowerCase(), skipped = run.jobs?.filter((job) => job.conclusion?.toLowerCase() === "skipped").length ?? 0;
+	if (run.event !== "pull_request" || run.status !== "completed") return undefined;
+	if (conclusion === "skipped" || (GREEN_CONCLUSIONS.has(conclusion) && run.jobs && skipped === run.jobs.length)) return "draft";
+	return GREEN_CONCLUSIONS.has(conclusion) && skipped ? "mixed" : undefined;
 }
 
 /**
- * Skipping PR runs on `head` (e.g. a draft-guarded workflow): never evidence, even beside successful jobs. `superseded`
- * ones have a completed same-workflow `pull_request` run on the head that skipped nothing; `outstanding` ones veto green.
+ * Skipping PR runs on `head`: never evidence. A `draft` skip is `superseded` only by a successful PR run of the same
+ * workflow path on the exact head whose every job succeeded; `mixed` runs (real execution) are never dropped.
  */
-export function prSkips<T extends CiRun>(runs: readonly T[], head: string): { superseded: T[]; outstanding: T[] } {
+export function prSkips<T extends CiRun>(runs: readonly T[], head: string): { superseded: T[]; outstanding: T[]; mixed: T[] } {
 	const onHead = runs.filter((run) => shaMatches(run.headSha, head) && run.event === "pull_request");
-	const workflow = (run: CiRun) => run.workflowPath ?? run.workflowName;
-	const executed = onHead.filter((run) => run.status === "completed" && !skipOnly(run) && workflow(run) !== undefined);
-	const skips = onHead.filter(skipOnly);
-	const superseded = skips.filter((skip) => executed.some((run) => workflow(run) === workflow(skip)));
-	return { superseded, outstanding: skips.filter((skip) => !superseded.includes(skip)) };
+	const proven = onHead.filter((run) => run.headSha.toLowerCase() === head.toLowerCase() && run.status === "completed" && run.conclusion === "success" && !!run.jobs?.length && run.jobs.every((job) => job.conclusion === "success"));
+	const drafts = onHead.filter((run) => skipKind(run) === "draft");
+	const superseded = drafts.filter((skip) => !!skip.workflowPath && proven.some((run) => run.workflowPath === skip.workflowPath));
+	return { superseded, outstanding: drafts.filter((skip) => !superseded.includes(skip)), mixed: onHead.filter((run) => skipKind(run) === "mixed") };
 }
 
 /** The operator-facing wait line for an outstanding skipping PR run. */
@@ -450,7 +450,7 @@ export function evaluateMergeAskCi(input: {
 			conclusion,
 		});
 	}
-	const skipped = prSkips(forHead, head).outstanding[0];
+	const skips = prSkips(forHead, head), skipped = skips.outstanding[0] ?? skips.mixed[0];
 	if (skipped) return verdict({ action: "defer", ci: "in_progress", reason: skipVetoReason(skipped, head), head, run_head: skipped.headSha });
 	// cp-1som: green is necessary and not sufficient. A `delivery:pr` ship ask is
 	// raised only once the diff has a passing review on *this* head, because a
