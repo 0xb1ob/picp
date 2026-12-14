@@ -1,0 +1,1 @@
+- Draft-gated CI (option B, fleet side): `cp_integrate` reviews and readies an open draft once before any main-red or CI read; a skip-only `pull_request` run is never green until an executed same-workflow PR run on the same sha replaces it; the CI watch, held repair and `cp_review` evidence read no CI on drafts. AGENTS.md restates the MAIN-RED PREVENTION pre-merge checklist.

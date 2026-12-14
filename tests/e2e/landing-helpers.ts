@@ -24,6 +24,8 @@ export interface RunRow {
 	name: string;
 	html_url?: string;
 	event?: string;
+	/** The workflow file, as Actions REST names it; the skip veto matches replacements on it. */
+	path?: string;
 	triggering_actor?: { login: string };
 }
 export interface Reply {
@@ -48,6 +50,8 @@ export interface GhState {
 	overlap?: number;
 	routes?: Route[];
 	integration?: boolean;
+	/** Open PRs read as drafts until `pr ready` (kept in `<state>.ready`, which setGh never resets). */
+	draft?: boolean;
 	permission?: string | null;
 	merged?: Record<string, { head: string; commit: string }>;
 }
@@ -176,6 +180,8 @@ const reply = (r) => {
   process.exit();
 };
 const out = (value) => reply({ stdout: JSON.stringify(value) });
+const readyFile = ${JSON.stringify(stateFile)} + ".ready";
+const draft = (branch) => !!state.draft && !(existsSync(readyFile) ? JSON.parse(readFileSync(readyFile, "utf8")) : {})[branch];
 const line = args.join(" ");
 for (const [index, route] of (state.routes || []).entries()) {
   if (!line.includes(route.match)) continue;
@@ -217,7 +223,7 @@ if (args[0] === "pr" && args[1] === "view") {
     out({ number: state.prs[branch].number, url: state.prs[branch].url, state: "MERGED", headRefName: branch, headRefOid: merged.head, baseRefName: "main", mergedAt: new Date().toISOString(), mergeCommit: { oid: merged.commit } });
   }
   if (branch) out({ number: state.prs[branch].number, url: state.prs[branch].url, state: "OPEN", mergeable: "MERGEABLE", mergeStateStatus: state.permission === null ? undefined : state.permission || "CLEAN",
-    headRefName: branch, headRefOid: heads()[branch], baseRefName: "main", isDraft: false, autoMergeRequest: null });
+    headRefName: branch, headRefOid: heads()[branch], baseRefName: "main", isDraft: draft(branch), autoMergeRequest: null });
 }
 if (args[0] === "api" && /^repos\\/[^/]+\\/[^/]+\\/branches\\/[^/]+$/.test(path) && line.endsWith("--jq .protected")) reply({ stdout: "false\\n" });
 if (args[0] === "api" && path === "graphql" && line.includes("requiresStatusChecks")) out({ data: { repository: { defaultBranchRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [] } } } } });
@@ -250,7 +256,7 @@ if (state.integration && args[0] === "pr" && args[1] === "merge") {
 if (args[0] === "api" && /\\/pulls\\/\\d+$/.test(path)) {
   const number = Number(path.split("/pulls/")[1]);
   const hit = Object.entries(state.prs).find(([, pr]) => pr.number === number);
-  if (hit) out({ number, html_url: hit[1].url, state: "open", merged: false, head: { sha: heads()[hit[0]], ref: hit[0] } });
+  if (hit) out({ number, html_url: hit[1].url, state: "open", merged: false, draft: draft(hit[0]), head: { sha: heads()[hit[0]], ref: hit[0] } });
 }
 if (args[0] === "api" && path.includes("/actions/runs?head_sha=")) {
   const runs = all.filter((row) => row.head_sha.toLowerCase() === query("head_sha"));
@@ -266,6 +272,11 @@ if (args[0] === "api" && jobs) {
 }
 if (args[0] === "api" && path.endsWith("/actions/workflows")) out({ total_count: 1, workflows: [{ id: 7, name: "ci", state: "active" }] });
 if (args[0] === "run" && args[1] === "rerun") reply({});
+if (state.draft && args[0] === "pr" && args[1] === "ready") {
+  const ready = existsSync(readyFile) ? JSON.parse(readFileSync(readyFile, "utf8")) : {};
+  writeFileSync(readyFile, JSON.stringify({ ...ready, [branchOf[args[args.length - 1]]]: !args.includes("--undo") }));
+  reply({});
+}
 process.stderr.write("unexpected gh " + line + "\\n");
 process.exit(1);
 `,

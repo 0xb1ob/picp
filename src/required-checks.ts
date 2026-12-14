@@ -1,5 +1,6 @@
 import type { ActionsRun } from "./actions-ci.ts";
 import type { CommandRunner } from "./merges.ts";
+import { prSkips, skipVetoReason } from "./merge-ask.ts";
 
 const query = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){defaultBranchRef{
   branchProtectionRule{requiresStatusChecks requiredStatusChecks{context app{databaseId}}}
@@ -84,7 +85,10 @@ export async function requiredCheckGate(cwd: string, run: CommandRunner, head: s
 	try { names = await requiredNames(gh); } catch { return { next: "retry", reason: "default branch required checks unreadable" } as const; }
 	if (!names.length) return;
 	const [statuses, checkRuns] = await Promise.all([commitChecks(gh, head, "status"), commitChecks(gh, head, "check-runs")]);
-	const jobs = runs.filter(r => r.headSha.toLowerCase() === head).flatMap(run => run.jobs.map(job => ({ run, job })));
+	// A superseded skip-only PR run (and its Actions check rows) is dropped; an outstanding one vetoes green below.
+	const skips = prSkips(runs, head);
+	const stale = new Set(skips.superseded.flatMap(run => run.jobs.map(job => job.id)));
+	const jobs = runs.filter(r => r.headSha.toLowerCase() === head && !skips.superseded.includes(r)).flatMap(run => run.jobs.map(job => ({ run, job })));
 	const waiting: string[] = [];
 	const failed = new Set<string>();
 	const failedRuns = new Set<ActionsRun>();
@@ -96,7 +100,7 @@ export async function requiredCheckGate(cwd: string, run: CommandRunner, head: s
 			continue;
 		}
 		const actions = jobs.filter(({ job }) => job.name === context && (integrationId == null || integrationId === ACTIONS_APP));
-		const external = integrationId === ACTIONS_APP ? [] : [...statuses ?? [], ...checkRuns ?? []].filter(check => check.name === context && (integrationId == null || check.app === integrationId));
+		const external = integrationId === ACTIONS_APP ? [] : [...statuses ?? [], ...checkRuns ?? []].filter(check => check.name === context && (integrationId == null || check.app === integrationId) && !(check.app === ACTIONS_APP && stale.has(check.id!)));
 		const states = actions.map(({ job }) => job.status === "completed" ? job.conclusion : "pending");
 		for (const { run, job } of actions) if (job.status === "completed" && red(job.conclusion)) failedRuns.add(run);
 		for (const check of external) {
@@ -108,5 +112,6 @@ export async function requiredCheckGate(cwd: string, run: CommandRunner, head: s
 		else if (!states.length || states.some(state => state !== "success")) waiting.push(`required check ${context} not passed`);
 	}
 	if (failed.size) return { next: "failed", reason: `required check ${[...failed].join(", ")} failed on ${head}`, runs: externalFailure ? [] : [...failedRuns] } as const;
+	if (skips.outstanding[0]) waiting.push(skipVetoReason(skips.outstanding[0], head));
 	return waiting.length ? { next: "wait", reason: `${waiting.join("; ")} on ${head}` } as const : { next: "green", reason: `all required checks passed on ${head}` } as const;
 }

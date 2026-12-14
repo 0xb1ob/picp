@@ -85,6 +85,17 @@ test("landing S02: aggregate CI and terminal PR facts preserve the current head"
 	assert.equal(red[0]?.event, "ci_failed");
 	assert.equal(red[0]?.workflow, "ci");
 	assert.equal(red[0]?.conclusion, "failure");
+	// Option B: an open draft's Actions runs are not read (no false wake); a skip-only PR run is no verdict, and the
+	// executed same-workflow PR run that replaces it wakes once.
+	const beforeDraft = s.ghCalls().length;
+	assert.deepEqual((await observe([run(205, live.head, "completed", "failure")], { state: "open", merged: false, draft: true })).observations, [], "a draft has no CI completion");
+	assert.ok(!s.ghCalls().slice(beforeDraft).some((call) => call.includes("actions/runs")), "a draft's Actions runs are not read");
+	const skipped = run(206, live.head, "completed", "skipped", { event: "pull_request", path: ".github/workflows/ci.yml" });
+	assert.deepEqual((await observe([skipped], { state: "open", merged: false })).observations, [], "a skip-only PR run is no verdict");
+	const replaced = (await observe([skipped, { ...skipped, id: 207, conclusion: "success" }], { state: "open", merged: false })).observations;
+	assert.deepEqual(replaced.map((fact) => fact.event), ["ci_green"], "the executed replacement wakes");
+	s.post.confirmCi(replaced.map((fact) => fact.key));
+	assert.deepEqual((await observe([skipped, { ...skipped, id: 207, conclusion: "success" }], { state: "open", merged: false })).observations, [], "the replacement wakes once");
 	const mergedAt = "2026-08-31T17:55:07Z";
 	const merged = (await observe([run(204, live.head, "completed", "failure")], { merged: true, state: "closed", merge_commit_sha: "b".repeat(40), merged_at: mergedAt })).observations;
 	assert.equal(merged.length, 1, "a merge supersedes CI");
@@ -1076,8 +1087,14 @@ test("landing: held CI repairs the same real worker once while preserving an int
 	const holds = new IntegrationHolds(s.home);
 	holds.hold(live.jobId, "QA in progress");
 	holds.hold(peer.jobId, "peer QA");
+	// Option B: a held draft reads no CI and promotes no repair, even with a red run on its head.
+	s.setGh({ runs: [run(111, live.head, "completed", "failure")], routes: [{ match: `pr view ${live.prUrl}`, replies: [json({ number: 111, url: live.prUrl, state: "OPEN", headRefName: live.jobId, headRefOid: live.head, baseRefName: "main", isDraft: true })] }] });
+	const draft = await s.post.integrate({ jobId: live.jobId });
+	assert.equal(draft.next, "wait", JSON.stringify(draft.record));
+	assert.match(draft.record.facts.join("\n"), /no CI repair: ci: not read — the PR is a draft/);
+	assert.equal(s.post.integrator.get(live.jobId)?.resolve_attempts ?? 0, 0, "no draft repair");
 	// Operator decision: a cancellation-signature red under a hold waits for an unchanged rerun and promotes no repair.
-	s.setGh({ runs: [run(111, live.head, "completed", "failure")], jobs: { 111: [{ id: 1110, name: "suite", status: "completed", conclusion: "cancelled", steps: [] }] } });
+	s.setGh({ runs: [run(111, live.head, "completed", "failure")], jobs: { 111: [{ id: 1110, name: "suite", status: "completed", conclusion: "cancelled", steps: [] }] }, routes: [] });
 	const cancelled = await s.post.integrate({ jobId: live.jobId });
 	assert.equal(cancelled.next, "wait", JSON.stringify(cancelled.record));
 	assert.match(cancelled.record.facts.join("\n"), /no CI repair: cancellation-signature red: not the implementer's; rerun the failed jobs unchanged/);

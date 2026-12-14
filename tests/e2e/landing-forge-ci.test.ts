@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { build } from "esbuild";
+import { CheckpointStore } from "../../src/checkpoint.ts";
 import { CI_READ_NEEDED, CI_UNREADABLE_LABEL } from "../../src/ci-access.ts";
 import { formatCiNotice } from "../../src/ci-watch.ts";
 import { CommandPost } from "../../src/command-post.ts";
@@ -57,6 +58,50 @@ test("landing: only successful required jobs on the pushed head permit integrati
 			if (infra) assert.deepEqual(result.calls.filter(call => call.startsWith("run rerun")), ["run rerun 911 --failed"]);
 		}
 	}
+});
+
+// Option B (cp-opxv): a draft-guarded PR workflow leaves skip-only runs on the head. A skip is never evidence, with or
+// without required contexts; only a completed, executed pull_request run of the same workflow on the same head replaces it.
+test("landing: skip-only PR CI waits until an executed same-workflow PR run replaces it", { skip: SKIP, timeout: 300_000 }, async (t) => {
+	for (const required of [false, true]) await t.test(required ? "required contexts" : "no required contexts", async (t) => {
+		const s = await startStack(t);
+		const live = await s.held(`skip veto ${required}`, required ? 922 : 921);
+		writeWindowPass(s.home, live.jobId, live.head, "2026-01-01T00:00:00Z");
+		const ci = ".github/workflows/ci.yml";
+		const pr = (id: number, status: string, conclusion: string | null, over: Partial<RunRow> = {}) => run(id, live.head, status, conclusion, { event: "pull_request", path: ci, ...over });
+		const job = (id: number, conclusion: string) => ({ id, name: "test", status: "completed", conclusion });
+		const skip = pr(931, "completed", "success");
+		const scenarios: Array<[string, RunRow[], Record<string, Array<Record<string, unknown>>>]> = [
+			["skip-only", [skip], { 931: [job(1, "skipped")] }],
+			["skipped-no-jobs", [pr(931, "completed", "skipped")], { 931: [] }],
+			["push-replacement", [skip, pr(932, "completed", "success", { event: "push" })], { 931: [job(1, "skipped")], 932: [job(2, "success")] }],
+			["other-workflow", [skip, pr(932, "completed", "success", { path: ".github/workflows/lint.yml" })], { 931: [job(1, "skipped")], 932: [job(2, "success")] }],
+			["replacement-running", [skip, pr(932, "in_progress", null)], { 931: [job(1, "skipped")], 932: [] }],
+			...(required ? [["skipped-required-in-executed-run", [skip, pr(932, "completed", "success")], { 931: [job(1, "skipped")], 932: [{ ...job(2, "success"), name: "lint" }, job(3, "skipped")] }] as [string, RunRow[], Record<string, Array<Record<string, unknown>>>]] : []),
+			["replaced", [skip, pr(932, "completed", "success")], { 931: [job(1, "skipped")], 932: [job(2, "success")] }],
+		];
+		for (const [scenario, runs, jobs] of scenarios) {
+			const checks = [{ ...job(1, "skipped"), head_sha: live.head, app: { id: 15368 } }, ...(scenario === "replaced" ? [{ ...job(2, "success"), head_sha: live.head, app: { id: 15368 } }] : [])];
+			const rules = { data: { repository: { defaultBranchRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [{ type: "REQUIRED_STATUS_CHECKS", parameters: { requiredStatusChecks: [{ context: "test" }] } }] } } } } };
+			s.setGh({ integration: true, runs, jobs, routes: required ? [
+				{ match: "api graphql", replies: [json(rules)] },
+				{ match: `/commits/${live.head}/status?`, replies: [json([{ sha: live.head, total_count: 0, statuses: [] }])] },
+				{ match: `/commits/${live.head}/check-runs?`, replies: [json([{ total_count: checks.length, check_runs: checks }])] },
+			] : [] });
+			const result = await s.integrate(live.jobId);
+			if (scenario === "replaced") {
+				assert.equal(mergedCalls(result.calls).length, 1, `${scenario}: ${result.text}`);
+				assert.ok(result.calls.some((call) => call.includes(`--match-head-commit ${live.head}`)));
+				continue;
+			}
+			assert.equal(result.record.next, "wait", `${scenario}: ${result.text}`);
+			assert.deepEqual(result.calls.filter((call) => /^pr (ready|merge) |^run rerun/.test(call)), [], scenario);
+			assert.ok(!result.record.facts.some((fact) => /^ci: (green|failed)/.test(fact)), `${scenario}: ${result.text}`);
+			if (!["replacement-running", "skipped-required-in-executed-run"].includes(scenario)) assert.match(result.text, /skipped every job; a skip is not evidence/, scenario);
+			assert.equal(s.post.fleet.get(live.jobId)?.phase, "held", `${scenario}: no repair promotion`);
+			assert.equal(new CheckpointStore(s.home, { kind: "merge" }).get(live.jobId, { scope: live.head.slice(0, 12) }), undefined, `${scenario}: no merge checkpoint`);
+		}
+	});
 });
 
 test("landing: an Actions binding requires readable commit statuses but not readable check runs", { skip: SKIP, timeout: 180_000 }, async t => {
@@ -507,7 +552,8 @@ test("landing S14: repository permission reports the allowlist and each blocked 
 		{ status: "BEHIND", expected: /permission: pending \(behind\)/ },
 		{ status: "DIRTY", expected: /permission: pending \(conflict\)/ },
 		{ status: "DRAFT", expected: /permission: pending \(draft\)/ },
-		{ status: "CLEAN", draft: true, expected: /permission: pending \(draft\)/ },
+		// Option B: a reviewed draft is readied before permission is read; here gh refuses the ready.
+		{ status: "CLEAN", draft: true, expected: /gh pr ready refused/ },
 		{ status: "BLOCKED", rawRules: "not json at all", expected: /permission: pending \(unknown_block\)/ },
 		{ status: "BLOCKED", rawRules: "", expected: /permission: pending \(unknown_block\)/ },
 		...[true, false, "true"].map((strict) => ({ status: "BLOCKED", baseAdvance: true, requiredUpdate: strict === true, rules: [{ type: "required_status_checks", parameters: { strict_required_status_checks_policy: strict } }], expected: /permission: pending \(checks\)/ })),

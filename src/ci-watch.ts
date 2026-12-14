@@ -166,6 +166,8 @@ export interface PrObservation {
 	/** The PR's own head oid — the cheapest correct answer to "what is pushed". */
 	head_sha?: string;
 	head_ref?: string;
+	/** REST `draft`: an open draft's PR jobs skip, so its Actions runs are not read (option B). */
+	draft?: boolean;
 }
 
 /** One new fact about one job. The whole payload of a `cp-ci` wake-up; the run ref is never part of the key. */
@@ -675,8 +677,8 @@ export class CiWatch {
 		let head: HeadResolution = pr?.head_sha ? { sha: pr.head_sha } : { reason: `no head known for ${record.branch}` };
 		if (!head.sha && this.#deps.head) head = await this.#deps.head(record);
 		// The runs query is skipped once the PR's story is over (merged or closed: the REST call already says)
-		// and when no head is known, since Actions runs are read for one exact head.
-		const openHead = !pr?.merged && pr?.state?.trim().toLowerCase() !== "closed" && head.sha;
+		// and when no head is known, since Actions runs are read for one exact head; an open draft has no CI to read.
+		const openHead = !pr?.merged && pr?.state?.trim().toLowerCase() !== "closed" && pr?.draft !== true && head.sha;
 		const runs = !openHead ? [] : await retryTransientRead((timeoutMs) => this.#deps.runs(record, openHead, timeoutMs)).catch(error => {
 			publishCiCompletion(runDir, prUrl, openHead, "forge unreadable");
 			throw error;
@@ -929,6 +931,7 @@ export function parsePrRest(stdout: string): PrObservation | undefined {
 	if (typeof row.closed_at === "string") observation.closed_at = row.closed_at;
 	if (head && typeof head.sha === "string") observation.head_sha = head.sha;
 	if (head && typeof head.ref === "string") observation.head_ref = head.ref;
+	if (row.draft === true) observation.draft = true;
 	return observation;
 }
 

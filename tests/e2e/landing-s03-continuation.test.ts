@@ -10,7 +10,7 @@ import { drainFile } from "../../src/drain.ts";
 import { IntegrationHolds } from "../../src/integration-hold.ts";
 import { routeNamed, readRunEvents, waitFor } from "../harness/index.ts";
 import { writeWindowPass } from "../harness/review-window.ts";
-import { SKIP, run, json, startStack, mergedCalls } from "./landing-helpers.ts";
+import { SKIP, run, json, runsBody, startStack, mergedCalls } from "./landing-helpers.ts";
 
 test("landing S03: corrupt CI memory recovers and arrival preserves fleet and decisions", { skip: SKIP, timeout: 600_000 }, async (t) => {
 	const s = await startStack(t);
@@ -366,4 +366,47 @@ test("landing S03: new CI attempts never duplicate a pending real reviewer", { s
 	assert.equal(observations().at(-1)?.action, "review_pending", "a new fact reaches the already-pending review gate");
 	assert.equal(s.provider.requests("s03-pending-review").length, 1, "one model request while review is pending");
 	assert.deepEqual(mergedCalls(s.ghCalls()), []);
+});
+
+// Option B (cp-opxv): a reported draft reaches the real reviewer with no CI on its head, is readied once after the pass,
+// then waits on its skip-only PR run. A later head on the ready PR is never readied again, and the old head's green
+// cannot merge it; only executed CI on the new sha, with its own review, permits the one --match-head-commit merge.
+test("landing S03: a reported draft is reviewed before CI, readied once, and each later head needs its own CI", { skip: SKIP, timeout: 600_000 }, async (t) => {
+	const s = await startStack(t, { continuation: true });
+	let jobId = "";
+	const reviewer = s.provider.addScript("s03-draft-first", [{ kind: "tool_calls", calls: [{ name: "report_verdict", args: () => ({ job_id: jobId, verdict: "pass", flags: { destructive_scope: false, scope_growth: false, blocking_unknowns: false }, reasons: ["the mocked diff satisfies the task"] }) }] }, { kind: "hang" }]);
+	s.agentDir.writeModels(s.provider);
+	writeFileSync(join(s.home, LAYOUT.data, "routing.json"), JSON.stringify({ schema_version: SCHEMA_VERSION, allow: ["mock/*"], rubric: [{ id: "gate-reviewer", role: "gate-reviewer", model: reviewer }] }));
+	const gate = join(s.home, "release-ready");
+	s.setGh({ integration: true, draft: true, runs: [], routes: [{ match: "pr ready", replies: [{ untilFile: gate, pass: true }] }] });
+	const live = await s.held("draft first review", 360);
+	jobId = live.jobId;
+	const ci = { event: "pull_request", path: ".github/workflows/ci.yml" };
+	await waitFor(() => s.ghCalls(), (calls) => calls.some((call) => call.startsWith("pr ready")), { timeoutMs: 60_000, what: "the real review pass reaches gh pr ready" });
+	assert.equal(s.provider.requests("s03-draft-first").length, 1, "the draft reached the real reviewer");
+	assert.ok(!s.ghCalls().some((call) => call.includes("actions/")), "no Actions read before the draft is readied");
+	s.setGh({ runs: [run(360, live.head, "completed", "skipped", ci)] });
+	writeFileSync(gate, "release");
+	await waitFor(() => s.post.integrator.get(live.jobId)?.next, (next) => next === "wait", { timeoutMs: 30_000, what: "the readied PR waits on its skip-only run" });
+	await s.post.continuation.serialize(live.jobId, async () => {});
+	assert.match(s.post.integrator.get(live.jobId)?.reason ?? "", /a skip is not evidence/);
+	const readies = () => s.ghCalls().filter((call) => call.startsWith("pr ready")).length;
+	assert.equal(readies(), 1);
+
+	writeFileSync(join(live.worktree, "later.txt"), "a later head on the ready PR\n");
+	execFileSync("git", ["add", "later.txt"], { cwd: live.worktree });
+	execFileSync("git", ["commit", "--quiet", "-m", "later head"], { cwd: live.worktree });
+	execFileSync("git", ["push", "--quiet", "origin", "HEAD"], { cwd: live.worktree });
+	const later = execFileSync("git", ["rev-parse", "HEAD"], { cwd: live.worktree, encoding: "utf8" }).trim();
+	const stale = [run(360, live.head, "completed", "skipped", ci), run(361, live.head, "completed", "success", ci)];
+	s.setGh({ runs: stale, routes: [{ match: "actions/runs?branch=", replies: [runsBody(stale)] }] });
+	const superseded = await s.post.integrate({ jobId: live.jobId });
+	assert.equal(superseded.next, "wait", superseded.reason);
+	assert.ok(superseded.record.facts.some((fact) => fact.startsWith("ci: superseded")), superseded.reason);
+	writeWindowPass(s.home, live.jobId, later, isoTimestamp(new Date(Date.now() - 60_000)));
+	s.setGh({ runs: [...stale, run(362, later, "completed", "success", ci)], routes: [] });
+	const merged = await s.post.integrate({ jobId: live.jobId });
+	assert.equal(merged.next, "advance", merged.reason);
+	assert.deepEqual(mergedCalls(s.ghCalls()).map((call) => call.split("--match-head-commit ")[1]), [later]);
+	assert.equal(readies(), 1, "a later head on a ready PR is never readied again");
 });

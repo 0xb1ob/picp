@@ -135,6 +135,10 @@ export interface CiRun {
 	/** 1 for the first attempt, incremented by `gh run rerun`; absent on older gh. */
 	attempt?: number;
 	workflowName?: string;
+	/** Present on Actions REST rows (`ActionsRun`); the skip veto (`prSkips`) reads them. */
+	event?: string;
+	workflowPath?: string;
+	jobs?: readonly { conclusion: string | null }[];
 }
 
 /** What the current head of a branch is, and how we know (or why we do not). */
@@ -304,6 +308,32 @@ export interface MergeAskSubject {
 /** Conclusions that mean "this run says the head is fine to merge". */
 export const GREEN_CONCLUSIONS: ReadonlySet<string> = new Set(["success", "neutral", "skipped"]);
 
+/** A completed `pull_request` run that executed nothing: skipped, or green with no or only skipped jobs. */
+function skipOnly(run: CiRun): boolean {
+	const conclusion = (run.conclusion ?? "").toLowerCase();
+	if (run.event !== "pull_request" || run.status !== "completed") return false;
+	return conclusion === "skipped" || (GREEN_CONCLUSIONS.has(conclusion) && !!run.jobs?.every((job) => job.conclusion?.toLowerCase() === "skipped"));
+}
+
+/**
+ * Skip-only PR runs on `head` (e.g. a draft-guarded workflow): never evidence. `superseded` ones have a completed,
+ * executed `pull_request` run of the same workflow on the same head; `outstanding` ones still veto green.
+ */
+export function prSkips<T extends CiRun>(runs: readonly T[], head: string): { superseded: T[]; outstanding: T[] } {
+	const onHead = runs.filter((run) => shaMatches(run.headSha, head) && run.event === "pull_request");
+	const workflow = (run: CiRun) => run.workflowPath ?? run.workflowName;
+	const executed = onHead.filter((run) => run.status === "completed" && !skipOnly(run) && workflow(run) !== undefined);
+	const skips = onHead.filter(skipOnly);
+	const superseded = skips.filter((skip) => executed.some((run) => workflow(run) === workflow(skip)));
+	return { superseded, outstanding: skips.filter((skip) => !superseded.includes(skip)) };
+}
+
+/** The operator-facing wait line for an outstanding skip-only PR run. */
+export function skipVetoReason(run: CiRun, head: string): string {
+	const name = run.workflowPath ?? run.workflowName;
+	return `PR CI on ${short(head)}${name ? ` (${name})` : ""} skipped every job; a skip is not evidence — waiting for a run that executes`;
+}
+
 /** A sha comparison that tolerates the short shas humans and gh both print. */
 export function shaMatches(a: string | undefined, b: string | undefined): boolean {
 	if (!a || !b) return false;
@@ -420,6 +450,8 @@ export function evaluateMergeAskCi(input: {
 			conclusion,
 		});
 	}
+	const skipped = prSkips(forHead, head).outstanding[0];
+	if (skipped) return verdict({ action: "defer", ci: "in_progress", reason: skipVetoReason(skipped, head), head, run_head: skipped.headSha });
 	// cp-1som: green is necessary and not sufficient. A `delivery:pr` ship ask is
 	// raised only once the diff has a passing review on *this* head, because a
 	// revise moves the head and a review of a superseded diff says nothing about
