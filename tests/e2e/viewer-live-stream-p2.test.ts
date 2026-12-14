@@ -167,29 +167,46 @@ test("P2a-stream-opens: the bench's route loop on a real stream opens it at most
 	const at = new Date(Math.floor(Date.now() / 30_000) * 30_000).toISOString();
 	const d = await dashboard(t, { at, seed: (stateDir, home) => seedBench(stateDir, home) });
 	d.pin(at); // a fresh 30 s clock bucket: no clock frame while the counts below are taken
-	const tab = await openTab(t, d.port, "#sessions", new Map(), undefined, {}, true, { liveStream: true });
+	// A proxy holds the stream until both mount reads are done, so the open's re-reads cannot overlap them.
+	let release = () => {};
+	const gate = new Promise<void>((done) => { release = done; });
+	const proxy = createServer((req, res) => {
+		const forward = () => {
+			const upstream = request({ host: "127.0.0.1", port: d.port, path: req.url, method: req.method, headers: { ...req.headers, host: `127.0.0.1:${d.port}` } }, (reply) => { res.writeHead(reply.statusCode ?? 502, reply.headers); reply.pipe(res); });
+			upstream.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+			req.pipe(upstream);
+		};
+		if (req.url?.startsWith("/api/stream")) void gate.then(() => { if (!req.socket.destroyed) forward(); }); else forward();
+	});
+	await new Promise<void>((done) => proxy.listen(0, "127.0.0.1", done));
+	t.after(() => { proxy.closeAllConnections(); proxy.close(); });
+	const tab = await openTab(t, (proxy.address() as AddressInfo).port, "#sessions", new Map(), undefined, {}, true, { liveStream: true });
 	await tab.waitText(/BENCH-LAST-ENTRY/);
 	const reads = (path: string) => tab.started.filter((r) => r === `GET ${path}`).length; // aborted reads count too
-	const screens = ["/api/sessions", "/api/overview"];
 	const frames = () => tab.streams.reduce((n, s) => n + s.data.length, 0);
-	// Each open re-reads each mounted screen once ("open"); the server's opening frame naming every view adds none.
-	const bound = () => 1 + tab.streams.length + (frames() - tab.streams.length); // mount, opens, clock frames past each opening
-	const counts = () => ({ reads: screens.map(reads), bound: bound(), streams: tab.streams.length, frames: frames() });
-	// The opening frame and each screen's mount read plus its open's re-read come first; a slow read may be still running.
-	await until(counts, (c) => c.frames >= c.streams && c.reads.every((n) => n >= 2), "the opening frame and each screen's re-read", 30_000);
+	const screens = ["/api/sessions", "/api/overview"];
+	const answered = (path: string) => tab.requests.some((r) => r.method === "GET" && r.path.split("?")[0] === path && r.read);
+	await until(() => screens.every(answered), Boolean, "both mount reads answered", 30_000);
+	// The page asks for the Chat page's views as it mounts: the last stream it builds names them all.
+	await until(() => tab.streams.at(-1)?.path, (path) => path?.includes("views=jobs,overview,sessions") ?? false, "the page's full view set", 30_000);
+	assert.deepEqual(screens.map(reads), [1, 1], "no stream has opened: each screen has only its mount read");
+	release();
+	// The one open re-reads each mounted screen once; the server's opening frame naming every view adds none.
+	await until(() => screens.map(reads), (n) => n.every((c) => c >= 2), "each screen's re-read after the open", 30_000);
 	await sleep(1_500);
-	// Overlapping triggers merge into one queued read (resource.ts), so a count may fall short of the bound, never pass it.
-	for (const [i, path] of screens.entries()) assert.ok(counts().reads[i]! <= bound(), `${path}: at most its mount read plus one per open: ${JSON.stringify(counts())}`);
+	assert.deepEqual([frames(), ...screens.map(reads)], [1, 2, 2], "the opening frame, and exactly mount + open reads per screen");
+	// Why a read or stream failed: the page's requests and streams at that moment.
+	const shown = (pattern: RegExp) => tab.waitText(pattern).catch((e: Error) => { throw new Error(`${e.message}\n${JSON.stringify({ failed: tab.requests.filter((r) => r.status >= 400).map((r) => [r.path, r.status]), unanswered: tab.started.length - tab.requests.length, streams: tab.streams.map((s) => s.path) })}`); });
 	const visits: number[] = []; // Board reads started per visit
 	const round = async () => {
-		tab.go("#jobs"); await tab.waitText(/BENCH-LIVE-0/);
+		tab.go("#jobs"); await shown(/BENCH-LIVE-0/);
 		const from = tab.started.length, framesFrom = frames();
 		tab.go("#board"); await tab.find(".board-columns");
 		await sleep(1_000); // the mount read answers; a second read queued behind it would start here
 		// The server's 30 s clock bucket refreshes every view: a frame in the visit explains one more read.
 		visits.push(tab.started.slice(from).filter((r) => r === "GET /api/board").length - (frames() > framesFrom ? 1 : 0));
-		tab.go("#jobs"); await tab.waitText(/BENCH-LIVE-0/);
-		tab.go("#sessions"); await tab.waitText(/BENCH-LAST-ENTRY/);
+		tab.go("#jobs"); await shown(/BENCH-LIVE-0/);
+		tab.go("#sessions"); await shown(/BENCH-LAST-ENTRY/);
 		await sleep(300); // a reopen waits REOPEN_MS; let one show if it is coming
 	};
 	await round();

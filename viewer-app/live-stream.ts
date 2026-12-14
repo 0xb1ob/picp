@@ -34,16 +34,16 @@ const fire = (type: string, only?: ReadonlySet<string>, data?: string) => {
 };
 
 function onRefresh(event: Event): void {
-	// The server's first frame on every connection names every view; each subscriber's "open" already re-reads.
-	// By position, not by time: a page that is busy between the open and the frame must not take it for a change.
-	const first = opening;
-	opening = false;
-	if (first) return;
 	let named: ReadonlySet<string> | undefined;
 	try {
 		const views = (JSON.parse(String((event as MessageEvent).data)) as { views?: unknown }).views;
 		if (Array.isArray(views)) named = new Set(views.map(String));
 	} catch { /* unparsable data refreshes every subscriber */ }
+	// The server's first frame on every connection names its views; each subscriber's "open" already re-reads.
+	// By position, not by time: a page busy between the open and the frame must not take it for a change.
+	const first = opening && named !== undefined;
+	opening = false;
+	if (first) return;
 	fire("refresh", named);
 }
 const onReply = (event: Event) => fire("reply", undefined, String((event as MessageEvent).data));
