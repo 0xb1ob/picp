@@ -68,6 +68,7 @@ import { finalFixGate, finalFixMergeRefusal, voidCapOverrides } from "./final-fi
 import { atomicWriteJson } from "./json-store.ts";
 import { IntegrationHolds } from "./integration-hold.ts";
 import { advanceHeld } from "./integrate-held.ts";
+import { firstLine, hexSha, readsDraft, readyOnce } from "./integrate-ready.ts";
 import { GITLAB_HELD_LEAD, observeGitlabMr } from "./integrate-gitlab.ts";
 import { changeRequestObserver, projectForge } from "./forge-runtime.ts";
 import { parseChangeRequestUrl } from "./forge-url.ts";
@@ -450,6 +451,8 @@ export class Integrator {
 				reason: `${jobId}: gh reported no head commit for ${prUrl}, so there is no sha to verify CI or an approval against.`,
 			});
 		}
+		// Option B: a draft's PR jobs skip, so review and the one ready come before main-red or CI is read.
+		if (readsDraft(view.value)) return (await this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd })) ?? this.#ready({ jobId, branch, facts, prUrl, head, cwd });
 		const mainCiScope = async (): Promise<MainCiScope> => (await this.#options.mainCiScope?.(record.project)) ?? { enforce: false, reason: "no main-CI scope wired" };
 		let observed: Promise<ActionsRun[]> | undefined;
 		const readRuns = () => (observed ??= retryTransientRead((timeoutMs) => ghCiRuns({ cwd, timeoutMs, exec: statusRunner((dir, bin, args, opts) => this.#run(dir, bin, args, opts)) })(head)));
@@ -532,7 +535,6 @@ export class Integrator {
 						request,
 						mainRedMoved,
 						cwd,
-						draft: view.value.isDraft === true,
 					});
 				}
 				// (a) the repository has no CI configured, established positively: nothing
@@ -824,18 +826,13 @@ export class Integrator {
 		});
 	}
 
-	/** jje.5: the reviewed head of a draft → `gh pr ready` once, then re-read; an unconfirmed head goes back to draft (`--undo`), or surfaces. */
+	/** jje.5/option B: the reviewed head of a draft → confirm, `gh pr ready` once, re-read (src/integrate-ready.ts). */
 	async #ready(input: { jobId: string; branch: string; facts: string[]; prUrl: string; head: string; cwd: string }): Promise<IntegrateResult> {
-		const { jobId, prUrl, head } = input, ready = await this.#run(input.cwd, "gh", ["pr", "ready", prUrl]);
-		const view = ready.status === 0 ? await this.#viewPr(input.cwd, prUrl) : undefined;
-		const now = view?.ok ? hexSha(view.value.headRefOid) : undefined;
-		const undo = view && !(now && shaMatches(now, head)) ? await this.#run(input.cwd, "gh", ["pr", "ready", "--undo", prUrl]) : undefined;
-		const moved = view?.ok ? `head moved to ${now ?? "an unresolvable commit"} after gh pr ready` : `head unconfirmed after gh pr ready (${view?.detail})`;
-		const [next, fact] = !view ? ["surface" as const, `gh pr ready refused: ${firstLine(ready)}`] : undo || !view.ok ? (undo?.status === 0 ? [view.ok ? ("wait" as const) : view.next, `${moved}; returned to draft`] : ["surface" as const, `${moved}; gh pr ready --undo refused (${undo ? firstLine(undo) : "not run"}), so an unreviewed head reads ready`])
-			: view.value.isDraft === true ? ["surface" as const, "gh pr ready succeeded but the PR still reads as a draft"]
-			: ["advance" as const, `marked ${prUrl} ready for review at ${head.slice(0, 12)}`];
-		if (view) this.#event(jobId, "integration_advanced", { step: "ready", pr_url: prUrl, head_sha: head, undone: undo?.status === 0 });
-		return this.#write({ jobId, branch: input.branch, step: "permit", next, facts: [...input.facts, fact], prUrl, headSha: now ?? head, reason: `${jobId}: ${fact}. ${next === "advance" ? "Call cp_integrate again: CI and merge permission are re-read before any merge." : "Nothing was merged and nothing retries this."}` });
+		const { jobId, prUrl, head } = input;
+		const out = await readyOnce(input, { gh: (args) => this.#run(input.cwd, "gh", args), view: () => this.#viewPr(input.cwd, prUrl), held: () => this.#readHold(jobId) });
+		if ("hold" in out) return this.#heldResult(jobId, input.branch, out.hold, { facts: input.facts, prUrl, headSha: head });
+		if (out.ready) this.#event(jobId, "integration_advanced", { step: "ready", pr_url: prUrl, head_sha: head, undone: out.ready.undone });
+		return this.#write({ jobId, branch: input.branch, step: "permit", next: out.next, facts: [...input.facts, out.fact], prUrl, headSha: out.headSha ?? head, reason: `${jobId}: ${out.fact}. ${out.next === "advance" ? "Call cp_integrate again: CI and merge permission are re-read before any merge." : "Nothing was merged and nothing retries this."}` });
 	}
 
 	/** Teardown's clearance: a complete-subject `escalate`/`flagged` on this head plus an approved `kind: "diff"` checkpoint. */
@@ -881,13 +878,11 @@ export class Integrator {
 		reasonPrefix: string;
 		request: IntegrateRequest;
 		cwd: string;
-		draft?: boolean;
 		mainRedMoved: () => IntegrateResult | undefined;
 	}): Promise<IntegrateResult> {
 		const { jobId, branch, facts, prUrl, head, request, cwd } = input;
 		const held = await reviewThenHandoff(() => this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd }), this.#options.handoff, { jobId, branch, facts, prUrl, head, project: input.project, at: "fallback", write: (w) => this.#write(w) });
 		if (held) return held;
-		if (input.draft) return this.#ready({ jobId, branch, facts, prUrl, head, cwd });
 		const checkpoints = this.#checkpoints();
 		const scope = scopeOf(head);
 		const existing = checkpoints.get(jobId, { scope });
@@ -1985,19 +1980,9 @@ export function isSalvageRef(ref: string): boolean {
 	);
 }
 
-/** A git object name, normalised, or `undefined` if it is not one. */
-function hexSha(value: string | undefined): string | undefined {
-	const sha = (value ?? "").trim().toLowerCase();
-	return /^[0-9a-f]{7,64}$/.test(sha) ? sha : undefined;
-}
-
 /** `AwaitingItem.decision` is bounded to `AWAITING_DECISION_MAX_CHARS` (100). */
 function boundedDecision(text: string): string {
 	return text.length <= AWAITING_DECISION_MAX_CHARS ? text : `${text.slice(0, AWAITING_DECISION_MAX_CHARS - 1)}…`;
-}
-
-function firstLine(result: { stdout: string; stderr: string }): string {
-	return ((result.stderr || result.stdout).trim().split("\n")[0] ?? "no output").slice(0, 300);
 }
 
 function prUrlFromReceipts(receipts: readonly { kind: string; url?: string }[] | undefined): string | undefined {

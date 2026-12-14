@@ -164,25 +164,49 @@ test("P2b-page-write: a page's composer send names the same client id as its str
 test("P2a-stream-opens: the bench's route loop on a real stream opens it at most 4 times, then never again", { timeout: 180_000 }, async (t) => {
 	// PR #1009 measured 10 opens before and 4 after; this loop is the bench's (tests/harness/dashboard-bench.ts).
 	// Negative control: with the close grace back at 100 ms, the Board's big render outlasts it and rounds 2-5 reopen.
-	const d = await dashboard(t, { seed: (stateDir, home) => seedBench(stateDir, home) });
-	const tab = await openTab(t, d.port, "#sessions", new Map(), undefined, {}, true, { liveStream: true });
+	const at = new Date(Math.floor(Date.now() / 30_000) * 30_000).toISOString();
+	const d = await dashboard(t, { at, seed: (stateDir, home) => seedBench(stateDir, home) });
+	d.pin(at); // a fresh 30 s clock bucket: no clock frame while the counts below are taken
+	// A proxy holds the stream until both mount reads are done, so the open's re-reads cannot overlap them.
+	let release = () => {};
+	const gate = new Promise<void>((done) => { release = done; });
+	const proxy = createServer((req, res) => {
+		const forward = () => {
+			const upstream = request({ host: "127.0.0.1", port: d.port, path: req.url, method: req.method, headers: { ...req.headers, host: `127.0.0.1:${d.port}` } }, (reply) => { res.writeHead(reply.statusCode ?? 502, reply.headers); reply.pipe(res); });
+			upstream.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+			req.pipe(upstream);
+		};
+		if (req.url?.startsWith("/api/stream")) void gate.then(() => { if (!req.socket.destroyed) forward(); }); else forward();
+	});
+	await new Promise<void>((done) => proxy.listen(0, "127.0.0.1", done));
+	t.after(() => { proxy.closeAllConnections(); proxy.close(); });
+	const tab = await openTab(t, (proxy.address() as AddressInfo).port, "#sessions", new Map(), undefined, {}, true, { liveStream: true });
 	await tab.waitText(/BENCH-LAST-ENTRY/);
-	await sleep(1_500);
 	const reads = (path: string) => tab.started.filter((r) => r === `GET ${path}`).length; // aborted reads count too
-	// Each open re-reads each mounted screen once ("open"); the server's opening frame naming every view adds none.
-	const clockFrames = tab.streams.reduce((n, s) => n + s.data.length, 0) - tab.streams.length; // past each opening frame
-	for (const path of ["/api/sessions", "/api/overview"]) assert.equal(reads(path), 1 + tab.streams.length + clockFrames, `${path}: its mount read plus one per open`);
-	const visits: number[] = []; // Board reads started per visit
 	const frames = () => tab.streams.reduce((n, s) => n + s.data.length, 0);
+	const screens = ["/api/sessions", "/api/overview"];
+	const answered = (path: string) => tab.requests.some((r) => r.method === "GET" && r.path.split("?")[0] === path && r.read);
+	await until(() => screens.every(answered), Boolean, "both mount reads answered", 30_000);
+	// The page asks for the Chat page's views as it mounts: the last stream it builds names them all.
+	await until(() => tab.streams.at(-1)?.path, (path) => path?.includes("views=jobs,overview,sessions") ?? false, "the page's full view set", 30_000);
+	assert.deepEqual(screens.map(reads), [1, 1], "no stream has opened: each screen has only its mount read");
+	release();
+	// The one open re-reads each mounted screen once; the server's opening frame naming every view adds none.
+	await until(() => screens.map(reads), (n) => n.every((c) => c >= 2), "each screen's re-read after the open", 30_000);
+	await sleep(1_500);
+	assert.deepEqual([frames(), ...screens.map(reads)], [1, 2, 2], "the opening frame, and exactly mount + open reads per screen");
+	// Why a read or stream failed: the page's requests and streams at that moment.
+	const shown = (pattern: RegExp) => tab.waitText(pattern).catch((e: Error) => { throw new Error(`${e.message}\n${JSON.stringify({ failed: tab.requests.filter((r) => r.status >= 400).map((r) => [r.path, r.status]), unanswered: tab.started.length - tab.requests.length, streams: tab.streams.map((s) => s.path) })}`); });
+	const visits: number[] = []; // Board reads started per visit
 	const round = async () => {
-		tab.go("#jobs"); await tab.waitText(/BENCH-LIVE-0/);
+		tab.go("#jobs"); await shown(/BENCH-LIVE-0/);
 		const from = tab.started.length, framesFrom = frames();
 		tab.go("#board"); await tab.find(".board-columns");
 		await sleep(1_000); // the mount read answers; a second read queued behind it would start here
 		// The server's 30 s clock bucket refreshes every view: a frame in the visit explains one more read.
 		visits.push(tab.started.slice(from).filter((r) => r === "GET /api/board").length - (frames() > framesFrom ? 1 : 0));
-		tab.go("#jobs"); await tab.waitText(/BENCH-LIVE-0/);
-		tab.go("#sessions"); await tab.waitText(/BENCH-LAST-ENTRY/);
+		tab.go("#jobs"); await shown(/BENCH-LIVE-0/);
+		tab.go("#sessions"); await shown(/BENCH-LAST-ENTRY/);
 		await sleep(300); // a reopen waits REOPEN_MS; let one show if it is coming
 	};
 	await round();
@@ -196,7 +220,8 @@ test("P2a-stream-opens: the bench's route loop on a real stream opens it at most
 	assert.ok(visits.some((n) => n === 1) && visits.every((n) => n <= 1), `at most one Board read per visit: ${visits}`);
 });
 
-test("P2a-grace-reconnect: a source that fails closed in the close grace leaves no stale backoff; a reader that comes back connects at once", { timeout: 120_000 }, async (t) => {
+// `block`: the page is blocked past the grace's due time, so its timer fires late (a big render).
+for (const block of [0, 1_200]) test(`P2a-grace-reconnect: a source that fails closed in the close grace leaves no stale backoff; a reader that comes back connects at once${block ? " (late grace timer)" : ""}`, { timeout: 120_000 }, async (t) => {
 	// PR #1009 review: the backoff an error scheduled in the grace survived the close; a rejoin waited it out (≤ 30 s).
 	// Negative control: without live-stream.ts clearing `reopen` when the grace timer fires, the rejoin waits ~6.7 s.
 	const d = await dashboard(t, { seed: (_stateDir, home) => {
@@ -230,7 +255,9 @@ test("P2a-grace-reconnect: a source that fails closed in the close grace leaves 
 	await until(() => stalled, (res) => res !== null, "the fourth reopen, unanswered", 10_000);
 	visible(tab, false); // the last reader leaves: the close grace (CLOSE_MS) starts
 	stalled!.writeHead(502); stalled!.end(); // inside the grace: the source closes and schedules an 8 s backoff
-	await sleep(1_300); // past CLOSE_MS: the source is closed
+	// A blocked page: the late timer runs first, then the 502 lands.
+	if (block) { for (const end = performance.now() + block; performance.now() < end;); await sleep(100); }
+	else await sleep(1_300); // past CLOSE_MS: the source is closed
 	mode = "pass";
 	const shownAt = performance.now();
 	visible(tab, true);

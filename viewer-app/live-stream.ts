@@ -10,13 +10,13 @@ export const CLIENT_HEADER = {"x-cp-client": Array.from(crypto.getRandomValues(n
 const REOPEN_MS = 100;
 /** A route that renders a big list mounts its readers well after the old ones leave; the source waits for them. */
 const CLOSE_MS = 1000;
-/** The server's opening frame follows its headers at once; only a frame this soon after "open" is that one. */
-const OPEN_FRAME_MS = 1000;
+/** After the grace, mounts a blocked page queued (effects flush within 100 ms of a commit) get one more turn. */
+const SETTLE_MS = 150;
 const CLOSED = 2, OPEN = 1;
 
 type Subscriber = { views: readonly string[]; target: EventTarget };
 const subscribers = new Set<Subscriber>();
-let source: EventSource | null = null, key = "", attempt = 0, opening = 0;
+let source: EventSource | null = null, key = "", attempt = 0, opening = false;
 let reopen: ReturnType<typeof setTimeout> | undefined, closing: ReturnType<typeof setTimeout> | undefined;
 const wantedViews = () => [...new Set([...key.split(",").filter(Boolean), ...[...subscribers].flatMap((s) => s.views)])].sort();
 
@@ -34,19 +34,20 @@ const fire = (type: string, only?: ReadonlySet<string>, data?: string) => {
 };
 
 function onRefresh(event: Event): void {
-	// The server's first frame after an open names every view; each subscriber's "open" already re-reads.
-	const first = Date.now() - opening < OPEN_FRAME_MS;
-	opening = 0;
-	if (first) return;
 	let named: ReadonlySet<string> | undefined;
 	try {
 		const views = (JSON.parse(String((event as MessageEvent).data)) as { views?: unknown }).views;
 		if (Array.isArray(views)) named = new Set(views.map(String));
 	} catch { /* unparsable data refreshes every subscriber */ }
+	// The server's first frame on every connection names its views; each subscriber's "open" already re-reads.
+	// By position, not by time: a page busy between the open and the frame must not take it for a change.
+	const first = opening && named !== undefined;
+	opening = false;
+	if (first) return;
 	fire("refresh", named);
 }
 const onReply = (event: Event) => fire("reply", undefined, String((event as MessageEvent).data));
-const onOpen = () => { attempt = 0; opening = Date.now(); fire("open"); };
+const onOpen = () => { attempt = 0; opening = true; fire("open"); };
 function onError(): void {
 	fire("error");
 	// A CONNECTING source is the browser's own retry; a CLOSED one (a non-200 from a proxy mid-restart) never retries.
@@ -59,7 +60,7 @@ function close(): void {
 	source?.removeEventListener("reply", onReply);
 	source?.removeEventListener("error", onError);
 	source?.close();
-	source = null; key = ""; opening = 0;
+	source = null; key = ""; opening = false;
 }
 
 function schedule(ms: number): void {
@@ -93,10 +94,15 @@ function sync(): void {
 	if (subscribers.size === 0) {
 		clearTimeout(reopen); reopen = undefined;
 		// A backoff an error scheduled in the grace is stale once closed: readers that rejoin connect at once.
-		closing ??= setTimeout(() => { closing = undefined; attempt = 0; clearTimeout(reopen); reopen = undefined; close(); }, CLOSE_MS);
+		closing ??= setTimeout(() => {
+			closing = setTimeout(() => { closing = undefined; attempt = 0; clearTimeout(reopen); reopen = undefined; close(); }, SETTLE_MS);
+		}, CLOSE_MS);
 		return;
 	}
+	const rejoined = closing !== undefined;
 	clearTimeout(closing); closing = undefined;
+	// A source that failed closed in the grace holds a backoff no reader chose: readers back from zero connect at once.
+	if (rejoined && source?.readyState === CLOSED) { clearTimeout(reopen); reopen = undefined; attempt = 0; close(); }
 	// The first open waits only for the mounts of the same turn; a new view waits REOPEN_MS.
 	if (!source && reopen === undefined) schedule(0);
 	else if (source && wantedViews().join(",") !== key) schedule(REOPEN_MS);

@@ -3958,17 +3958,72 @@ drafts (`gh pr create --draft` in `brief-ship`; an existing PR is reused as
 is). A draft cause (`isDraft: true` or `DRAFT`) never raises a merge-pending
 row or a `merge refused` escalation: with no pass on the current head (and no
 approved flagged diff or accepted final fix — the same `#reviewRequired` gate
-the merge takes) it returns `next: review`. Once the current head has one,
-`cp_integrate` runs `gh pr ready <url>` once, re-reads the PR and returns
-`next: advance` (the held-PR continuation calls again, and CI, permission and
-review are all re-read before the `--match-head-commit` merge). A head that
+the merge takes) it returns `next: review`. **Review comes before CI (option
+B, cp-opxv).** Repositories skip their PR jobs on drafts, so an open draft
+(either signal: `isDraft: true`, or `mergeStateStatus` `DRAFT` with `isDraft`
+absent or false — `readsDraft`, used by every step below) is taken straight after the open/head/hazard/conflict/missing-head checks: no
+main-red latch, Actions, required-check or workflow read happens first, and
+absent, pending or skipped checks never block its review. `cp_review` reports
+the matching draft's CI as `CI deferred until ready` and reads no rollup. Once
+the current head has a pass, `cp_integrate` (`src/integrate-ready.ts`) re-reads
+the PR and requires the same open draft head and an explicitly read matching
+branch (a view without one never readies) with no armed auto-merge, reads the hold again, runs `gh pr ready <url>` once, re-reads the PR
+and returns `next: advance` (the held-PR continuation calls again, and CI,
+permission and review are all re-read before the `--match-head-commit` merge).
+A PR another actor already readied re-enters those normal checks and is never
+readied twice. A head that
 moved across the ready call (or could not be re-read) is put back to draft with
 `gh pr ready --undo` and returns `next: wait` naming the new head, which must
 pass CI and review on its own; a stale pass never readies a new head, and a
 refused undo surfaces. A refused ready (or a PR that still reads as a draft)
-surfaces once and stops.
-The same step runs on the CI-unreadable checkpoint path, before the checkpoint
-is asked. An already-ready PR is never touched. No GitHub auto-merge is armed.
+surfaces once and stops. A PR that turns draft again between the first read and
+the permission read takes the same step there. An already-ready PR is never
+touched: a fix push or plain merge of main on it runs normal CI on that new sha
+(`synchronize`), and neither the old head's green nor a review equivalence
+carries CI to it. No GitHub auto-merge is armed. The CI watch reads no Actions
+runs for an open draft (REST `draft`) and wakes nothing for it, and the held CI
+repair declines a draft before it probes and again on its confirming read.
+
+**A skip is not evidence (option B).** A completed `pull_request` run on the
+exact head that skipped anything is neither green nor red, and is not the
+zero-runs case below: it keeps the run list non-empty, so neither the
+no-CI-configured path nor the checkpoint fallback is reached. A *draft skip*
+(conclusion `skipped`, or a green conclusion with no jobs or only skipped jobs)
+makes `evaluateMergeAskCi` and the required-check gate wait (`in_progress`; no
+merge, merge ask, checkpoint or repair) until an executed replacement exists: a
+completed `pull_request` run with conclusion `success`, the same non-empty
+workflow path and the exact head sha, with at least one `success` job and every
+job `success` or `skipped`. A push run, another workflow, an older head, a
+cancelled run, a run with no executed job, or GitHub's `CLEAN` never replaces
+it. A replaced draft skip that listed a job no executed same-path PR run on the
+head ran with `success` stays unresolved (`mixed`): generic CI, merge asks and
+the watch never treat it as green. The required-check gate drops a superseded
+draft skip and its Actions-app check rows even when unresolved, then judges each
+required context it listed (below).
+A *mixed* run (it executed, but skipped a job beside successful ones) is
+ambiguous without declared required checks, so generic green waits on it. When
+branch rules name required contexts, the required-check gate decides instead: it
+keeps the mixed run's jobs, every required context needs an actual `success`, a
+skipped required job blocks (even beside an older green run), and a skipped
+non-required job (a PR-excluded deploy) is ignored. A required context the
+superseded draft skip listed stays vetoed until a same-path `pull_request` run
+on the exact head ran it with `success`; a push run's namesake never clears it.
+The CI watch cannot read required contexts, so a mixed run only wakes the
+continuation: the fact is `ci_green` with conclusion `skipped`, the notice reads
+"CI completed, a job skipped" and claims no evidence, `ciStateOf` stays
+`in_progress`, the run journal records no CI result, and `cp_integrate`
+re-judges it. A real failure is normal red and repair, judged
+before the skip veto. A skipped check never counts as passing, even alongside
+other successful jobs (addendum (a) on es-d04712, replacing the plan's "one
+successful job may replace a skip").
+
+**Pre-merge checklist (MAIN-RED PREVENTION, operator procedure).** Merge
+evidence is every required full-tier CI check succeeding on the exact head sha;
+a skipped check never counts as passing. Do not merge on CI older than the last
+same-area main commit: merge main into the branch and wait for fresh full CI on
+the new head. After each copier, escrow, engine or gateway merge, wait for main
+CI to go green before the next merge. The fleet does not track areas: same-area
+freshness stays the operator's check, on top of the main-red latch (`src/main-ci.ts`).
 
 **Where the repository has no CI configured at all**, nothing is asked of a
 human either. Zero observable runs used to mint the checkpoint below on its
@@ -4112,8 +4167,8 @@ order or a per-job `integration_hold`. Under `repo`, a `reviews` block raises
 
 **The handoff happens only after green CI and a passing review on the current
 head.** The hook sits after the CI read (green, or the repository positively has
-no CI) and after the draft step (a reviewed draft is readied first, exactly as
-above), and before update-branch, retry, merge pending and the unreadable
+no CI); a draft never reaches it, because a reviewed draft is readied before
+CI is read, exactly as above. It sits before update-branch, retry, merge pending and the unreadable
 fallback. It hands off when the verdict is `permitted`, or `pending` with cause
 `reviews`, `behind` or `unknown_block` (a rule-required update counts as
 `behind`, as it does for the update step) — and only after `#reviewRequired`
