@@ -10,6 +10,8 @@ export const CLIENT_HEADER = {"x-cp-client": Array.from(crypto.getRandomValues(n
 const REOPEN_MS = 100;
 /** A route that renders a big list mounts its readers well after the old ones leave; the source waits for them. */
 const CLOSE_MS = 1000;
+/** A grace timer later than this was blocked, not idle. */
+const STALL_MS = 100;
 const CLOSED = 2, OPEN = 1;
 
 type Subscriber = { views: readonly string[]; target: EventTarget };
@@ -32,9 +34,10 @@ const fire = (type: string, only?: ReadonlySet<string>, data?: string) => {
 };
 
 function onRefresh(event: Event): void {
-	// The server's first frame after an open names every view; each subscriber's "open" already re-reads.
-	const first = Date.now() - opening < OPEN_FRAME_MS;
-	opening = 0;
+	// The server's first frame on every connection names every view; each subscriber's "open" already re-reads.
+	// By position, not by time: a page that is busy between the open and the frame must not take it for a change.
+	const first = opening;
+	opening = false;
 	if (first) return;
 	let named: ReadonlySet<string> | undefined;
 	try {
@@ -83,6 +86,15 @@ function connect(): void {
 	source.addEventListener("error", onError);
 }
 
+/** The close grace; a timer that fires late means a blocked page (a big render) whose next readers are not mounted yet. */
+function graceTimer(): ReturnType<typeof setTimeout> {
+	const due = performance.now() + CLOSE_MS;
+	return setTimeout(() => {
+		if (performance.now() - due > STALL_MS) { closing = graceTimer(); return; }
+		closing = undefined; attempt = 0; clearTimeout(reopen); reopen = undefined; close();
+	}, CLOSE_MS);
+}
+
 /**
  * Reopens once a new view is subscribed; closes the source CLOSE_MS after its last reader leaves (a route change
  * remounts its readers in that gap). Views a route left stay subscribed, so moving between routes never reconnects.
@@ -91,7 +103,7 @@ function sync(): void {
 	if (subscribers.size === 0) {
 		clearTimeout(reopen); reopen = undefined;
 		// A backoff an error scheduled in the grace is stale once closed: readers that rejoin connect at once.
-		closing ??= setTimeout(() => { closing = undefined; attempt = 0; clearTimeout(reopen); reopen = undefined; close(); }, CLOSE_MS);
+		closing ??= graceTimer();
 		return;
 	}
 	clearTimeout(closing); closing = undefined;
