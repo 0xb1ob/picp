@@ -55,7 +55,7 @@ const MainCiEntrySchema = Type.Object(
 	{ additionalProperties: false },
 );
 export type MainCiEntry = Static<typeof MainCiEntrySchema>;
-/** `state/main-ci-fix.json` row: the parent's fix PR, bound to the latch it was set on. Old binaries never read the file. */
+/** `state/main-ci-fix.json` row: the parent's fix PR, bound to its latch; old binaries never read it. */
 const MainCiFixSchema = Type.Object(
 	{
 		project: Type.String({ minLength: 1, maxLength: 200 }),
@@ -523,21 +523,20 @@ type MainRedOptions = {
 export async function mainRedHold(options: MainRedOptions): Promise<{ hold?: string; fact?: string; changed: () => boolean }> {
 	const store = new MainCiStore({ home: options.home });
 	const rowOf = (read: ReturnType<MainCiStore["read"]>) => (read.ok ? read.file.projects.find((entry) => entry.project === options.project) : undefined);
-	const fixes = () => {
-		const read = store.readFixes();
-		return read.ok ? read.fixes : [];
-	};
-	const key = (row: MainCiEntry | undefined) => (row ? JSON.stringify([row.red_since_sha, row.red_since_at, row.login ?? "", fixOf(row, fixes()) ?? ""]) : "");
+	const key = (row: MainCiEntry | undefined, fixes: ReturnType<MainCiStore["readFixes"]>) =>
+		row ? JSON.stringify([row.red_since_sha, row.red_since_at, row.login ?? "", fixes.ok ? (fixOf(row, fixes.fixes) ?? "") : "unreadable"]) : "";
+	// One snapshot of latch and selection, taken before any await, both admits and is compared by `changed()`.
 	const read = store.read();
-	const judged = key(rowOf(read));
+	const fixes = store.readFixes();
+	const judged = key(rowOf(read), fixes);
 	const changed = () => {
-		const now = key(rowOf(store.read()));
+		const now = key(rowOf(store.read()), store.readFixes());
 		return now !== "" && now !== judged;
 	};
-	return { ...(await decideMainRed(read, store, options)), changed };
+	return { ...(await decideMainRed(read, fixes, options)), changed };
 }
 
-async function decideMainRed(read: ReturnType<MainCiStore["read"]>, store: MainCiStore, options: MainRedOptions): Promise<{ hold?: string; fact?: string }> {
+async function decideMainRed(read: ReturnType<MainCiStore["read"]>, fixes: ReturnType<MainCiStore["readFixes"]>, options: MainRedOptions): Promise<{ hold?: string; fact?: string }> {
 	if (!read.ok) return { fact: `main-ci: ${read.error} — not blocking` };
 	const row = read.file.projects.find((entry) => entry.project === options.project);
 	if (!row) return {};
@@ -551,7 +550,6 @@ async function decideMainRed(read: ReturnType<MainCiStore["read"]>, store: MainC
 	if (current && !shaMatches(current.sha, row.red_since_sha) && classifyMainTip(current.sha, countedMainRuns(current.runs, scope.login)).status === "green") {
 		return { fact: `main-ci: red since ${sha} but origin/main ${current.sha.slice(0, 12)} is green; not blocking` };
 	}
-	const fixes = store.readFixes();
 	if (!fixes.ok) return { hold: `${red}; ${fixes.error} — no designated fix can merge` }; // fail closed: red is confirmed
 	const fixUrl = fixOf(row, fixes.fixes);
 	const designated = fixUrl ? parseChangeRequestUrl(fixUrl) : undefined;

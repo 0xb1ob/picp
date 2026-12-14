@@ -368,7 +368,7 @@ test("landing: designated main fix is the only PR the parent's cp_integrate merg
 	s.setGh({ integration: true, permission: "CLEAN", runs: [run(290, other.head, "completed", "success"), run(304, fix.head, "completed", "success"), ownMainRun(tip)], routes: [LOGIN_ROUTE, { match: `pr view ${borrowed}`, replies: [json(borrowedView)] }] });
 	// Announced here: the parent's watch has no green fact to continue on; startup resume sees the unselected latch.
 	for (const job of [other, fix]) s.post.confirmCi((await s.tick(job.jobId)).observations.map((fact) => fact.key));
-	const seen: { mergesBeforeDesignation?: number; mergesBeforeFix?: number; mainBeforeFix?: string } = {};
+	const seen: { mergesBeforeDesignation?: number; mergesBeforeFix?: number; mainBeforeFix?: string; afterRepeat?: string } = {};
 	const events = (await s.parent("Main is red: designate the fix and advance it.", [
 		integrateCall({ job_id: other.jobId }),
 		integrateCall(() => {
@@ -379,6 +379,7 @@ test("landing: designated main fix is the only PR the parent's cp_integrate merg
 		integrateCall({ job_id: fix.jobId, action: "designate_main_fix" }),
 		integrateCall(() => {
 			store.setRed("demo", tip, { login: "e2e" });
+			seen.afterRepeat = store.fixFor("demo");
 			return { job_id: fix.jobId, action: "designate_main_fix" };
 		}),
 		integrateCall({ job_id: other.jobId }),
@@ -410,7 +411,7 @@ test("landing: designated main fix is the only PR the parent's cp_integrate merg
 	assert.deepEqual(mergedCalls(s.ghCalls()), [`pr merge ${fix.prUrl} --squash --match-head-commit ${fix.head}`]);
 	assert.equal(git(s.remote, "show", "main:fix.txt"), "fix");
 	assert.notEqual(spawnSync("git", ["cat-file", "-e", "main:feature.txt"], { cwd: s.remote }).status, 0, "only the fix's content landed");
-	assert.equal(store.fixFor("demo"), fix.prUrl, "a repeat red keeps the selection");
+	assert.equal(seen.afterRepeat, fix.prUrl, "a repeat red keeps the selection before any re-designation");
 	const released = validate(RELEASED_MAIN_CI_FILE, JSON.parse(readFileSync(store.file, "utf8")));
 	assert.ok(released.ok, `a released binary still reads main-ci.json after a designation: ${JSON.stringify(released)}`);
 	assert.ok(existsSync(store.fixFile), "the designation lives only in main-ci-fix.json");
@@ -435,10 +436,15 @@ test("landing: designated main fix — held-PR continuation waits on the non-fix
 	s.post.mandates.issue({ projects: ["demo"], objective: "designated main fix continuation", expiry: "2099-01-01T00:00:00Z", spend_cap: { usd: 10, tokens: 1_000_000 }, job_cap: 10 });
 	const store = new MainCiStore({ home: s.home });
 	store.setRed("demo", tip, { failing: "gateway-receipts", login: "e2e" });
-	// Selected by the store setter the parent action calls (S1 drives the tool), while both PRs' CI is still pending.
-	store.designateFix("demo", "e2e", fix.prUrl);
+	const pending = (job: { head: string }, id: number) => run(id, job.head, "in_progress", null);
+	s.setGh({ integration: true, permission: "CLEAN", routes: [LOGIN_ROUTE], runs: [pending(other, 290), pending(fix, 304), ownMainRun(tip)] });
+	// The parent's registered action selects the fix while both PRs' CI is pending; it exits before any green tick.
+	const [designated] = (await s.parent("Main is red: designate the fix.", [integrateCall({ job_id: fix.jobId, action: "designate_main_fix" }), { kind: "text", text: "Designated." }])) as ToolEnd[];
+	assert.notEqual(designated?.isError, true, JSON.stringify(designated));
+	assert.equal(store.fixFor("demo"), fix.prUrl);
+	assert.deepEqual(mergedCalls(s.ghCalls()), [], "designation is not merge permission");
 	const green = (job: { head: string }, id: number) => run(id, job.head, "completed", "success");
-	s.setGh({ integration: true, permission: "CLEAN", routes: [LOGIN_ROUTE], runs: [green(other, 290), run(304, fix.head, "in_progress", null), ownMainRun(tip)] });
+	s.setGh({ runs: [green(other, 290), pending(fix, 304), ownMainRun(tip)] });
 	await s.tick(other.jobId);
 	await s.post.continuation.serialize(other.jobId, async () => {});
 	const waits = readRunEvents(s.home, other.jobId).filter((event) => event.type === "continuation" && (event.payload as { event?: string }).event === "ci_green");
@@ -478,6 +484,40 @@ test("landing: designated main fix — a red latch appearing during a merge atte
 	});
 });
 
+test("landing: designated main fix — a selection switched A→B→A during one attempt never admits B", { skip: SKIP, timeout: 600_000 }, async (t) => {
+	const s = await startStack(t, { github: true });
+	const a = await s.held("designated main fix snapshot: A", 290, { command: pushFile("a") });
+	const b = await s.held("designated main fix snapshot: B", 304, { command: pushFile("b") });
+	const tip = git(s.remote, "rev-parse", "main");
+	for (const job of [a, b]) writeWindowPass(s.home, job.jobId, job.head, "2026-01-01T00:00:00Z");
+	s.post.mandates.issue({ projects: ["demo"], objective: "designated main fix snapshot", expiry: "2099-01-01T00:00:00Z", spend_cap: { usd: 10, tokens: 1_000_000 }, job_cap: 10 });
+	const store = new MainCiStore({ home: s.home });
+	store.setRed("demo", tip, { failing: "gateway-receipts", login: "e2e" });
+	store.designateFix("demo", "e2e", a.prUrl);
+	const tipRead = join(s.home, "tip-read");
+	const headRead = join(s.home, "head-read");
+	const runs = [run(290, a.head, "completed", "success"), run(304, b.head, "completed", "success"), ownMainRun(tip)];
+	s.setGh({ integration: true, permission: "CLEAN", runs, routes: [LOGIN_ROUTE, { match: `actions/runs?head_sha=${tip}`, replies: [{ pass: true, untilFile: tipRead }] }, { match: `actions/runs?head_sha=${b.head}`, replies: [{ pass: true, untilFile: headRead }] }] });
+	let settled = false;
+	const advancing = s.integrate(b.jobId).finally(() => {
+		settled = true;
+	});
+	try {
+		await waitFor(() => s.ghCalls().some((call) => call.includes(`head_sha=${tip}`)), Boolean, { timeoutMs: 30_000, what: "main tip read reaches barrier" });
+		store.designateFix("demo", "e2e", b.prUrl);
+		writeFileSync(tipRead, "release");
+		// The fixed gate holds B before its CI read; the defect admits B and reaches that read.
+		await waitFor(() => settled || s.ghCalls().some((call) => call.includes(`head_sha=${b.head}`)), Boolean, { timeoutMs: 30_000, what: "B's CI read or its hold" });
+		store.designateFix("demo", "e2e", a.prUrl);
+	} finally {
+		writeFileSync(tipRead, "release");
+		writeFileSync(headRead, "release");
+	}
+	const stopped = await advancing;
+	assert.equal(stopped.record.next, "wait", stopped.text);
+	assert.match(stopped.text, /only the designated fix #290 may merge/);
+	assert.deepEqual(mergedCalls(s.ghCalls()), []);
+});
 
 test("landing: repository and fallback merges bind the approved head at the forge", { skip: SKIP, timeout: 600_000 }, async (t) => {
 	for (const fallback of [false, true]) await t.test(fallback ? "fallback" : "repository", async (t) => {
