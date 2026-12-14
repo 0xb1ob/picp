@@ -1,0 +1,1 @@
+- Dashboard: the page's shared stream now skips the server's opening frame by position (the first `refresh` after an open), not by arriving within 1 s of it, so a busy page no longer re-reads every screen for it; the `P2a-stream-opens` test waits for the reads it counts instead of a fixed sleep.
