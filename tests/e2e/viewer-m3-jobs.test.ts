@@ -550,4 +550,5 @@ test("M3-jobs-css: phone bottom sheet from y96 and full-screen job; desktop 861 
 	assert.deepEqual([rule(css, ".sessions .md .md-code"), /background:var\(--background\)/.test(rule(css, ".md .md-code"))], ["", true],
 		"ask and pending code blocks keep the page fill: no unscoped surface rule");
 	assert.match(rule(css, ".sessions .session-other .md .md-code"), /background:var\(--surface\)/, "a reply's code block stays a visible box");
+	assert.equal(rule(css, ".sessions .session-own .md .md-code"), "color:var(--text)", "own-bubble code keeps dark ink, not the bubble's white");
 });
