@@ -3993,7 +3993,11 @@ completed `pull_request` run with conclusion `success`, the same non-empty
 workflow path and the exact head sha, with at least one `success` job and every
 job `success` or `skipped`. A push run, another workflow, an older head, a
 cancelled run, a run with no executed job, or GitHub's `CLEAN` never replaces
-it. Only the superseded draft skip, with its Actions-app check rows, is dropped.
+it. A replaced draft skip that listed a job no executed same-path PR run on the
+head ran with `success` stays unresolved (`mixed`): generic CI, merge asks and
+the watch never treat it as green. The required-check gate drops a superseded
+draft skip and its Actions-app check rows even when unresolved, then judges each
+required context it listed (below).
 A *mixed* run (it executed, but skipped a job beside successful ones) is
 ambiguous without declared required checks, so generic green waits on it. When
 branch rules name required contexts, the required-check gate decides instead: it

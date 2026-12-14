@@ -85,21 +85,22 @@ test("landing: skip-only PR CI waits until an executed same-workflow PR run repl
 			["skip-beside-success", [skip, pr(932, "completed", "success")], { 931: [job(1, "skipped")], 932: [lint, job(3, "skipped")] }],
 			// A cancelled empty same-path run is no replacement, even beside a green push run's namesake job.
 			...(required ? [["cancelled-replacement", [skip, pr(932, "completed", "cancelled"), pr(933, "completed", "success", { event: "push" })], { 931: [job(1, "skipped")], 932: [], 933: [job(4, "success")] }] as Scenario] : []),
-			// The PR replacement ran only lint and a push run passed the namesake test: the skipped PR test stays vetoed.
-			...(required ? [["push-namesake", [skip, pr(932, "completed", "success"), pr(933, "completed", "success", { event: "push" })], { 931: [job(1, "skipped")], 932: [lint], 933: [job(4, "success")] }] as Scenario] : []),
+			// The PR replacement ran only lint and a push run passed the namesake test: the skipped PR test stays unresolved,
+			// with or without declared required checks.
+			["push-namesake", [skip, pr(932, "completed", "success"), pr(933, "completed", "success", { event: "push" })], { 931: [job(1, "skipped")], 932: [lint], 933: [job(4, "success")] }],
 			// A later run that executed but skipped the test is kept: an older green test beside it is not enough.
 			["older-green-mixed", [pr(931, "completed", "success"), pr(932, "completed", "success")], { 931: [job(1, "success")], 932: [lint, job(3, "skipped")] }],
 			// W7: the ready run passed the test and skipped a PR-excluded deploy; only the required gate may call that green.
-			// The push namesake stays beside it: the real PR test success is what clears the skipped PR test.
-			["deploy-skipped", [skip, pr(932, "completed", "success"), pr(933, "completed", "success", { event: "push" })], { 931: [job(1, "skipped")], 932: [job(2, "success"), { ...job(3, "skipped"), name: "deploy" }], 933: [job(4, "success")] }],
-			...(required ? [] : [["replaced", [skip, pr(932, "completed", "success")], { 931: [job(1, "skipped")], 932: [job(2, "success")] }] as Scenario]),
+			// The push namesake and a lint-only PR run stay beside it: the real PR test success resolves the skipped PR test.
+			["deploy-skipped", [skip, pr(932, "completed", "success"), pr(933, "completed", "success", { event: "push" }), pr(934, "completed", "success")], { 931: [job(1, "skipped")], 932: [job(2, "success"), { ...job(3, "skipped"), name: "deploy" }], 933: [job(4, "success")], 934: [{ ...job(5, "success"), name: "lint" }] }],
+			...(required ? [] : [["replaced", [skip, pr(932, "completed", "success"), pr(933, "completed", "success", { event: "push" }), pr(934, "completed", "success")], { 931: [job(1, "skipped")], 932: [lint], 933: [job(4, "success")], 934: [job(5, "success")] }] as Scenario]),
 		];
 		const reasons: Record<string, RegExp | undefined> = {
 			"replacement-running": undefined,
 			"older-green-mixed": required ? /required check test not passed/ : /skipped a job; a skip is not evidence/,
-			"skip-beside-success": required ? /required check test not executed by a pull_request run/ : /skipped a job; a skip is not evidence/,
+			"skip-beside-success": required ? /required check test not executed by a pull_request run/ : /skipped every job; a skip is not evidence/,
 			"deploy-skipped": /skipped a job; a skip is not evidence/,
-			"push-namesake": /required check test not executed by a pull_request run of \.github\/workflows\/ci\.yml; a skip is not evidence/,
+			"push-namesake": required ? /required check test not executed by a pull_request run of \.github\/workflows\/ci\.yml; a skip is not evidence/ : /skipped every job; a skip is not evidence/,
 		};
 		for (const [scenario, runs, jobs] of scenarios) {
 			const checks = Object.values(jobs).flat().filter((row) => row.name === "test").map((row) => ({ ...row, head_sha: live.head, app: { id: 15368 } }));

@@ -138,7 +138,7 @@ export interface CiRun {
 	/** Present on Actions REST rows (`ActionsRun`); the skip veto (`prSkips`) reads them. */
 	event?: string;
 	workflowPath?: string;
-	jobs?: readonly { conclusion: string | null }[];
+	jobs?: readonly { name: string; conclusion: string | null }[];
 }
 
 /** What the current head of a branch is, and how we know (or why we do not). */
@@ -317,16 +317,16 @@ function skipKind(run: CiRun): "draft" | "mixed" | undefined {
 }
 
 /**
- * Skipping PR runs on `head`: never evidence. A `draft` skip is `superseded` only by a successful same-path PR run on
- * the exact head that executed (a job succeeded, none failed); whether its other skips are optional is the gate's call.
+ * Skipping PR runs on `head`: never evidence. A `draft` skip is `superseded` by an executed same-path PR run on the head
+ * (a job succeeded, none failed); while a job it listed has not run green in such a run, it is also `mixed` (unresolved).
  */
 export function prSkips<T extends CiRun>(runs: readonly T[], head: string): { superseded: T[]; outstanding: T[]; mixed: T[] } {
 	const onHead = runs.filter((run) => shaMatches(run.headSha, head) && run.event === "pull_request"), drafts = onHead.filter((run) => skipKind(run) === "draft");
 	const executed = (run: CiRun) => run.headSha.toLowerCase() === head.toLowerCase() && run.status === "completed" && run.conclusion === "success" && !!run.jobs?.some((job) => job.conclusion === "success") && run.jobs.every((job) => job.conclusion === "success" || job.conclusion === "skipped");
 	const superseded = drafts.filter((skip) => !!skip.workflowPath && onHead.some((run) => run.workflowPath === skip.workflowPath && executed(run)));
-	return { superseded, outstanding: drafts.filter((skip) => !superseded.includes(skip)), mixed: onHead.filter((run) => skipKind(run) === "mixed") };
+	const unresolved = superseded.filter((skip) => skip.jobs?.some((job) => !onHead.some((run) => run.workflowPath === skip.workflowPath && executed(run) && run.jobs!.some((ran) => ran.name === job.name && ran.conclusion === "success"))));
+	return { superseded, outstanding: drafts.filter((skip) => !superseded.includes(skip)), mixed: [...unresolved, ...onHead.filter((run) => skipKind(run) === "mixed")] };
 }
-
 /** The operator-facing wait line for an outstanding skipping PR run. */
 export function skipVetoReason(run: CiRun, head: string): string {
 	const name = run.workflowPath ?? run.workflowName, what = run.jobs?.some((job) => job.conclusion?.toLowerCase() !== "skipped") ? "a job" : "every job";
