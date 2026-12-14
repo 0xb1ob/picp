@@ -77,7 +77,8 @@ test("landing: skip-only PR CI waits until an executed same-workflow PR run repl
 			["push-replacement", [skip, pr(932, "completed", "success", { event: "push" })], { 931: [job(1, "skipped")], 932: [job(2, "success")] }],
 			["other-workflow", [skip, pr(932, "completed", "success", { path: ".github/workflows/lint.yml" })], { 931: [job(1, "skipped")], 932: [job(2, "success")] }],
 			["replacement-running", [skip, pr(932, "in_progress", null)], { 931: [job(1, "skipped")], 932: [] }],
-			...(required ? [["skipped-required-in-executed-run", [skip, pr(932, "completed", "success")], { 931: [job(1, "skipped")], 932: [{ ...job(2, "success"), name: "lint" }, job(3, "skipped")] }] as [string, RunRow[], Record<string, Array<Record<string, unknown>>>]] : []),
+			// Addendum (a): a skipped job never passes, even beside a successful one, so this run replaces nothing.
+			["skip-beside-success", [skip, pr(932, "completed", "success")], { 931: [job(1, "skipped")], 932: [{ ...job(2, "success"), name: "lint" }, job(3, "skipped")] }],
 			["replaced", [skip, pr(932, "completed", "success")], { 931: [job(1, "skipped")], 932: [job(2, "success")] }],
 		];
 		for (const [scenario, runs, jobs] of scenarios) {
@@ -97,7 +98,7 @@ test("landing: skip-only PR CI waits until an executed same-workflow PR run repl
 			assert.equal(result.record.next, "wait", `${scenario}: ${result.text}`);
 			assert.deepEqual(result.calls.filter((call) => /^pr (ready|merge) |^run rerun/.test(call)), [], scenario);
 			assert.ok(!result.record.facts.some((fact) => /^ci: (green|failed)/.test(fact)), `${scenario}: ${result.text}`);
-			if (!["replacement-running", "skipped-required-in-executed-run"].includes(scenario)) assert.match(result.text, /skipped every job; a skip is not evidence/, scenario);
+			if (scenario !== "replacement-running") assert.match(result.text, /skipped every job; a skip is not evidence/, scenario);
 			assert.equal(s.post.fleet.get(live.jobId)?.phase, "held", `${scenario}: no repair promotion`);
 			assert.equal(new CheckpointStore(s.home, { kind: "merge" }).get(live.jobId, { scope: live.head.slice(0, 12) }), undefined, `${scenario}: no merge checkpoint`);
 		}

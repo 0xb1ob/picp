@@ -3982,19 +3982,20 @@ runs for an open draft (REST `draft`) and wakes nothing for it, and the held CI
 repair declines a draft before it probes and again on its confirming read.
 
 **A skip is not evidence (option B).** A completed `pull_request` run on the
-exact head that executed nothing (conclusion `skipped`, or a green conclusion
-with no jobs or only skipped jobs) is neither green nor red, and is not the
-zero-runs case below: it keeps the run list non-empty, so neither the
-no-CI-configured path nor the checkpoint fallback is reached. `evaluateMergeAskCi`
-and the required-check gate both return a wait for it (`in_progress`; no merge,
-merge ask, checkpoint or repair) until a completed, executed `pull_request` run
-of the same workflow file on the same sha supersedes it; a push run, another
-workflow, an older head or GitHub's `CLEAN` never does. The superseded skip-only
-run, with its Actions-app check rows, is then dropped and the replacement is
-judged on its own jobs: a real failure there is normal red and repair, an
-unfinished one waits, and a skipped required job inside it is still not a pass.
-Every required context needs an actual `success`; a skipped check never counts
-as passing, even alongside other successful jobs.
+exact head that skipped anything (conclusion `skipped`, or a green conclusion
+with no jobs or with any skipped job, even beside successful ones) is neither
+green nor red, and is not the zero-runs case below: it keeps the run list
+non-empty, so neither the no-CI-configured path nor the checkpoint fallback is
+reached. `evaluateMergeAskCi` and the required-check gate both return a wait for
+it (`in_progress`; no merge, merge ask, checkpoint or repair) until a completed
+`pull_request` run of the same workflow file on the same sha that skipped
+nothing supersedes it; a push run, another workflow, an older head or GitHub's
+`CLEAN` never does. The superseded run, with its Actions-app check rows, is then
+dropped and the replacement is judged on its own jobs: a real failure there is
+normal red and repair, and an unfinished one waits. Every required context needs
+an actual `success`; a skipped check never counts as passing, even alongside
+other successful jobs (addendum (a) on es-d04712, replacing the plan's "one
+successful job may replace a skip").
 
 **Pre-merge checklist (MAIN-RED PREVENTION, operator procedure).** Merge
 evidence is every required full-tier CI check succeeding on the exact head sha;

@@ -308,16 +308,16 @@ export interface MergeAskSubject {
 /** Conclusions that mean "this run says the head is fine to merge". */
 export const GREEN_CONCLUSIONS: ReadonlySet<string> = new Set(["success", "neutral", "skipped"]);
 
-/** A completed `pull_request` run that executed nothing: skipped, or green with no or only skipped jobs. */
+/** Addendum (a): a completed green-looking `pull_request` run that is skipped, has no jobs, or skipped any job. */
 function skipOnly(run: CiRun): boolean {
 	const conclusion = (run.conclusion ?? "").toLowerCase();
 	if (run.event !== "pull_request" || run.status !== "completed") return false;
-	return conclusion === "skipped" || (GREEN_CONCLUSIONS.has(conclusion) && !!run.jobs?.every((job) => job.conclusion?.toLowerCase() === "skipped"));
+	return conclusion === "skipped" || (GREEN_CONCLUSIONS.has(conclusion) && !!run.jobs && (!run.jobs.length || run.jobs.some((job) => job.conclusion?.toLowerCase() === "skipped")));
 }
 
 /**
- * Skip-only PR runs on `head` (e.g. a draft-guarded workflow): never evidence. `superseded` ones have a completed,
- * executed `pull_request` run of the same workflow on the same head; `outstanding` ones still veto green.
+ * Skipping PR runs on `head` (e.g. a draft-guarded workflow): never evidence, even beside successful jobs. `superseded`
+ * ones have a completed same-workflow `pull_request` run on the head that skipped nothing; `outstanding` ones veto green.
  */
 export function prSkips<T extends CiRun>(runs: readonly T[], head: string): { superseded: T[]; outstanding: T[] } {
 	const onHead = runs.filter((run) => shaMatches(run.headSha, head) && run.event === "pull_request");
@@ -328,10 +328,10 @@ export function prSkips<T extends CiRun>(runs: readonly T[], head: string): { su
 	return { superseded, outstanding: skips.filter((skip) => !superseded.includes(skip)) };
 }
 
-/** The operator-facing wait line for an outstanding skip-only PR run. */
+/** The operator-facing wait line for an outstanding skipping PR run. */
 export function skipVetoReason(run: CiRun, head: string): string {
-	const name = run.workflowPath ?? run.workflowName;
-	return `PR CI on ${short(head)}${name ? ` (${name})` : ""} skipped every job; a skip is not evidence — waiting for a run that executes`;
+	const name = run.workflowPath ?? run.workflowName, what = run.jobs?.some((job) => job.conclusion?.toLowerCase() !== "skipped") ? "a job" : "every job";
+	return `PR CI on ${short(head)}${name ? ` (${name})` : ""} skipped ${what}; a skip is not evidence — waiting for a run that skips nothing`;
 }
 
 /** A sha comparison that tolerates the short shas humans and gh both print. */
