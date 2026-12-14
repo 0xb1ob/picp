@@ -7,9 +7,8 @@
  * tool runs only server-side or read-only git (`gh pr update-branch --rebase`, `git ls-remote`,
  * `git merge-base --is-ancestor`, `gh api …/actions/runs`) and never pushes from a worktree. A conflict or
  * red CI is handed back to the job's own implementer with `cp_send` (one promote, then a human).
- * Recording the merge moves the `pr` receipt to `merged`, after which `decideReopen`
- * (`src/supersede.ts`) refuses any further `cp_send`, so `record` runs after the last promote
- * and before teardown.
+ * Recording the merge moves the `pr` receipt to `merged`, after which `decideReopen` (`src/supersede.ts`) refuses
+ * any further `cp_send`, so `record` runs after the last promote and before teardown.
  *
  * Authorization and holds: a repository refusal is never forced; it becomes an Awaiting-you
  * reminder. Unreadable permission falls back to a human CheckpointStore approval bound to one PR
@@ -25,17 +24,14 @@
  * CI: one Actions runs/jobs read of the pushed head feeds readCiForHead (src/merge-ask.ts); unfinished CI returns
  * next: wait. This tool never waits inside `gh run watch`.
  *
- * Rescue refs: sync keeps every head it discards at `refs/cp-salvage/<job-id>/<utc>` before
- * resetting and refuses the reset if the ref cannot be written. `#pruneSalvageRefs` deletes one
- * only once its commit is provably reachable from the base tip origin names; every unreadable
- * answer keeps it. See docs/contracts.md, Integration.
+ * Rescue refs: sync keeps every head it discards at `refs/cp-salvage/<job-id>/<utc>` before resetting and refuses
+ * the reset if the ref cannot be written. `#pruneSalvageRefs` deletes one only once its commit is provably reachable
+ * from the base tip origin names; every unreadable answer keeps it. See docs/contracts.md, Integration.
  *
- * Shape: `advance` performs at most one mutating step per call and recomputes which step is due
- * from git, `gh` and the review store, never from the stored step. Open PRs also re-read the
- * fleet phase: waiting/launching or an in-flight repair promotion returns next: "resolve"
- * until the implementer reports (picp-03o). Before merge (both
- * `repo_derived` and `human_checkpoint`) a passing `cp_review` on this head or a recorded
- * patch-equivalent is required; otherwise `next: "review"` and nothing mutates.
+ * Shape: `advance` performs at most one mutating step per call and recomputes which step is due from git, `gh` and
+ * the review store, never from the stored step. Open PRs also re-read the fleet phase: waiting/launching or an
+ * in-flight repair promotion returns next: "resolve" until the implementer reports (picp-03o). Before either merge
+ * authority a passing `cp_review` on this head or a patch-equivalent is required; else `next: "review"`, no mutation.
  */
 
 import { execFile } from "node:child_process";
@@ -82,7 +78,7 @@ import { type ActionsRun, readOlderBranchRuns, retryTransientRead, statusRunner 
 import { requiredCheckGate } from "./required-checks.ts";
 import { ciRunRef, formatRunRef } from "./ci-run-ref.ts";
 import { readDrain } from "./drain.ts";
-import { type MainCiScope, mainRedHold, readMainTipRuns } from "./main-ci.ts";
+import { MAIN_RED_MOVED, type MainCiScope, mainRedHold, readMainTipRuns } from "./main-ci.ts";
 import {
 	type BranchRule,
 	evaluateMergePermission,
@@ -457,9 +453,10 @@ export class Integrator {
 		const mainCiScope = async (): Promise<MainCiScope> => (await this.#options.mainCiScope?.(record.project)) ?? { enforce: false, reason: "no main-CI scope wired" };
 		let observed: Promise<ActionsRun[]> | undefined;
 		const readRuns = () => (observed ??= retryTransientRead((timeoutMs) => ghCiRuns({ cwd, timeoutMs, exec: statusRunner((dir, bin, args, opts) => this.#run(dir, bin, args, opts)) })(head)));
-		const mainRed = await mainRedHold({ home: this.#options.home, project: record.project, branch, head, ancestry: () => this.#ancestry(cwd, branch, "main"), runs: readRuns, scope: mainCiScope, tip: () => readMainTipRuns(cwd, statusRunner((dir, bin, args, opts) => this.#run(dir, bin, args, opts))) });
-		if (mainRed.fact) facts.push(mainRed.fact); // k52: a red origin/main pauses every merge path below, fix-forward excepted
+		const mainRed = await mainRedHold({ home: this.#options.home, project: record.project, branch, head, prUrl: view.value.url, ancestry: () => this.#ancestry(cwd, branch, "main"), runs: readRuns, scope: mainCiScope, tip: () => readMainTipRuns(cwd, statusRunner((dir, bin, args, opts) => this.#run(dir, bin, args, opts))) });
+		if (mainRed.fact) facts.push(mainRed.fact); // k52: a red origin/main pauses every merge path below, the designated fix-forward excepted
 		if (mainRed.hold) return this.#write({ jobId, branch, step: "merge", next: "wait", facts: [...facts, mainRed.hold], prUrl, headSha: head, reason: `${jobId}: ${mainRed.hold}` });
+		const mainRedMoved = () => (mainRed.changed() ? this.#write({ jobId, branch, step: "merge", next: "wait", facts: [...facts, MAIN_RED_MOVED], prUrl, headSha: head, reason: `${jobId}: ${MAIN_RED_MOVED}` }) : undefined);
 
 		// CI, for the head that would merge: every Actions run and attempt job on exactly that sha.
 		let runsParsed: ActionsRun[];
@@ -533,6 +530,7 @@ export class Integrator {
 						],
 						reasonPrefix: `${jobId}: no CI runs are observable for ${branch}, so cp_integrate cannot verify green on its own`,
 						request,
+						mainRedMoved,
 						cwd,
 						draft: view.value.isDraft === true,
 					});
@@ -730,6 +728,7 @@ export class Integrator {
 				],
 				reasonPrefix: `${jobId}: ${verdict.reason}`,
 				request,
+				mainRedMoved,
 				cwd,
 			});
 		}
@@ -757,7 +756,7 @@ export class Integrator {
 		if (window) return window;
 		const heldBeforeMerge = this.#readHold(jobId);
 		if (heldBeforeMerge) return this.#heldResult(jobId, branch, heldBeforeMerge, { facts, prUrl, headSha: head });
-		const blockedBeforeMerge = this.#deliveryBlocked({ jobId, branch, facts, prUrl, head });
+		const blockedBeforeMerge = this.#deliveryBlocked({ jobId, branch, facts, prUrl, head }) ?? mainRedMoved();
 		if (blockedBeforeMerge) return blockedBeforeMerge;
 		const merged = await this.#run(cwd, "gh", [
 			"pr",
@@ -883,6 +882,7 @@ export class Integrator {
 		request: IntegrateRequest;
 		cwd: string;
 		draft?: boolean;
+		mainRedMoved: () => IntegrateResult | undefined;
 	}): Promise<IntegrateResult> {
 		const { jobId, branch, facts, prUrl, head, request, cwd } = input;
 		const held = await reviewThenHandoff(() => this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd }), this.#options.handoff, { jobId, branch, facts, prUrl, head, project: input.project, at: "fallback", write: (w) => this.#write(w) });
@@ -946,7 +946,7 @@ export class Integrator {
 		if (window) return window;
 		const heldBeforeMerge = this.#readHold(jobId);
 		if (heldBeforeMerge) return this.#heldResult(jobId, branch, heldBeforeMerge, { facts, prUrl, headSha: head });
-		const blockedBeforeMerge = this.#deliveryBlocked({ jobId, branch, facts, prUrl, head });
+		const blockedBeforeMerge = this.#deliveryBlocked({ jobId, branch, facts, prUrl, head }) ?? input.mainRedMoved();
 		if (blockedBeforeMerge) return blockedBeforeMerge;
 		const merged = await this.#run(cwd, "gh", [
 			"pr",

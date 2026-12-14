@@ -12,7 +12,7 @@ import { isoTimestamp, LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts
 import { IntegrationHolds } from "../../src/integration-hold.ts";
 import { MainCiStore } from "../../src/main-ci.ts";
 import { readMergeReceipt } from "../../src/merges.ts";
-import { routeNamed, CP_BRIDGE_EXTENSION, startPiChild, advanceBase, git, REPO_ROOT, type ScriptStep, waitFor } from "../harness/index.ts";
+import { routeNamed, CP_BRIDGE_EXTENSION, startPiChild, advanceBase, git, readRunEvents, REPO_ROOT, type ScriptStep, waitFor } from "../harness/index.ts";
 import { writeWindowPass } from "../harness/review-window.ts";
 import { SKIP, type Reply, type Route, type RunRow, run, json, runsBody, setupJob, startStack, mergedCalls, deployJobs } from "./landing-helpers.ts";
 
@@ -335,11 +335,140 @@ test("landing: main red gates only the mandated login and permits a green fix-fo
 	git(live.worktree, "push", "origin", live.jobId);
 	const fixedHead = git(live.worktree, "rev-parse", "HEAD");
 	s.setGh({ runs: [run(126, fixedHead, "completed", "success")] });
+	assert.equal((await s.integrate(live.jobId)).record.next, "wait", "a current green head is no fix until the parent designates it");
+	store.designateFix("demo", "e2e", live.prUrl);
 	const fixed = await s.integrate(live.jobId);
 	assert.equal(fixed.record.next, "review", fixed.text);
 	assert.match(fixed.text, /fix-forward/);
 	store.clear("demo");
 	assert.equal((await s.integrate(live.jobId)).record.next, "review");
+});
+
+type ToolEnd = { isError?: boolean; result?: { details?: { next?: string } } };
+const integrateCall = (args: unknown): ScriptStep => ({ kind: "tool_calls", calls: [{ name: "cp_integrate", args }] });
+const pushFile = (name: string) => (branch: string) => `printf '${name}\\n' > ${name}.txt && git add -A && git commit -q -m ${name} && git push -q -u origin ${branch}`;
+const ownMainRun = (sha: string) => run(1, sha, "completed", "failure", { event: "push", triggering_actor: { login: "e2e" } });
+const LOGIN_ROUTE: Route = { match: "api user --jq .login", replies: [{ stdout: "e2e" }] };
+
+test("landing: designated main fix is the only PR the parent's cp_integrate merges while main is red", { skip: SKIP, timeout: 600_000 }, async (t) => {
+	const s = await startStack(t, { github: true });
+	const other = await s.held("designated main fix: unrelated feature", 290, { command: pushFile("feature") });
+	const fix = await s.held("designated main fix: the fix", 304, { command: pushFile("fix") });
+	const tip = git(s.remote, "rev-parse", "main");
+	for (const job of [other, fix]) writeWindowPass(s.home, job.jobId, job.head, "2026-01-01T00:00:00Z");
+	s.post.mandates.issue({ projects: ["demo"], objective: "designated main fix", expiry: "2099-01-01T00:00:00Z", spend_cap: { usd: 10, tokens: 1_000_000 }, job_cap: 10 });
+	const store = new MainCiStore({ home: s.home });
+	store.setRed("demo", tip, { failing: "gateway-receipts", login: "e2e" });
+	const borrowed = "https://github.com/example/other/pull/304";
+	const borrowedView = { number: 304, url: borrowed, state: "OPEN", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefName: other.jobId, headRefOid: other.head, baseRefName: "main", isDraft: false };
+	s.setGh({ integration: true, permission: "CLEAN", runs: [run(290, other.head, "completed", "success"), run(304, fix.head, "completed", "success"), ownMainRun(tip)], routes: [LOGIN_ROUTE, { match: `pr view ${borrowed}`, replies: [json(borrowedView)] }] });
+	// Announced here: the parent's watch has no green fact to continue on; startup resume sees the unselected latch.
+	for (const job of [other, fix]) s.post.confirmCi((await s.tick(job.jobId)).observations.map((fact) => fact.key));
+	const seen: { mergesBeforeDesignation?: number; mergesBeforeFix?: number; mainBeforeFix?: string } = {};
+	const events = (await s.parent("Main is red: designate the fix and advance it.", [
+		integrateCall({ job_id: other.jobId }),
+		integrateCall(() => {
+			seen.mergesBeforeDesignation = mergedCalls(s.ghCalls()).length;
+			return { job_id: fix.jobId, action: "designate_main_fix", pr: fix.prUrl };
+		}),
+		integrateCall({ job_id: other.jobId, action: "designate_main_fix" }),
+		integrateCall({ job_id: fix.jobId, action: "designate_main_fix" }),
+		integrateCall(() => {
+			store.setRed("demo", tip, { login: "e2e" });
+			return { job_id: fix.jobId, action: "designate_main_fix" };
+		}),
+		integrateCall({ job_id: other.jobId }),
+		integrateCall({ job_id: other.jobId, pr: borrowed }),
+		integrateCall(() => {
+			seen.mergesBeforeFix = mergedCalls(s.ghCalls()).length;
+			seen.mainBeforeFix = git(s.remote, "rev-parse", "main");
+			return { job_id: fix.jobId };
+		}),
+		{ kind: "text", text: "The designated fix landed." },
+	])) as ToolEnd[];
+	const text = (event: ToolEnd | undefined) => JSON.stringify(event);
+	const [unselected, overridden, chosenOther, chosenFix, repeated, notChosen, borrowing, landed] = events;
+	assert.equal(seen.mergesBeforeDesignation, 0, "startup resume and an advance never merge a reviewed, current, green non-fix");
+	for (const held of [unselected, notChosen, borrowing]) {
+		assert.equal(held?.result?.details?.next, "wait", text(held));
+		assert.match(text(held), /main is red since/);
+	}
+	assert.match(text(unselected), /no fix is designated/);
+	assert.match(text(notChosen), /only the designated fix #304/);
+	assert.match(text(borrowing), /only the designated fix #304/, "another repository's PR cannot borrow the selection");
+	assert.equal(overridden?.isError, true, text(overridden));
+	assert.match(text(overridden), /pr override/);
+	for (const chosen of [chosenOther, chosenFix, repeated]) assert.notEqual(chosen?.isError, true, text(chosen));
+	for (const part of ["demo", tip.slice(0, 12), fix.prUrl, "cp_integrate advance"]) assert.ok(text(chosenFix).includes(part), `${part}: ${text(chosenFix)}`);
+	assert.equal(seen.mergesBeforeFix, 0, "designation is not merge permission");
+	assert.equal(seen.mainBeforeFix, tip);
+	assert.equal(landed?.result?.details?.next, "advance", text(landed));
+	assert.deepEqual(mergedCalls(s.ghCalls()), [`pr merge ${fix.prUrl} --squash --match-head-commit ${fix.head}`]);
+	assert.equal(git(s.remote, "show", "main:fix.txt"), "fix");
+	assert.notEqual(spawnSync("git", ["cat-file", "-e", "main:feature.txt"], { cwd: s.remote }).status, 0, "only the fix's content landed");
+	assert.equal(store.entry("demo")?.fix_pr_url, fix.prUrl, "a repeat red keeps the selection");
+	store.clear("demo");
+	store.setRed("demo", git(s.remote, "rev-parse", "main"), { login: "e2e" });
+	assert.equal(store.entry("demo")?.fix_pr_url, undefined, "a new red incident starts unselected");
+	store.setRed("elsewhere", tip, { login: "e2e" });
+	store.designateFix("elsewhere", "e2e", other.prUrl);
+	const leaked = await s.integrate(other.jobId);
+	assert.equal(leaked.record.next, "wait", leaked.text);
+	assert.match(leaked.text, /no fix is designated/, "another project's selection never applies here");
+	assert.equal(mergedCalls(s.ghCalls()).length, 1);
+});
+
+test("landing: designated main fix — held-PR continuation waits on the non-fix and lands only the designated fix", { skip: SKIP, timeout: 600_000 }, async (t) => {
+	const s = await startStack(t, { continuation: true, github: true });
+	const other = await s.held("designated main fix continuation: feature", 290, { command: pushFile("feature") });
+	const fix = await s.held("designated main fix continuation: the fix", 304, { command: pushFile("fix") });
+	for (const job of [other, fix]) await s.post.continuation.serialize(job.jobId, async () => {});
+	const tip = git(s.remote, "rev-parse", "main");
+	for (const job of [other, fix]) writeWindowPass(s.home, job.jobId, job.head, "2026-01-01T00:00:00Z");
+	s.post.mandates.issue({ projects: ["demo"], objective: "designated main fix continuation", expiry: "2099-01-01T00:00:00Z", spend_cap: { usd: 10, tokens: 1_000_000 }, job_cap: 10 });
+	const store = new MainCiStore({ home: s.home });
+	store.setRed("demo", tip, { failing: "gateway-receipts", login: "e2e" });
+	// Selected by the store setter the parent action calls (S1 drives the tool), while both PRs' CI is still pending.
+	store.designateFix("demo", "e2e", fix.prUrl);
+	const green = (job: { head: string }, id: number) => run(id, job.head, "completed", "success");
+	s.setGh({ integration: true, permission: "CLEAN", routes: [LOGIN_ROUTE], runs: [green(other, 290), run(304, fix.head, "in_progress", null), ownMainRun(tip)] });
+	await s.tick(other.jobId);
+	await s.post.continuation.serialize(other.jobId, async () => {});
+	const waits = readRunEvents(s.home, other.jobId).filter((event) => event.type === "continuation" && (event.payload as { event?: string }).event === "ci_green");
+	assert.equal((waits.at(-1)?.payload as { action?: string } | undefined)?.action, "wait", JSON.stringify(waits));
+	assert.match(s.post.integrator.get(other.jobId)?.reason ?? "", /main is red since .*only the designated fix #304/);
+	assert.deepEqual(mergedCalls(s.ghCalls()), [], "the continuation never merges a non-fix on a red main");
+	s.setGh({ runs: [green(other, 290), green(fix, 304), ownMainRun(tip)] });
+	await s.tick(fix.jobId);
+	await s.post.continuation.serialize(fix.jobId, async () => {});
+	assert.deepEqual(mergedCalls(s.ghCalls()), [`pr merge ${fix.prUrl} --squash --match-head-commit ${fix.head}`]);
+	assert.equal(readMergeReceipt(s.home, fix.jobId)?.head_sha, fix.head);
+	assert.equal(readMergeReceipt(s.home, other.jobId), undefined);
+});
+
+test("landing: designated main fix — a red latch appearing during a merge attempt stops both merge authority paths", { skip: SKIP, timeout: 600_000 }, async (t) => {
+	for (const fallback of [false, true]) await t.test(fallback ? "fallback" : "repository", async (t) => {
+		const s = await startStack(t);
+		const live = await s.held("designated main fix: red during CI", 133);
+		writeWindowPass(s.home, live.jobId, live.head, "2026-01-01T00:00:00Z");
+		if (fallback) {
+			const checkpoints = new CheckpointStore(s.home, { kind: "merge" });
+			const scope = live.head.slice(0, 12);
+			checkpoints.request({ jobId: live.jobId, scope, question: "Merge this head?" });
+			checkpoints.decide(live.jobId, true, { by: "operator command", scope });
+		}
+		const barrier = join(s.home, "red-during-ci");
+		s.setGh({ integration: true, permission: fallback ? null : "CLEAN", runs: [run(133, live.head, "completed", "success")], routes: [{ match: "actions/runs?head_sha=", replies: [{ ...runsBody([run(133, live.head, "completed", "success")]), untilFile: barrier }] }] });
+		const advancing = s.integrate(live.jobId);
+		try {
+			await waitFor(() => s.ghCalls().some((call) => call.includes("actions/runs?head_sha=")), Boolean, { timeoutMs: 30_000, what: "green CI reaches external barrier" });
+			new MainCiStore({ home: s.home }).setRed("demo", git(s.remote, "rev-parse", "main"), { login: "e2e" });
+		} finally { writeFileSync(barrier, "release"); }
+		const stopped = await advancing;
+		assert.equal(stopped.record.next, "wait", stopped.text);
+		assert.match(stopped.text, /main CI latch changed during this step/);
+		assert.deepEqual(mergedCalls(s.ghCalls()), []);
+	});
 });
 
 

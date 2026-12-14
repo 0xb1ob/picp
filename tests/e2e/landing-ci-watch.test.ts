@@ -11,6 +11,7 @@ import { CheckpointStore } from "../../src/checkpoint.ts";
 import { CI_EVIDENCE_KEEP, isoTimestamp, LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
 import { IntegrationHolds } from "../../src/integration-hold.ts";
 import { loadMandateDefaults } from "../../src/mandate-defaults.ts";
+import { MainCiStore } from "../../src/main-ci.ts";
 import { Scheduler } from "../../src/scheduler.ts";
 import { createViewer } from "../../src/viewer/server.ts";
 import type { AddressInfo } from "node:net";
@@ -688,7 +689,8 @@ test("landing: a real parent's timer latches only its mandated main runs and cle
 		assert.equal(redNotices[0]?.details?.main_ci?.sha, tip);
 		assert.equal(s.parentMessages().split("MAIN IS RED").length - 1, 1, "repeat red emits one parent wake");
 		assert.ok(s.parentMessages().includes(`MAIN IS RED — demo: CI failed on ${tip.slice(0, 12)} (ci) — failing: main regression`));
-		assert.ok(s.parentMessages().includes("cp_integrate returns wait for every demo PR except one based on the current main with green CI"));
+		assert.ok(s.parentMessages().includes("cp_integrate returns wait for every demo PR. Designate the one fix with cp_integrate action:designate_main_fix, then advance it: only that PR merges, once it contains the current main and its CI is green."));
+		assert.ok(!s.parentMessages().includes("except one based on the current main"), "the notice promises no green head an exception");
 		git(s.post.registry.pathOf("demo"), "remote", "set-url", "origin", join(s.home, "missing-origin.git"));
 		try {
 			const journal = () => existsSync(join(s.home, LAYOUT.state, "wakeups.json")) ? readFileSync(join(s.home, LAYOUT.state, "wakeups.json"), "utf8") : "";
@@ -800,8 +802,12 @@ test("landing: main-red integration holds stale heads and permits only a current
 	latch("e2e");
 	const stale = await s.integrate(live.jobId);
 	assert.equal(stale.record.next, "wait", stale.text);
-	assert.match(stale.text, /main is red since .*structure/);
+	assert.match(stale.text, /main is red since .*structure.*no fix is designated/);
 	assert.deepEqual(mergedCalls(stale.calls), []);
+	new MainCiStore({ home: s.home }).designateFix("demo", "e2e", live.prUrl);
+	const staleFix = await s.integrate(live.jobId);
+	assert.equal(staleFix.record.next, "wait", staleFix.text);
+	assert.match(staleFix.text, /main is red since .*designated fix: rebase onto origin\/main/, "the designated fix still needs current ancestry");
 	git(live.worktree, "fetch", "origin", "main");
 	git(live.worktree, "merge", "--no-edit", "origin/main");
 	git(live.worktree, "push", "origin", live.jobId);
@@ -810,12 +816,12 @@ test("landing: main-red integration holds stale heads and permits only a current
 		s.setGh({ runs });
 		const pending = await s.integrate(live.jobId);
 		assert.equal(pending.record.next, "wait", pending.text);
-		assert.match(pending.text, /main is red since/);
+		assert.match(pending.text, /main is red since .*designated fix: rebase/);
 	}
 	s.setGh({ routes: [{ match: "actions/runs?", replies: [{ code: 1, stderr: "HTTP 403: forbidden" }] }] });
 	const denied = await s.integrate(live.jobId);
 	assert.equal(denied.record.next, "wait", denied.text);
-	assert.match(denied.text, /main is red since/);
+	assert.match(denied.text, /main is red since .*designated fix: rebase/);
 	s.setGh({ routes: [] });
 	s.setGh({ runs: [run(121, current, "completed", "success")] });
 	const forward = await s.integrate(live.jobId);
