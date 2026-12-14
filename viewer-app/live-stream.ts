@@ -10,13 +10,11 @@ export const CLIENT_HEADER = {"x-cp-client": Array.from(crypto.getRandomValues(n
 const REOPEN_MS = 100;
 /** A route that renders a big list mounts its readers well after the old ones leave; the source waits for them. */
 const CLOSE_MS = 1000;
-/** The server's opening frame follows its headers at once; only a frame this soon after "open" is that one. */
-const OPEN_FRAME_MS = 1000;
 const CLOSED = 2, OPEN = 1;
 
 type Subscriber = { views: readonly string[]; target: EventTarget };
 const subscribers = new Set<Subscriber>();
-let source: EventSource | null = null, key = "", attempt = 0, opening = 0;
+let source: EventSource | null = null, key = "", attempt = 0, opening = false;
 let reopen: ReturnType<typeof setTimeout> | undefined, closing: ReturnType<typeof setTimeout> | undefined;
 const wantedViews = () => [...new Set([...key.split(",").filter(Boolean), ...[...subscribers].flatMap((s) => s.views)])].sort();
 
@@ -46,7 +44,7 @@ function onRefresh(event: Event): void {
 	fire("refresh", named);
 }
 const onReply = (event: Event) => fire("reply", undefined, String((event as MessageEvent).data));
-const onOpen = () => { attempt = 0; opening = Date.now(); fire("open"); };
+const onOpen = () => { attempt = 0; opening = true; fire("open"); };
 function onError(): void {
 	fire("error");
 	// A CONNECTING source is the browser's own retry; a CLOSED one (a non-200 from a proxy mid-restart) never retries.
@@ -59,7 +57,7 @@ function close(): void {
 	source?.removeEventListener("reply", onReply);
 	source?.removeEventListener("error", onError);
 	source?.close();
-	source = null; key = ""; opening = 0;
+	source = null; key = ""; opening = false;
 }
 
 function schedule(ms: number): void {

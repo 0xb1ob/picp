@@ -167,11 +167,14 @@ test("P2a-stream-opens: the bench's route loop on a real stream opens it at most
 	const d = await dashboard(t, { seed: (stateDir, home) => seedBench(stateDir, home) });
 	const tab = await openTab(t, d.port, "#sessions", new Map(), undefined, {}, true, { liveStream: true });
 	await tab.waitText(/BENCH-LAST-ENTRY/);
-	await sleep(1_500);
 	const reads = (path: string) => tab.started.filter((r) => r === `GET ${path}`).length; // aborted reads count too
 	// Each open re-reads each mounted screen once ("open"); the server's opening frame naming every view adds none.
-	const clockFrames = tab.streams.reduce((n, s) => n + s.data.length, 0) - tab.streams.length; // past each opening frame
-	for (const path of ["/api/sessions", "/api/overview"]) assert.equal(reads(path), 1 + tab.streams.length + clockFrames, `${path}: its mount read plus one per open`);
+	const clockFrames = () => tab.streams.reduce((n, s) => n + s.data.length, 0) - tab.streams.length; // past each opening frame
+	const expected = () => 1 + tab.streams.length + clockFrames();
+	// A read queued behind a slow mount read starts only once that answers: wait for the counts, then hold them.
+	await until(() => ["/api/sessions", "/api/overview"].every((path) => reads(path) >= expected()), Boolean, "each screen's mount read plus one per open", 30_000);
+	await sleep(1_500);
+	for (const path of ["/api/sessions", "/api/overview"]) assert.equal(reads(path), expected(), `${path}: its mount read plus one per open`);
 	const visits: number[] = []; // Board reads started per visit
 	const frames = () => tab.streams.reduce((n, s) => n + s.data.length, 0);
 	const round = async () => {
