@@ -166,21 +166,21 @@ test("P2a-stream-opens: the bench's route loop on a real stream opens it at most
 	// Negative control: with the close grace back at 100 ms, the Board's big render outlasts it and rounds 2-5 reopen.
 	const at = new Date(Math.floor(Date.now() / 30_000) * 30_000).toISOString();
 	const d = await dashboard(t, { at, seed: (stateDir, home) => seedBench(stateDir, home) });
-	d.pin(at); // a fresh 30 s clock bucket: no clock frame while the counts below are exact
+	d.pin(at); // a fresh 30 s clock bucket: no clock frame while the counts below are taken
 	const tab = await openTab(t, d.port, "#sessions", new Map(), undefined, {}, true, { liveStream: true });
 	await tab.waitText(/BENCH-LAST-ENTRY/);
 	const reads = (path: string) => tab.started.filter((r) => r === `GET ${path}`).length; // aborted reads count too
-	// Each open re-reads each mounted screen once ("open"); the server's opening frame naming every view adds none.
-	const clockFrames = () => tab.streams.reduce((n, s) => n + s.data.length, 0) - tab.streams.length; // past each opening frame
-	const expected = () => 1 + tab.streams.length + clockFrames();
-	// A read queued behind a slow mount read starts only once that answers: wait for the counts, then hold them.
-	const settled = () => until(() => ["/api/sessions", "/api/overview"].every((path) => reads(path) >= expected()), Boolean, "each screen's mount read plus one per open", 30_000);
-	await settled();
-	await sleep(1_500);
-	await settled(); // a clock frame in the sleep raises `expected()`; its read may still queue behind a running one
-	for (const path of ["/api/sessions", "/api/overview"]) assert.equal(reads(path), expected(), `${path}: its mount read plus one per open`);
-	const visits: number[] = []; // Board reads started per visit
+	const screens = ["/api/sessions", "/api/overview"];
 	const frames = () => tab.streams.reduce((n, s) => n + s.data.length, 0);
+	// Each open re-reads each mounted screen once ("open"); the server's opening frame naming every view adds none.
+	const bound = () => 1 + tab.streams.length + (frames() - tab.streams.length); // mount, opens, clock frames past each opening
+	const counts = () => ({ reads: screens.map(reads), bound: bound(), streams: tab.streams.length, frames: frames() });
+	// The opening frame and each screen's mount read plus its open's re-read come first; a slow read may be still running.
+	await until(counts, (c) => c.frames >= c.streams && c.reads.every((n) => n >= 2), "the opening frame and each screen's re-read", 30_000);
+	await sleep(1_500);
+	// Overlapping triggers merge into one queued read (resource.ts), so a count may fall short of the bound, never pass it.
+	for (const [i, path] of screens.entries()) assert.ok(counts().reads[i]! <= bound(), `${path}: at most its mount read plus one per open: ${JSON.stringify(counts())}`);
+	const visits: number[] = []; // Board reads started per visit
 	const round = async () => {
 		tab.go("#jobs"); await tab.waitText(/BENCH-LIVE-0/);
 		const from = tab.started.length, framesFrom = frames();
