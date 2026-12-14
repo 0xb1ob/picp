@@ -111,6 +111,7 @@ import {
 	evaluateMergeAskCi,
 	type HeadResolution,
 	MERGE_ASK_QUERY_TIMEOUT_MS,
+	prSkips,
 	runCommand,
 } from "./merge-ask.ts";
 import { type ProjectOf, projectGroupedLines } from "./project-report.ts";
@@ -274,7 +275,8 @@ export function deriveCiEvents(facts: CiFacts): CiObservation[] {
 	// defers the whole aggregate.
 	const verdict = evaluateMergeAskCi({ branch: facts.branch, head: { sha: head }, runs: facts.runs, optionalSkips: true });
 	if (verdict.ci === "green") {
-		return [at("ci_green", { reason: verdict.reason, conclusion: "success", ...rerunsOn(facts.runs, head) }, identity)];
+		const wake = prSkips(facts.runs, head).mixed.length > 0;
+		return [at("ci_green", { reason: wake ? `PR CI on ${head.slice(0, 12)} skipped a job: a continuation wake, not evidence — call cp_integrate; its required-check gate decides` : verdict.reason, conclusion: wake ? "skipped" : "success", ...rerunsOn(facts.runs, head) }, identity)];
 	}
 	if (verdict.ci === "failed") {
 		const failing = failedRunOn(facts.runs, head);
@@ -317,7 +319,8 @@ export function ciRunIdentity(runs: readonly CiRun[], head: string): string {
 export function ciStateOf(facts: CiFacts): string {
 	const head = facts.pr?.head_sha?.trim() || facts.head.sha?.trim();
 	if (!head) return "unknown";
-	return evaluateMergeAskCi({ branch: facts.branch, head: { sha: head }, runs: facts.runs, optionalSkips: true }).ci;
+	const ci = evaluateMergeAskCi({ branch: facts.branch, head: { sha: head }, runs: facts.runs, optionalSkips: true }).ci;
+	return ci === "green" && prSkips(facts.runs, head).mixed.length > 0 ? "in_progress" : ci; // a skip only wakes
 }
 
 // ---------------------------------------------------------------------------
@@ -876,10 +879,10 @@ export function formatCiNotice(observations: readonly CiObservation[], projectOf
 			: `CI/PR OBSERVED — ${observations.length} new facts about ${jobs.size} held PR(s)`,
 	];
 	const fact = (observation: CiObservation) =>
-		`  ${observation.job_id}: ${HEADLINES[observation.event]} on ${observation.head_sha.slice(0, 12)} — ${observation.reason}${formatRunRef(observation)}${observation.pr_url ? ` ${observation.pr_url}` : ""}` +
+		`  ${observation.job_id}: ${observation.event === "ci_green" && observation.conclusion === "skipped" ? "CI completed, a job skipped" : HEADLINES[observation.event]} on ${observation.head_sha.slice(0, 12)} — ${observation.reason}${formatRunRef(observation)}${observation.pr_url ? ` ${observation.pr_url}` : ""}` +
 		(observation.event === "ci_failed" ? `\n    ${failingTestsLine(observation)}` : "");
 	lines.push(...projectGroupedLines(observations, projectOf && ((observation) => projectOf(observation.job_id)), fact));
-	if (observations.some((observation) => observation.event === "ci_green")) {
+	if (observations.some((observation) => observation.event === "ci_green" && observation.conclusion !== "skipped")) {
 		lines.push(
 			"This notice IS the CI read for that head: do not re-query gh to confirm it. Ancestry and whether the",
 			"repository permits the merge are cp_integrate's read — call cp_integrate <job-id> and branch on next.",

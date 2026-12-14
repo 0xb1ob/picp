@@ -3999,9 +3999,14 @@ ambiguous without declared required checks, so generic green waits on it. When
 branch rules name required contexts, the required-check gate decides instead: it
 keeps the mixed run's jobs, every required context needs an actual `success`, a
 skipped required job blocks (even beside an older green run), and a skipped
-non-required job (a PR-excluded deploy) is ignored. The CI watch cannot read
-required contexts, so a mixed run only wakes the continuation and
-`cp_integrate` re-judges it. A real failure is normal red and repair, judged
+non-required job (a PR-excluded deploy) is ignored. A required context the
+superseded draft skip listed stays vetoed until a same-path `pull_request` run
+on the exact head ran it with `success`; a push run's namesake never clears it.
+The CI watch cannot read required contexts, so a mixed run only wakes the
+continuation: the fact is `ci_green` with conclusion `skipped`, the notice reads
+"CI completed, a job skipped" and claims no evidence, `ciStateOf` stays
+`in_progress`, the run journal records no CI result, and `cp_integrate`
+re-judges it. A real failure is normal red and repair, judged
 before the skip veto. A skipped check never counts as passing, even alongside
 other successful jobs (addendum (a) on es-d04712, replacing the plan's "one
 successful job may replace a skip").

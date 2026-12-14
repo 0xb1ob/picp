@@ -13,6 +13,7 @@ import { IntegrationHolds } from "../../src/integration-hold.ts";
 import { loadMandateDefaults } from "../../src/mandate-defaults.ts";
 import { Scheduler } from "../../src/scheduler.ts";
 import { createViewer } from "../../src/viewer/server.ts";
+import { formatCiNotice } from "../../src/ci-watch.ts";
 import type { AddressInfo } from "node:net";
 import { routeNamed, advanceBase, git, readRunEvents, REPO_ROOT, type ScriptStep, waitFor } from "../harness/index.ts";
 import { SKIP, type RunRow, type Reply, type Route, type GhState, run, json, runsBody, setupJob, startFakeGitlab, startStack, mergedCalls, MERGE } from "./landing-helpers.ts";
@@ -96,8 +97,8 @@ test("landing S02: aggregate CI and terminal PR facts preserve the current head"
 	assert.deepEqual(replaced.map((fact) => fact.event), ["ci_green"], "the executed replacement wakes");
 	s.post.confirmCi(replaced.map((fact) => fact.key));
 	assert.deepEqual((await observe([skipped, { ...skipped, id: 207, conclusion: "success" }], { state: "open", merged: false })).observations, [], "the replacement wakes once");
-	// A ready run that passed test but skipped a PR-excluded deploy wakes the continuation. The watch cannot tell
-	// required from optional, so the inverse wakes too; the required gate holds it (forge-ci skip-beside-success).
+	// A ready run that skipped a job (deploy, or inversely the required test) only wakes the continuation: it is never
+	// green state, a CI result in the journal, or "evidence" in the notice. The required gate in cp_integrate decides.
 	const executed = (id: number, test: string, deploy: string) => {
 		s.setGh({ jobs: { [id]: [{ id: id * 10, name: "test", status: "completed", conclusion: test }, { id: id * 10 + 1, name: "deploy", status: "completed", conclusion: deploy }] } });
 		return observe([skipped, { ...skipped, id, conclusion: "success" }], { state: "open", merged: false });
@@ -106,7 +107,15 @@ test("landing S02: aggregate CI and terminal PR facts preserve the current head"
 	assert.deepEqual(deployed.map((fact) => fact.event), ["ci_green"], "required test success beside a skipped deploy wakes");
 	s.post.confirmCi(deployed.map((fact) => fact.key));
 	const inverse = (await executed(209, "skipped", "success")).observations;
-	assert.deepEqual(inverse.map((fact) => fact.event), ["ci_green"], "the watch is a wake, not merge evidence");
+	assert.deepEqual(inverse.map((fact) => [fact.event, fact.conclusion]), [["ci_green", "skipped"]], "the watch is a wake, not merge evidence");
+	assert.match(inverse[0]!.reason, /skipped a job: a continuation wake, not evidence/);
+	assert.equal(s.post.ciWatch.store.job(live.jobId)?.last_ci, "in_progress", "a skip wake never publishes green");
+	const notice = formatCiNotice(inverse);
+	assert.match(notice, /CI completed, a job skipped/);
+	assert.doesNotMatch(notice, /CI green|IS the CI read|evidence, not authorization/);
+	const journaled = readRunEvents(s.home, live.jobId).filter((event) => event.type === "ci_observed").map((event) => JSON.stringify(event.payload));
+	assert.ok(journaled.some((line) => line.includes('"ci_green"')), "a confirmed green is journaled");
+	assert.ok(!journaled.some((line) => line.includes("continuation wake")), "a skip wake is not journaled as a CI result");
 	s.post.confirmCi(inverse.map((fact) => fact.key));
 	s.setGh({ jobs: {} });
 	const mergedAt = "2026-08-31T17:55:07Z";

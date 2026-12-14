@@ -89,6 +89,9 @@ export async function requiredCheckGate(cwd: string, run: CommandRunner, head: s
 	const skips = prSkips(runs, head);
 	const stale = new Set(skips.superseded.flatMap(run => run.jobs.map(job => job.id)));
 	const jobs = runs.filter(r => r.headSha.toLowerCase() === head && !skips.superseded.includes(r)).flatMap(run => run.jobs.map(job => ({ run, job })));
+	// A required job the draft skip listed stays vetoed until a same-path PR run on the head ran it green (not a push).
+	const unproven = (context: string) => skips.superseded.find(skip => skip.jobs.some(job => job.name === context) && !runs.some(r => r.event === "pull_request"
+		&& r.workflowPath === skip.workflowPath && r.headSha.toLowerCase() === head && r.jobs.some(job => job.name === context && job.conclusion === "success")));
 	const waiting: string[] = [];
 	const failed = new Set<string>();
 	const failedRuns = new Set<ActionsRun>();
@@ -107,7 +110,9 @@ export async function requiredCheckGate(cwd: string, run: CommandRunner, head: s
 			states.push(check.state);
 			if (red(check.state) && !actions.some(({ job }) => check.app === ACTIONS_APP && check.id === job.id && red(job.conclusion))) externalFailure = true;
 		}
+		const skipped = integrationId === ACTIONS_APP || integrationId == null ? unproven(context) : undefined;
 		if (states.some(red)) failed.add(context);
+		else if (skipped) waiting.push(`required check ${context} not executed by a pull_request run of ${skipped.workflowPath}; a skip is not evidence`);
 		else if (integrationId === ACTIONS_APP && statuses.some(s => s.name === context && s.state !== "success")) waiting.push(`required check ${context} has a non-passing commit status`);
 		else if (!states.length || states.some(state => state !== "success")) waiting.push(`required check ${context} not passed`);
 	}
