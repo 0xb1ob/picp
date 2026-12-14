@@ -8,7 +8,8 @@ import { test } from "node:test";
 import { saveOperatorTarget } from "../../extensions/cp-bridge/index.ts";
 import { CommandPost } from "../../src/command-post.ts";
 import { CheckpointStore } from "../../src/checkpoint.ts";
-import { isoTimestamp, LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
+import { Type } from "typebox";
+import { IsoTimestampSchema, isoTimestamp, LAYOUT, paths, SCHEMA_VERSION, validate } from "../../src/contracts.ts";
 import { IntegrationHolds } from "../../src/integration-hold.ts";
 import { MainCiStore } from "../../src/main-ci.ts";
 import { readMergeReceipt } from "../../src/merges.ts";
@@ -349,6 +350,9 @@ const integrateCall = (args: unknown): ScriptStep => ({ kind: "tool_calls", call
 const pushFile = (name: string) => (branch: string) => `printf '${name}\\n' > ${name}.txt && git add -A && git commit -q -m ${name} && git push -q -u origin ${branch}`;
 const ownMainRun = (sha: string) => run(1, sha, "completed", "failure", { event: "push", triggering_actor: { login: "e2e" } });
 const LOGIN_ROUTE: Route = { match: "api user --jq .login", replies: [{ stdout: "e2e" }] };
+// Frozen copy of the strict `state/main-ci.json` schema released binaries ship (base 6fc2e112); never update it.
+const RELEASED_MAIN_CI_ROW = Type.Object({ project: Type.String({ minLength: 1, maxLength: 200 }), red_since_sha: Type.String({ pattern: "^[0-9a-f]{7,64}$" }), red_since_at: IsoTimestampSchema, workflow: Type.Optional(Type.String({ maxLength: 200 })), failing: Type.Optional(Type.String({ maxLength: 300 })), login: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })) }, { additionalProperties: false });
+const RELEASED_MAIN_CI_FILE = Type.Object({ schema_version: Type.Integer({ minimum: 1 }), updated_at: IsoTimestampSchema, projects: Type.Array(RELEASED_MAIN_CI_ROW), green_woken: Type.Optional(Type.Array(Type.Object({ project: Type.String({ minLength: 1, maxLength: 200 }), sha: Type.String({ pattern: "^[0-9a-f]{7,64}$" }) }, { additionalProperties: false }))), green_seeded: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 200 }))) }, { additionalProperties: false });
 
 test("landing: designated main fix is the only PR the parent's cp_integrate merges while main is red", { skip: SKIP, timeout: 600_000 }, async (t) => {
 	const s = await startStack(t, { github: true });
@@ -406,10 +410,13 @@ test("landing: designated main fix is the only PR the parent's cp_integrate merg
 	assert.deepEqual(mergedCalls(s.ghCalls()), [`pr merge ${fix.prUrl} --squash --match-head-commit ${fix.head}`]);
 	assert.equal(git(s.remote, "show", "main:fix.txt"), "fix");
 	assert.notEqual(spawnSync("git", ["cat-file", "-e", "main:feature.txt"], { cwd: s.remote }).status, 0, "only the fix's content landed");
-	assert.equal(store.entry("demo")?.fix_pr_url, fix.prUrl, "a repeat red keeps the selection");
+	assert.equal(store.fixFor("demo"), fix.prUrl, "a repeat red keeps the selection");
+	const released = validate(RELEASED_MAIN_CI_FILE, JSON.parse(readFileSync(store.file, "utf8")));
+	assert.ok(released.ok, `a released binary still reads main-ci.json after a designation: ${JSON.stringify(released)}`);
+	assert.ok(existsSync(store.fixFile), "the designation lives only in main-ci-fix.json");
 	store.clear("demo");
 	store.setRed("demo", git(s.remote, "rev-parse", "main"), { login: "e2e" });
-	assert.equal(store.entry("demo")?.fix_pr_url, undefined, "a new red incident starts unselected");
+	assert.equal(store.fixFor("demo"), undefined, "a new red incident starts unselected");
 	store.setRed("elsewhere", tip, { login: "e2e" });
 	store.designateFix("elsewhere", "e2e", other.prUrl);
 	const leaked = await s.integrate(other.jobId);

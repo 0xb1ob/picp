@@ -9,7 +9,7 @@
  *   `git rev-parse origin/main` after `git fetch origin main` — never `runs[0]`.
  * - **Clear** only on a green conclusion for that same tip; green on an older sha
  *   never clears.
- * - **Exception while red:** only the PR the parent designated (`fix_pr_url`), with a pushed
+ * - **Exception while red:** only the PR the parent designated (`state/main-ci-fix.json`), with a pushed
  *   head containing `origin/main` and green CI on that head, still merges (the fix-forward).
  * - **Per project; fail open, but log.** A missing or unreadable `state/main-ci.json`
  *   never blocks a merge, and the tick never overwrites an unreadable file.
@@ -24,7 +24,7 @@
  *   own row in a mandated project, and an unreadable login fails open (logged).
  *
  * A row in `state/main-ci.json` exists iff that project's main is latched red. The
- * CI-watch tick (`surfaceCi`) writes the latch; `cp_integrate designate_main_fix` sets only `fix_pr_url`. Wakes
+ * CI-watch tick (`surfaceCi`) writes the latch; `cp_integrate designate_main_fix` writes only `main-ci-fix.json`. Wakes
  * are transition-only: one on red, one on green again, one when a foreign or
  * pre-cp-oc0m row is released. Plus one green wake per sha this machine merged, tip or not, deduped in
  * `state/main-ci.json` `green_woken` and naming its workflow.
@@ -51,12 +51,24 @@ const MainCiEntrySchema = Type.Object(
 		failing: Type.Optional(Type.String({ maxLength: 300 })),
 		/** cp-oc0m: the gh login whose own run latched this row; absent on rows written before. */
 		login: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
-		/** The one PR the parent designated as this incident's fix; absent means none may merge. */
-		fix_pr_url: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
 	},
 	{ additionalProperties: false },
 );
 export type MainCiEntry = Static<typeof MainCiEntrySchema>;
+/** `state/main-ci-fix.json` row: the parent's fix PR, bound to the latch it was set on. Old binaries never read the file. */
+const MainCiFixSchema = Type.Object(
+	{
+		project: Type.String({ minLength: 1, maxLength: 200 }),
+		login: Type.String({ minLength: 1, maxLength: 100 }),
+		red_since_sha: Type.String({ pattern: "^[0-9a-f]{7,64}$" }),
+		red_since_at: IsoTimestampSchema,
+		fix_pr_url: Type.String({ minLength: 1, maxLength: 500 }),
+	},
+	{ additionalProperties: false },
+);
+type MainCiFix = Static<typeof MainCiFixSchema>;
+const MainCiFixFileSchema = Type.Object({ schema_version: Type.Integer({ minimum: 1 }), updated_at: IsoTimestampSchema, fixes: Type.Array(MainCiFixSchema) }, { additionalProperties: false });
+type MainCiFixFile = Static<typeof MainCiFixFileSchema>;
 /** A merged sha whose green main CI already woke the operator: the one-wake-per-sha dedupe. */
 const GreenWokenSchema = Type.Object({ project: Type.String({ minLength: 1, maxLength: 200 }), sha: Type.String({ pattern: "^[0-9a-f]{7,64}$" }) }, { additionalProperties: false });
 const GREEN_WOKEN_KEEP = 100;
@@ -77,10 +89,12 @@ export function mainCiFile(home: string): string {
 /** `state/main-ci.json`: one row per project whose main is latched red, plus the merged shas already woken green. */
 export class MainCiStore {
 	readonly file: string;
+	readonly fixFile: string;
 	readonly #now: () => Date;
 
 	constructor(options: { home: string; now?: () => Date }) {
 		this.file = mainCiFile(options.home);
+		this.fixFile = join(canonicalDir(options.home), LAYOUT.state, "main-ci-fix.json");
 		this.#now = options.now ?? (() => new Date());
 	}
 
@@ -120,18 +134,40 @@ export class MainCiStore {
 		this.#write([...rows.filter((entry) => entry.project !== project), row], woken, seeded);
 	}
 
+	/** `state/main-ci-fix.json`; a missing file is no designation, anything off-schema is `ok: false`. */
+	readFixes(): { ok: true; fixes: MainCiFix[] } | { ok: false; error: string } {
+		if (!existsSync(this.fixFile)) return { ok: true, fixes: [] };
+		try {
+			const parsed = validate<MainCiFixFile>(MainCiFixFileSchema, JSON.parse(readFileSync(this.fixFile, "utf8")));
+			return parsed.ok ? { ok: true, fixes: parsed.value.fixes } : { ok: false, error: `state/main-ci-fix.json unreadable (schema: ${parsed.errors.join("; ").slice(0, 200)})` };
+		} catch (error) {
+			return { ok: false, error: `state/main-ci-fix.json unreadable (${(error as Error).message.slice(0, 200)})` };
+		}
+	}
+
 	/** Parent-only: select the own red row's one fix PR, replacing any earlier one. Throws when there is no such row. */
 	designateFix(project: string, login: string, prUrl: string): MainCiEntry {
 		const url = prUrl.trim();
 		if (parseChangeRequestUrl(url)?.kind !== "github") throw new MainCiError(`${url.slice(0, 200)} is not a GitHub pull request url`);
-		const { projects: rows, woken, seeded } = this.#state();
-		const row = rows.find((entry) => entry.project === project);
+		const row = this.#state().projects.find((entry) => entry.project === project);
 		if (!row) throw new MainCiError(`main of ${project} is not latched red; there is nothing to designate a fix for`);
 		if (row.login === undefined || !sameLogin(row.login, login)) throw new MainCiError(`main of ${project} is latched ${row.login ? `for ${row.login}` : "before own-run filtering"}, not ${login}; no fix designated`);
-		if (row.fix_pr_url === url) return row;
-		const designated = { ...row, fix_pr_url: url };
-		this.#write(rows.map((entry) => (entry === row ? designated : entry)), woken, seeded);
-		return designated;
+		const read = this.readFixes();
+		if (!read.ok) throw new MainCiError(`${read.error}; not overwritten — fix or delete ${this.fixFile}`);
+		if (fixOf(row, read.fixes) === url) return row;
+		const fix: MainCiFix = { project, login: row.login, red_since_sha: row.red_since_sha, red_since_at: row.red_since_at, fix_pr_url: url };
+		const file = { schema_version: SCHEMA_VERSION, updated_at: isoTimestamp(this.#now()), fixes: [...read.fixes.filter((entry) => entry.project !== project), fix] };
+		const parsed = validate<MainCiFixFile>(MainCiFixFileSchema, file);
+		if (!parsed.ok) throw new MainCiError(`refusing to write an invalid main-ci-fix.json: ${parsed.errors.join("; ")}`);
+		atomicWriteJson(this.fixFile, parsed.value);
+		return row;
+	}
+
+	/** The designated fix url of `project`'s current latch row, if any. */
+	fixFor(project: string): string | undefined {
+		const row = this.entry(project);
+		const read = this.readFixes();
+		return row && read.ok ? fixOf(row, read.fixes) : undefined;
 	}
 
 	/** Clear the latch. A no-op when it was not set. */
@@ -189,6 +225,11 @@ export interface MainCiObservation {
 /** Case-insensitive; two absent logins are the same (a pre-cp-oc0m row set twice). */
 function sameLogin(a: string | undefined, b: string | undefined): boolean {
 	return (a ?? "").toLowerCase() === (b ?? "").toLowerCase();
+}
+
+/** A fix counts only for the latch it was set on: a cleared, replaced or other-login row starts unselected. */
+function fixOf(row: MainCiEntry, fixes: readonly MainCiFix[]): string | undefined {
+	return fixes.find((fix) => fix.project === row.project && row.login !== undefined && sameLogin(fix.login, row.login) && fix.red_since_sha === row.red_since_sha && fix.red_since_at === row.red_since_at)?.fix_pr_url;
 }
 
 /** A main-branch run: an Actions run with what decides whether it counts (`event`, `triggeringActor`). */
@@ -482,17 +523,21 @@ type MainRedOptions = {
 export async function mainRedHold(options: MainRedOptions): Promise<{ hold?: string; fact?: string; changed: () => boolean }> {
 	const store = new MainCiStore({ home: options.home });
 	const rowOf = (read: ReturnType<MainCiStore["read"]>) => (read.ok ? read.file.projects.find((entry) => entry.project === options.project) : undefined);
-	const key = (row: MainCiEntry | undefined) => (row ? JSON.stringify([row.red_since_sha, row.red_since_at, row.login ?? "", row.fix_pr_url ?? ""]) : "");
+	const fixes = () => {
+		const read = store.readFixes();
+		return read.ok ? read.fixes : [];
+	};
+	const key = (row: MainCiEntry | undefined) => (row ? JSON.stringify([row.red_since_sha, row.red_since_at, row.login ?? "", fixOf(row, fixes()) ?? ""]) : "");
 	const read = store.read();
 	const judged = key(rowOf(read));
 	const changed = () => {
 		const now = key(rowOf(store.read()));
 		return now !== "" && now !== judged;
 	};
-	return { ...(await decideMainRed(read, options)), changed };
+	return { ...(await decideMainRed(read, store, options)), changed };
 }
 
-async function decideMainRed(read: ReturnType<MainCiStore["read"]>, options: MainRedOptions): Promise<{ hold?: string; fact?: string }> {
+async function decideMainRed(read: ReturnType<MainCiStore["read"]>, store: MainCiStore, options: MainRedOptions): Promise<{ hold?: string; fact?: string }> {
 	if (!read.ok) return { fact: `main-ci: ${read.error} — not blocking` };
 	const row = read.file.projects.find((entry) => entry.project === options.project);
 	if (!row) return {};
@@ -506,8 +551,11 @@ async function decideMainRed(read: ReturnType<MainCiStore["read"]>, options: Mai
 	if (current && !shaMatches(current.sha, row.red_since_sha) && classifyMainTip(current.sha, countedMainRuns(current.runs, scope.login)).status === "green") {
 		return { fact: `main-ci: red since ${sha} but origin/main ${current.sha.slice(0, 12)} is green; not blocking` };
 	}
-	const designated = row.fix_pr_url ? parseChangeRequestUrl(row.fix_pr_url) : undefined;
-	if (!samePr(row.fix_pr_url, options.prUrl)) {
+	const fixes = store.readFixes();
+	if (!fixes.ok) return { hold: `${red}; ${fixes.error} — no designated fix can merge` }; // fail closed: red is confirmed
+	const fixUrl = fixOf(row, fixes.fixes);
+	const designated = fixUrl ? parseChangeRequestUrl(fixUrl) : undefined;
+	if (!samePr(fixUrl, options.prUrl)) {
 		return { hold: designated ? `${red}; only the designated fix #${designated.number} may merge` : `${red}; no fix is designated — the parent names one with cp_integrate action:designate_main_fix` };
 	}
 	const hold = { hold: `${red}; designated fix: rebase onto origin/main and pass CI to merge` };
@@ -519,5 +567,5 @@ async function decideMainRed(read: ReturnType<MainCiStore["read"]>, options: Mai
 		return hold; // an unreadable observation never clears the fix-forward hold
 	}
 	if (readCiForHead({ branch: options.branch, headSha: options.head, runs }).ci !== "green") return hold;
-	return { fact: `main red since ${sha}; fix-forward: head contains origin/main and CI green (designated fix ${row.fix_pr_url?.slice(0, 200)})` };
+	return { fact: `main red since ${sha}; fix-forward: head contains origin/main and CI green (designated fix ${fixUrl?.slice(0, 200)})` };
 }
