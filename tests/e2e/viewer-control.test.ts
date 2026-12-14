@@ -22,7 +22,7 @@ import { devicesFile } from "../../src/viewer/device-files.ts";
 import { viewerConfigFile } from "../../src/viewer/host-config.ts";
 import { operatorSessionsFile } from "../../src/viewer/operator-sessions.ts";
 import { pushConfigFile, pushDataDir } from "../../src/viewer/push-files.ts";
-import { dashboard, openTab, operatorSession, type Reply, type Tab, until } from "../harness/dashboard.ts";
+import { dashboard, openTab, operatorSession, type Reply, type Tab, unpooledPort, until } from "../harness/dashboard.ts";
 import { call } from "../harness/remote.ts";
 import { CP_BRIDGE_EXTENSION, createAgentDir, MockProvider, startPiChild } from "../harness/index.ts";
 
@@ -1220,7 +1220,7 @@ test("P17-restart: Restart session says why it cannot, confirms, posts {restart:
 
 /** A dashboard whose home runs the quick tunnel: cp-view owns the device store and serves the remote listener. */
 async function tunnelled(t: TestContext) {
-	const remote = await new Promise<number>((done) => { const probe = createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address() as { port: number }; probe.close(() => done(port)); }); });
+	const remote = await unpooledPort();
 	const d = await dashboard(t, { seed: (stateDir, home) => {
 		write(tunnelConfigFile(join(home, LAYOUT.data)), { schema_version: 1, enabled: true, mode: "quick", port: remote, binary: "/opt/cf/cloudflared", revision: 1 });
 		write(tunnelRuntimeFile(stateDir), { schema_version: 1, origin: TUNNEL, generation: 1, revision: 1, state: "running", mode: "quick", port: remote, updated_at: new Date().toISOString() });

@@ -1,0 +1,1 @@
+- Test flake (CI run 49304134776): the viewer-control e2e `tunnelled()` helper now picks the remote listener's port below the kernel's ephemeral range (`unpooledPort()` in `tests/harness/dashboard.ts`). A port probed with listen(0) and freed could be taken by a concurrent server before cp-view bound it, and `/pair` then answered 404 for 20 s.
