@@ -13,6 +13,7 @@ import { IntegrationHolds } from "../../src/integration-hold.ts";
 import { loadMandateDefaults } from "../../src/mandate-defaults.ts";
 import { Scheduler } from "../../src/scheduler.ts";
 import { createViewer } from "../../src/viewer/server.ts";
+import { formatCiNotice } from "../../src/ci-watch.ts";
 import type { AddressInfo } from "node:net";
 import { routeNamed, advanceBase, git, readRunEvents, REPO_ROOT, type ScriptStep, waitFor } from "../harness/index.ts";
 import { SKIP, type RunRow, type Reply, type Route, type GhState, run, json, runsBody, setupJob, startFakeGitlab, startStack, mergedCalls, MERGE } from "./landing-helpers.ts";
@@ -85,6 +86,38 @@ test("landing S02: aggregate CI and terminal PR facts preserve the current head"
 	assert.equal(red[0]?.event, "ci_failed");
 	assert.equal(red[0]?.workflow, "ci");
 	assert.equal(red[0]?.conclusion, "failure");
+	// Option B: an open draft's Actions runs are not read (no false wake); a skip-only PR run is no verdict, and the
+	// executed same-workflow PR run that replaces it wakes once.
+	const beforeDraft = s.ghCalls().length;
+	assert.deepEqual((await observe([run(205, live.head, "completed", "failure")], { state: "open", merged: false, draft: true })).observations, [], "a draft has no CI completion");
+	assert.ok(!s.ghCalls().slice(beforeDraft).some((call) => call.includes("actions/runs")), "a draft's Actions runs are not read");
+	const skipped = run(206, live.head, "completed", "skipped", { event: "pull_request", path: ".github/workflows/ci.yml" });
+	assert.deepEqual((await observe([skipped], { state: "open", merged: false })).observations, [], "a skip-only PR run is no verdict");
+	const replaced = (await observe([skipped, { ...skipped, id: 207, conclusion: "success" }], { state: "open", merged: false })).observations;
+	assert.deepEqual(replaced.map((fact) => fact.event), ["ci_green"], "the executed replacement wakes");
+	s.post.confirmCi(replaced.map((fact) => fact.key));
+	assert.deepEqual((await observe([skipped, { ...skipped, id: 207, conclusion: "success" }], { state: "open", merged: false })).observations, [], "the replacement wakes once");
+	// A ready run that skipped a job (deploy, or inversely the required test) only wakes the continuation: it is never
+	// green state, a CI result in the journal, or "evidence" in the notice. The required gate in cp_integrate decides.
+	const executed = (id: number, test: string, deploy: string) => {
+		s.setGh({ jobs: { [id]: [{ id: id * 10, name: "test", status: "completed", conclusion: test }, { id: id * 10 + 1, name: "deploy", status: "completed", conclusion: deploy }] } });
+		return observe([skipped, { ...skipped, id, conclusion: "success" }], { state: "open", merged: false });
+	};
+	const deployed = (await executed(208, "success", "skipped")).observations;
+	assert.deepEqual(deployed.map((fact) => fact.event), ["ci_green"], "required test success beside a skipped deploy wakes");
+	s.post.confirmCi(deployed.map((fact) => fact.key));
+	const inverse = (await executed(209, "skipped", "success")).observations;
+	assert.deepEqual(inverse.map((fact) => [fact.event, fact.conclusion]), [["ci_green", "skipped"]], "the watch is a wake, not merge evidence");
+	assert.match(inverse[0]!.reason, /skipped a job: a continuation wake, not evidence/);
+	assert.equal(s.post.ciWatch.store.job(live.jobId)?.last_ci, "in_progress", "a skip wake never publishes green");
+	const notice = formatCiNotice(inverse);
+	assert.match(notice, /CI completed, a job skipped/);
+	assert.doesNotMatch(notice, /CI green|IS the CI read|evidence, not authorization/);
+	const journaled = readRunEvents(s.home, live.jobId).filter((event) => event.type === "ci_observed").map((event) => JSON.stringify(event.payload));
+	assert.ok(journaled.some((line) => line.includes('"ci_green"')), "a confirmed green is journaled");
+	assert.ok(!journaled.some((line) => line.includes("continuation wake")), "a skip wake is not journaled as a CI result");
+	s.post.confirmCi(inverse.map((fact) => fact.key));
+	s.setGh({ jobs: {} });
 	const mergedAt = "2026-08-31T17:55:07Z";
 	const merged = (await observe([run(204, live.head, "completed", "failure")], { merged: true, state: "closed", merge_commit_sha: "b".repeat(40), merged_at: mergedAt })).observations;
 	assert.equal(merged.length, 1, "a merge supersedes CI");
@@ -1076,8 +1109,17 @@ test("landing: held CI repairs the same real worker once while preserving an int
 	const holds = new IntegrationHolds(s.home);
 	holds.hold(live.jobId, "QA in progress");
 	holds.hold(peer.jobId, "peer QA");
+	// Option B: a held draft (either draft signal) reads no CI and promotes no repair, even with a red run on its head.
+	for (const signal of [{ isDraft: true }, { mergeStateStatus: "DRAFT" }]) {
+		const view = { number: 111, url: live.prUrl, state: "OPEN", headRefName: live.jobId, headRefOid: live.head, baseRefName: "main", ...signal };
+		s.setGh({ runs: [run(111, live.head, "completed", "failure")], routes: [{ match: `pr view ${live.prUrl}`, replies: [json(view)] }] });
+		const draft = await s.post.integrate({ jobId: live.jobId });
+		assert.equal(draft.next, "wait", JSON.stringify(draft.record));
+		assert.match(draft.record.facts.join("\n"), /no CI repair: ci: not read — the PR is a draft/);
+		assert.equal(s.post.integrator.get(live.jobId)?.resolve_attempts ?? 0, 0, "no draft repair");
+	}
 	// Operator decision: a cancellation-signature red under a hold waits for an unchanged rerun and promotes no repair.
-	s.setGh({ runs: [run(111, live.head, "completed", "failure")], jobs: { 111: [{ id: 1110, name: "suite", status: "completed", conclusion: "cancelled", steps: [] }] } });
+	s.setGh({ runs: [run(111, live.head, "completed", "failure")], jobs: { 111: [{ id: 1110, name: "suite", status: "completed", conclusion: "cancelled", steps: [] }] }, routes: [] });
 	const cancelled = await s.post.integrate({ jobId: live.jobId });
 	assert.equal(cancelled.next, "wait", JSON.stringify(cancelled.record));
 	assert.match(cancelled.record.facts.join("\n"), /no CI repair: cancellation-signature red: not the implementer's; rerun the failed jobs unchanged/);

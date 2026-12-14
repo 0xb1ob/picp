@@ -59,10 +59,10 @@ test("landing S09: exact head and branch evidence distinguish pending, supersede
 });
 
 test("landing S09: repository refusals and draft transitions preserve head authority", { skip: SKIP, timeout: 600_000 }, async (t) => {
-	for (const mode of ["blocked", "approved-blocked", "unreadable-rules", "unstable", "no-ci-blocked", "auto", "moved", "unreviewed-draft", "stale-draft", "ready", "ready-unreadable-ci", "ready-moved", "ready-undo-refused", "ready-refused", "reminder"]) await t.test(mode, async (t) => {
+	for (const mode of ["blocked", "approved-blocked", "unreadable-rules", "unstable", "no-ci-blocked", "auto", "moved", "unreviewed-draft", "stale-draft", "ready", "ready-unreadable-ci", "ready-raced", "ready-moved", "ready-undo-refused", "ready-refused", "reminder", "status-draft", "ready-status", "ready-no-branch"]) await t.test(mode, async (t) => {
 		const s = await startStack(t);
 		const live = await s.held("S09 permission boundaries", 302);
-		if (mode !== "unreviewed-draft") writeWindowPass(s.home, live.jobId, mode === "stale-draft" ? "b".repeat(40) : live.head, "2026-01-01T00:00:00Z");
+		if (mode !== "unreviewed-draft" && mode !== "status-draft") writeWindowPass(s.home, live.jobId, mode === "stale-draft" ? "b".repeat(40) : live.head, "2026-01-01T00:00:00Z");
 		const view = { number: 302, url: live.prUrl, state: "OPEN", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefName: live.jobId, headRefOid: live.head, baseRefName: "main", isDraft: false };
 		if (mode === "approved-blocked") {
 			const approved = new CheckpointStore(s.home, { kind: "merge" });
@@ -70,18 +70,26 @@ test("landing S09: repository refusals and draft transitions preserve head autho
 			approved.request({ jobId: live.jobId, scope, question: "Merge this head?" });
 			approved.decide(live.jobId, true, { by: "operator command", scope });
 		}
-		const changed = { ...view, ...(mode.includes("blocked") || mode === "unreadable-rules" || mode === "reminder" ? { mergeStateStatus: "BLOCKED", reviewDecision: mode === "unreadable-rules" ? "" : "REVIEW_REQUIRED" } : mode === "unstable" ? { mergeStateStatus: "UNSTABLE" } : mode === "auto" ? { autoMergeRequest: {} } : {}), ...(mode.includes("draft") || mode.startsWith("ready") ? { isDraft: true } : {}) };
-		const routes: Route[] = [{ match: "pr view", replies: [json(changed), ...(mode === "moved" ? [json({ ...changed, headRefOid: "b".repeat(40) })] : mode === "ready-moved" || mode === "ready-undo-refused" ? [json(changed), json({ ...changed, isDraft: false, headRefOid: "b".repeat(40) })] : mode === "ready-unreadable-ci" ? [json(view)] : mode.startsWith("ready") ? [json(changed), json(view)] : [])] }];
+		// DRAFT-only views: `isDraft` absent, `mergeStateStatus` the one draft signal.
+		const statusDraft = mode === "status-draft" || mode === "ready-status";
+		const changed = { ...view, ...(mode.includes("blocked") || mode === "unreadable-rules" || mode === "reminder" ? { mergeStateStatus: "BLOCKED", reviewDecision: mode === "unreadable-rules" ? "" : "REVIEW_REQUIRED" } : mode === "unstable" ? { mergeStateStatus: "UNSTABLE" } : mode === "auto" ? { autoMergeRequest: {} } : {}), ...(mode.includes("draft") || mode.startsWith("ready") ? { isDraft: true } : {}), ...(statusDraft ? { isDraft: undefined, mergeStateStatus: "DRAFT" } : {}) };
+		const routes: Route[] = [{ match: "pr view", replies: [json(changed), ...(mode === "moved" ? [json({ ...changed, headRefOid: "b".repeat(40) })] : mode === "ready-moved" || mode === "ready-undo-refused" ? [json(changed), json({ ...changed, isDraft: false, headRefOid: "b".repeat(40) })] : mode === "ready-raced" ? [json(view)] : mode === "ready-no-branch" ? [json({ ...changed, headRefName: undefined })] : mode.startsWith("ready") ? [json(changed), json(view)] : [])] }];
 		if (mode.startsWith("ready") && mode !== "ready-refused") routes.push({ match: "pr ready", replies: [{ stdout: "" }] });
 		if (mode === "ready-refused") routes.unshift({ match: "pr ready", replies: [{ code: 1, stderr: "GraphQL: forbidden" }] });
 		if (mode === "ready-undo-refused") routes.unshift({ match: "pr ready --undo", replies: [{ code: 1, stderr: "HTTP 502" }] });
 		if (mode === "unreadable-rules") routes.push({ match: "rules/branches", replies: [{ code: 1, stderr: "HTTP 403" }] });
 		if (mode === "no-ci-blocked" || mode === "ready-unreadable-ci") routes.push({ match: "actions/workflows", replies: [mode === "no-ci-blocked" ? json({ total_count: 0, workflows: [] }) : { code: 1, stderr: "HTTP 403" }] });
-		s.setGh({ integration: true, runs: mode === "no-ci-blocked" || mode === "ready-unreadable-ci" ? [] : [run(302, live.head, "completed", "success")], routes });
+		const skipped = run(302, live.head, "completed", "skipped", { event: "pull_request", path: ".github/workflows/ci.yml" });
+		s.setGh({ integration: true, runs: ["no-ci-blocked", "ready-unreadable-ci", "status-draft"].includes(mode) ? [] : mode === "ready-status" ? [skipped] : [run(302, live.head, "completed", "success")], routes });
 		const result = await s.integrate(live.jobId);
-		const expected = mode.endsWith("draft") ? "review" : mode === "moved" || mode === "ready-moved" ? "wait" : mode === "ready" || mode === "ready-unreadable-ci" ? "advance" : "surface";
+		const expected = mode.endsWith("draft") ? "review" : ["moved", "ready-moved", "ready-no-branch"].includes(mode) ? "wait" : ["ready", "ready-unreadable-ci", "ready-raced", "ready-status"].includes(mode) ? "advance" : "surface";
 		assert.equal(result.record.next, expected, `${mode}: ${result.text}`);
 		assert.equal(mergedCalls(result.calls).length, 0, mode);
+		// Option B: a draft is reviewed and readied before any Actions, required-check or workflow read.
+		if (mode.endsWith("draft") || mode.startsWith("ready")) assert.ok(!result.calls.some((call) => /actions\/|requiresStatusChecks/.test(call)), `${mode}: ${result.calls.join("\n")}`);
+		if (mode === "ready-raced") assert.equal(result.calls.filter((call) => call.startsWith("pr ready")).length, 0, "a competing ready transition is never readied twice");
+		if (mode === "ready-no-branch") assert.equal(result.calls.filter((call) => call.startsWith("pr ready")).length, 0, "an unconfirmed branch is never readied");
+		if (mode === "ready-status") assert.equal(result.calls.filter((call) => call.startsWith("pr ready")).length, 1, "a DRAFT-only view is readied once");
 		const rows = new AwaitingStore({ home: s.home }).list();
 		if (["blocked", "unreadable-rules", "unstable", "no-ci-blocked", "reminder"].includes(mode)) assert.equal(rows.filter((row) => row.state === "open").length, 1, mode);
 		const store = new CheckpointStore(s.home, { kind: "merge" });

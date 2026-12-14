@@ -178,7 +178,7 @@ Reviewed before merged — one passing review per pushed head: `cp_integrate`
 refuses to merge until the current pushed head has a passing `cp_review` (or a
 recorded patch-equivalent), or an escalate/flagged verdict with an approved
 diff checkpoint. Missing, `revise`, or a moved head returns `next: review` —
-run `cp_review` on that head, never re-review an unchanged one; it's evidence, never permission. Ship PRs open as **drafts**: an unreviewed draft is a hold (`next: review`), never merge pending; once its current head passes (or is the approved final fix), `cp_integrate` runs `gh pr ready` once, re-reads the head and continues — a refused ready surfaces once and stops.
+run `cp_review` on that head, never re-review an unchanged one; it's evidence, never permission. Ship PRs open as **drafts**: an unreviewed draft is a hold (`next: review`), never merge pending; review comes before CI, which repos skip on drafts — no main-red, Actions or required-check read blocks a draft's review. Once its current head passes (or is the approved final fix), `cp_integrate` runs `gh pr ready` once, re-reads the head and continues — a refused ready surfaces once and stops. A ready PR stays ready: every later head (fix push, plain merge of main) needs fresh green CI on its own sha, and a skipped job is never evidence — only the required-check gate may pass a run whose skips are all non-required.
 
 Branch on `next`: `advance` (call again), `wait` (CI unfinished, call later,
 never poll), `review` (run `cp_review`), `resolve` (implementer promoted,
