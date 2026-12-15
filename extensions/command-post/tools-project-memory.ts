@@ -229,6 +229,7 @@ export function registerProjectMemoryTools(
 					"status: budget/tiers/candidates; capture: append one dated lesson; curate: the pass's worklist; " +
 					"promote/reject: decide one candidate; retire: archive one learning; audit: the curation journal",
 			}),
+			project: Type.Optional(Type.String({description: "Registered project. Omit for private home memory. Only relevant, promoted, unexpired project lessons enter worker briefs."})),
 			lesson: Type.Optional(
 				Type.String({ description: "capture: the one-line lesson. promote: the lesson as it should read in learnings" }),
 			),
@@ -256,15 +257,15 @@ export function registerProjectMemoryTools(
 			tc.setLive();
 			const post = commandPost(tc.registry);
 			if (params.action === "status") {
-				const status = post.memory();
-				const plan = post.curationPlan();
+				const status = post.memory(params.project);
+				const plan = post.curationPlan(params.project);
 				return {
 					content: [{ type: "text", text: formatMemoryReport(formatMemoryStatus(status), plan) }],
 					details: status as unknown as Record<string, unknown>,
 				};
 			}
 			if (params.action === "curate") {
-				const plan = post.curationPlan();
+				const plan = post.curationPlan(params.project);
 				return {
 					content: [{ type: "text", text: formatCurationPlan(plan) }],
 					details: {
@@ -278,7 +279,7 @@ export function registerProjectMemoryTools(
 				};
 			}
 			if (params.action === "audit") {
-				const records = post.curationAudit(params.line?.trim() || undefined);
+				const records = post.curationAudit(params.line?.trim() || undefined, params.project);
 				return {
 					content: [{ type: "text", text: formatCurationAudit(records) }],
 					details: { records } as unknown as Record<string, unknown>,
@@ -291,13 +292,13 @@ export function registerProjectMemoryTools(
 					evidence: params.evidence ?? "",
 					...(params.tier ? { tier: params.tier } : {}),
 					...(params.expires ? { expires: params.expires } : {}),
-				});
+				}, params.project);
 				return {
 					content: [
 						{
 							type: "text",
 							text:
-								`promoted (${result.id}) into data/learnings.md — ${result.entries}/${result.budget} lines, ` +
+								`promoted (${result.id}) into ${params.project ? params.project + " learnings" : "data/learnings.md"} — ${result.entries}/${result.budget} lines, ` +
 								`${result.promotions_remaining} promotion(s) left today:\n${result.line}`,
 						},
 					],
@@ -313,7 +314,7 @@ export function registerProjectMemoryTools(
 					cause: params.cause,
 					reason: params.reason ?? "",
 					...(params.evidence ? { evidence: params.evidence } : {}),
-				});
+				}, params.project);
 				return {
 					content: [
 						{ type: "text", text: `rejected as ${result.cause} (${result.id}); it can never be promoted: ${result.candidate}` },
@@ -327,13 +328,13 @@ export function registerProjectMemoryTools(
 					reason: params.reason ?? "",
 					evidence: params.evidence ?? "",
 					...(params.now ? { now: params.now } : {}),
-				});
+				}, params.project);
 				return {
 					content: [
 						{
 							type: "text",
 							text:
-								`retired (${result.id}) to data/archive.md — ${result.remaining} learning line(s) left, ` +
+								`retired (${result.id}) to ${params.project ? params.project + " archive" : "data/archive.md"} — ${result.remaining} learning line(s) left, ` +
 								`${result.retirements_remaining} retirement(s) left today:\n${result.archived}`,
 						},
 					],
@@ -343,10 +344,10 @@ export function registerProjectMemoryTools(
 			if (!params.lesson || params.lesson.trim().length === 0) {
 				throw new Error("cp_memory capture needs a one-line lesson — usage: cp_memory {action: \"capture\", lesson: \"<one-line lesson>\"}");
 			}
-			const result = post.capture(params.lesson);
+			const result = post.capture(params.lesson, params.project);
 			return {
 				content: [
-					{ type: "text", text: `captured in ${result.file} (${result.candidates} candidate(s)): ${result.line} — ${post.curationPlan().pending.length} pending; curate when done capturing` },
+					{ type: "text", text: `captured in ${result.file} (${result.candidates} candidate(s)): ${result.line} — ${post.curationPlan(params.project).pending.length} pending; curate when done capturing` },
 				],
 				details: result as unknown as Record<string, unknown>,
 			};

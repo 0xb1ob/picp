@@ -1,0 +1,1 @@
+- Let parents curate project-scoped lessons and inspect worker proposals. Dispatch includes only relevant, unexpired promotions for the assigned project.

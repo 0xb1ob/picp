@@ -23,6 +23,7 @@ import { recordBaseline } from "./lease-selection.ts";
 import { dispatchInputs } from "./dispatch-approved-inputs.ts";
 import { contractRefusal, digestOf } from "./contract-conflicts.ts";
 import { boundedText } from "./approved-inputs.ts";
+import { projectHints } from "./project-knowledge.ts";
 import { repoMap } from "./repo-map.ts";
 import type { CommandRunner } from "./merge-ask.ts";
 import type { CapacityReader } from "./capacity.ts";
@@ -568,7 +569,7 @@ export class Dispatcher {
 					task: task.forBrief + frozen.note + references + continuityNote + (ownership.note ? `\n\n${ownership.note}` : ""),
 					artifact_path: artifactPath,
 				},
-			}) + frozen.addenda + boundNote + (deps.note ? `\n\n> ${deps.note}\n` : "") + (startedBy ? `\n\n> ${startedBy}\n` : "") + (skills.length ? `\n\n> ${skillsBriefNote(skills, overridden)}\n` : "") + (siblings.note ? `\n\n${siblings.note}\n` : "") + await repoMap({ task: task.forInference, home: options.home, project: labels.project, worktree: lease.path, git: options.git ?? defaultGit });
+			}) + frozen.addenda + boundNote + (deps.note ? `\n\n> ${deps.note}\n` : "") + (startedBy ? `\n\n> ${startedBy}\n` : "") + (skills.length ? `\n\n> ${skillsBriefNote(skills, overridden)}\n` : "") + (siblings.note ? `\n\n${siblings.note}\n` : "") + projectHints(options.home, labels.project, task.forInference) + await repoMap({ task: task.forInference, home: options.home, project: labels.project, worktree: lease.path, git: options.git ?? defaultGit });
 			writeFileSync(join(options.home, paths.briefFile(issue.id)), brief);
 			// Freeze parent input for reviewer coverage, never worker-authored text; taskFile stays out of the brief.
 			const originalTaskFile = join(options.home, paths.originalTaskFile(issue.id));

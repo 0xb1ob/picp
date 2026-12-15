@@ -323,7 +323,7 @@ test("m2: a dirty worktree keeps everything until it is clean", { skip: SKIP, ti
 			calls: [
 				{
 					name: "report_result",
-					args: () => ({ job_id: jobId, kind: "ship", status: "done", summary: "Left a note behind.", branch: jobId, head_sha: worktreeHeadOf(f.home, jobId) }),
+					args: () => ({ job_id: jobId, kind: "ship", status: "done", summary: "Left a note behind.", learning_proposal: "Workspace notes are scratch files.", branch: jobId, head_sha: worktreeHeadOf(f.home, jobId) }),
 				},
 			],
 		},
@@ -347,6 +347,12 @@ test("m2: a dirty worktree keeps everything until it is clean", { skip: SKIP, ti
 	);
 	assert.equal(f.reported.at(-1)?.next, "teardown", "delivery:local is ready for teardown at once");
 	assert.equal(held?.delivery, "local");
+	await f.post.intake.intake(jobId);
+	const proposals = f.post.curationPlan("demo").pending;
+	assert.equal(proposals.length, 1);
+	assert.ok(proposals[0]!.includes(jobId + "#1] Workspace notes are scratch files."));
+	assert.equal(f.post.memory("demo").lines, 0);
+	assert.equal(f.post.memory().candidates, 0);
 
 	const refused = await f.post.tearDown(jobId);
 	assert.equal(refused.torn_down, false);
