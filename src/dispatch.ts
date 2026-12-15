@@ -588,13 +588,11 @@ export class Dispatcher {
 			for (const [k, p] of pending) recorder.cp(k, p);
 			if (kind === "research") mkdirSync(join(options.home, paths.artifactDir(issue.id)), { recursive: true });
 			reservation = await options.makeRoom?.(issue.id, profile.frontmatter.role).then((made) => (typeof made === "function" ? made : undefined));
-			await options.manager.ready();
-			assertPipelineProjectionReady(options.home, issue.id);
 			let operatorPick: OperatorPickRecord | undefined;
+			await options.manager.ready();
+			if (kind === "ship" && workspaceDigest(options.registry.require(labels.project)) !== workspaceDigest(project)) throw new DispatchError(`${issue.id}: environment failure: workspace configuration changed before spawn`);
+			assertPipelineProjectionReady(options.home, issue.id);
 			const continuation = continuationAdmission(options.mandates, issue.id, options.fleet.read().jobs, "dispatch"); // budget and receipt: one snapshot
-			if (kind === "ship" && workspaceDigest(options.registry.require(labels.project)) !== workspaceDigest(project)) {
-				throw new DispatchError(`${issue.id}: environment failure: workspace configuration changed before spawn`);
-			}
 			const managed = observeNative(options.home, options.manager.spawn({
 				budgetLimit: continuation?.budget,
 				identity: {
