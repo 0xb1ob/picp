@@ -29,6 +29,7 @@ import { type CommandRunner, MERGE_ASK_QUERY_TIMEOUT_MS, runCommand } from "./me
 
 /** One row of `gh pr list --json url,number,headRefOid`. */
 export interface GhPrRow {
+	base?: string;
 	url: string;
 	number?: number;
 	head_sha?: string;
@@ -39,7 +40,7 @@ export interface GhPrRow {
  * or closed is still *this job's* PR, and a stale typo'd url must never be the reason a
  * second one is opened.
  */
-export function ghPrListArgs(branch: string, ownerRepo?: string): string[] {
+export function ghPrListArgs(branch: string, ownerRepo?: string, withBase = false): string[] {
 	return [
 		"pr",
 		"list",
@@ -48,7 +49,7 @@ export function ghPrListArgs(branch: string, ownerRepo?: string): string[] {
 		"--state",
 		"all",
 		"--json",
-		"url,number,headRefOid",
+		withBase ? "url,number,headRefOid,baseRefName" : "url,number,headRefOid",
 		...(ownerRepo ? ["--repo", ownerRepo] : []),
 	];
 }
@@ -73,6 +74,7 @@ export function parseGhPrList(stdout: string): GhPrRow[] | undefined {
 		rows.push({
 			url,
 			...(typeof row.number === "number" ? { number: row.number } : {}),
+			...(typeof row.baseRefName === "string" ? { base: row.baseRefName } : {}),
 			...(typeof row.headRefOid === "string" ? { head_sha: row.headRefOid } : {}),
 		});
 	}
@@ -88,6 +90,8 @@ export type PrResolution =
 	| { status: "refused"; reason: string };
 
 export interface PrResolveInput {
+	base?: string;
+	head?: string;
 	/** The job's own branch: the one the dispatch cut, not the worker's own claim. */
 	branch: string;
 	/** gh's cwd — the job's worktree, whose origin is the project's remote. */
@@ -168,7 +172,7 @@ export async function resolvePr(input: PrResolveInput, options: PrResolveOptions
 	if (input.bound) return resolveBound(input, input.bound, ownerRepo, given, exec, options.timeoutMs);
 	let stdout: string;
 	try {
-		stdout = await exec("gh", ghPrListArgs(input.branch, ownerRepo), {
+		stdout = await exec("gh", ghPrListArgs(input.branch, ownerRepo, !!input.base), {
 			cwd: input.cwd,
 			timeoutMs: options.timeoutMs ?? MERGE_ASK_QUERY_TIMEOUT_MS,
 		});
@@ -193,6 +197,9 @@ export async function resolvePr(input: PrResolveInput, options: PrResolveOptions
 		};
 	}
 	const row = rows[0] as GhPrRow;
+	if (input.base && (row.base !== input.base || (input.head && row.head_sha !== input.head))) {
+		return { status: "refused", reason: "expected the reported head against " + input.base + ", observed " + (row.head_sha ?? "unknown") + " against " + (row.base ?? "unknown") };
+	}
 	return {
 		status: "verified",
 		url: row.url,
@@ -271,6 +278,7 @@ async function resolveGitlab(input: PrResolveInput, observer: ForgeObserver): Pr
 		return { status: "refused", reason: `pr_url ${given} is not this project's merge request (${read.reason}: ${read.detail}); report the MR from branch "${input.branch}"` };
 	}
 	const mr = read.observation;
+	if (input.base && input.base !== mr.target_branch) return { status: "refused", reason: "MR target differs from authorized " + input.base };
 	if (mr.source_branch !== input.branch) {
 		return { status: "refused", reason: `MR ${mr.url} is from branch "${mr.source_branch ?? "unknown"}", not this job's branch "${input.branch}" — report the MR opened from "${input.branch}"` };
 	}

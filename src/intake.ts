@@ -26,6 +26,7 @@
  * "the findings body never travels in the envelope", now mechanical.
  */
 
+import { verifyDelivery } from "./delivery-proof.ts";
 import { resolveFeatureInputs, captureFeatureOutputs } from "./feature-outputs.ts";
 import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -311,6 +312,7 @@ export class EnvelopeIntake {
 		if (record.kind === "ship" && envelope.status === "done") {
 			try {
 				await resolveFeatureInputs(home, fleet, jobId);
+				if (record.delivery === "pr") await verifyDelivery(home, fleet, jobId, envelope.head_sha);
 				await captureFeatureOutputs(home, record, envelope, generation);
 			} catch (error) {
 				return this.#refuse(record, 'Feature verification failed for ' + jobId + ': ' + (error as Error).message, now);
@@ -503,6 +505,7 @@ export class EnvelopeIntake {
 		return resolvePr(
 			{
 				branch: record.branch,
+				...(record.base ? { base: record.base, head: envelope.head_sha } : {}),
 				cwd: record.worktree,
 				...(envelope.pr_url ? { given: envelope.pr_url } : {}),
 			},

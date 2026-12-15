@@ -517,7 +517,7 @@ export class Teardown {
 		const record = this.#options.fleet.get(jobId);
 		const landing = (remoteSha?: string) => landingGate({
 			home: this.#options.home, git: (c, args, options) => this.#git(c, args, options), worktree, head,
-			base: (record && (this.#options.projectBase ?? ((p) => projectBaseBranch(this.#options.home, p)))(record.project)) || base,
+			base: record?.bound_pr?.base || record?.base || (record && (this.#options.projectBase ?? ((p) => projectBaseBranch(this.#options.home, p)))(record.project)) || base,
 			record: record ?? { job_id: jobId, branch },
 			...(remoteSha ? { remoteSha } : {}), ...(this.#options.now ? { now: this.#options.now } : {}),
 		});
