@@ -381,6 +381,10 @@ export const EnvelopeSchema = Type.Object(
 			maxLength: SUMMARY_MAX_CHARS,
 			description: `1-${SUMMARY_MAX_LINES} lines, at most ${SUMMARY_MAX_CHARS} characters. Headline only — never the findings body.`,
 		}),
+		learning_proposal: Type.Optional(Type.String({
+			minLength: 1, maxLength: 180, pattern: "^[^\\u0000-\\u001f\\u007f]+$",
+			description: "Optional project-specific observation. The parent may curate it separately. Never include secrets.",
+		})),
 		plan_summary: Type.Optional(PlanSummarySchema),
 		pr_url: Type.Optional(Type.String({ maxLength: 500 })),
 		branch: Type.Optional(Type.String({ maxLength: 200 })),

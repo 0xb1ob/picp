@@ -1713,6 +1713,29 @@ test("A shared committed index selects task-specific code, imports and tests wit
 	assert.ok(Buffer.byteLength(ui) < 6144);
 });
 
+test("Project memory dispatch uses only timely promoted evidence for the registered project", { timeout: 180_000 }, async t => {
+	const b = await dispatchS29(t);
+	const actions = [
+		{ action: "capture", lesson: "Inventory HOME-ONLY" },
+		{ action: "promote", candidate: "Inventory HOME-ONLY" },
+		{ action: "capture", project: "demo", lesson: "Inventory records carry durable SKU codes" },
+		{ action: "promote", project: "demo", candidate: "Inventory records carry durable SKU codes" },
+		{ action: "capture", project: "demo", lesson: "Inventory stale-guidance" },
+		{ action: "promote", project: "demo", candidate: "Inventory stale-guidance", expires: "2020-01-01" },
+		{ action: "capture", project: "demo", lesson: "Inventory pending-only" },
+	];
+	const done = await b.run(actions.map((step, i) => ({kind: "tool_calls", calls: [
+		{ id: "lesson" + i, name: "cp_memory", args: { ...step, evidence: "src/inventory.ts" } },
+	]})));
+	assert.equal(done.length, actions.length);
+	for (const end of done) assert.notEqual(end.isError, true, JSON.stringify(end.result));
+	const [relevant] = await briefs(b, 1, "Understand Inventory records");
+	assert.match(relevant!, /durable SKU codes/);
+	assert.doesNotMatch(relevant!, /stale-guidance|pending-only|HOME-ONLY/);
+	const [unrelated] = await briefs(b, 1, "Diagnose checkout contention");
+	assert.doesNotMatch(unrelated!, /durable SKU codes/);
+});
+
 const SENTINEL = "BODY-SENTINEL-7f3c do not leak";
 const skillMd = (description: string, extra = "") => `---\n${extra}description: ${description}\n---\n\n# Body\n\n${SENTINEL}\n`;
 function skill(dir: string, name: string, text = skillMd(`does ${name}`)): string {
