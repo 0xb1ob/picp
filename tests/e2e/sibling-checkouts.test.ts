@@ -255,6 +255,22 @@ async function dispatchAndKill(b: B, jobs: Array<{ id: string; worker: string }>
 const revive = (id: string) => calls({ id: `revive-${id}`, name: "cp_revive", args: { job_id: id, confirm: true } });
 const send = (id: string) => calls({ id: `send-${id}`, name: "cp_send", args: { job_id: id, message: "continue" } });
 
+test("A4: a revived worker neither completes the interrupted timed call nor inherits its active slot", { skip, timeout: 420_000 }, async (t) => {
+	const scripts = { "test:one": "sleep 300", lint: "node -e 0" };
+	const b = await dispatchS29(t, { files: { "package.json": `${JSON.stringify({ name: "demo", private: true, scripts })}\n` } });
+	writeFileSync(join(b.home, LAYOUT.data, "local-timing.json"), JSON.stringify({ enabled: true, projects: { demo: "demo" } }));
+	const job = await research(b, "timed revive");
+	const worker = b.provider.addScript("a4-worker", [calls(bash("hold", "npm run test:one")), calls(bash("lint", "npm run lint")), ...finish(b, job.id)]);
+	await dispatchAndKill(b, [{ id: job.id, worker }]);
+	const ends = await b.run([revive(job.id), send(job.id), awaitEnvelope(b, job.id)], {}, undefined, 180_000);
+	for (const end of ends.filter((each) => each.toolName.startsWith("cp_"))) assert.notEqual(end.isError, true, JSON.stringify(end));
+	const rows = readFileSync(join(b.home, LAYOUT.state, "local-timing", "commands.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Payload);
+	assert.deepEqual(rows.map((r) => [r.generation, r.family, r.outcome, r.elapsed_ms === null, r.workload, r.workers_start, r.commands_start]), [
+		[1, "test:one", "incomplete", true, "first", 1, 1], [2, "lint", "returned", false, "unknown", 1, 1],
+	]);
+	assert.notEqual(rows[0]?.observation_epoch, rows[1]?.observation_epoch, "a new parent starts a fresh epoch");
+});
+
 // Addendum 6(2) and review 1: a symlink whose raw name `bad-\xff` decodes lossily to a regular file's `bad-�` would
 // alias it and survive the scrub; the walk must throw instead, inside the export's cleanup block, so the partial
 // snapshot goes on dispatch, on revive, and on a revive whose log append fails after the removal.

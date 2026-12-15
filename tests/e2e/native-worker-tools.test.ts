@@ -454,3 +454,36 @@ test("NP-7a: an ops job runs ssh natively, audited; key reads and repo writes st
 		assert.deepEqual(has(plainKeys), [false, true], JSON.stringify(plainKeys));
 	}
 });
+
+// Scenario (A2): Given an opted-in parent and a Claude CLI implementer, When it runs a timed Bash call carrying a sentinel
+//   argument, an explicit background launch and a call whose result is the CLI's background handoff, Then the rows pair
+//   each call once, censor both handoffs as background, keep the sentinel off disk and flag the unreadable device.
+test("A2: Claude CLI Bash calls pair into timing rows with background handoff censored", { skip: NATIVE, timeout: 300_000 }, async (t) => {
+	let id = "";
+	const sentinel = `cp-sentinel-${Math.random().toString(36).slice(2)}`;
+	const scripts = { "test:one": "node -e 0", "test:e2e": "node -e \"console.log('Command running in background with ID: bash_9')\"" };
+	const h = await nativeWorkerHome(t, [
+		calls(bash(`npm run test:one -- ${sentinel}`)),
+		calls({ name: "Bash", input: { command: "npm run test:one -- other", run_in_background: true } }),
+		calls(bash("npm run test:e2e")),
+		calls({ name: REPORT_TOOL, input: () => blocked(id) }),
+		done,
+	], { files: { "package.json": `${JSON.stringify({ name: "demo", private: true, scripts })}\n` } });
+	writeFileSync(join(h.b.home, LAYOUT.data, "local-timing.json"), JSON.stringify({ enabled: true, projects: { demo: "demo" }, device: "cp-no-such-disk" }));
+	const job = await h.job("ship");
+	id = job.id;
+	const ends = await h.run([job.dispatch("Run the fixture checks."), h.awaitEnvelope(id)]);
+	assert.notEqual(ends[0]?.isError, true, text(ends[0]));
+	const file = join(h.b.home, LAYOUT.state, "local-timing", "commands.jsonl");
+	const rows = readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+	assert.deepEqual(rows.map((r) => [r.family, r.workload_ordinal, r.outcome, r.driver]),
+		[["test:one", 1, "returned", "claude"], ["test:one", 2, "background", "claude"], ["test:e2e", 3, "background", "claude"]]);
+	for (const row of rows) {
+		assert.deepEqual([row.disk_mib_s, row.device], [null, "cp-no-such-disk"]);
+		assert.ok((row.missing as string[]).includes("disk"));
+		assert.equal(typeof row.elapsed_ms, "number");
+	}
+	const raw = readFileSync(file, "utf8");
+	for (const leak of [sentinel, "other", "bash_9", id]) assert.ok(!raw.includes(leak), `row leaks ${leak}`);
+	assert.equal(accepted(h.b.home, id), 1);
+});
