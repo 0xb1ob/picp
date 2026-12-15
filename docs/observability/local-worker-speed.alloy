@@ -1,0 +1,27 @@
+// INACTIVE EXAMPLE. Nothing in picp loads this file, and it ships no endpoint or credential.
+// Copy it into an operator-run Alloy only after the prerequisites in docs/observability/local-worker-speed.md.
+// It tails only the parent's sanitized timing file: never events.jsonl, sessions, transcripts or a glob.
+// Read positions persist under Alloy's --storage.path, so a restart resumes instead of re-sending.
+
+loki.source.file "picp_local_timing" {
+  targets = [{
+    __path__     = "/REPLACE_WITH_HOME/.pi-command-post/state/local-timing/commands.jsonl",
+    service_name = "picp-local-timing",
+    host_alias   = "REPLACE_WITH_HOST_ALIAS",
+  }]
+  forward_to = [loki.process.picp_local_timing.receiver]
+}
+
+loki.process "picp_local_timing" {
+  // The file path names the home directory; it never becomes a stream label.
+  stage.label_drop {
+    values = ["filename"]
+  }
+  forward_to = [loki.write.picp_local_timing.receiver]
+}
+
+loki.write "picp_local_timing" {
+  endpoint {
+    url = "REPLACE_WITH_OPERATOR_SUPPLIED_LOKI_PUSH_URL"
+  }
+}

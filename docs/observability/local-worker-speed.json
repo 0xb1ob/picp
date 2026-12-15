@@ -1,0 +1,121 @@
+{
+  "__inputs": [
+    { "name": "DS_LOKI", "label": "Loki", "description": "The Loki datasource that receives picp-local-timing rows", "type": "datasource", "pluginId": "loki", "pluginName": "Loki" }
+  ],
+  "__requires": [
+    { "type": "datasource", "id": "loki", "name": "Loki", "version": "1.0.0" },
+    { "type": "panel", "id": "table", "name": "Table", "version": "" }
+  ],
+  "uid": "picp-local-worker-speed",
+  "title": "Local worker speed",
+  "description": "Opt-in picp local command timing rows (docs/observability/local-worker-speed.md). Host readings are host-wide and travel with each row.",
+  "tags": ["picp", "local-timing"],
+  "editable": true,
+  "schemaVersion": 39,
+  "version": 1,
+  "time": { "from": "now-7d", "to": "now" },
+  "templating": {
+    "list": [
+      { "type": "textbox", "name": "project_alias", "label": "project_alias", "query": "", "current": { "text": "", "value": "" }, "hide": 0 },
+      { "type": "textbox", "name": "job_key", "label": "job_key", "query": "", "current": { "text": "", "value": "" }, "hide": 0 },
+      { "type": "textbox", "name": "observation_epoch", "label": "observation_epoch", "query": "", "current": { "text": "", "value": "" }, "hide": 0 },
+      { "type": "textbox", "name": "workload_ordinal", "label": "workload_ordinal", "query": "", "current": { "text": "", "value": "" }, "hide": 0 }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Commands and setup (browse view, not a comparison)",
+      "description": "Every row, including setup, unresolved, tool_error, background and incomplete. The row link selects all four comparison fields together for the matched table.",
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 12 },
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+          "queryType": "range",
+          "direction": "forward",
+          "maxLines": 5000,
+          "expr": "{service_name=\"picp-local-timing\"} | json kind=\"kind\", start=\"start\", project_alias=\"project_alias\", job_key=\"job_key\", observation_epoch=\"observation_epoch\", workload_ordinal=\"workload_ordinal\", workload=\"workload\", generation=\"generation\", seq_start=\"seq_start\", family=\"family\", outcome=\"outcome\", elapsed_ms=\"elapsed_ms\", workers_start=\"workers_start\", commands_start=\"commands_start\", cpu_busy_pct=\"cpu_busy_pct\", cpu_steal_pct=\"cpu_steal_pct\", cpu_psi_pct=\"cpu_psi_pct\", pressure_band=\"pressure_band\", load5_start=\"load_start[1]\", mem_available_gib_start=\"mem_available_gib_start\", swap_used_gib_end=\"swap_used_gib_end\", disk_busy_pct=\"disk_busy_pct\", deps_state=\"deps_state\", failed_stage=\"failed_stage\", total_ms=\"total_ms\" | __error__=\"\""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "links": [
+            {
+              "title": "Match this workload (project_alias, job_key, observation_epoch, workload_ordinal)",
+              "url": "/d/picp-local-worker-speed/local-worker-speed?${__url_time_range}&var-project_alias=${__data.fields.project_alias}&var-job_key=${__data.fields.job_key}&var-observation_epoch=${__data.fields.observation_epoch}&var-workload_ordinal=${__data.fields.workload_ordinal}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "transformations": [
+        { "id": "extractFields", "options": { "source": "labels" } },
+        { "id": "organize", "options": { "excludeByName": { "Line": true, "labels": true, "tsNs": true, "id": true, "Time": true, "service_name": true, "host_alias": true } } },
+        { "id": "sortBy", "options": { "sort": [{ "field": "start", "desc": false }, { "field": "seq_start", "desc": false }] } }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Matched workload: exact (project_alias, job_key, observation_epoch, workload_ordinal)",
+      "description": "Empty until all four variables are set, usually from a browse-table row link. Equality on all four parsed fields together, returned command rows only; never a wildcard, never across jobs, epochs or projects.",
+      "gridPos": { "x": 0, "y": 12, "w": 24, "h": 8 },
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+          "queryType": "range",
+          "direction": "forward",
+          "maxLines": 5000,
+          "expr": "{service_name=\"picp-local-timing\"} | json kind=\"kind\", start=\"start\", project_alias=\"project_alias\", job_key=\"job_key\", observation_epoch=\"observation_epoch\", workload_ordinal=\"workload_ordinal\", workload=\"workload\", generation=\"generation\", seq_start=\"seq_start\", family=\"family\", outcome=\"outcome\", elapsed_ms=\"elapsed_ms\", workers_start=\"workers_start\", commands_start=\"commands_start\", cpu_busy_pct=\"cpu_busy_pct\", cpu_steal_pct=\"cpu_steal_pct\", cpu_psi_pct=\"cpu_psi_pct\", pressure_band=\"pressure_band\", load5_start=\"load_start[1]\", mem_available_gib_start=\"mem_available_gib_start\", swap_used_gib_end=\"swap_used_gib_end\", disk_busy_pct=\"disk_busy_pct\" | __error__=\"\" | kind=\"command\" | outcome=\"returned\" | project_alias!=\"\" | job_key!=\"\" | observation_epoch!=\"\" | workload_ordinal!=\"\" | project_alias=\"${project_alias}\" | job_key=\"${job_key}\" | observation_epoch=\"${observation_epoch}\" | workload_ordinal=\"${workload_ordinal}\""
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "transformations": [
+        { "id": "extractFields", "options": { "source": "labels" } },
+        { "id": "organize", "options": { "excludeByName": { "Line": true, "labels": true, "tsNs": true, "id": true, "Time": true, "service_name": true, "host_alias": true } } },
+        { "id": "sortBy", "options": { "sort": [{ "field": "start", "desc": false }, { "field": "seq_start", "desc": false }] } }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Descriptive only: mixed targets. n, p50, p90 elapsed_ms by family and pressure band, per project",
+      "description": "Descriptive only: mixed targets. Rows with different targets, jobs and cache states share a group; not a matched comparison, cache speedup or causal estimate. Returned command rows with a pressure band only.",
+      "gridPos": { "x": 0, "y": 20, "w": 24, "h": 8 },
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "targets": [
+        {
+          "refId": "N",
+          "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+          "queryType": "instant",
+          "legendFormat": "n",
+          "expr": "sum by (project_alias, family, pressure_band) (count_over_time({service_name=\"picp-local-timing\"} | json kind=\"kind\", outcome=\"outcome\", project_alias=\"project_alias\", family=\"family\", pressure_band=\"pressure_band\" | __error__=\"\" | kind=\"command\" | outcome=\"returned\" | pressure_band!=\"\" [$__range]))"
+        },
+        {
+          "refId": "P50",
+          "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+          "queryType": "instant",
+          "legendFormat": "p50",
+          "expr": "quantile_over_time(0.5, {service_name=\"picp-local-timing\"} | json kind=\"kind\", outcome=\"outcome\", project_alias=\"project_alias\", family=\"family\", pressure_band=\"pressure_band\", elapsed_ms=\"elapsed_ms\" | __error__=\"\" | kind=\"command\" | outcome=\"returned\" | pressure_band!=\"\" | unwrap elapsed_ms | __error__=\"\" [$__range]) by (project_alias, family, pressure_band)"
+        },
+        {
+          "refId": "P90",
+          "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+          "queryType": "instant",
+          "legendFormat": "p90",
+          "expr": "quantile_over_time(0.9, {service_name=\"picp-local-timing\"} | json kind=\"kind\", outcome=\"outcome\", project_alias=\"project_alias\", family=\"family\", pressure_band=\"pressure_band\", elapsed_ms=\"elapsed_ms\" | __error__=\"\" | kind=\"command\" | outcome=\"returned\" | pressure_band!=\"\" | unwrap elapsed_ms | __error__=\"\" [$__range]) by (project_alias, family, pressure_band)"
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "transformations": [
+        { "id": "merge", "options": {} },
+        { "id": "organize", "options": { "excludeByName": { "Time": true }, "renameByName": { "Value #N": "n", "Value #P50": "p50_ms", "Value #P90": "p90_ms" } } }
+      ]
+    }
+  ]
+}
