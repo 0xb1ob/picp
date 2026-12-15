@@ -484,7 +484,7 @@ test("landing: designated main fix — a red latch appearing during a merge atte
 	});
 });
 
-test("landing: designated main fix — a selection switched A→B→A during one attempt never admits B", { skip: SKIP, timeout: 600_000 }, async (t) => {
+test("landing: designated main fix — a selection moved to B while A's CI is read stops A's merge", { skip: SKIP, timeout: 600_000 }, async (t) => {
 	const s = await startStack(t, { github: true });
 	const a = await s.held("designated main fix snapshot: A", 290, { command: pushFile("a") });
 	const b = await s.held("designated main fix snapshot: B", 304, { command: pushFile("b") });
@@ -494,29 +494,22 @@ test("landing: designated main fix — a selection switched A→B→A during one
 	const store = new MainCiStore({ home: s.home });
 	store.setRed("demo", tip, { failing: "gateway-receipts", login: "e2e" });
 	store.designateFix("demo", "e2e", a.prUrl);
-	const tipRead = join(s.home, "tip-read");
 	const headRead = join(s.home, "head-read");
 	const runs = [run(290, a.head, "completed", "success"), run(304, b.head, "completed", "success"), ownMainRun(tip)];
-	s.setGh({ integration: true, permission: "CLEAN", runs, routes: [LOGIN_ROUTE, { match: `actions/runs?head_sha=${tip}`, replies: [{ pass: true, untilFile: tipRead }] }, { match: `actions/runs?head_sha=${b.head}`, replies: [{ pass: true, untilFile: headRead }] }] });
-	let settled = false;
-	const advancing = s.integrate(b.jobId).finally(() => {
-		settled = true;
-	});
+	s.setGh({ integration: true, permission: "CLEAN", runs, routes: [LOGIN_ROUTE, { match: `actions/runs?head_sha=${a.head}`, replies: [{ pass: true, untilFile: headRead }] }] });
+	const advancing = s.integrate(a.jobId);
 	try {
-		await waitFor(() => s.ghCalls().some((call) => call.includes(`head_sha=${tip}`)), Boolean, { timeoutMs: 30_000, what: "main tip read reaches barrier" });
+		// A is admitted at the gate; B is selected (and stays selected) while A's head CI read is blocked.
+		await waitFor(() => s.ghCalls().some((call) => call.includes(`head_sha=${a.head}`)), Boolean, { timeoutMs: 30_000, what: "A's CI read reaches barrier" });
 		store.designateFix("demo", "e2e", b.prUrl);
-		writeFileSync(tipRead, "release");
-		// The fixed gate holds B before its CI read; the defect admits B and reaches that read.
-		await waitFor(() => settled || s.ghCalls().some((call) => call.includes(`head_sha=${b.head}`)), Boolean, { timeoutMs: 30_000, what: "B's CI read or its hold" });
-		store.designateFix("demo", "e2e", a.prUrl);
 	} finally {
-		writeFileSync(tipRead, "release");
 		writeFileSync(headRead, "release");
 	}
 	const stopped = await advancing;
 	assert.equal(stopped.record.next, "wait", stopped.text);
-	assert.match(stopped.text, /only the designated fix #290 may merge/);
+	assert.match(stopped.text, /main CI latch changed during this step/);
 	assert.deepEqual(mergedCalls(s.ghCalls()), []);
+	assert.equal(store.fixFor("demo"), b.prUrl);
 });
 
 test("landing: repository and fallback merges bind the approved head at the forge", { skip: SKIP, timeout: 600_000 }, async (t) => {

@@ -1,37 +1,6 @@
 /**
- * `cp_integrate` — the merge sequence as a resumable, parent-owned state machine (cp-uug).
- * Every step between "the PR is green" and "the job is closed" is a git or `gh` fact with a
- * checkable postcondition, so the sequence is code; the one judgment left is whether to merge.
- *
- * Two-writer boundary: the implementer owns the branch while its `pr` receipt is `open`. This
- * tool runs only server-side or read-only git (`gh pr update-branch --rebase`, `git ls-remote`,
- * `git merge-base --is-ancestor`, `gh api …/actions/runs`) and never pushes from a worktree. A conflict or
- * red CI is handed back to the job's own implementer with `cp_send` (one promote, then a human).
- * Recording the merge moves the `pr` receipt to `merged`, after which `decideReopen` (`src/supersede.ts`) refuses
- * any further `cp_send`, so `record` runs after the last promote and before teardown.
- *
- * Authorization and holds: a repository refusal is never forced; it becomes an Awaiting-you
- * reminder. Unreadable permission falls back to a human CheckpointStore approval bound to one PR
- * and one head (`state/checkpoints/<job-id>.merge-<head>.json`). No standing or blanket merge
- * authority; a moved head needs fresh CI, review and permission. IntegrationHolds stores an
- * operator pause, read at entry and immediately before either merge command; a hold (or an
- * unreadable one) pauses integration and removes no CI, review or permission gate. A valid
- * per-job hold admits only the existing bounded current-head CI repair (integrate-held.ts);
- * drain or unreadable hold starts no process. Green CI remains held. With zero CI runs, an
- * authoritative empty workflow list (ci-configured.ts) means no CI configured and still
- * requires repository permission. See docs/contracts.md, Integration.
- *
- * CI: one Actions runs/jobs read of the pushed head feeds readCiForHead (src/merge-ask.ts); unfinished CI returns
- * next: wait. This tool never waits inside `gh run watch`.
- *
- * Rescue refs: sync keeps every head it discards at `refs/cp-salvage/<job-id>/<utc>` before resetting and refuses
- * the reset if the ref cannot be written. `#pruneSalvageRefs` deletes one only once its commit is provably reachable
- * from the base tip origin names; every unreadable answer keeps it. See docs/contracts.md, Integration.
- *
- * Shape: `advance` performs at most one mutating step per call and recomputes which step is due from git, `gh` and
- * the review store, never from the stored step. Open PRs also re-read the fleet phase: waiting/launching or an
- * in-flight repair promotion returns next: "resolve" until the implementer reports (picp-03o). Before either merge
- * authority a passing `cp_review` on this head or a patch-equivalent is required; else `next: "review"`, no mutation.
+ * `cp_integrate`: the merge sequence as a resumable, parent-owned state machine (cp-uug); at most one mutating step per
+ * call. Its gates, holds, authority, rescue refs and main-red pause are specified in docs/contracts.md, Integration.
  */
 
 import { execFile } from "node:child_process";
@@ -459,7 +428,11 @@ export class Integrator {
 		const mainRed = await mainRedHold({ home: this.#options.home, project: record.project, branch, head, prUrl: view.value.url, ancestry: () => this.#ancestry(cwd, branch, "main"), runs: readRuns, scope: mainCiScope, tip: () => readMainTipRuns(cwd, statusRunner((dir, bin, args, opts) => this.#run(dir, bin, args, opts))) });
 		if (mainRed.fact) facts.push(mainRed.fact); // k52: a red origin/main pauses every merge path below, the designated fix-forward excepted
 		if (mainRed.hold) return this.#write({ jobId, branch, step: "merge", next: "wait", facts: [...facts, mainRed.hold], prUrl, headSha: head, reason: `${jobId}: ${mainRed.hold}` });
-		const mainRedMoved = () => (mainRed.changed() ? this.#write({ jobId, branch, step: "merge", next: "wait", facts: [...facts, MAIN_RED_MOVED], prUrl, headSha: head, reason: `${jobId}: ${MAIN_RED_MOVED}` }) : undefined);
+		const mainRedMoved = (siteFacts: string[]) => {
+			const check = mainRed.changed();
+			if (check.fact) siteFacts.push(check.fact);
+			return check.moved ? this.#write({ jobId, branch, step: "merge", next: "wait", facts: [...siteFacts, MAIN_RED_MOVED], prUrl, headSha: head, reason: `${jobId}: ${MAIN_RED_MOVED}` }) : undefined;
+		};
 
 		// CI, for the head that would merge: every Actions run and attempt job on exactly that sha.
 		let runsParsed: ActionsRun[];
@@ -758,7 +731,7 @@ export class Integrator {
 		if (window) return window;
 		const heldBeforeMerge = this.#readHold(jobId);
 		if (heldBeforeMerge) return this.#heldResult(jobId, branch, heldBeforeMerge, { facts, prUrl, headSha: head });
-		const blockedBeforeMerge = this.#deliveryBlocked({ jobId, branch, facts, prUrl, head }) ?? mainRedMoved();
+		const blockedBeforeMerge = this.#deliveryBlocked({ jobId, branch, facts, prUrl, head }) ?? mainRedMoved(facts);
 		if (blockedBeforeMerge) return blockedBeforeMerge;
 		const merged = await this.#run(cwd, "gh", [
 			"pr",
@@ -878,7 +851,7 @@ export class Integrator {
 		reasonPrefix: string;
 		request: IntegrateRequest;
 		cwd: string;
-		mainRedMoved: () => IntegrateResult | undefined;
+		mainRedMoved: (facts: string[]) => IntegrateResult | undefined;
 	}): Promise<IntegrateResult> {
 		const { jobId, branch, facts, prUrl, head, request, cwd } = input;
 		const held = await reviewThenHandoff(() => this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd }), this.#options.handoff, { jobId, branch, facts, prUrl, head, project: input.project, at: "fallback", write: (w) => this.#write(w) });
@@ -941,7 +914,7 @@ export class Integrator {
 		if (window) return window;
 		const heldBeforeMerge = this.#readHold(jobId);
 		if (heldBeforeMerge) return this.#heldResult(jobId, branch, heldBeforeMerge, { facts, prUrl, headSha: head });
-		const blockedBeforeMerge = this.#deliveryBlocked({ jobId, branch, facts, prUrl, head }) ?? input.mainRedMoved();
+		const blockedBeforeMerge = this.#deliveryBlocked({ jobId, branch, facts, prUrl, head }) ?? input.mainRedMoved(facts);
 		if (blockedBeforeMerge) return blockedBeforeMerge;
 		const merged = await this.#run(cwd, "gh", [
 			"pr",

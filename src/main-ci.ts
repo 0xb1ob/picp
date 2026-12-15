@@ -517,10 +517,11 @@ type MainRedOptions = {
 };
 
 /**
- * `cp_integrate`'s gate: `hold` → wait, `fact` → record. Red holds every PR but the designated fix, and that one until
- * it contains `origin/main` with green CI. `changed()`: this project's row is new or differs since (checked pre-merge).
+ * `cp_integrate`'s gate: `hold` → wait, `fact` → record. Red holds every PR but the designated fix, and that one
+ * until it contains `origin/main` with green CI. Pre-merge `changed()`: `moved` if the row is new or differs, `fact`
+ * if unreadable.
  */
-export async function mainRedHold(options: MainRedOptions): Promise<{ hold?: string; fact?: string; changed: () => boolean }> {
+export async function mainRedHold(options: MainRedOptions): Promise<{ hold?: string; fact?: string; changed: () => { moved: boolean; fact?: string } }> {
 	const store = new MainCiStore({ home: options.home });
 	const rowOf = (read: ReturnType<MainCiStore["read"]>) => (read.ok ? read.file.projects.find((entry) => entry.project === options.project) : undefined);
 	const key = (row: MainCiEntry | undefined, fixes: ReturnType<MainCiStore["readFixes"]>) =>
@@ -530,8 +531,10 @@ export async function mainRedHold(options: MainRedOptions): Promise<{ hold?: str
 	const fixes = store.readFixes();
 	const judged = key(rowOf(read), fixes);
 	const changed = () => {
-		const now = key(rowOf(store.read()), store.readFixes());
-		return now !== "" && now !== judged;
+		const latch = store.read();
+		const now = key(rowOf(latch), store.readFixes());
+		// Still fail open on an unreadable latch, but never silently: the caller records the fact before issuance.
+		return { moved: now !== "" && now !== judged, ...(latch.ok ? {} : { fact: `main-ci: ${latch.error} at the pre-merge check — not blocking` }) };
 	};
 	return { ...(await decideMainRed(read, fixes, options)), changed };
 }
