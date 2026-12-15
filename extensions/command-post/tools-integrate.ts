@@ -8,10 +8,13 @@ import { Type } from "typebox";
 import { formatMerge } from "../../src/merges.ts";
 import { formatIntegration } from "../../src/integrate.ts";
 import { IntegrationHolds } from "../../src/integration-hold.ts";
-import { type FleetRecord, type MergeStrategy } from "../../src/contracts.ts";
+import { type FleetRecord, isoTimestamp, type MergeStrategy } from "../../src/contracts.ts";
 import { requireOperatorQuote } from "../../src/decide.ts";
 import { FORWARDED_RESULTS, type ForwardedResult, recordForwardedCi } from "../../src/ci-evidence.ts";
-import { parsePrUrl } from "../../src/ci-watch.ts";
+import { parsePrUrl, prReceiptOf } from "../../src/ci-watch.ts";
+import { projectForge } from "../../src/forge-runtime.ts";
+import { changeRequestBelongsTo, parseChangeRequestUrl } from "../../src/forge-url.ts";
+import { MainCiStore, resolveMainCiScope } from "../../src/main-ci.ts";
 import { pendingStackActions, StackFollowups } from "../../src/stack-followups.ts";
 import { formatTeardown } from "../../src/teardown.ts";
 import { type ExtensionDeps, toolContextOf } from "./shared.ts";
@@ -133,13 +136,15 @@ export function registerIntegrateTools(pi: ExtensionAPI, deps: ExtensionDeps): v
 			"next: `review` means no passing cp_review on this head. Run cp_review on the named head; do not re-review an unchanged one.",
 			"next: `resolve` means the job's own implementer is still working or being promoted to fix a conflict or a red suite. Wait for its envelope.",
 			"A stale base alone is never rebased: only BEHIND, or a readable up-to-date rule, updates the branch, and the moved head needs CI and cp_review again.",
+			"While a project's main CI is latched red, every PR in it waits. Call designate_main_fix only for the job the operator or its task explicitly identifies as the fix, then advance it; never infer the fix from a title, branch, CI or ancestry. With none identified, wait.",
 		],
 		parameters: Type.Object({
 			job_id: Type.String({ description: "The delivery:pr ship job whose PR is being merged" }),
 			action: Type.Optional(
-				StringEnum(["advance", "status", "hold", "release", "record_ci", "stack_ack"], {
+				StringEnum(["advance", "status", "hold", "release", "record_ci", "stack_ack", "designate_main_fix"], {
 					description:
 						"advance (default): do the next step. status: read only. hold: pause with reason. release: allow the next advance. " +
+						"designate_main_fix: while this project's main is red, name this job's PR as the one fix that may merge (replaces any earlier one); never merges. " +
 						"record_ci: store CI the operator forwarded for head_sha, for display only; it never satisfies a CI gate. " +
 						"stack_ack: settle a queued stacked merge-and-retarget action (stack_action, disposition) once the child's own ship loop did it.",
 				}),
@@ -193,6 +198,21 @@ export function registerIntegrateTools(pi: ExtensionAPI, deps: ExtensionDeps): v
 				tc.refresh();
 				const text = `${params.job_id}: forwarded CI ${observation.result} recorded on ${observation.head_sha.slice(0, 12)}; display only, native CI still gates the handoff`;
 				return { content: [{ type: "text", text }], details: { job_id: params.job_id, observation } };
+			}
+			if (params.action === "designate_main_fix") {
+				if (params.pr) throw new Error("cp_integrate designate_main_fix takes no pr override: the job's own PR receipt names the fix");
+				const record = post.fleet.require(params.job_id);
+				if (record.kind !== "ship" || record.delivery !== "pr" || record.phase !== "held" || !record.reported_at) throw new Error(`cp_integrate designate_main_fix: ${params.job_id} is not a reported, held delivery:pr ship job`);
+				const prUrl = prReceiptOf(record)?.url ?? "";
+				const ref = parseChangeRequestUrl(prUrl);
+				const forge = projectForge(post.home, record.project);
+				if (ref?.kind !== "github" || !forge?.ok || !changeRequestBelongsTo(ref, forge.repository)) throw new Error(`cp_integrate designate_main_fix: ${params.job_id}'s PR receipt is not a GitHub PR of the registered ${record.project} repository`);
+				const scope = await resolveMainCiScope({ project: record.project, mandates: () => post.mandates.list(), now: isoTimestamp(), login: () => post.ghLogin() });
+				if (!scope.enforce) throw new Error(`cp_integrate designate_main_fix: main CI of ${record.project} is not enforced (${scope.reason}); nothing to designate`);
+				const row = new MainCiStore({ home: post.home }).designateFix(record.project, scope.login, prUrl);
+				tc.refresh();
+				const text = `${record.project}: main is red since ${row.red_since_sha.slice(0, 12)}; ${prUrl} (${params.job_id}) is now the only PR that may merge. Call cp_integrate advance ${params.job_id} to land it: ancestry, CI, review and permission still gate it.`;
+				return { content: [{ type: "text", text }], details: { job_id: params.job_id, project: record.project, red_since_sha: row.red_since_sha, fix_pr_url: prUrl } };
 			}
 			if (params.action === "stack_ack") {
 				if (!params.stack_action || !params.disposition) throw new Error("cp_integrate stack_ack needs stack_action and disposition");
