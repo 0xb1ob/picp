@@ -77,6 +77,10 @@ test("a parent can classify a small request and record a two-job plan once witho
 		assert.match(JSON.stringify(calls[0]!.result), /"strategy":"single"/);
 		assert.match(JSON.stringify(calls[2]!.result), /"replay":true/);
 	} finally { await child.close(); }
+	const root = join(post.home, LAYOUT.state, "..");
+	const backup = join(root, "before-collaboration-v1", "runtime", "jobs.json");
+	assert.equal(JSON.parse(readFileSync(backup, "utf8")).jobs.length, 1, "the pre-upgrade ledger precedes planning");
+	assert.equal(JSON.parse(readFileSync(join(root, "collaboration-version.json"), "utf8")).format, 1);
 	const { manifest } = featureForJob(post.home, owner.id)!;
 	assert.equal(manifest.strategy, "collaborative");
 	assert.equal(manifest.target, "trunk");
