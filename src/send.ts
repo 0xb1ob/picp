@@ -597,8 +597,8 @@ export class Sender {
 		// The marker is written whatever the receipt says: a refused delivery is
 		// exactly the kind of fact a run log exists to keep.
 		runs.open(request.jobId).cp(MARKER_FOR_MODE[mode], {
-			message_id: messageId,
 			receipt: outcome.receipt,
+			message_id: messageId,
 			...(outcome.disposition ? { disposition: outcome.disposition } : {}),
 			bytes: message.length,
 			busy_before: busy,
