@@ -424,7 +424,9 @@ test("SIB-7: a linked, hard-linked or FIFO pending note is discarded by cp_send 
 	const secret = join(b.home, "unrelated-secret.txt"), note = join(b.home, paths.siblingsNoteFile(job.id));
 	const events = join(b.home, paths.eventsFile(job.id));
 	writeFileSync(secret, "LINKED-NOTE-SENTINEL\n");
-	const worker = b.provider.addScript("sib7-worker", ["idle", "ack-1", "ack-2", "ack-3"].map((text): ScriptStep => ({ kind: "text", text })));
+	// Each unreported round can receive a report reminder before the next send. Exhausting the fake mid-steer loses the input.
+	const worker = b.provider.addScript("sib7-worker", ["idle", "ack-1", "ack-2", "ack-3"].flatMap((text): ScriptStep[] =>
+		[{ kind: "text", text }, { kind: "text", text: "idle" }]));
 	const settled = (n: number) => `for i in $(seq 450); do [ "$(grep -c agent_settled "${events}" 2>/dev/null)" -ge ${n} ] && break; sleep 0.2; done`;
 	const plants = [
 		`ln -s "${secret}" "${note}" && [ -L "${note}" ] && [ "$(readlink "${note}")" = "${secret}" ]`,
