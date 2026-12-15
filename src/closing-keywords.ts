@@ -3,7 +3,7 @@
  * before #n, owner/repo#n or an issue/PR URL when the PR merges (snipeclub #304 closed PR #296 that way).
  */
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -40,18 +40,21 @@ export function installPublishGuards(runDir: string, cwd: string, env: NodeJS.Pr
 	rmSync(root, { recursive: true, force: true });
 	mkdirSync(hooks, { recursive: true });
 	mkdirSync(bin, { recursive: true });
-	for (const name of existsSync(orig) ? readdirSync(orig) : []) {
+	const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+	// A disabled path (core.hooksPath=/dev/null) or a missing one holds no hooks; the pre-push chain then finds none.
+	for (const name of existsSync(orig) && statSync(orig).isDirectory() ? readdirSync(orig) : []) {
 		if (name === "pre-push" || name.endsWith(".sample")) continue;
 		const file = join(orig, name);
 		try {
 			if (!statSync(file).isFile()) continue;
 			accessSync(file, constants.X_OK);
-			symlinkSync(file, join(hooks, name));
+			// exec by its own path, so a hook resolving helpers from `$0` still finds them
+			writeFileSync(join(hooks, name), `#!/bin/sh\nexec ${q(file)} "$@"\n`, { mode: 0o755 });
 		} catch {} // git skips a missing or non-executable hook too
 	}
 	const node = basename(process.execPath).startsWith("node") ? process.execPath : "node";
 	const cli = fileURLToPath(new URL("./closing-guard.ts", import.meta.url));
-	const shim = (mode: string) => `#!/bin/sh\nexec '${node}' '${cli}' ${mode} "$@"\n`;
+	const shim = (mode: string) => `#!/bin/sh\nexec ${q(node)} ${q(cli)} ${mode} "$@"\n`;
 	writeFileSync(join(hooks, "pre-push"), shim("pre-push"), { mode: 0o755 });
 	writeFileSync(join(bin, "gh"), shim("gh"), { mode: 0o755 });
 	const gh = spawnSync("sh", ["-c", "command -v gh"], { env, encoding: "utf8" }).stdout.trim();

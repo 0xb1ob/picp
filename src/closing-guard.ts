@@ -12,30 +12,64 @@ const refuse = (text: string): never => {
 	process.exit(1);
 };
 
-/** The title/body texts of a `gh pr create|edit` argv (files and stdin read), else undefined; `stdin` reads fd 0. */
-function prTexts(args: string[], stdin: () => string): string[] | undefined {
+const LONG: Record<string, string> = { "--title": "t", "--body": "b", "--body-file": "F" };
+const BOOL_SHORT = "dfweh"; // gh pr create|edit's valueless shorthands; every other one takes a value
+
+/**
+ * A `gh pr create|edit` argv's title/body texts (pflag forms: `--body=x`, `-bx`, `-b=x`, `-db x`), else undefined.
+ * Each body file is read once and the argv rewritten to `--body-file -`, so gh gets exactly the checked bytes on stdin.
+ */
+function prTexts(args: string[], stdin: () => Buffer): { texts: string[]; argv: string[]; input?: Buffer } | undefined {
 	let i = 0;
 	while (/^(?:-R|--repo|--hostname)$/.test(args[i] ?? "")) i += 2;
 	while (/^--(?:repo|hostname)=/.test(args[i] ?? "")) i += 1;
 	if (args[i] !== "pr" || !["create", "edit"].includes(args[i + 1] ?? "")) return undefined;
-	const texts: string[] = [];
+	const texts: string[] = [], argv = args.slice(0, i + 2);
+	let input: Buffer | undefined;
+	const take = (flag: string, value: string, token: string[]) => {
+		if (flag !== "F") {
+			texts.push(value);
+			argv.push(...token);
+			return;
+		}
+		try {
+			input = value === "-" ? stdin() : readFileSync(value);
+		} catch (error) {
+			refuse(`gh: reading --body-file ${value} failed: ${(error as Error).message}`);
+		}
+		texts.push(input!.toString("utf8"));
+		argv.push("--body-file", "-");
+	};
 	for (let j = i + 2; j < args.length; j++) {
-		const flag = /^(--title|--body|--body-file|-t|-b|-F)(?:=([\s\S]*))?$/.exec(args[j] ?? "");
-		if (!flag) continue;
-		const value = flag[2] ?? args[++j] ?? "";
-		if (flag[1] !== "--body-file" && flag[1] !== "-F") texts.push(value);
-		else if (value === "-") texts.push(stdin());
-		else try { texts.push(readFileSync(value, "utf8")); } catch {} // gh reports an unreadable file itself
+		const arg = args[j]!;
+		const long = /^(--title|--body|--body-file)(?:=([\s\S]*))?$/.exec(arg);
+		if (long) {
+			const value = long[2] ?? args[++j] ?? "";
+			take(LONG[long[1]!]!, value, long[2] === undefined ? [arg, value] : [arg]);
+			continue;
+		}
+		if (arg === "--") return { texts, argv: [...argv, ...args.slice(j)], input };
+		const group = /^-([^-][\s\S]*)$/.exec(arg)?.[1];
+		let k = 0;
+		while (group && k < group.length && BOOL_SHORT.includes(group[k]!)) k++;
+		const short = group?.[k];
+		if (!group || short === undefined) { argv.push(arg); continue; }
+		const attached = group.slice(k + 1).replace(/^=/, "");
+		const value = group.length > k + 1 ? attached : args[++j] ?? "";
+		if (!"tbF".includes(short)) { argv.push(...(group.length > k + 1 ? [arg] : [arg, value])); continue; }
+		if (k > 0) argv.push(`-${group.slice(0, k)}`);
+		take(short, value, group.length > k + 1 ? [`-${short}${group.slice(k + 1)}`] : [`-${short}`, value]);
 	}
-	return texts;
+	return { texts, argv, input };
 }
 
 async function gh(args: string[]): Promise<void> {
-	let input: Buffer | undefined;
-	const stdin = () => (input ??= readFileSync(0)).toString("utf8");
-	const texts = prTexts(args, stdin);
-	const refused = texts && closingRefusal(`gh pr ${args.includes("edit") ? "edit" : "create"}`, texts);
+	let stdinBytes: Buffer | undefined;
+	const pr = prTexts(args, () => (stdinBytes ??= readFileSync(0)));
+	const refused = pr && closingRefusal(`gh pr ${args.includes("edit") ? "edit" : "create"}`, pr.texts);
 	if (refused) refuse(refused);
+	const input = pr?.input ?? stdinBytes;
+	if (pr) args = pr.argv;
 	const real = process.env.CP_CLOSING_REAL_GH;
 	if (!real) refuse("gh is not on this worker's PATH.");
 	const ran = spawnSync(real!, args, { stdio: [input ? "pipe" : "inherit", "inherit", "inherit"], ...(input ? { input } : {}) });
