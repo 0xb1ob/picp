@@ -26,6 +26,7 @@
  * "the findings body never travels in the envelope", now mechanical.
  */
 
+import { resolveFeatureInputs, captureFeatureOutputs } from "./feature-outputs.ts";
 import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { FailJob } from "./failure-announcer.ts";
@@ -307,6 +308,14 @@ export class EnvelopeIntake {
 			return this.#refuse(record, `pr_url for ${jobId}: ${prResolution.reason}`, now);
 		}
 
+		if (record.kind === "ship" && envelope.status === "done") {
+			try {
+				await resolveFeatureInputs(home, fleet, jobId);
+				await captureFeatureOutputs(home, record, envelope, generation);
+			} catch (error) {
+				return this.#refuse(record, 'Feature verification failed for ' + jobId + ': ' + (error as Error).message, now);
+			}
+		}
 		// Receipts survive a supersession (they are facts about the job, not about
 		// one envelope), so a re-reported PR or artifact is merged, never duplicated.
 		const receipts: Receipt[] = [...(record.receipts ?? [])];

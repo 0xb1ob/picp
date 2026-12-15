@@ -17,6 +17,7 @@
  * This module composes; the policy lives in the modules it calls (ledger T9,
  * projects T10, leases T11, preflight T12, routing T13, spawn safety T7).
  */
+import { resolveFeatureInputs } from "./feature-outputs.ts";
 import { captureCheckpoint, checkpointRef, deleteCheckpoint } from "./checkpoint-ref.ts";
 import { referencedMaterial } from "./task-references.ts";
 import { recordBaseline } from "./lease-selection.ts";
@@ -501,6 +502,7 @@ export class Dispatcher {
 			options.fleet.read().jobs, task.forInference);
 
 		const pin = verifyFeatureAdmission(options.home, issue, options.mandates, mandateId, options.fleet);
+		const derived = pin ? await resolveFeatureInputs(options.home, options.fleet, issue.id, true) : "";
 		frozen.commit?.();
 		// --- 4. lease, then everything that can fail must clean up -----------
 		const setup = setupTimer(this.#runs.timing, issue.id, labels.project);
@@ -575,7 +577,7 @@ export class Dispatcher {
 					project: labels.project,
 					kind,
 					delivery,
-					task: task.forBrief + frozen.note + references + continuityNote + featureNote + (ownership.note ? `\n\n${ownership.note}` : ""),
+					task: task.forBrief + frozen.note + references + continuityNote + featureNote + derived + (ownership.note ? `\n\n${ownership.note}` : ""),
 					artifact_path: artifactPath,
 				},
 			}) + frozen.addenda + boundNote + (deps.note ? `\n\n> ${deps.note}\n` : "") + (startedBy ? `\n\n> ${startedBy}\n` : "") + (skills.length ? `\n\n> ${skillsBriefNote(skills, overridden)}\n` : "") + (siblings.note ? `\n\n${siblings.note}\n` : "") + await repoMap({ home: options.home, project: labels.project, worktree: lease.path, git: options.git ?? defaultGit });
