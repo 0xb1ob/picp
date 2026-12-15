@@ -2107,19 +2107,17 @@ Invariants:
 
 ### Dispatch repo map
 
-Every model dispatch appends a **Repo map** section, on by default for every
-project. It indexes the committed tree at the newly created job branch's base
-commit, not dirty or untracked worktree files: a depth-two tree excluding
-`node_modules`, `state`, `data`, `projects` (at any depth), plus recursive `src/`
-file line counts and approximate JS/TS exported names. Symlinks are not followed.
-Export discovery uses declaration regexes, never an LSP or an extra dependency.
+Every fresh model dispatch builds the same bounded navigation section across worker drivers.
+The shared index contains the committed tree at the job base, file paths, line counts, relative imports,
+approximate JS/TS exports and development script names. The overview uses a short README title, root directories
+and guidance file paths. Script bodies and documentation bodies stay out of the map. Git links are never followed.
+Paths under `node_modules`, `state`, `data` and `projects` are excluded. Source over 512 KiB gets path indexing only.
 
-The section, including its heading and truncation note, is capped at 6 KiB
-(UTF-8 bytes). Details are dropped from the largest directory groups first.
-Maps are cached atomically at `state/repo-map/<project>/<commit>.md`; a repeat
-dispatch at that commit reads the cache without rescanning source. Navigation
-hints are separate from the frozen task and do not add acceptance criteria.
-Failures produce an explicit unavailable note in the brief, never a partial cache.
+The task ranks the index at dispatch. Explicit paths, identifier matches, imports and corresponding tests
+take precedence, then smaller directories. The shared cache under `state/repo-map/<project>/index/<commit>.json`
+contains no task. The adjacent `<commit>.md` remains the task-neutral preview. The whole navigation section
+is capped at 6 KiB (UTF-8 bytes). Hints remain separate from frozen acceptance and can never authorize execution.
+Index failures produce an explicit unavailable note.
 
 To opt a project out, run `git config --local command-post.repoMap false` in
 its canonical clone; linked leases share that config. Set it to `true` or unset
