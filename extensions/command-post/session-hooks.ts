@@ -195,31 +195,7 @@ export function registerSessionHooks(pi: ExtensionAPI, s: SessionState, session:
 		}
 		const home = runtime.home;
 
-		// T30: a fresh install has no data/, state/, projects/ or ledger, and an
-		// operator should not have to know that. Idempotent, so the steady state is
-		// one silent check; only the first session (or a broken home) says anything.
-		try {
-			const report = scaffoldHome({ home });
-			const interesting = report.steps
-				.filter((step) => (step.action === "created" && !step.quiet) || step.action === "failed");
-			if (interesting.length > 0) {
-				const text = formatScaffold(report);
-				if (ctx.hasUI) ctx.ui.notify(text, report.steps.some((step) => step.action === "failed") ? "error" : "info");
-				else process.stderr.write(`${text}\n`);
-			}
-		} catch (error) {
-			const message = `pi-command-post: scaffold failed for ${home}: ${(error as Error).message}`;
-			if (ctx.hasUI) ctx.ui.notify(message, "error");
-			else process.stderr.write(`${message}\n`);
-		}
-
-		// cp-epy2 §4.2: one parent per home, taken before this session forms any
-		// belief about the fleet. Scaffolding above is idempotent and writes no
-		// fleet state, so it runs either way; everything below this point does —
-		// the answered outbox, the CI watch and above all `reconcile`, which is
-		// the whole-array read-modify-write on fleet.json that cp-ga6j showed two
-		// parents use to erase each other's live jobs. A refusal is therefore
-		// total: notify, and end the startup here.
+		// Scaffolding migrates routing and mandate defaults. Save the originals under the parent lock first.
 		if (!s.parentLock) {
 			const acquired = acquireParentLock({ home, commit: (await LOADED_COMMIT)?.sha });
 			if (!acquired.ok) {
@@ -248,6 +224,21 @@ export function registerSessionHooks(pi: ExtensionAPI, s: SessionState, session:
 				if (ctx.hasUI) ctx.ui.notify(message, "warning");
 				else process.stderr.write(`${message}\n`);
 			}
+		}
+
+		try {
+			const report = scaffoldHome({ home });
+			const interesting = report.steps
+				.filter((step) => (step.action === "created" && !step.quiet) || step.action === "failed");
+			if (interesting.length > 0) {
+				const text = formatScaffold(report);
+				if (ctx.hasUI) ctx.ui.notify(text, report.steps.some((step) => step.action === "failed") ? "error" : "info");
+				else process.stderr.write(`${text}\n`);
+			}
+		} catch (error) {
+			const message = `pi-command-post: scaffold failed for ${home}: ${(error as Error).message}`;
+			if (ctx.hasUI) ctx.ui.notify(message, "error");
+			else process.stderr.write(`${message}\n`);
 		}
 
 		// cp-drain-stale-record-2: clear a drain this process did not write before any step that can throw or return early
