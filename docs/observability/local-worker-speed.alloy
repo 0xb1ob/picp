@@ -1,0 +1,34 @@
+// INACTIVE EXAMPLE: nothing in picp loads this file; it ships no endpoint or credential.
+// Prerequisites, timestamps and backfill: docs/observability/local-worker-speed.md.
+
+loki.source.file "picp_local_timing" {
+  targets = [{
+    __path__     = "/REPLACE_WITH_HOME/.pi-command-post/state/local-timing/commands.jsonl",
+    service_name = "picp-local-timing",
+    host_alias   = "REPLACE_WITH_HOST_ALIAS",
+  }]
+  forward_to = [loki.process.picp_local_timing.receiver]
+}
+
+loki.process "picp_local_timing" {
+  stage.label_drop {
+    values = ["filename"]
+  }
+
+  stage.json {
+    expressions = { start = "" }
+  }
+
+  stage.timestamp {
+    source = "start"
+    format = "RFC3339Nano"
+  }
+
+  forward_to = [loki.write.picp_local_timing.receiver]
+}
+
+loki.write "picp_local_timing" {
+  endpoint {
+    url = "REPLACE_WITH_OPERATOR_SUPPLIED_LOKI_PUSH_URL"
+  }
+}
