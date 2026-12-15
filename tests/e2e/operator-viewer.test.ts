@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
-import { type AddressInfo, createServer } from "node:net";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -15,7 +15,7 @@ import { LAYOUT } from "../../src/contracts.ts";
 import { atomicWrite, daemonPaths } from "../../src/service/daemon-files.ts";
 import { tunnelConfigFile } from "../../src/service/daemon-tunnel-files.ts";
 import { OPERATOR_BUILTIN_EXTENSIONS, OPERATOR_SIGNALS, portInUse } from "../../src/viewer/operator.ts";
-import { dashboard, until } from "../harness/dashboard.ts";
+import { dashboard, unpooledPort, until } from "../harness/dashboard.ts";
 import { REPO_ROOT } from "../harness/index.ts";
 import { configure, flagValues, installPackage } from "../harness/package-home.ts";
 
@@ -35,13 +35,8 @@ setInterval(() => { if (code !== undefined && (!gate || existsSync(gate))) proce
 `;
 type Run = { args: string[]; host: string | null; port: string; web: string; viewers: number };
 
-async function freePort(): Promise<number> {
-	const server = createServer();
-	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-	const { port } = server.address() as AddressInfo;
-	await new Promise((done) => server.close(done));
-	return port;
-}
+// Below the ephemeral range: the viewer binds seconds later, and a pooled port can be taken by then.
+const freePort = unpooledPort;
 
 /** A scratch operator: PATH holds only node, the fake pi and (optionally) tailscale; `home` is the selected home. */
 function operator(t: TestContext, home?: string) {

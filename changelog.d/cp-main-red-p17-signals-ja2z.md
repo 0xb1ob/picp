@@ -1,0 +1,1 @@
+- Test flake (CI run 49559992016): the cp-operator e2e tests now pick the viewer port below the kernel's ephemeral range (`unpooledPort()`). A port probed with listen(0) and freed could be taken by a concurrent server before the viewer bound it, so "the viewer listening" timed out after 60 s.
