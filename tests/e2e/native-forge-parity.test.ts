@@ -183,7 +183,7 @@ test("NF-2: issue_comment posts only on issues the brief names or the job PR clo
 		calls({ name: "Write", input: () => (githubOrigin(h.worktree(id)), { file_path: join(h.worktree(id), "src", "nf2.ts"), content: "export const nf2 = true;\n" }) }),
 		calls({ name: "Bash", input: { command: "git add -A && git commit -q -m nf2" } }),
 		calls(picp("git_push", {})),
-		calls(picp("pr_create", { title: "Fix the parser", body: "Closes #13" })),
+		calls(picp("pr_create", { title: "Fix the parser", body: "Fixes the parser." })),
 		calls(...[12, 13, 99, 14, 15].map(comment)),
 		calls({ name: REPORT_TOOL, input: () => blocked(id) }),
 		done,
@@ -249,15 +249,22 @@ test("NF-3: review threads are read, replied to and resolved on the job's own PR
 	assert.equal(accepted(h.b.home, id), 1);
 });
 
-// Scenario (snipeclub #304 closed #296): Given a ship job whose PR text cites PR #14, When pr_create says "Before the
-//   fix: #14 failed" and pr_edit says "Resolves: <#14 url>", Then both are refused before gh writes; a body with "See #14"
-//   and "follows #14" opens the PR verbatim. NF-2's "Closes #13" (an issue) still opens its PR.
-test("NF-6: PR text with a closing keyword aimed at another PR is refused; plain references pass", { skip, timeout: 300_000 }, async (t) => {
+// Scenario (snipeclub #304 closed PR #296): a Bash commit "Fixes #13" is refused by git_push and never reaches origin;
+//   amended to "See #13; follows #13" it pushes. pr_create's "Before the fix: #14" (a PR) and "#13" (an issue) and
+//   pr_edit's "Resolves: <#14 url>" are refused before gh writes; "See #14" and "follows #14" open the PR verbatim.
+test("NF-6: worker text with a closing keyword never leaves the worker; plain references pass", { skip, timeout: 300_000 }, async (t) => {
 	let id = "";
 	const plain = "See #14; follows #14. Before the change, run 1 on PR #14 failed.";
+	const create = (body: string) => picp("pr_create", { title: "Fix the flake", body });
 	const h: Home = await nativeWorkerHome(t, [
-		calls(picp("pr_create", () => (githubOrigin(h.worktree(id)), { title: "Fix the flake", body: "Before the fix: #14 run 1 failed." }))),
-		calls(picp("pr_create", { title: "Fix the flake", body: plain })),
+		calls({ name: "Write", input: () => (githubOrigin(h.worktree(id)), { file_path: join(h.worktree(id), "src", "nf6.ts"), content: "export const nf6 = 1;\n" }) }),
+		calls({ name: "Bash", input: { command: "git add -A && git commit -q -m 'Fixes #13'" } }),
+		calls(picp("git_push", {})),
+		calls({ name: "Bash", input: { command: "git commit -q --amend -m 'See #13; follows #13'" } }),
+		calls(picp("git_push", {})),
+		calls(create("Before the fix: #14 run 1 failed.")),
+		calls(create("Before the fix: #13 failed.")),
+		calls(create(plain)),
 		calls(picp("pr_edit", { body: "Resolves: https://github.com/o/r/pull/14" })),
 		calls({ name: REPORT_TOOL, input: () => blocked(id) }),
 		done,
@@ -269,9 +276,16 @@ test("NF-6: PR text with a closing keyword aimed at another PR is refused; plain
 	assert.notEqual(ends[0]?.isError, true, text(ends[0]));
 	const results = toolResults(h.claude.requests);
 	const all = results.join("\n---\n");
-	assert.match(results[0] ?? "", /^\[error\] Refused: pr_create: "fix: #14" would close its target on merge, and o\/r#14 is a pull request\./, all);
-	assert.match(results[1] ?? "", /^Draft PR for .*: https:\/\/github\.com\/o\/r\/pull\/7$/, all);
-	assert.match(results[2] ?? "", /^\[error\] Refused: pr_edit: "Resolves: https:\/\/github\.com\/o\/r\/pull\/14" would close .* o\/r#14 is a pull request\./, all);
+	assert.match(results[2] ?? "", /^\[error\] Refused: git_push \(an outgoing commit message\): "Fixes #13" would close that issue or PR/, all);
+	assert.match(results[4] ?? "", new RegExp(`^Pushed HEAD to origin/${id}\\.`), all);
+	assert.match(results[5] ?? "", /^\[error\] Refused: pr_create: "fix: #14" would close that issue or PR when this merges/, all);
+	assert.match(results[6] ?? "", /^\[error\] Refused: pr_create: "fix: #13" would close that issue or PR when this merges/, all);
+	assert.match(results[7] ?? "", /^Draft PR for .*: https:\/\/github\.com\/o\/r\/pull\/7$/, all);
+	assert.match(results[8] ?? "", /^\[error\] Refused: pr_edit: "Resolves: https:\/\/github\.com\/o\/r\/pull\/14" would close/, all);
+	const bare = git(h.worktree(id), "remote", "get-url", "--push", "origin");
+	const tip = git(bare, "rev-parse", `refs/heads/${id}`);
+	assert.equal(git(bare, "log", "-1", "--format=%s", tip), "See #13; follows #13", "the plain commit reached origin");
+	assert.doesNotMatch(git(bare, "log", "--format=%B", tip), /Fixes #13/, "the refused message never reached origin");
 	const writes = ghCalls().filter((line) => line.startsWith("pr create") || line.startsWith("pr edit"));
 	assert.equal(writes.length, 1, JSON.stringify(writes));
 	assert.ok(writes[0]?.endsWith(` --title Fix the flake --body ${plain}`), JSON.stringify(writes));
