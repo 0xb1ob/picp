@@ -31,12 +31,25 @@
  * in AGENTS.md or docs/, and job history belongs in the ledger.
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { LAYOUT } from "./contracts.ts";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { isSafeProjectName, LAYOUT } from "./contracts.ts";
 import { atomicWriteText } from "./json-store.ts";
 
 export class MemoryError extends Error {}
+
+export type MemoryScope = string | { home: string; project: string };
+
+export function memoryPath(scope: MemoryScope, relative: string): string {
+	if (typeof scope === "string") return join(scope, relative);
+	if (!isSafeProjectName(scope.project)) throw new MemoryError("Invalid project name");
+	let dir = join(scope.home, LAYOUT.data);
+	for (const part of ["project-knowledge", scope.project, basename(relative)]) {
+		dir = join(dir, part);
+		if (lstatSync(dir, {throwIfNoEntry: false})?.isSymbolicLink()) throw new MemoryError("Refusing linked project memory");
+	}
+	return dir;
+}
 
 /** Ported budget: learnings stay small enough to load every session. */
 export const LEARNINGS_MAX_LINES = 60;
@@ -201,15 +214,15 @@ export interface ScaffoldResult {
  * so: an existing file holds the operator's curated memory, and the one
  * unforgivable bug in a scaffold is overwriting it.
  */
-export function ensureMemoryScaffold(home: string): ScaffoldResult {
+export function ensureMemoryScaffold(home: MemoryScope): ScaffoldResult {
 	const result: ScaffoldResult = { created: [], kept: [] };
 	for (const file of MEMORY_FILES) {
-		const path = join(home, file.path);
+		const path = memoryPath(home, file.path);
 		if (existsSync(path)) {
 			result.kept.push(file.path);
 			continue;
 		}
-		atomicWriteText(path, file.header);
+		atomicWriteText(path, typeof home === "string" ? file.header : "# Project " + file.key + " for " + home.project + "\n\n");
 		result.created.push(file.path);
 	}
 	return result;
@@ -294,10 +307,10 @@ export interface MemoryStatus {
 	malformed_candidates: string[];
 }
 
-export function readMemoryFile(home: string, key: MemoryFileSpec["key"]): string | undefined {
+export function readMemoryFile(home: MemoryScope, key: MemoryFileSpec["key"]): string | undefined {
 	const spec = MEMORY_FILES.find((file) => file.key === key);
 	if (!spec) throw new MemoryError(`unknown memory file ${key}`);
-	const path = join(home, spec.path);
+	const path = memoryPath(home, spec.path);
 	return existsSync(path) ? readFileSync(path, "utf8") : undefined;
 }
 
@@ -331,7 +344,7 @@ export function today(at: Date = new Date()): string {
 	return at.toISOString().slice(0, 10);
 }
 
-export function memoryStatus(home: string, at: Date = new Date()): MemoryStatus {
+export function memoryStatus(home: MemoryScope, at: Date = new Date()): MemoryStatus {
 	const learnings = readMemoryFile(home, "learnings");
 	const candidates = readMemoryFile(home, "candidates");
 	const entries = learnings ? parseLearnings(learnings) : [];
@@ -339,7 +352,7 @@ export function memoryStatus(home: string, at: Date = new Date()): MemoryStatus 
 	const tiers: Record<MemoryTier, number> = { pinned: 0, aging: 0, perishable: 0, untiered: 0 };
 	for (const entry of entries) tiers[entry.tier] += 1;
 	return {
-		home,
+		home: typeof home === "string" ? home : home.home,
 		present: {
 			learnings: learnings !== undefined,
 			candidates: candidates !== undefined,
@@ -411,7 +424,7 @@ export function scanCandidates(text: string): CandidateScan {
  * Over budget, the digest is truncated and says so: the point of the budget is
  * that this text enters every session's context.
  */
-export function sessionStartDigest(home: string, at: Date = new Date()): string | undefined {
+export function sessionStartDigest(home: MemoryScope, at: Date = new Date()): string | undefined {
 	const status = memoryStatus(home, at);
 	if (status.entries.length === 0) return undefined;
 	const kept = status.entries.slice(0, LEARNINGS_MAX_LINES);
@@ -446,7 +459,7 @@ export interface CaptureResult {
  * offers, and it cannot touch `learnings.md`: the ported rule "capture is not
  * promotion" stops being a thing the model has to remember.
  */
-export function captureCandidate(home: string, lesson: string, at: Date = new Date()): CaptureResult {
+export function captureCandidate(home: MemoryScope, lesson: string, at: Date = new Date()): CaptureResult {
 	const text = lesson.trim().replace(/^\d{4}-\d{2}-\d{2}\s+/, "");
 	if (text.length === 0) throw new MemoryError("capture needs a one-line lesson");
 	if (text.includes("\n")) {
@@ -457,14 +470,14 @@ export function captureCandidate(home: string, lesson: string, at: Date = new Da
 	}
 	ensureMemoryScaffold(home);
 	const spec = MEMORY_FILES.find((file) => file.key === "candidates") as MemoryFileSpec;
-	const path = join(home, spec.path);
+	const path = memoryPath(home, spec.path);
 	const existing = readFileSync(path, "utf8");
 	const line = `${today(at)} ${text}`;
 	const separator = existing.endsWith("\n") ? "" : "\n";
 	// Atomic, never `writeFileSync`: this file is the capture log, and a kill
 	// between an `O_TRUNC` open and its write would empty it (cp-nqj).
 	atomicWriteText(path, `${existing}${separator}${line}\n`);
-	return { line, file: spec.path, candidates: scanCandidates(readFileSync(path, "utf8")).counted };
+	return { line, file: typeof home === "string" ? spec.path : path, candidates: scanCandidates(readFileSync(path, "utf8")).counted };
 }
 
 export interface ArchiveResult {
@@ -482,7 +495,7 @@ export interface ArchiveResult {
  * `Now:` is appended when the caller can name where the knowledge went.
  */
 export function archiveEntry(
-	home: string,
+	home: MemoryScope,
 	entryLine: string,
 	options: { reason: string; now?: string; at?: Date },
 ): ArchiveResult {
@@ -505,7 +518,7 @@ export function archiveEntry(
 		(options.now ? `. Now: ${options.now.trim()}` : "");
 
 	ensureMemoryScaffold(home);
-	const archivePath = join(home, LAYOUT.archiveFile);
+	const archivePath = memoryPath(home, LAYOUT.archiveFile);
 	const archive = readFileSync(archivePath, "utf8");
 	atomicWriteText(archivePath, `${archive}${archive.endsWith("\n") ? "" : "\n"}${provenance}\n`);
 
@@ -514,7 +527,7 @@ export function archiveEntry(
 	// `writeFileSync` the whole file was zero bytes between the open and the
 	// write. Rename-in instead, so a crash leaves the pre-archive file whole.
 	lines.splice(index, 1);
-	atomicWriteText(join(home, LAYOUT.learningsFile), lines.join("\n"));
+	atomicWriteText(memoryPath(home, LAYOUT.learningsFile), lines.join("\n"));
 	return { archived: provenance, remaining: parseLearnings(lines.join("\n")).length };
 }
 

@@ -57,6 +57,7 @@ import { boardLink } from "./viewer/board-link.ts";
 import { type EscalationStore, raiseLoopExhausted } from "./escalation.ts";
 import type { FleetStore } from "./fleet.ts";
 import { readStatusFile } from "./run-artifacts.ts";
+import { captureProposal } from "./project-knowledge.ts";
 import { reopenEnvelopeSlot } from "./supersede.ts";
 import type { RunRegistry } from "./runs.ts";
 import type { WorkerEvent, WorkerProcess } from "./worker-process.ts";
@@ -105,6 +106,7 @@ export interface IntakeResult {
 	 * checked. A corrected url is never silent, and an uncheckable one is never a pass.
 	 */
 	pr_url_note?: string;
+	learning_note?: string;
 	failure?: Failure;
 	/**
 	 * Set when this intake refused an unstamped envelope, quarantined it and
@@ -367,6 +369,10 @@ export class EnvelopeIntake {
 			});
 		}
 
+		if (envelope.learning_proposal) {
+			base.learning_note = captureProposal(home, record.project, jobId, generation, envelope.learning_proposal);
+			runs.open(jobId).cp("learning_proposal", { generation, note: base.learning_note });
+		}
 		const reportedAt = isoTimestamp(now());
 		// cp-p6m: the moment this generation was stamped travels with the news, so a
 		// wake-up built from this result names one specific report.
@@ -720,7 +726,7 @@ export function formatIntake(result: IntakeResult): string {
 				? `\n  call cp_pipeline advance ${result.job_id} (keep the planner: a gate revise is promoted to it)`
 				: "";
 	const board = result.board_url ? `\n  board: ${result.board_url}${result.board_url_note ? `\n  ${result.board_url_note}` : ""}` : "";
-	return `${parts.join(" ")}\n  ${result.summary}${pr?.url ? `\n  PR: ${pr.url}` : ""}${prNote}${board}${artifact}${escalated}${blockers}`;
+	return `${parts.join(" ")}\n  ${result.summary}${pr?.url ? `\n  PR: ${pr.url}` : ""}${prNote}${board}${result.learning_note ? "\n  " + result.learning_note : ""}${artifact}${escalated}${blockers}`;
 }
 
 /** Planner blockers travel verbatim. Strings stay the one-line join they always were. */
