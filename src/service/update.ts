@@ -396,7 +396,7 @@ async function updateOnce(options: UpdateOptions, ports: UpdatePorts, pending: {
 		to = must("rev-parse", "origin/main");
 		if (from === to) return finish("up_to_date", `at ${short(to)}`, { from, to });
 		const refusal = runtimeTransitionRefusal(options.stateDir, to, git);
-		if (refusal) return finish("failed", refusal, { from, to });
+		if (refusal && !dry) return finish("failed", refusal, { from, to });
 		if (to === prior.bad_sha) return finish("skipped_bad_sha", `origin/main ${short(to)} rolled back before; waiting for a newer commit`, { to, behind: behind() });
 		// A burst of merges is one restart: the tip must stay unchanged for quiet_min since this updater first saw it. Never reached by a rollback or a run resuming after `drained` (handled above).
 		const quietMin = config.quiet_min ?? QUIET_MIN_DEFAULT;
@@ -409,6 +409,8 @@ async function updateOnce(options: UpdateOptions, ports: UpdatePorts, pending: {
 		if (scripts.length > 0) return finish("skipped_busy", `live script job(s): ${scripts.join(", ")} (a drain never waits for a script); nothing drained`, { behind: behind() });
 		const starved = prior.busy_since !== undefined && since(prior.busy_since) >= BUSY_FORCE_FACTOR * interval;
 		if (working.length > 0 && !starved) return finish("skipped_busy", `mid-turn worker(s): ${working.join(", ")}; nothing drained (drained anyway after ${BUSY_FORCE_FACTOR}× interval_min busy)`, { behind: behind(), to, busy_since: prior.busy_since ?? at });
+		// A preview still classifies live workers, but must never promise an incompatible update.
+		if (refusal) return void ports.log("dry-run: update refused. " + refusal);
 		if (working.length > 0) ports.log(`busy since ${prior.busy_since}: draining anyway; the drain waits for ${working.join(", ")} to settle`);
 		lock = git("diff", "--quiet", from, to, "--", "package-lock.json").status !== 0;
 	} catch (error) {
