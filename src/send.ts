@@ -35,6 +35,8 @@
  * needs this, because it already resolves to `prompt` for an idle worker.
  */
 
+import { featureForJob } from "./feature-plan.ts";
+import { resolveFeatureInputs } from "./feature-outputs.ts";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assertNoAuthorityHold } from "./authority-hold.ts";
@@ -279,6 +281,10 @@ export class Sender {
 			throw new SendError(`no fleet record for ${request.jobId} — dispatch it first (cp_dispatch)`);
 		}
 		if (isScriptFleetRecord(record)) throw new SendError(`${request.jobId} is a script job; cp_send cannot promote or replay it`);
+		if (featureForJob(home, request.jobId)) {
+			if (request.task !== undefined || request.taskFile !== undefined) throw new SendError("the approved feature task is immutable");
+			await resolveFeatureInputs(home, fleet, request.jobId);
+		}
 		const native = record.worker?.driver !== undefined;
 		const spec = native ? nativeDriverSpec(record.worker.driver as NativeDriver) : undefined;
 		if (spec && !spec.steers && request.mode === "steer") throw new SendError(nativeDoorRefusal(request.jobId, "steer"));

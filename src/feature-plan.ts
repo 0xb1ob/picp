@@ -95,7 +95,9 @@ export function validateFeature(feature: FeatureRequest, options: ExecutionOptio
 		for (const path of [...(member.paths ?? []), ...outputs.map(o => o.path)]) {
 			if (!safeRelativePath(path)) throw new Error(`${member.slice_id}: unsafe feature path ${path}`);
 		}
-		for (const input of member.inputs ?? []) {
+		const inputs = member.inputs ?? [];
+		if (new Set(inputs.map(i => i.from + "." + i.output)).size !== inputs.length) throw new Error(member.slice_id + ": duplicate input");
+		for (const input of inputs) {
 			if (!slices.get(input.from)?.outputs?.some(o => o.name === input.output)) throw new Error(`unknown output ${input.from}.${input.output}`);
 		}
 	}
