@@ -28,7 +28,7 @@ interface Psi { avg10: number; totalUs: number }
 
 export interface HostSnapshot {
 	/** Aggregate CPU jiffies over user..steal; guest and guest_nice are already inside user and nice. */
-	cpu?: { total: number; idle: number; iowait: number; steal: number };
+	cpu?: { total: number; idle: number; iowait: number; steal: number; fields: number[] };
 	cpus?: number;
 	load?: [number, number, number];
 	memAvailableKib?: number;
@@ -50,7 +50,7 @@ function cpuOf(text: string | undefined): Pick<HostSnapshot, "cpu" | "cpus"> {
 	const fields = lines.find((line) => /^cpu\s/.test(line))?.trim().split(/\s+/).slice(1, 9).map(Number) ?? [];
 	const cpus = lines.filter((line) => /^cpu\d+\s/.test(line)).length;
 	const cpu = fields.length === 8 && fields.every(Number.isFinite)
-		? { total: fields.reduce((a, b) => a + b, 0), idle: fields[3]!, iowait: fields[4]!, steal: fields[7]! } : undefined;
+		? { total: fields.reduce((a, b) => a + b, 0), idle: fields[3]!, iowait: fields[4]!, steal: fields[7]!, fields } : undefined;
 	return { ...(cpu ? { cpu } : {}), ...(cpus > 0 ? { cpus } : {}) };
 }
 
@@ -120,7 +120,10 @@ export function hostFields(start: HostSnapshot, end: HostSnapshot | undefined, e
 		const d = delta(group, a, b);
 		return d === undefined ? null : round(d * scale / (seconds as number));
 	};
-	const total = delta("cpu", start.cpu?.total, end?.cpu?.total);
+	// Any one counter going backwards is a reset: a rising total could still hide it and yield shares beyond 0..100.
+	const cpuReset = end?.cpu?.fields.some((value, i) => value < (start.cpu?.fields[i] ?? 0)) === true;
+	if (cpuReset) missing.add("cpu");
+	const total = cpuReset ? undefined : delta("cpu", start.cpu?.total, end?.cpu?.total);
 	const share = (key: "idle" | "iowait" | "steal"): number | null => {
 		const d = total ? delta("cpu", start.cpu?.[key], end?.cpu?.[key]) : undefined;
 		return total && d !== undefined ? round((d * 100) / total) : null;

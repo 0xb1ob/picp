@@ -140,9 +140,13 @@ test("A6: overlapping workers persist exact elapsed, host deltas and edge counts
 	const q = await start("q", [timed("q")]);
 	await bash(q, "tool_execution_start");
 	clock = 31_000;
+	// A user-tick reset hidden by a rising total (user -100, idle +150): no share is computed and cpu is missing.
+	fixture = proc({ ...X_END, stat: [100, 12, 80, 750, 50, 20, 20, 40, 50, 5] });
 	release("q");
 	await bash(q, "tool_execution_end");
 	assert.deepEqual(counts(rowOf(q)), [2, 1, 2, 1]);
+	assert.deepEqual([rowOf(q)?.cpu_busy_pct, rowOf(q)?.cpu_idle_pct], [null, null]);
+	assert.ok((rowOf(q)?.missing as string[]).includes("cpu"));
 	unblock();
 	await settled(w);
 	await settled(q);

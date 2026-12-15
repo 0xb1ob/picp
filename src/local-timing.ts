@@ -1,10 +1,8 @@
-/**
- * Local command timing (slice A): opt-in, parent-only. Pairs live shell tool start/end per worker attachment,
- * classifies the command into a constant family, and appends one bounded row with a host snapshot at both edges
- * to `state/local-timing/commands.jsonl`. No argv, target, path, output or environment value ever reaches disk.
- */
+/** Local command timing (slice A), opt-in and parent-only: pairs live shell start/end per attachment, classifies the
+ * command into a constant family and appends one row with host snapshots to `state/local-timing/commands.jsonl`.
+ * No argv, target, path, output or environment value ever reaches disk. */
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { boundedText } from "./approved-inputs.ts";
@@ -89,8 +87,11 @@ function npmScript(name: string): string | undefined {
 	return /^test[\w:-]+$/.test(name) ? "test:other" : /^build[\w:-]+$/.test(name) ? "build:other" : /^lint[\w:-]+$/.test(name) ? "lint:other" : undefined;
 }
 
+/** A measured command: its written family, and in memory only its npm script and remaining argument words. */
+interface Measured { family: string; script: string; rest: string[] }
+
 /** The constant family of one simple command after literal prefixes (env assignments, `time`, `timeout N`). */
-function familyOf(words: readonly string[]): { family: string; rest: string[] } | undefined {
+function familyOf(words: readonly string[]): Measured | undefined {
 	let i = 0;
 	while (i < words.length) {
 		const word = words[i] as string;
@@ -99,13 +100,14 @@ function familyOf(words: readonly string[]): { family: string; rest: string[] } 
 		else break;
 	}
 	const [a, b, c] = [words[i], words[i + 1], words[i + 2]];
-	const take = (family: string | undefined, used: number) => (family ? { family, rest: words.slice(i + used) } : undefined);
+	const take = (family: string | undefined, used: number, script = "") => (family ? { family, script, rest: words.slice(i + used) } : undefined);
 	if (a === "npm") {
-		if (b === "test" || b === "t") return take("test", 2);
+		// `script` is the canonical npm script apart from its arguments: `npm t` = `npm test` = `npm run test`, while
+		// test:api and test:ui share the family test:other but never the workload identity.
+		if (b === "test" || b === "t") return take("test", 2, "test");
 		if (b === "ci") return take("npm-ci", 2);
 		if (b === "install" || b === "i") return take("npm-install", 2);
-		// `rest` keeps the script name: test:api and test:ui share the family test:other, never the workload identity.
-		if ((b === "run" || b === "run-script") && c) return take(npmScript(c), 2);
+		if ((b === "run" || b === "run-script") && c) return take(npmScript(c), 3, c);
 	}
 	if (a === "npx" && b && NPX_TOOLS.has(b)) return take(b, 2);
 	if (a === "npx" && b === "playwright" && c === "test") return take("playwright", 3);
@@ -129,7 +131,7 @@ export function classifyCommand(command: unknown): Classified | undefined {
 	if (typeof command !== "string" || command.length > 16_384) return undefined;
 	const nested: string[] = [];
 	const cmds = lexCommands(extract(command, nested)).filter((cmd) => cmd.words.length > 0);
-	const measured: Array<{ family: string; rest: string[] }> = [];
+	const measured: Measured[] = [];
 	let unresolved = nested.length > 0, other = false;
 	cmds.forEach((cmd, k) => {
 		const words = cmd.words.map((word) => word.text);
@@ -141,8 +143,8 @@ export function classifyCommand(command: unknown): Classified | undefined {
 	if (measured.length === 0) return undefined;
 	if (unresolved || other) return { family: "unresolved" };
 	if (measured.length > 1) return { family: "batch" };
-	const only = measured[0] as { family: string; rest: string[] };
-	return { family: only.family, key: [only.family, ...only.rest].join("\u0000") };
+	const only = measured[0] as Measured;
+	return { family: only.family, key: [only.family, only.script, ...only.rest].join("\u0000") };
 }
 
 interface Identity { epoch: string; ordinals: Map<string, number>; resumed: boolean }
@@ -302,23 +304,35 @@ export class LocalTiming {
 	#append(line: string): void {
 		const dir = join(this.#home, LAYOUT.state, "local-timing"), prev = `${this.file}.1`;
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
-		// Creation modes do not apply to existing paths: each must be ours and of its type, then is made private.
+		// Creation modes do not apply to existing paths: each must be ours, of its type and (a file) singly linked, so a
+		// chmod, rotation or append can never reach another file; then it is made private.
 		const uid = process.getuid?.();
+		const unsafe = (path: string, stat: { isDirectory(): boolean; isFile(): boolean; uid: number; nlink: number }, isDir: boolean) =>
+			!(isDir ? stat.isDirectory() : stat.isFile() && stat.nlink === 1) || (uid !== undefined && stat.uid !== uid)
+				? new Error(`${path} is not a ${isDir ? "directory" : "singly linked regular file"} owned by this user; refusing to write`) : undefined;
 		for (const path of [dir, this.file, prev]) {
 			const stat = lstatSync(path, { throwIfNoEntry: false });
 			if (!stat) continue;
-			if (!(path === dir ? stat.isDirectory() : stat.isFile()) || (uid !== undefined && stat.uid !== uid)) {
-				throw new Error(`${path} is not a ${path === dir ? "directory" : "regular file"} owned by this user; refusing to write`);
-			}
+			const error = unsafe(path, stat, path === dir);
+			if (error) throw error;
 			if ((stat.mode & 0o077) !== 0) chmodSync(path, path === dir ? 0o700 : 0o600);
 		}
 		rotateLog(this.file, prev, this.#config.max_bytes ?? DEFAULT_MAX_BYTES);
-		const fd = openSync(this.file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+		const fd = openSync(this.file, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
 		try {
 			const stat = fstatSync(fd);
-			if (!stat.isFile()) throw new Error(`${this.file} is not a regular file; refusing to write`);
+			const error = unsafe(this.file, stat, false);
+			if (error) throw error;
 			if ((stat.mode & 0o077) !== 0) fchmodSync(fd, 0o600);
-			writeSync(fd, line);
+			// A tail left by an earlier failed write is closed off first, so it stays one bad line, never two.
+			const last = Buffer.alloc(1);
+			const torn = stat.size > 0 && readSync(fd, last, 0, 1, stat.size - 1) === 1 && last[0] !== 0x0a;
+			const bytes = Buffer.from(torn ? `\n${line}` : line);
+			for (let off = 0; off < bytes.length;) {
+				const n = writeSync(fd, bytes, off);
+				if (n <= 0) throw new Error(`${this.file}: short write`);
+				off += n;
+			}
 		} finally {
 			closeSync(fd);
 		}

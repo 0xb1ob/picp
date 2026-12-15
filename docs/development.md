@@ -139,8 +139,9 @@ group is named in `missing`, never zero. A write failure never touches the run l
 line at most every 10 minutes.
 
 The config is read without following links or waiting on a FIFO, as a bounded regular file. Only own keys of
-`projects` select a project. An existing sink must be a directory and regular files owned by the parent's user; they are
-made private (0700/0600) before a write. Background handoff on Claude comes from the CLI's Bash result metadata
+`projects` select a project. An existing sink must be a directory and singly linked regular files owned by the parent's
+user; they are made private (0700/0600) before a write, and a torn last line is closed off so it stays one bad line.
+A CPU counter that goes backwards nulls the CPU shares and adds `cpu` to `missing`. Background handoff on Claude comes from the CLI's Bash result metadata
 (`backgroundTaskId`, `backgroundedByUser`, `timedOutAfterMs`), never from output text. At most 256 jobs keep workload
 history; an evicted job's next call starts a fresh epoch as `unknown`.
 

@@ -229,6 +229,23 @@ async function builtin(name: string, input: Record<string, unknown>, toolUseId: 
 			bashMeta.set(toolUseId, { stdout: "", stderr: "", interrupted: false, backgroundTaskId: id });
 			return done(`Command running in background with ID: ${id}`);
 		}
+		if (name === "Bash" && typeof input.timeout === "number") {
+			// The CLI's timeout handoff: past `timeout` ms the command keeps running in the background; only the result's
+			// tool_use_result says so (no run_in_background in the input).
+			const child = spawn("sh", ["-c", String(input.command ?? "")], { detached: true, stdio: "ignore" });
+			const timedOut = await new Promise<boolean>((settle) => {
+				const timer = setTimeout(() => settle(true), input.timeout as number);
+				child.once("exit", () => { clearTimeout(timer); settle(false); });
+			});
+			if (timedOut) {
+				child.unref();
+				const id = `bash_${toolUseId.slice(-6)}`;
+				bashMeta.set(toolUseId, { stdout: "", stderr: "", interrupted: false, backgroundTaskId: id, timedOutAfterMs: input.timeout });
+				return done(`Command timed out after ${String(input.timeout)}ms and continues in the background with ID: ${id}`);
+			}
+			bashMeta.set(toolUseId, { stdout: "", stderr: "", interrupted: false });
+			return done("");
+		}
 		if (name === "Bash") {
 			const stdout = execFileSync("sh", ["-c", String(input.command ?? "")], { encoding: "utf8" });
 			bashMeta.set(toolUseId, { stdout, stderr: "", interrupted: false });
