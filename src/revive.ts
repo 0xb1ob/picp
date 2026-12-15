@@ -50,6 +50,7 @@ import type { RunRegistry } from "./runs.ts";
 import { type CarriedBounds, resolveJobHardBounds } from "./bounds.ts";
 import { attachWorkerObservers, type WorkerObserverOptions } from "./dispatch.ts";
 import type { WorkerManager } from "./worker-manager.ts";
+import { prepareRelaunchWorkspace } from "./workspace.ts";
 import { readCheckpoint } from "./checkpoint-ref.ts";
 import { policyBlockedRefusal, sessionPolicyBlocked } from "./worker-session-policy.ts";
 import { resolveJobSkills } from "./job-skills.ts";
@@ -651,6 +652,7 @@ export class Reviver {
 				? await prepareBoundHooks(this.#options.git ?? defaultGit, record.worktree, this.#options.runs.open(jobId).runDir, record.branch, record.bound_pr.head_sha, false) : {};
 			const piEnv = { ...siblings.env, ...bound };
 			await this.#options.manager.ready();
+			await prepareRelaunchWorkspace(this.#options.home, record);
 			managed = observeNative(this.#options.home, this.#options.manager.spawn({
 				identity: {
 					jobId,

@@ -194,6 +194,8 @@ const R2_ALLOWED = [
 	"src/viewer/explorer.ts",
 	"src/viewer/skill-catalog.ts",
 	"src/worker-packages.ts",
+	// Setup and validation use a disposable HOME outside both the project and command post.
+	"src/workspace.ts",
 ];
 
 function sourcesBelow(root: string): string[] {
