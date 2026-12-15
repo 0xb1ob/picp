@@ -8,6 +8,7 @@ import { StringEnum } from "./contracts/string-enum.ts";
 const Argv = Type.Array(Type.String({ maxLength: 2048, pattern: "^[^\\u0000]*$" }), { minItems: 1, maxItems: 64 });
 const Path = Type.String({ minLength: 1, maxLength: 512 });
 const Command = {
+	resources: Type.Optional(Type.Array(Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$" }), { minItems: 1, maxItems: 8, uniqueItems: true })),
 	argv: Argv,
 	cwd: Type.Optional(Path),
 	timeout_seconds: Type.Optional(Type.Integer({ minimum: 1, maximum: 7200 })),
@@ -29,6 +30,7 @@ type Workspace = Static<typeof WorkspaceSchema>;
 export type WorkspacePhase = "setup" | "validate";
 export interface WorkspaceCommand {
 	argv: string[];
+	resources: string[];
 	cwd: string;
 	timeout_seconds: number;
 	mode: "required" | "optional" | "background";
@@ -39,6 +41,7 @@ function commands(workspace: Workspace | undefined, phase: WorkspacePhase): Work
 		const spec: Static<typeof Setup> = Array.isArray(step) ? { argv: step } : step;
 		return {
 			argv: spec.argv,
+			resources: [...(spec.resources ?? [])].sort(),
 			cwd: spec.cwd ?? ".",
 			timeout_seconds: spec.timeout_seconds ?? 600,
 			mode: spec.mode ?? "required",

@@ -58,6 +58,7 @@ import { boardLink } from "./viewer/board-link.ts";
 import { type EscalationStore, raiseLoopExhausted } from "./escalation.ts";
 import type { FleetStore } from "./fleet.ts";
 import { readStatusFile } from "./run-artifacts.ts";
+import { pinGeneration } from "./checkpoint-history.ts";
 import { captureProposal } from "./project-knowledge.ts";
 import { reopenEnvelopeSlot } from "./supersede.ts";
 import type { RunRegistry } from "./runs.ts";
@@ -397,6 +398,7 @@ export class EnvelopeIntake {
 		if (prNote) base.pr_url_note = prNote;
 		// Populate the fleet record's usage from the run status at intake.
 		const runStatus = readStatusFile(this.#options.home, jobId);
+		const publishCheckpoint = record.kind === "ship" ? await pinGeneration(this.#options.home, record, generation, envelope.head_sha) : undefined;
 		// cp-rud: the fleet patch (reported_at + phase) and the unreported-settles
 		// clear MUST be a single atomic mutation. Two sequential fleet.patch calls
 		// left a window where a thrown second write left reported_at set but the
@@ -425,7 +427,9 @@ export class EnvelopeIntake {
 			// was work sitting unreported is no longer true of this generation.
 			delete (jobs[index] as Record<string, unknown>).unreported_work;
 		});
+		const checkpoint = publishCheckpoint?.();
 		runs.open(jobId).markEnvelope({
+			...(checkpoint ? { checkpoint } : {}),
 			status: envelope.status,
 			kind: envelope.kind,
 			attempt: parsed.value.attempt,

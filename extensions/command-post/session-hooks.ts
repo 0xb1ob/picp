@@ -25,6 +25,7 @@ import { computeInstallNudge } from "../../src/install-nudge.ts";
 import { formatIntake } from "../../src/intake.ts";
 import { beginOperation, daemonLogWriter, operation, startLoopStallMonitor, stopLoopStallMonitor } from "../../src/loop-stall.ts";
 import { CONTRACT_SECTION, contractInjectionOrNone, ModeError, packageContractLoaded } from "../../src/mode.ts";
+import { recoverPermits } from "../../src/resource-permits.ts";
 import { acquireParentLock, formatParentLock, readParentLock } from "../../src/parent-lock.ts";
 import { LOADED_COMMIT } from "../../src/viewer/loaded-commit.ts";
 import { recordModelWindows } from "../../src/model-windows.ts";
@@ -226,6 +227,8 @@ export function registerSessionHooks(pi: ExtensionAPI, s: SessionState, session:
 				return;
 			}
 			s.parentLock = acquired.lock;
+			try { recoverPermits(home); }
+			catch (error) { process.stderr.write(`resource permit recovery: ${String(error)}\n`); }
 			startLoopStallMonitor(daemonLogWriter(home));
 			if (acquired.lock.reclaimed) {
 				// A reclaim is a fact worth reading: the previous parent died holding
