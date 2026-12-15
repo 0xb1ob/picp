@@ -108,7 +108,7 @@ test("G1: a research run's Bash cannot write the worktree or beside it by any li
 		assert.deepEqual(readdirSync(root).sort(), ["artifacts", "repo"]);
 		assert.equal(result.denials.length, writes.length, result.denials.map((denial) => denial.reason).join("\n"));
 		for (const denial of result.denials) assert.match(`${denial.tool}: ${denial.reason}`, /^Bash: Refused: a native planner's Bash /);
-		assert.ok(toolResults(provider.requests).some((text) => /^1\nREADME\.md/.test(text)), toolResults(provider.requests).join("\n---\n"));
+		assert.ok(toolResults(provider.requests).some((text) => /^1\nREADME\.md/.test(text.trimStart())), toolResults(provider.requests).join("\n---\n"));
 	});
 });
 

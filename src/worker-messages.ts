@@ -76,6 +76,13 @@ export class WorkerMessages {
 		if (request.nativeReplay && request.waitingMessageId) {
 			const row = this.get(request.waitingMessageId);
 			if (row.fingerprint !== fingerprint) throw new Error(`message ${row.message_id} changed while waiting`);
+			// The durable capacity entry can precede its journal receipt. No wire hash proves no send began.
+			if (!row.wire_hash && !row.receipt && (row.state === "submitted" ||
+				(row.state === "unconfirmed" && row.evidence === "parent recovery"))) {
+				const queued = this.#save({ ...row, waiting: true, state: "queued", updated_at: timestamp() });
+				return { row: queued, repeat: false };
+			}
+			if (row.state === "cancelled" || row.state === "rejected") throw new Error(`message ${row.message_id} was ${row.state}`);
 			return { row, repeat: !row.waiting || row.state !== "queued" };
 		}
 		const prior = retryId && [...this.#rows.values()].find((row) => row.retry_id === retryId);
@@ -94,7 +101,8 @@ export class WorkerMessages {
 
 	beforeWrite(id: string, generation: number, mode: DeliveryMode, busy: boolean, message: string): void {
 		const row = this.get(id);
-		this.#save({ ...row, generation, mode, busy_before: busy, waiting: false, wire_hash: digest(message), updated_at: timestamp() });
+		const { receipt: _queued, transport_at: _transport, ...pending } = row;
+		this.#save({ ...pending, generation, mode, busy_before: busy, waiting: false, state: "submitted", wire_hash: digest(message), updated_at: timestamp() });
 	}
 
 	transport(id: string, result: Pick<SendResult, "receipt" | "mode" | "busy_before" | "waiting">, disposition?: string) {

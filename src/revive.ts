@@ -627,7 +627,7 @@ export class Reviver {
 			const piEnv = { ...siblings.env, ...bound };
 			await resolveFeatureInputs(this.#options.home, this.#options.fleet, jobId);
 			await this.#options.manager.ready();
-			await prepareRelaunchWorkspace(this.#options.home, record);
+			await prepareRelaunchWorkspace(this.#options.home, record, this.#options.mandates);
 			managed = observeNative(this.#options.home, this.#options.manager.spawn({
 				identity: {
 					jobId,

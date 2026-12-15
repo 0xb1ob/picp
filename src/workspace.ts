@@ -11,6 +11,10 @@ import { atomicWriteJson } from "./json-store.ts";
 import { DispatchError } from "./dispatch-error.ts";
 import type { DepsOutcome } from "./worktree-deps.ts";
 import { PermitError, withPermit, type PermitHandle } from "./resource-permits.ts";
+import { FleetStore } from "./fleet.ts";
+import { ledgerJobsView } from "./ledger.ts";
+import { assertNoAuthorityHold } from "./authority-hold.ts";
+import { MandateStore } from "./mandate.ts";
 import { ProjectRegistry } from "./projects.ts";
 import { workspaceCommands, workspaceDigest, type WorkspaceCommand, type WorkspacePhase } from "./workspace-config.ts";
 
@@ -284,9 +288,30 @@ export async function requireWorkspace(input: WorkspaceInput): Promise<DepsOutco
 	return { outcome: receipt.steps.length ? "current" : "skipped", detail, note };
 }
 
-export async function prepareRelaunchWorkspace(home: string, record: FleetRecord): Promise<void> {
+export async function prepareRelaunchWorkspace(home: string, record: FleetRecord, store?: MandateStore): Promise<void> {
 	if (record.kind !== "ship") return;
 	const project = new ProjectRegistry({ home }).get(record.project);
 	if (!project?.workspace) return;
-	await requireWorkspace({ home, jobId: record.job_id, project, worktree: record.worktree, leaseId: record.lease_id });
+	const fleet = new FleetStore({ home });
+	const mandates = store ?? new MandateStore(home);
+	const jobId = record.job_id;
+	const subject = { jobId, project: record.project, kind: record.kind };
+	const before = mandates.selection("promote", subject, fleet.read().jobs)?.grant.id;
+	await requireWorkspace({ home, jobId, project, worktree: record.worktree, leaseId: record.lease_id });
+	const jobs = fleet.read().jobs;
+	const active = fleet.require(jobId);
+	const issue = ledgerJobsView(home).find(job => job.id === jobId);
+	if (!issue || ["closed", "deferred"].includes(issue.status) || active.phase !== record.phase ||
+		active.lease_id !== record.lease_id || active.worktree !== record.worktree || active.worker.pid !== record.worker.pid) {
+		throw new DispatchError(`${jobId}: job or lease changed during workspace setup`);
+	}
+	assertNoAuthorityHold(mandates, subject);
+	if (record.phase === "awaiting_contributions") {
+		const { bindFeatureDispatch, verifyFeatureAdmission } = await import("./feature-dispatch.ts");
+		const bound = bindFeatureDispatch(home, { jobId });
+		const access = await mandates.assertDispatchAllowed({ ...subject, risk: bound.risk ?? record.routing?.risk }, jobs);
+		verifyFeatureAdmission(home, issue, mandates, access.selected?.id, fleet);
+	} else if (mandates.assertPermitted("promote", subject, jobs).selected?.id !== before) {
+		throw new DispatchError(`${jobId}: authority changed during workspace setup`);
+	}
 }

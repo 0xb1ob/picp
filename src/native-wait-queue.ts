@@ -3,12 +3,13 @@
  * replayed FIFO per CLI on that same CLI, never another, before the dispatch queue's new jobs. Only the lock owner
  * drains, never during a home drain; every outcome but "still full" wakes the parent.
  */
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import {
 	type FleetRecord,
 	isoTimestamp,
 	LAYOUT,
+	paths,
 	NATIVE_WAIT_MAX,
 	type NativeWaitEntry,
 	type NativeWaitFile,
@@ -75,6 +76,20 @@ export function queuedToolResult(error: unknown): { content: Array<{ type: "text
 	if (!(error instanceof NativeWaitQueuedError)) throw error;
 	const { entry, position } = error;
 	return { content: [{ type: "text", text: error.message }], details: { state: "queued", waiting: entry.text, position, kind: entry.kind, job_id: entry.job_id, driver: entry.driver } };
+}
+
+/** The same checked body is read on replay and removed on completion. Preserve legacy timestamp names. */
+function checkQueueBody(home: string, entry: NativeWaitEntry): void {
+	const { message_id: id, message_file: file } = entry.request;
+	if (!file) return;
+	const run = paths.runDir(entry.job_id);
+	const name = basename(file);
+	const valid = entry.kind === "quality" ? /^waiting-quality-\d+\.md$/.test(name)
+		: entry.kind === "send" && (id ? /^wm-[a-f0-9-]{36}$/.test(id) && name === `waiting-send-${id}.md` : /^waiting-send-\d+\.md$/.test(name));
+	const refuse = () => new NativeWaitError(`${entry.job_id}: unsafe native queue body`);
+	if (!valid || file !== join(home, run, name)) throw refuse();
+	const stat = lstatSync(file, { throwIfNoEntry: false });
+	if (stat && (!stat.isFile() || stat.nlink !== 1 || realpathSync(file) !== join(realpathSync(home), run, name))) throw refuse();
 }
 
 export class NativeWaitQueue {
@@ -152,6 +167,7 @@ export class NativeWaitQueue {
 		const full = new Set<NativeDriver>();
 		for (const entry of this.read().entries) {
 			if (full.has(entry.driver)) continue;
+			checkQueueBody(this.#options.home, entry);
 			if (!this.#owns()) return;
 			if (!this.read().entries.some((each) => sameEntry(each, entry))) continue;
 			try {
@@ -164,6 +180,7 @@ export class NativeWaitQueue {
 	}
 
 	#finish(head: NativeWaitEntry, outcome: "started" | "dropped", detail: string): void {
+		checkQueueBody(this.#options.home, head);
 		const file = this.read();
 		this.#write({ ...file, entries: file.entries.filter((entry) => !sameEntry(entry, head)) });
 		if (head.request.message_file) rmSync(head.request.message_file, { force: true });
@@ -225,10 +242,11 @@ export function replayOn(post: ReplayPost): (entry: NativeWaitEntry) => Promise<
 			return `revived, pid ${revived.pid}`;
 		}
 		if (entry.kind === "send") {
+			if (post.fleet.get(entry.job_id)?.worker?.driver !== entry.driver) throw new NativeWaitError("the queued worker driver changed");
 			const message = readFileSync(r.message_file ?? "", "utf8");
 			const sent = await post.sender.send({ jobId: entry.job_id, message, nativeReplay: true, ...(r.message_id ? { waitingMessageId: r.message_id } : {}),
 				...(r.correlation_id ? { correlationId: r.correlation_id } : {}), ...(r.mode ? { mode: r.mode } : {}),
-				...(r.purpose ? { purpose: r.purpose, repairStage: r.repair_stage } : {}), ...(r.keep_round ? { keepRound: true } : {}) });
+				...(r.purpose ? { purpose: r.purpose, repairStage: r.repair_stage } : {}), ...(r.keep_round === undefined ? {} : { keepRound: r.keep_round }) });
 			if (sent.receipt === "failed") throw new NativeWaitError(sent.error ?? "the worker refused the message");
 			return `send ${sent.receipt}`;
 		}
@@ -258,7 +276,7 @@ export function waitAdvance(queue: Pick<NativeWaitQueue, "queue">, researchId: s
 export function queueQuality(queue: Pick<NativeWaitQueue, "queue">, runDir: string, request: QualityRequest, error: unknown): unknown {
 	if (waitingLabel(error) === undefined) return error;
 	const file = join(runDir, `waiting-quality-${Date.now()}.md`);
-	writeFileSync(file, request.task, { mode: 0o600 });
+	writeFileSync(file, request.task, { mode: 0o600, flag: "wx" });
 	try {
 		const queued = queue.queue("quality", request.jobId, { message_file: file, quality: request.config, ...(request.directive ? { directive: request.directive.slice(0, 500) } : {}) }, error);
 		if (!(queued instanceof NativeWaitQueuedError) || queued.entry.request.message_file !== file) rmSync(file, { force: true });
