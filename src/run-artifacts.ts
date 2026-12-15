@@ -29,6 +29,7 @@ import {
 	validateRunStatus,
 } from "./contracts.ts";
 import type { LocalTiming, TimingScope } from "./local-timing.ts";
+import { WorkerMessages } from "./worker-messages.ts";
 import { validatedOnce } from "./validated-text.ts";
 import type { WorkerEvent, WorkerProcess } from "./worker-process.ts";
 
@@ -185,7 +186,7 @@ function hasExited(status: RunStatus): boolean {
 const isWorkerStart = (event: RunEvent): boolean => event.source === "cp" && (event.type === "spawned" || event.type === "worker_revived");
 
 function isParentBookkeeping(event: RunEvent): boolean {
-	return event.source === "cp" && event.type === "wakeup_suppressed";
+	return event.source === "cp" && (event.type === "wakeup_suppressed" || event.type === "worker_message");
 }
 
 const TODO_STATUSES = new Set(["pending", "in_progress", "completed"]);
@@ -220,6 +221,18 @@ export function applyEvent(state: ProjectionState, event: RunEvent): ProjectionS
 
 	if (event.source === "cp") {
 		switch (event.type as CpEventKind) {
+			case "worker_message": {
+				const id = payload.message_id;
+				if (typeof id !== "string") break;
+				const pending = (status.pending_messages ?? []).filter((message) => message.id !== id);
+				const state = payload.state;
+				if (state === "submitted" || state === "queued" || state === "accepted" || state === "unconfirmed") {
+					pending.push({ id, state });
+				}
+				if (pending.length) status.pending_messages = pending.slice(-16);
+				else delete status.pending_messages;
+				break;
+			}
 			case "spawned":
 			case "worker_revived":
 				Object.assign(status, applyMeta(status, payload as RunMeta));
@@ -475,6 +488,11 @@ export class RunRecorder {
 	#detach: Array<() => void> = [];
 	/** Worker ordinal: `cp:spawned` / `cp:worker_revived` markers seen in this log. */
 	#generation = 0;
+	readonly messages = new WorkerMessages((row) => this.cp("worker_message", row));
+
+	get generation(): number {
+		return this.#generation;
+	}
 
 	private constructor(options: RunRecorderOptions) {
 		this.#options = options;
@@ -497,7 +515,10 @@ export class RunRecorder {
 			const events = parseEventLog(readFileSync(recorder.eventsFile, "utf8"));
 			recorder.#seq = events.at(-1)?.seq ?? 0;
 			let state = initialProjection(options.jobId, options.meta ?? {}, events[0]?.ts);
-			for (const event of events) state = applyEvent(state, event);
+			for (const event of events) {
+				state = applyEvent(state, event);
+				recorder.messages.restore(event);
+			}
 			recorder.#state = state;
 			recorder.#generation = events.filter(isWorkerStart).length;
 		}
@@ -562,6 +583,7 @@ export class RunRecorder {
 		appendFileSync(this.eventsFile, `${JSON.stringify(event)}\n`);
 		if (isWorkerStart(event)) this.#generation++;
 		this.#project(event);
+		this.messages.observe(event, this.#generation);
 		this.#writeStatus();
 		return event;
 	}

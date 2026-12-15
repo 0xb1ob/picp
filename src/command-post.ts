@@ -668,14 +668,7 @@ export class CommandPost {
 		});
 	}
 
-	/**
-	 * The startup truth pass (pi-command-post-3ip). `FleetStore.reconcile` classifies but never
-	 * stamps, so a worker that wrote `envelope.json` and lost its parent to a restart would stay
-	 * stuck. This ends where the live path does: ordinary `intake`, once per unstamped envelope,
-	 * idempotent (an already-stamped generation returns `already`). Fail-closed and never throws:
-	 * a contract violation is marked `failed` by intake, and an intake that throws is returned as
-	 * a `failure` on its job without taking the rest of the pass down.
-	 */
+	/** Restart intake stamps completed reports and reconciles messages without re-sending uncertain input. */
 	async reconcile(options: ReconcileOptions = {}): Promise<{ report: ReconcileReport; intake: IntakeResult[] }> {
 		// The drain record is cleared even when an earlier step throws: a kept file refuses every start (cp-drain-stale-record).
 		try {
@@ -687,6 +680,7 @@ export class CommandPost {
 
 	async #reconcileSteps(options: ReconcileOptions): Promise<{ report: ReconcileReport; intake: IntakeResult[] }> {
 		const report = await this.fleet.reconcile({ ...options, quotaPending: (jobId) => this.quota.holding(jobId) });
+		this.sender.reconcile(report.entries);
 		const results: IntakeResult[] = [];
 		for (const jobId of report.needs_intake) {
 			try {
@@ -1511,13 +1505,19 @@ export class CommandPost {
 		return sessionStartDigest(this.home);
 	}
 
-	memory(): MemoryStatus {
-		return memoryStatus(this.home);
+	private memoryScope(project?: string) {
+		if (project === undefined) return this.home;
+		this.registry.require(project);
+		return { home: this.home, project };
+	}
+
+	memory(project?: string): MemoryStatus {
+		return memoryStatus(this.memoryScope(project));
 	}
 
 	/** Capture appends to `candidates.md` — never to the curated learnings. */
-	capture(lesson: string): CaptureResult {
-		return captureCandidate(this.home, lesson);
+	capture(lesson: string, project?: string): CaptureResult {
+		return captureCandidate(this.memoryScope(project), lesson);
 	}
 
 	/** Curation's only destructive step, and it is a move, not a delete. */
@@ -1525,36 +1525,28 @@ export class CommandPost {
 		return archiveEntry(this.home, line, options);
 	}
 
-	/**
-	 * Curation, autonomous (cp-autonomous-memory-curation). The judgment is the
-	 * parent's; the safety properties are `src/curation.ts`'s, which is why these
-	 * are thin pass-throughs and not policy of their own.
-	 */
-	curationPlan(): CurationPlan {
-		return curationPlan(this.home);
+	curationPlan(project?: string): CurationPlan {
+		return curationPlan(this.memoryScope(project));
 	}
 
-	promote(options: PromoteOptions): PromoteResult {
-		return promoteCandidate(this.home, options);
+	promote(options: PromoteOptions, project?: string): PromoteResult {
+		return promoteCandidate(this.memoryScope(project), options);
 	}
 
-	reject(options: RejectOptions): RejectResult {
-		return rejectCandidate(this.home, options);
+	reject(options: RejectOptions, project?: string): RejectResult {
+		return rejectCandidate(this.memoryScope(project), options);
 	}
 
-	retire(options: RetireOptions): RetireResult {
-		return retireLearning(this.home, options);
+	retire(options: RetireOptions, project?: string): RetireResult {
+		return retireLearning(this.memoryScope(project), options);
 	}
 
 	/** The audit trail; with a line, only the decisions that touched it. */
-	curationAudit(line?: string): CurationRecord[] {
-		return line ? traceLearning(this.home, line) : readCurationLog(this.home);
+	curationAudit(line?: string, project?: string): CurationRecord[] {
+		const scope = this.memoryScope(project);
+		return line ? traceLearning(scope, line) : readCurationLog(scope);
 	}
 
-	/**
-	 * Diagnosis (T25). The probe is passed through, so a session with a live
-	 * model registry checks real auth and a context without one says so.
-	 */
 	async doctor(options: { piVersion?: string; sessionTools?: readonly RecordedSessionTool[] } = {}): Promise<DoctorReport> {
 		const doctorOptions: DoctorOptions = {
 			home: this.home,

@@ -92,26 +92,28 @@ export function registerCommands(pi: ExtensionAPI, deps: ExtensionDeps): void {
 		getArgumentCompletions: (prefix: string) => memoryArgumentCompletions(prefix),
 		handler: async (args, ctx) => {
 			setLive(ctx);
-			const trimmed = args.trim();
+			const scoped = /^project\s+(\S+)(?:\s+(.*))?$/.exec(args.trim());
+			const project = scoped?.[1];
+			const trimmed = scoped ? scoped[2] ?? "" : args.trim();
 			const post = commandPost(ctx.modelRegistry);
 			let text: string;
 			try {
 				if (trimmed === "" || trimmed === "status") {
-					text = formatMemoryReport(formatMemoryStatus(post.memory()), post.curationPlan());
+					text = formatMemoryReport(formatMemoryStatus(post.memory(project)), post.curationPlan(project));
 				} else if (trimmed === "curate") {
 					// Read-only on purpose: this shows the worklist and today's remaining
 					// bounds. The pass itself is the parent's (cp_memory), not a chore the
 					// operator has to run.
-					text = formatCurationPlan(post.curationPlan());
+					text = formatCurationPlan(post.curationPlan(project));
 				} else if (trimmed === "audit" || trimmed.startsWith("audit ")) {
 					const line = trimmed.slice("audit".length).trim();
-					text = formatCurationAudit(post.curationAudit(line.length > 0 ? line : undefined));
+					text = formatCurationAudit(post.curationAudit(line.length > 0 ? line : undefined, project));
 				} else if (trimmed.startsWith("capture")) {
 					const lesson = trimmed.slice("capture".length).trim();
 					if (lesson.length === 0) {
 						throw new Error("/memory capture needs a one-line lesson — usage: /memory capture <one-line lesson>");
 					}
-					const result = post.capture(lesson);
+					const result = post.capture(lesson, project);
 					text = `captured in ${result.file} (${result.candidates} candidate(s)): ${result.line}`;
 				} else {
 					throw new Error(

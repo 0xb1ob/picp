@@ -28,6 +28,8 @@ export const NativeWaitRequestSchema = Type.Object(
 		quality: Type.Optional(QualityConfigSchema),
 		native_recovery: Type.Optional(Type.Boolean()),
 		implementer_model: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Null()])),
+		message_id: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+		correlation_id: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
 		message_file: Type.Optional(Type.String({ minLength: 1 })),
 		mode: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("prompt"), Type.Literal("follow_up")])),
 		purpose: Type.Optional(Type.Literal("repair")),
