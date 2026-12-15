@@ -15,7 +15,7 @@ function scope(home: string, source: Mandate, replacement: Mandate, jobs: readon
 		{ id: replacement.id, issued_at: replacement.issued_at, issued_by: replacement.issued_by }])).digest("hex");
 }
 
-function authenticated(item: Escalation | undefined): item is Escalation {
+export function authenticated(item: Escalation | undefined): item is Escalation {
 	return Boolean(item && item.status === "answered" && ["operator-quote", "operator-delegated"].includes(item.answered_by ?? "") &&
 		item.basis && "operator_quote" in item.basis && escalationApproves(item.answer ?? "", item));
 }

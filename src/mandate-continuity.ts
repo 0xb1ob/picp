@@ -13,8 +13,9 @@ import { normalPassDigest } from "./gate-pass.ts";
 import { admissionEvidence, confirmedAdmission, confirmedDefaultExpiry } from "./mandate-continuity-confirmation.ts";
 import type { GrantUse } from "./mandate-permission.ts";
 import { readPriorAttempts } from "./gate.ts";
+import { EscalationStore } from "./escalation.ts";
 import { pendingHandoffs } from "./gate-handoff-store.ts";
-import { afterAdmissionCutoff, confirmCoverage, validCoverage } from "./mandate-coverage.ts";
+import { afterAdmissionCutoff, authenticated, confirmCoverage, validCoverage } from "./mandate-coverage.ts";
 
 export function workUnfinished(home: string, job: Job, grant?: Mandate): boolean {
 	const admission = grant?.admissions?.find((entry) => entry.job_id === job.id);
@@ -103,6 +104,14 @@ export function governingInputs(home: string, jobs: readonly Job[]) {
 		return { job, task, task_file: existsSync(file) ? file : undefined, addenda: readTaskAddenda(home, job.id) };
 	});
 }
+/** An operator-quote approved scope_expansion escalation naming the job since `at`, or another active grant naming it. */
+function independentAuthority(store: MandateStore, source: Mandate, jobId: string, at: string): boolean {
+	const now = store.authorityNow();
+	return store.list().some((grant) => grant.id !== source.id && grant.status === "active" && grant.expiry > now && grant.job_ids?.includes(jobId)) ||
+		new EscalationStore({ home: store.home }).list().some((item) => item.kind === "scope_expansion" && authenticated(item) &&
+			item.job_ids.includes(jobId) && item.answered_at !== undefined && item.answered_at >= at);
+}
+
 export async function continueAdmittedWork(
 	store: MandateStore, sourceId: string, usage: readonly MandateUsageJob[], write: (grant: Mandate) => Mandate,
 	options: { confirmation_escalation_id?: string; replacement_id?: string } = {},
@@ -136,7 +145,10 @@ export async function continueAdmittedWork(
 			return afterAdmissionCutoff(initialSource, job.created_at) || job.created_at > store.authorityNow() || (proof !== undefined && proof.scope_digest !== originalScopeDigest(job)) ||
 				(at !== undefined && (at < initialSource.issued_at || afterAdmissionCutoff(initialSource, at) || at > store.authorityNow() || job.created_at > at));
 		})) return result("ineligible", "original scope changed or admission was outside the original window");
-		if (jobs.some((job) => readTaskAddenda(store.home, job.id).some((entry) => afterAdmissionCutoff(initialSource, entry.added_at) || entry.added_at > store.authorityNow()))) return result("ineligible", "scope additions after admission closed require independent authority");
+		if (jobs.some((job) => readTaskAddenda(store.home, job.id).some((entry) => entry.added_at > store.authorityNow() ||
+			(afterAdmissionCutoff(initialSource, entry.added_at) && !independentAuthority(store, initialSource, job.id, entry.added_at))))) {
+			return result("ineligible", "scope additions after admission closed require independent authority: approve a scope_expansion escalation naming the job with cp_decide and an operator quote, or issue an active grant naming the job");
+		}
 		const scopeText = governingInputs(store.home, jobs).map(({ task, job, addenda }) => [task, job.description ?? "", job.notes ?? "", ...addenda.map((entry) => entry.text)].join("\n")).join("\n");
 		if (pathExcluded(source, undefined, scopeText) || subsystemExcluded(source, undefined, scopeText)) return result("ineligible", "original exclusions remain binding");
 		let coverageConfirmation: string | undefined;
