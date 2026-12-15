@@ -46,6 +46,7 @@ import {
 } from "./contracts.ts";
 import { readStatusFile } from "./run-artifacts.ts";
 import { formatAge, formatCost, formatTokens, shortModel } from "./status.ts";
+import { isPeerTool } from "./viewer/peer-log.ts";
 
 export class WatchError extends Error {
 	readonly code: "unknown_run" | "no_session" | "unsafe_id";
@@ -148,6 +149,7 @@ function textOfContent(content: unknown): string {
 
 /** A one-line summary of a tool's arguments: the field that says what it did. */
 export function summarizeToolArgs(toolName: string, args: unknown): string {
+	if (isPeerTool(toolName)) return "";
 	if (typeof args !== "object" || args === null) return "";
 	const record = args as Record<string, unknown>;
 	for (const key of ["command", "file_path", "path", "pattern", "url", "query", "claim", "responseId", "job_id", "message"]) {
@@ -364,6 +366,7 @@ function renderOne(event: RunEvent, mode: WatchMode, state: RenderState): string
 		case "tool_execution_end": {
 			const name = String(payload.toolName ?? "unknown");
 			const isError = payload.isError === true;
+			if (isError && isPeerTool(name)) return line("✗", `${name} refused (input withheld)`);
 			const result = payload.result as { content?: unknown } | undefined;
 			const text = textOfContent(result?.content);
 			// cp-ti5: WATCH_DETAIL_LINES bounds one event, not a session. Repeated

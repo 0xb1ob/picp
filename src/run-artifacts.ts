@@ -29,6 +29,7 @@ import {
 	validateRunStatus,
 } from "./contracts.ts";
 import type { LocalTiming, TimingScope } from "./local-timing.ts";
+import { peerLogEvent } from "./viewer/peer-log.ts";
 import { WorkerMessages } from "./worker-messages.ts";
 import { validatedOnce } from "./validated-text.ts";
 import type { WorkerEvent, WorkerProcess } from "./worker-process.ts";
@@ -559,7 +560,7 @@ export class RunRecorder {
 		return this.record("cp", kind, payload);
 	}
 
-	/** Append a verbatim pi event (`source: "pi"`). */
+	/** Append an observed pi event without unverified peer inputs. */
 	pi(event: WorkerEvent): RunEvent | undefined {
 		const persist = this.#options.recordStreamingDeltas === true || !NON_PERSISTED_EVENT_TYPES.has(event.type);
 		if (!persist) {
@@ -578,7 +579,7 @@ export class RunRecorder {
 
 	record(source: "pi" | "cp", type: string, payload: Record<string, unknown>): RunEvent {
 		if (this.#closed) throw new Error(`run recorder for ${this.jobId} is closed`);
-		const event = this.#makeEvent(source, type, payload, true);
+		const event = this.#makeEvent(source, type, source === "pi" ? peerLogEvent(payload) : payload, true);
 		appendFileSync(this.eventsFile, `${JSON.stringify(event)}\n`);
 		if (isWorkerStart(event)) this.#generation++;
 		this.#project(event);
