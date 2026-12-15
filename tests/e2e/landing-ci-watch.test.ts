@@ -147,8 +147,8 @@ test("landing S02: a push job or a lint-only PR run never satisfies a skipped re
 	const push = run(302, live.head, "completed", "success", { event: "push", path: ci });
 	const lint = run(303, live.head, "completed", "success", { event: "pull_request", path: ci });
 	const jobs = { 301: [job(3010, "test", "skipped")], 302: [job(3020, "test", "success")], 303: [job(3030, "lint", "success")] };
-	// The skipped run lists its job, or (a skipped run may have zero jobs) lists none: either way the lint run proves nothing.
-	for (const [at, listed] of [[301, [job(3010, "test", "skipped")]], [311, []]] as const) {
+	// The skipped run lists its job or (zero jobs) none: either way the newer lint run proves nothing.
+	for (const [at, listed] of [[301, [job(3010, "test", "skipped")]], [300, []]] as const) {
 		const woke = (await observe([{ ...skipped, id: at }, push, lint], { ...jobs, [at]: listed })).observations;
 		assert.deepEqual(woke.map((fact) => [fact.event, fact.conclusion]), [["ci_green", "skipped"]], "a wake-up only, never a green fact");
 		assert.match(woke[0]!.reason, /continuation wake, not evidence/);
