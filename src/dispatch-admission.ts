@@ -9,7 +9,7 @@ import { ScheduleAuthorityError } from "./schedule-authority.ts";
 export async function admitDispatch(
 	mandates: MandateStore | undefined, home: string, subject: Parameters<MandateStore["assertDispatchAllowed"]>[0],
 	jobs: readonly MandateUsageJob[], taskText: string,
-): Promise<{ mandateId?: string; startedBy?: string; continuityNote: string }> {
+): Promise<{ mandateId?: string; runId?: string; startedBy?: string; continuityNote: string }> {
 	try {
 		const permission = await mandates?.assertDispatchAllowed(subject, jobs);
 		const selected = permission?.selected;
@@ -18,7 +18,7 @@ export async function admitDispatch(
 			assertContinuationTask(selected, subject.jobId, taskText, home);
 			continuityNote = continuityInputsBlock(mandates, subject.jobId, selected);
 		}
-		return { ...(selected ? { mandateId: selected.id } : {}), ...(permission?.run?.started_by ? { startedBy: permission.run.started_by } : {}), continuityNote };
+		return { ...(permission?.run ? { runId: permission.run.id } : {}), ...(selected ? { mandateId: selected.id } : {}), ...(permission?.run?.started_by ? { startedBy: permission.run.started_by } : {}), continuityNote };
 	} catch (error) {
 		throw (error instanceof MandateError && error.code) || (error instanceof ScheduleAuthorityError && error.code === "parallelism_full") ? error : new DispatchError((error as Error).message); // coded: dispatch queue
 	}

@@ -4,6 +4,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { LAYOUT, paths } from "../../src/contracts.ts";
+import { MandateStore } from "../../src/mandate.ts";
 import { ProjectRegistry } from "../../src/projects.ts";
 import { validateWorkspace, workspaceDigest, workspaceReceiptPath, type WorkspaceReceipt } from "../../src/workspace.ts";
 import { dispatchS29 } from "../harness/dispatch-s29.ts";
@@ -205,4 +206,32 @@ test("workspace: a whole-job resource claim excludes a command even with spare c
 	assert.equal(live?.result.details?.receipt, "accepted", JSON.stringify(live));
 	assert.match(JSON.stringify(refused), /environment failure.*resource:host is leased by live job/);
 	assert.equal(existsSync(marker), false);
+});
+
+test("workspace setup cannot spend a grant revoked before worker launch", options, async t => {
+	const b = await dispatchS29(t);
+	const marker = join(b.home, "waiting-for-ready");
+	const release = join(b.home, "allow-ready");
+	await new ProjectRegistry({ home: b.home }).update("demo", { workspace: { setup: [
+		{ argv: node(`const fs = require("fs");
+			fs.writeFileSync(process.argv[1], "started");
+			const timer = setInterval(() => { if (fs.existsSync(process.argv[2])) clearInterval(timer); }, 20)`, marker, release),
+			resources: ["unity"], timeout_seconds: 30 },
+	] } });
+	const job = await b.ledger.create({ title: "admission", project: "demo", delivery: "local", kind: "ship" });
+	const store = new MandateStore(b.home);
+	const grant = store.issue({ projects: ["demo"], job_ids: [job.id], objective: "Test workspace admission", job_cap: 1, dispatch_parallelism: 1,
+		expiry: "2099-01-01T00:00:00Z", spend_cap: { usd: 100, tokens: 10_000_000 } });
+	const model = b.provider.addScript("admission", [{ kind: "text", text: "unexpected" }]);
+	const work = b.run([dispatch(job.id, model)]);
+	try {
+		await waitFor(() => existsSync(marker), Boolean, { timeoutMs: 30_000, what: "workspace command start" });
+		store.revoke(grant.id);
+	} finally { writeFileSync(release, "go"); }
+	const [result] = await work;
+	assert.equal(result?.isError, true, JSON.stringify(result));
+	assert.match(JSON.stringify(result), /authority changed|revoked/);
+	assert.equal(b.provider.requests("admission").length, 0);
+	assert.ok(!existsSync(join(b.home, LAYOUT.fleetFile)) || !readFleet(b.home).jobs.some(row => row.job_id === job.id));
+	assert.deepEqual(permits(b.home).queue, []);
 });

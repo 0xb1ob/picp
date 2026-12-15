@@ -12,7 +12,7 @@ import { agentDirOf, claudeMcpSection, type CodexMcpServers, codexMcpConfig, rea
 import {
 	assertNativeResume, claimFollowUps, nativeInput, enqueueFollowUp, NATIVE_CODEX_SCRATCH_PREFIX, NATIVE_CODEX_SESSION_FILE, NATIVE_UNREVIEWED_FILE_ENV, type NativeSession,
 	nativeSessionMoved, queuedFollowUps,
-	readNativeSession, readNativeUnreviewed, removeNativeScratch, REPORT_SLOT_WAIT_MS, reportSlotHandshake, returnClaim, settleClaim, slotForQueuedTurn,
+	readNativeSession, readNativeUnreviewed, removeNativeScratch, REPORT_SLOT_WAIT_MS, reportSlotHandshake, returnClaim, slotForQueuedTurn,
 	STEER_AFTER_REPORT, writeNativeSession,
 } from "./claude-followup.ts";
 import { ENVELOPE_FILE } from "../../extensions/worker-reporter/index.ts";
@@ -207,7 +207,7 @@ function stopOf(result: CodexSpikeResult | undefined, cli: string | undefined): 
 interface Turn { reported: boolean; settles: boolean; stopped: boolean; stop?: string; code: number; runId: string; pending?: Usage }
 
 /** One app-server run: fresh on a dispatch, else a resume of the recorded thread over its recorded totals. */
-async function turn(prompt: string, firstId?: string): Promise<Turn> {
+async function turn(prompt: string, input: ReturnType<typeof nativeInput>): Promise<Turn> {
 	const worktree = env.CP_WORKTREE;
 	if (!ship && (env.CP_KIND !== "research" || (env.CP_ROLE !== "planner" && !reviewer))) {
 		throw new Error(`the Codex CLI runs research/planner, research/gate-reviewer and ship/implementer jobs only, not ${env.CP_KIND}/${env.CP_ROLE}`);
@@ -248,7 +248,7 @@ async function turn(prompt: string, firstId?: string): Promise<Turn> {
 	let error: string | undefined;
 	try {
 		result = await runCodexSpike({
-			...nativeInput(runDir, firstId, write),
+			onSubmitting: input.onSubmitting, onRecorded: input.onRecorded,
 			job: {
 				job_id: jobId, kind: ship ? "ship" : "research", role: ship ? "implementer" : reviewer ? "gate-reviewer" : "planner", delivery: env.CP_DELIVERY as Delivery, runDir, worktree,
 				...(artifactPath ? { artifactPath } : {}), ...(excludePaths ? { excludePaths } : {}),
@@ -371,15 +371,15 @@ async function serve(first: string | undefined, firstId?: string): Promise<numbe
 		const envelopeFile = join(runDir, ENVELOPE_FILE);
 		while (prompt !== undefined) {
 			// A refusal before submission returns the claim. An uncertain provider write must not be replayed.
-			const ran = await turn(prompt, firstId).catch((error: unknown) => {
+			const input = nativeInput(runDir, firstId, write);
+			const ran = await turn(prompt, input).catch((error: unknown) => {
 				returnClaim(runDir);
 				throw error;
 			});
 			firstId = undefined;
-			settleClaim(runDir);
-			if (claimed.length > 0) write({ type: "native_followup_delivered", count: claimed.length });
 			reported ||= ran.reported;
 			last = ran;
+			if (!input.finishClaim()) break;
 			// A named stop takes no queued follow-up: another turn would be the nudge the stop forbids.
 			claimed = ran.stopped || freezing ? [] : await dueFollowUps(ran);
 			// A queued turn owes its own report: the parent intakes the filed one and reopens the slot first.

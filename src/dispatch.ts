@@ -500,10 +500,11 @@ export class Dispatcher {
 
 		const readOnly = profile.frontmatter.readOnly === true, ops = request.profile === OPS_PROFILE_NAME;
 		const gate = riskGate(options.mandates, request, issue, task, { jobId: issue.id, project: labels.project, kind, readOnly, ops }, inputs, options.fleet.read().jobs);
-		const { mandateId, startedBy, continuityNote } = await admitDispatch(options.mandates, options.home,
+		const admit = () => admitDispatch(options.mandates, options.home,
 			{ jobId: issue.id, project: labels.project, kind, pathHints: [task.forInference], risk: gate.risk, readOnly, ops, evidence: gate.evidence ? [...inputs.reasons, gate.evidence] : inputs.reasons },
 			options.fleet.read().jobs, task.forInference);
 
+		const { mandateId, runId, startedBy, continuityNote } = await admit();
 		const pin = verifyFeatureAdmission(options.home, issue, options.mandates, mandateId, options.fleet);
 		const derived = pin ? await resolveFeatureInputs(options.home, options.fleet, issue.id, true) : "";
 		frozen.commit?.();
@@ -597,8 +598,30 @@ export class Dispatcher {
 			if (kind === "research") mkdirSync(join(options.home, paths.artifactDir(issue.id)), { recursive: true });
 			reservation = await options.makeRoom?.(issue.id, profile.frontmatter.role).then((made) => (typeof made === "function" ? made : undefined));
 			let operatorPick: OperatorPickRecord | undefined;
+			const recheck = async () => {
+				if (kind !== "ship") return;
+				if (project.workspace) {
+					const permission = await admit();
+					if (permission.mandateId !== mandateId || permission.runId !== runId || permission.continuityNote !== continuityNote) {
+						throw new DispatchError(`${issue.id}: authority changed during workspace setup`);
+					}
+					const current = await options.ledger.show(issue.id);
+					assertDispatchable(current);
+					if (JSON.stringify(current) !== JSON.stringify(issue) || (await options.ledger.blockersOf(issue.id)).length) {
+						throw new DispatchError(`${issue.id}: job changed during workspace setup`);
+					}
+					if (pin) {
+						bindFeatureDispatch(options.home, { jobId: issue.id });
+						verifyFeatureAdmission(options.home, current, options.mandates, mandateId, options.fleet);
+					}
+				}
+				const active = options.registry.require(labels.project);
+				if (active.archived || workspaceDigest(active) !== workspaceDigest(project)) {
+					throw new DispatchError(`${issue.id}: environment failure: workspace configuration changed before spawn`);
+				}
+			};
 			await options.manager.ready();
-			if (kind === "ship" && workspaceDigest(options.registry.require(labels.project)) !== workspaceDigest(project)) throw new DispatchError(`${issue.id}: environment failure: workspace configuration changed before spawn`);
+			await recheck();
 			assertPipelineProjectionReady(options.home, issue.id);
 			const continuation = continuationAdmission(options.mandates, issue.id, options.fleet.read().jobs, "dispatch"); // budget and receipt: one snapshot
 			const managed = observeNative(options.home, options.manager.spawn({

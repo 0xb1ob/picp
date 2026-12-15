@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { CommandPost } from "../../src/command-post.ts";
 import { LAYOUT, paths } from "../../src/contracts.ts";
 import { nativeRevivePrompt, queuedFollowUps } from "../../src/drivers/claude-followup.ts";
 import { FleetStore, isPidAlive } from "../../src/fleet.ts";
@@ -489,4 +490,77 @@ test("CX-2l: a refused Codex admission re-checks the late ok owed during it", { 
 	});
 	assertOwedLateOk(result);
 	assertClean(h);
+});
+
+test("a queued Codex follow-up survives refusal before turn/start and is consumed once after restart", { skip, timeout: 300_000 }, async t => {
+	const h = await codexWorkerHome(t);
+	const job = await h.job();
+	const message = "Check the release notes after restart.";
+	h.setScript({ turns: [[{ kind: "hold", marker: "waiting", forMs: 8_000 }, { kind: "message", text: "Done" }]] });
+	const ends = await h.run([
+		job.dispatch(), h.awaitFile(join(h.state, "waiting")),
+		{ kind: "tool_calls", calls: [{ name: "cp_send", args: () => {
+			h.setScript({ knobs: { extraHooks: 1 } });
+			return { job_id: job.id, message, mode: "follow_up" };
+		} }] },
+		h.waitEvent(job.id, "process_exit"),
+	]);
+	const sent = ends.find(end => end.toolName === "cp_send");
+	assert.equal(sent?.result.details?.receipt, "queued", text(sent));
+	assert.equal(ofType(h, job.id, "native_followup_delivered").length, 0);
+	assert.deepEqual(queuedFollowUps(join(h.b.home, paths.runDir(job.id))), [message]);
+	assert.equal(fakePrompts(h.state).length, 1);
+	await h.b.closeParents();
+	h.setScript({ turns: [[], h.reporting(job.id)] });
+	const resumed = await h.run([
+		tool("cp_revive", { job_id: job.id, confirm: true }), h.waitEvent(job.id, "agent_settled"),
+	]);
+	const revived = resumed.find(end => end.toolName === "cp_revive");
+	assert.notEqual(revived?.isError, true, text(revived));
+	assert.equal(ofType(h, job.id, "native_followup_delivered").length, 1);
+	assert.equal(fakePrompts(h.state).filter(row => row.text.includes(message)).length, 1);
+	assert.equal(ofType(h, job.id, "envelope_received").length, 1);
+	noQueueLeft(h, job.id);
+});
+
+test("restarting between capacity enqueue and its receipt preserves one unsent correction", { skip, timeout: 180_000 }, async t => {
+	const h = await codexWorkerHome(t);
+	const { id } = await h.job();
+	const home = h.b.home;
+	const saved = { PATH: process.env.PATH, CP_CODEX_HOME: process.env.CP_CODEX_HOME };
+	Object.assign(process.env, h.env);
+	t.after(() => {
+		for (const [key, value] of Object.entries(saved)) value === undefined ? delete process.env[key] : (process.env[key] = value);
+	});
+	const parent = () => h.b.ownPost(new CommandPost({
+		home, packageRoot: REPO_ROOT, holdsParentLock: () => true, parentEnv: { ...process.env, ...h.b.agent.env, ...h.env },
+		modelRegistry: () => ({ find: (provider: string, id: string) => ({ provider, id }), hasConfiguredAuth: () => false }),
+	}));
+	const initial = parent();
+	h.setScript({ turns: [[{ kind: "hold", marker: "held" }], h.reporting(id), h.reporting(id)] });
+	await initial.dispatch({ jobId: id, task: "Check README.md", model: FAKE_CODEX_REF, driver: "codex", fetch: false });
+	await waitFor(() => existsSync(join(h.state, "held")), Boolean, { timeoutMs: 30_000, what: "Codex first turn" });
+	await initial.shutdown();
+
+	// The capacity queue and journal are durable at different instants. Seed exactly the two completed writes.
+	const request = { jobId: id, message: "Check the README version separately.", retryId: "version" };
+	const recorder = initial.runs.open(id);
+	const { row } = recorder.messages.begin(request, recorder.generation, "codex");
+	const path = join(home, paths.runDir(id), `waiting-send-${row.message_id}.md`);
+	writeFileSync(path, request.message, { mode: 0o600 });
+	initial.nativeWait.enqueue({ kind: "send", job_id: id, driver: "codex", text: "waiting for capacity",
+		request: { message_id: row.message_id, message_file: path } });
+	initial.runs.close(id);
+
+	const recovered = parent();
+	await recovered.reconcile();
+	await recovered.revive(id);
+	await waitFor(() => ofType(h, id, "agent_settled"), rows => rows.length > 0, { timeoutMs: 30_000, what: "resumed turn" });
+	await recovered.nativeWait.drain();
+	await waitFor(() => ofType(h, id, "envelope_received"), rows => rows.length === 2, { timeoutMs: 30_000, what: "queued correction report" });
+	const retry = await recovered.send(request);
+	assert.deepEqual([retry.deduplicated, retry.message_id, retry.state], [true, row.message_id, "recorded"]);
+	assert.equal(fakePrompts(h.state).filter(entry => entry.text.includes(request.message)).length, 1);
+	assert.deepEqual(recovered.nativeWait.list(), []);
+	assert.equal(existsSync(path), false);
 });

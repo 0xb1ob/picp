@@ -206,16 +206,29 @@ export function nativeInput(runDir: string, first: string | undefined, write: (e
 	const file = claimedFile(runDir);
 	const rows = queueRecords(file);
 	const ids = [...(first ? [first] : []), ...rows.flatMap((row) => row.message_id ? [row.message_id] : [])];
+	let submitted = false, recorded = false;
 	return {
 		onSubmitting: () => {
 			if (rows.some((row) => row.message_id)) {
 				const legacy = rows.filter((row) => !row.message_id).map((row) => JSON.stringify(row) + "\n").join("");
 				atomicWriteText(file, legacy, { mode: 0o600, syncDir: true });
 			}
+			submitted = true;
 			if (ids.length) write({ type: "native_input_submitted", message_ids: ids });
 		},
 		onRecorded: () => {
+			recorded = true;
 			if (ids.length) write({ type: "native_input_recorded", message_ids: ids });
+		},
+		finishClaim: () => {
+			if (!submitted) {
+				returnClaim(runDir);
+				if (rows.length) write({ type: "native_followup_refused", count: rows.length, reason: "turn ended before provider submission" });
+				return false;
+			}
+			settleClaim(runDir);
+			if (rows.length) write({ type: recorded ? "native_followup_delivered" : "native_followup_unconfirmed", count: rows.length });
+			return true;
 		},
 	};
 }
