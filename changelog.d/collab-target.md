@@ -1,0 +1,1 @@
+- Keep parked jobs open when a PR lands outside its authorized target. The watch reports the mismatch once and `cp_merged` refuses the receipt. Stacked PRs without a fixed target can still retarget.

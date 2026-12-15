@@ -3458,6 +3458,10 @@ is an **observation**: the store refuses, and writes nothing, for a PR gh does
 not call merged, a merged PR with no merge commit, a PR whose head branch is not
 this job's branch, or a `gh` it cannot run at all.
 
+When dispatch sets an explicit base or binds a PR, the merge must name
+that target. `cp_merged` checks both new observations and stored receipts
+before marking the PR merged or triggering follow-up work.
+
 The ship gate reads it: no branch on origin **and** a receipt whose `head_sha`
 is this HEAD ⇒ pass reason `merged`, whatever the merge strategy was. A receipt
 for a *different* head is a refusal, not a pass — commits made after the merge
@@ -4348,6 +4352,10 @@ marks the parked record `pending` and journals one wake-up per cycle and event;
 closes the ledger, tears nothing down (nothing is held), queues a stacked child's
 merge-and-retarget action, releases armed dispatches and wakes once. Sweep
 failures are journaled once per cause as `recovery` wake-ups and never throw.
+If the team merges into a different branch from the job's explicit target,
+the watch records that observation and raises one `base_changed` wake-up.
+The job stays parked, without a merge receipt or release of dependents.
+A stack base observed only at handoff can still change when its parent lands.
 `cp_integrate status` prints the parked cycle, PR, head, base and pending event,
 and the stack actions the job owes; `cp_integrate stack_ack stack_action:<id>
 disposition:done|disposed` settles one. The viewer shows a parked head's native CI

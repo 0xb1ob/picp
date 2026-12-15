@@ -1,9 +1,6 @@
-/**
- * awaiting_merge PR3: what one batch observation of a parked PR means, and applying it. `decideExit` is pure;
- * `applyExit` runs under the job claim, re-reads the record, and is idempotent so an interrupted apply re-runs whole.
- * No path here spawns a worker, takes a lease or runs git: merged closes the job, anything else marks it pending.
- */
+/** Apply parked PR observations under the job claim, without a worker, lease or Git operation. */
 
+import { noteCombinedMove } from "./combined-receipts.ts";
 import { type AwaitingMerge, isoTimestamp, type ParkedPending, type ParkedPendingKind } from "./contracts.ts";
 import type { FleetStore } from "./fleet.ts";
 import type { LedgerLike } from "./integrate.ts";
@@ -39,13 +36,15 @@ export type ExitDecision =
 	| { kind: "activity"; last_human_activity_at: string }
 	| { kind: "none" };
 
-/**
- * Precedence: merged > closed_unmerged > head_moved > changes_requested > human_comment > base_changed > activity.
- * An existing pending is never replaced by a lower-priority event; only a close overrides it (merged always wins).
- */
-export function decideExit(parked: AwaitingMerge, snap: PrSnapshot, now: Date): ExitDecision {
-	if (snap.state === "merged") return { kind: "merged" };
+/** A merge outside an explicit target supersedes other pending events but cannot close the job. */
+export function decideExit(parked: AwaitingMerge, snap: PrSnapshot, now: Date, target?: string): ExitDecision {
 	const observed_at = isoTimestamp(now);
+	if (snap.state === "merged") {
+		if (!target || snap.base === target) return { kind: "merged" };
+		const event_id = `merged-off-target:${snap.head_sha}`;
+		if (parked.pending?.event_id === event_id) return { kind: "none" };
+		return { kind: "pending", pending: { kind: "base_changed", event_id, observed_at, base: snap.base } };
+	}
 	const latest = (kind: HumanEvent["kind"]) => snap.events.filter((event) => event.kind === kind).at(-1);
 	const changes = latest("changes_requested");
 	const comment = latest("human_comment");
@@ -98,7 +97,11 @@ async function apply(ports: ExitPorts, jobId: string, cycle: number, snap: PrSna
 	if (!record || record.phase !== "awaiting_merge" || !parked || parked.cycle !== cycle) {
 		return { job_id: jobId, applied: "skipped", reason: `${jobId} is ${record?.phase ?? "gone"}, not parked in cycle ${cycle}` };
 	}
-	const decision = decideExit(parked, snap, now);
+	const target = record.bound_pr?.base ?? record.base;
+	if (target && (snap.base !== target || snap.head_sha !== parked.head_sha)) {
+		noteCombinedMove(ports.fleet.home, jobId, snap.head_sha, snap.base);
+	}
+	const decision = decideExit(parked, snap, now, target);
 	if (decision.kind === "none") return { job_id: jobId, applied: "none" };
 	if (decision.kind === "merged") return landed(ports, jobId, cycle, snap, now);
 	await patchParked(ports.fleet, jobId, cycle, (job) => {
@@ -113,8 +116,10 @@ async function apply(ports: ExitPorts, jobId: string, cycle: number, snap: PrSna
 		kind: "recovery",
 		job_id: jobId,
 		keys: [`parked-cycle:${cycle}`],
-		content: `[cp-awaiting-merge] ${jobId}: ${parked.pr_url} — ${pending.kind.replaceAll("_", " ")} while parked with the team. ` +
-			`It stays parked until you act: cp_send ${jobId} resumes it on a fresh lease.`,
+		content: snap.state === "merged"
+			? `[cp-awaiting-merge] ${jobId}: ${parked.pr_url} merged into ${snap.base}, outside authorized target ${target}. The job stays parked and dependents remain blocked. Check delivery to ${target}.`
+			: `[cp-awaiting-merge] ${jobId}: ${parked.pr_url} — ${pending.kind.replaceAll("_", " ")} while parked with the team. ` +
+				`It stays parked until you act: cp_send ${jobId} resumes it on a fresh lease.`,
 	});
 	return { job_id: jobId, applied: pending.kind };
 }
