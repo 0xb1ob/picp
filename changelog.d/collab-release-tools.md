@@ -1,2 +1,3 @@
 - Save the runtime before startup migrations and stop incompatible updates or rollbacks when collaboration data or an incomplete snapshot is present.
 - Prevent delivery deadlocks by refusing unplanned dependencies between feature members, including paths through other jobs.
+- Report directories created during first startup and recognize the protected runtime snapshot and version marker in flat homes.

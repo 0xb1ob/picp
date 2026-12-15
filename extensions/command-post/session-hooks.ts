@@ -194,6 +194,7 @@ export function registerSessionHooks(pi: ExtensionAPI, s: SessionState, session:
 			return;
 		}
 		const home = runtime.home;
+		let lockCreatedFrom: string | undefined;
 
 		// Scaffolding migrates routing and mandate defaults. Save the originals under the parent lock first.
 		if (!s.parentLock) {
@@ -214,6 +215,7 @@ export function registerSessionHooks(pi: ExtensionAPI, s: SessionState, session:
 				return;
 			}
 			s.parentLock = acquired.lock;
+			lockCreatedFrom = acquired.firstCreatedDir;
 			try { recoverPermits(home); }
 			catch (error) { process.stderr.write(`resource permit recovery: ${String(error)}\n`); }
 			startLoopStallMonitor(daemonLogWriter(home));
@@ -227,7 +229,7 @@ export function registerSessionHooks(pi: ExtensionAPI, s: SessionState, session:
 		}
 
 		try {
-			const report = scaffoldHome({ home });
+			const report = scaffoldHome({ home, lockCreatedFrom });
 			const interesting = report.steps
 				.filter((step) => (step.action === "created" && !step.quiet) || step.action === "failed");
 			if (interesting.length > 0) {

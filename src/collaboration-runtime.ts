@@ -7,6 +7,7 @@ const runtimeLayout = layoutFor("multi", "");
 const format = 1;
 const marker = "collaboration-version.json";
 const archive = "before-collaboration-v1";
+export const collaborationRuntimeEntries = [marker, archive] as const;
 
 const inspect = (path: string) => lstatSync(path, { throwIfNoEntry: false });
 

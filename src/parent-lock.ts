@@ -63,7 +63,7 @@ export interface ParentLock {
 }
 
 export type ParentLockResult =
-	| { ok: true; lock: ParentLock }
+	| { ok: true; lock: ParentLock; firstCreatedDir?: string }
 	| { ok: false; reason: string; holder?: ParentLockRecord };
 
 export type ParentLockRead =
@@ -161,9 +161,10 @@ export function acquireParentLock(options: ParentLockOptions): ParentLockResult 
 		...(options.commit && SHA.test(options.commit) ? { commit: options.commit } : {}),
 	};
 
+	let firstCreatedDir: string | undefined;
 	const write = (): { ok: true } | { ok: false; exists: boolean; reason: string } => {
 		try {
-			mkdirSync(dirname(path), { recursive: true });
+			firstCreatedDir = mkdirSync(dirname(path), { recursive: true }) ?? firstCreatedDir;
 			// "wx" is O_CREAT|O_EXCL: the create IS the mutual exclusion.
 			const fd = openSync(path, "wx");
 			try {
@@ -180,6 +181,7 @@ export function acquireParentLock(options: ParentLockOptions): ParentLockResult 
 
 	const held = (reclaimed?: ParentLockRecord): ParentLockResult => ({
 		ok: true,
+		...(firstCreatedDir ? { firstCreatedDir } : {}),
 		lock: {
 			path,
 			record,
