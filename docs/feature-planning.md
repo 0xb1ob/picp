@@ -49,6 +49,8 @@ The parent identifies the sender from the child process, checks the grant and ro
 
 See `/watch <job-id>` or dashboard job details for activity and outstanding questions. The parent stores bounded history under `state/feature-messages/<digest>.json`. Advice never changes scope, permission, dependencies, review or project memory. Keep working without waiting for a reply and use normal reporting for blockers.
 
+The run journal and native worker log omit raw peer tool arguments. `/watch` and the dashboard hide those arguments when reading older records and Pi session files too. The parent's validated events show accepted advice. Provider session files retain their own records.
+
 ## Passing data between jobs
 
 Declare outputs on the producer and select them by slice ID on the consumer.

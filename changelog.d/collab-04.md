@@ -1,1 +1,2 @@
 - Let feature implementers on Pi, Codex and Claude discover peers and exchange bounded advice during ongoing work. Track questions and answers in `/watch` and dashboard job details.
+- Hide raw peer tool inputs from run journals, native worker logs, `/watch` and dashboard transcripts. Accepted advice remains visible through the parent's validated events.
