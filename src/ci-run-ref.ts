@@ -5,7 +5,7 @@
  * URL is derived from the PR URL (`https://github.com/<owner>/<repo>/pull/<n>`), so no extra query
  * and no change to the pinned `gh run list` fields; any other PR URL shape gives the id alone.
  */
-import { type CiRun, GREEN_CONCLUSIONS, shaMatches } from "./merge-ask.ts";
+import { type CiRun, GREEN_CONCLUSIONS, prSkips, shaMatches } from "./merge-ask.ts";
 
 /** One completed re-run attempt on the head, named so its wake differs from the earlier red notice. */
 export interface RerunFact {
@@ -70,4 +70,10 @@ export function failingTestsLine(fact: { failing_tests?: readonly string[]; fail
 	if (tests.length === 0) return `failing tests: none named — ${fact.failing_tests_unread ?? "the failed log lists no failing test (a non-test step failed, or the log is cut)"}`;
 	const shown = tests.slice(0, 10).join("; ");
 	return `failing tests (${tests.length}): ${shown.length > 400 ? `${shown.slice(0, 400)}…` : shown}${tests.length > 10 ? `; +${tests.length - 10} more` : ""}`;
+}
+
+/** A skipped PR job is unproven by a replacement run; a skip that lists no jobs cannot prove which job ran. */
+export function skipWake(runs: readonly CiRun[], head: string): boolean {
+	const skips = prSkips(runs, head);
+	return skips.mixed.length > 0 || skips.superseded.some((run) => !run.jobs?.length);
 }

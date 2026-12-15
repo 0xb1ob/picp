@@ -102,7 +102,7 @@ import { join } from "node:path";
 import { retryTransientRead } from "./actions-ci.ts";
 import { publishCiCompletion } from "./ci-completion.ts";
 import { CI_UNREADABLE, ciReadDenied } from "./ci-access.ts";
-import { type CiRunRef, ciRunRef, failedRunOn, failingTestsLine, formatRunRef, rerunsOn } from "./ci-run-ref.ts";
+import { type CiRunRef, ciRunRef, failedRunOn, failingTestsLine, formatRunRef, rerunsOn, skipWake } from "./ci-run-ref.ts";
 import { parseChangeRequestUrl } from "./forge-url.ts";
 import { atomicWriteJson, canonicalDir } from "./json-store.ts";
 import {
@@ -111,7 +111,6 @@ import {
 	evaluateMergeAskCi,
 	type HeadResolution,
 	MERGE_ASK_QUERY_TIMEOUT_MS,
-	prSkips,
 	runCommand,
 } from "./merge-ask.ts";
 import { type ProjectOf, projectGroupedLines } from "./project-report.ts";
@@ -291,12 +290,6 @@ export function deriveCiEvents(facts: CiFacts): CiObservation[] {
 		];
 	}
 	return [];
-}
-
-/** A skipped PR job is unproven by a replacement run; a skip that lists no jobs cannot prove which job ran. */
-function skipWake(runs: readonly CiRun[], head: string): boolean {
-	const skips = prSkips(runs, head);
-	return skips.mixed.length > 0 || skips.superseded.some((run) => !run.jobs?.length);
 }
 
 function sameHead(a: string | undefined, b: string): boolean {
