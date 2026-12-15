@@ -17,12 +17,16 @@
  * This module composes; the policy lives in the modules it calls (ledger T9,
  * projects T10, leases T11, preflight T12, routing T13, spawn safety T7).
  */
+import { resolveFeatureInputs } from "./feature-outputs.ts";
+import { pinGeneration } from "./checkpoint-history.ts";
 import { captureCheckpoint, checkpointRef, deleteCheckpoint } from "./checkpoint-ref.ts";
 import { referencedMaterial } from "./task-references.ts";
 import { recordBaseline } from "./lease-selection.ts";
+import { bindFeatureDispatch, featureBrief, verifyFeatureAdmission } from "./feature-dispatch.ts";
 import { dispatchInputs } from "./dispatch-approved-inputs.ts";
 import { contractRefusal, digestOf } from "./contract-conflicts.ts";
 import { boundedText } from "./approved-inputs.ts";
+import { projectHints } from "./project-knowledge.ts";
 import { repoMap } from "./repo-map.ts";
 import type { CommandRunner } from "./merge-ask.ts";
 import type { CapacityReader } from "./capacity.ts";
@@ -67,6 +71,7 @@ import { RunRegistry } from "./runs.ts";
 import type { WorkerManager } from "./worker-manager.ts";
 import type { WorkerProcess } from "./worker-process.ts";
 import { type DriverContext, driverFields, NativeDriverError, holdNativeSlot, liveNativeWorkers, nativeRoom, nativeSpawn, observeNative, resolveDriverRoute } from "./dispatch-driver.ts";
+import { requireWorkspace, workspaceDigest } from "./workspace.ts";
 import { type DepsPorts, prepareNodeDeps } from "./worktree-deps.ts";
 import type { MandateStore } from "./mandate.ts";
 import { workflowHandoff } from "./implementer-exclusions.ts";
@@ -83,6 +88,7 @@ import type { ResolvedSkill } from "./viewer/skill-catalog.ts";
 import { assertBranchFree, type BindPrInput, bindFromOrigin, type BoundPrFacts, boundPrNote, boundSource, checkoutBoundBranch, prepareBoundHooks } from "./pr-bind.ts";
 import { saveRepairBinding } from "./repair-binding.ts";
 import { atomicWriteJson } from "./json-store.ts";
+import { reserveJobResources } from "./resource-permits.ts";
 import { assertResourcesFree, OPS_PROFILE_NAME, opsRequest } from "./ops-jobs.ts";
 import { withRunExecution } from "./schedule-native.ts";
 import { admitOperatorPick, chosenFields, decisionFields, driverOverrideEvent, driverOverrideOf, type PickRequest, withChosenAs, withOperatorPick, withReplayedAttempt } from "./reroute.ts";
@@ -304,6 +310,7 @@ export class Dispatcher {
 		const issue = await options.ledger.show(request.jobId);
 		assertPipelineProjectionReady(options.home, issue.id);
 		if (issue.script) throw new DispatchError(`${issue.id}: script jobs use CommandPost.previewDispatch`);
+		request = bindFeatureDispatch(options.home, request);
 		const task = readTask(request);
 		assertDispatchable(issue);
 		const labels = requireJobLabels(issue);
@@ -389,6 +396,7 @@ export class Dispatcher {
 		const labels = requireJobLabels(issue);
 		const kind: JobKind = labels.kind ?? "ship";
 		const delivery: Delivery = labels.delivery;
+		request = bindFeatureDispatch(options.home, request);
 		if (request.attachments?.length) options.registry.require(labels.project);
 		const frozen = dispatchInputs(options.home, options.registry.pathOf(labels.project), request, () => readTask(request), options.fleet.get(issue.id)?.phase === "waiting", issue.description?.trim() || issue.title);
 		const task = frozen.task;
@@ -492,14 +500,19 @@ export class Dispatcher {
 
 		const readOnly = profile.frontmatter.readOnly === true, ops = request.profile === OPS_PROFILE_NAME;
 		const gate = riskGate(options.mandates, request, issue, task, { jobId: issue.id, project: labels.project, kind, readOnly, ops }, inputs, options.fleet.read().jobs);
-		const { mandateId, startedBy, continuityNote } = await admitDispatch(options.mandates, options.home,
+		const admit = () => admitDispatch(options.mandates, options.home,
 			{ jobId: issue.id, project: labels.project, kind, pathHints: [task.forInference], risk: gate.risk, readOnly, ops, evidence: gate.evidence ? [...inputs.reasons, gate.evidence] : inputs.reasons },
 			options.fleet.read().jobs, task.forInference);
 
+		const { mandateId, runId, startedBy, continuityNote } = await admit();
+		const pin = verifyFeatureAdmission(options.home, issue, options.mandates, mandateId, options.fleet);
+		const derived = pin ? await resolveFeatureInputs(options.home, options.fleet, issue.id, true) : "";
 		frozen.commit?.();
 		// --- 4. lease, then everything that can fail must clean up -----------
 		const setup = setupTimer(this.#runs.timing, issue.id, labels.project);
-		const lease = await setup.stage("lease", () => options.leases.acquire(clone, { holder: issue.id, project: labels.project }));
+		const releaseResources = reserveJobResources(options.home, issue);
+		const lease = await setup.stage("lease", () => options.leases.acquire(clone, { holder: issue.id, project: labels.project }))
+			.catch((error) => { releaseResources(); throw error; });
 		let recorder: RunRecorder | undefined;
 		let reservation: (() => void) | undefined;
 		// Only clean up a branch this dispatch created.
@@ -515,7 +528,7 @@ export class Dispatcher {
 			// Native drivers guard their own pushes (verifyRepair); a pi worker's git gets the bound pre-push hook.
 			const boundEnv = bound && (!routing.driver || routing.driver === "pi") ? await prepareBoundHooks(options.git ?? defaultGit, lease.path, runDir, bound.head, bound.headSha, true) : {};
 			if (!bound) {
-				await setup.stage("checkout", () => this.#createJobBranch(lease.path, issue.id, base));
+				await setup.stage("checkout", () => this.#createJobBranch(lease.path, issue.id, base, pin));
 				branchCreatedHere = true;
 			}
 
@@ -541,16 +554,21 @@ export class Dispatcher {
 				registry: options.registry, git: options.git ?? defaultGit, at: "dispatch", record: (k, p) => pending.push([k, p]),
 				recordNow: (k, p) => { const open = this.#runs.get(issue.id); this.#runs.open(issue.id).cp(k, p); if (!open) this.#runs.close(issue.id); } });
 
-			// A pooled worktree keeps node_modules from its last job: refresh it before the worker starts. Never throws; a failure rides in the brief.
-			// One registry read feeds both the deps note and the frozen snapshot, so they cannot disagree.
-			const required = kind === "ship" ? options.registry.require(labels.project).required_commands ?? null : null;
-			const deps = setup.deps(await setup.stage("deps", () => prepareNodeDeps(lease.path, options.deps, required, delivery === "pr", setup.clock)));
+			const project = options.registry.require(labels.project);
+			const required = kind === "ship" ? project.required_commands ?? null : null;
+			const deps = setup.deps(await setup.stage("deps", async () => {
+				if (!project.workspace) return prepareNodeDeps(lease.path, options.deps, required, delivery === "pr", setup.clock);
+				if (kind !== "ship") return { outcome: "skipped" as const, detail: "project setup runs for ship jobs only" };
+				return requireWorkspace({ home: options.home, jobId: issue.id, project, worktree: lease.path,
+					leaseId: lease.lease_id, expectedHead: "sha" in checkpoint ? checkpoint.sha : undefined });
+			}));
 
 			// --- 5. brief and shared reference snapshot ----------------------
 			const references = await referencedMaterial({ task: frozen.ask ? task.forInference : "", worktree: lease.path, home: options.home,
 				...(request.foreignCi ? { foreignCi: request.foreignCi } : {}) });
+			const featureNote = featureBrief(options.home, issue.id);
 			const boundNote = bound ? `\n\n> ${boundPrNote(bound)}\n` : "";
-			const originalTask = task.forInference + references + boundNote + continuityNote;
+			const originalTask = task.forInference + references + boundNote + continuityNote + featureNote;
 			if (kind === "ship" && delivery === "pr") saveRepairBinding(runDir, bound?.forge === "gitlab" ? null : (bound ?? null));
 			if (kind === "ship") atomicWriteJson(join(options.home, paths.requiredCommandsFile(issue.id)), required);
 			const artifactPath = join(options.home, paths.artifactDir(issue.id), delivery === "board" ? "board.json" : "report.md");
@@ -565,10 +583,10 @@ export class Dispatcher {
 					project: labels.project,
 					kind,
 					delivery,
-					task: task.forBrief + frozen.note + references + continuityNote + (ownership.note ? `\n\n${ownership.note}` : ""),
+					task: task.forBrief + frozen.note + references + continuityNote + featureNote + derived + (ownership.note ? `\n\n${ownership.note}` : ""),
 					artifact_path: artifactPath,
 				},
-			}) + frozen.addenda + boundNote + (deps.note ? `\n\n> ${deps.note}\n` : "") + (startedBy ? `\n\n> ${startedBy}\n` : "") + (skills.length ? `\n\n> ${skillsBriefNote(skills, overridden)}\n` : "") + (siblings.note ? `\n\n${siblings.note}\n` : "") + await repoMap({ home: options.home, project: labels.project, worktree: lease.path, git: options.git ?? defaultGit });
+			}) + frozen.addenda + boundNote + (deps.note ? `\n\n> ${deps.note}\n` : "") + (startedBy ? `\n\n> ${startedBy}\n` : "") + (skills.length ? `\n\n> ${skillsBriefNote(skills, overridden)}\n` : "") + (siblings.note ? `\n\n${siblings.note}\n` : "") + projectHints(options.home, labels.project, task.forInference) + await repoMap({ task: task.forInference, home: options.home, project: labels.project, worktree: lease.path, git: options.git ?? defaultGit });
 			writeFileSync(join(options.home, paths.briefFile(issue.id)), brief);
 			// Freeze parent input for reviewer coverage, never worker-authored text; taskFile stays out of the brief.
 			const originalTaskFile = join(options.home, paths.originalTaskFile(issue.id));
@@ -579,9 +597,32 @@ export class Dispatcher {
 			for (const [k, p] of pending) recorder.cp(k, p);
 			if (kind === "research") mkdirSync(join(options.home, paths.artifactDir(issue.id)), { recursive: true });
 			reservation = await options.makeRoom?.(issue.id, profile.frontmatter.role).then((made) => (typeof made === "function" ? made : undefined));
-			await options.manager.ready();
-			assertPipelineProjectionReady(options.home, issue.id);
 			let operatorPick: OperatorPickRecord | undefined;
+			const recheck = async () => {
+				if (kind !== "ship") return;
+				if (project.workspace) {
+					const permission = await admit();
+					if (permission.mandateId !== mandateId || permission.runId !== runId || permission.continuityNote !== continuityNote) {
+						throw new DispatchError(`${issue.id}: authority changed during workspace setup`);
+					}
+					const current = await options.ledger.show(issue.id);
+					assertDispatchable(current);
+					if (JSON.stringify(current) !== JSON.stringify(issue) || (await options.ledger.blockersOf(issue.id)).length) {
+						throw new DispatchError(`${issue.id}: job changed during workspace setup`);
+					}
+					if (pin) {
+						bindFeatureDispatch(options.home, { jobId: issue.id });
+						verifyFeatureAdmission(options.home, current, options.mandates, mandateId, options.fleet);
+					}
+				}
+				const active = options.registry.require(labels.project);
+				if (active.archived || workspaceDigest(active) !== workspaceDigest(project)) {
+					throw new DispatchError(`${issue.id}: environment failure: workspace configuration changed before spawn`);
+				}
+			};
+			await options.manager.ready();
+			await recheck();
+			assertPipelineProjectionReady(options.home, issue.id);
 			const continuation = continuationAdmission(options.mandates, issue.id, options.fleet.read().jobs, "dispatch"); // budget and receipt: one snapshot
 			const managed = observeNative(options.home, options.manager.spawn({
 				budgetLimit: continuation?.budget,
@@ -614,7 +655,6 @@ export class Dispatcher {
 					clamped: managed.plan.budgetClamp,
 				});
 			}
-			recorder.cp("checkpoint_captured", checkpoint);
 			if (bound) recorder.cp("pr_bound", { number: bound.number, url: bound.url, head: bound.head, head_sha: bound.headSha, ...(continues ? { continues } : {}), ...(salvaged ? { salvaged } : {}) });
 			recorder.cp("deps_prepared", { outcome: deps.outcome, detail: deps.detail });
 			recorder.cp("original_task_frozen", {
@@ -669,6 +709,7 @@ export class Dispatcher {
 				...(lease.lease_id ? { lease_id: lease.lease_id } : {}),
 				...("ref" in checkpoint ? { checkpoint_ref: checkpoint.ref } : {}),
 				...scheduleRecord(issue.labels),
+				...(request.base ? { base } : {}),
 				branch,
 				...(bound ? { bound_pr: { number: bound.number, url: bound.url, base: bound.base, head_sha: bound.headSha, ...(continues ? { continues } : {}) } } : {}),
 				dispatched_at: isoTimestamp(now()), ...(request.queuedAt ? { queued_at: request.queuedAt } : {}),
@@ -679,6 +720,7 @@ export class Dispatcher {
 				...(skills.length ? { skills } : {}),
 				routing: recorded,
 			};
+			const publishCheckpoint = kind === "ship" ? await pinGeneration(options.home, record, 0, "sha" in checkpoint ? checkpoint.sha : undefined) : undefined;
 			// A re-dispatch after a failed or finished attempt replaces the old
 			// record: a new worker is a new run, and the fleet holds what is true
 			// now. A *live* record never gets here — preflight promotes instead.
@@ -687,6 +729,8 @@ export class Dispatcher {
 			await options.fleet.add(record);
 			// A native worker reads its fleet identity to resolve exclusions as soon as it receives the brief.
 			try {
+				const retained = publishCheckpoint?.();
+				recorder.cp("checkpoint_captured", { ...checkpoint, ...(retained ? { retained } : {}) });
 				const receipt = await managed.worker.send(brief);
 				if (receipt.receipt === "failed") {
 					throw new DispatchError(`worker for ${issue.id} refused the brief: ${receipt.error ?? "unknown error"}`);
@@ -758,8 +802,15 @@ export class Dispatcher {
 			if (recorder) this.#runs.close(issue.id);
 			if (boundCheckedOut) await safely(() => (options.git ?? defaultGit)(lease.path, ["switch", "--detach"])); // never `branch -D` a bound branch
 			if (branchCreatedHere || boundCheckedOut) await deleteCheckpoint(options.git ?? defaultGit, lease.path, checkpointRef(issue.id));
-			await safely(() => options.leases.release(lease, { ignoreErrors: true }));
+			try {
+				const released = await options.leases.release(lease, { ignoreErrors: true });
+				if (!released.ok && error instanceof Error) error.message += `\nLease return failed: ${released.error}`;
+			} catch (releaseError) {
+				if (error instanceof Error) error.message += `\nLease return failed: ${(releaseError as Error).message}`;
+			}
 			throw error;
+		} finally {
+			releaseResources();
 		}
 	}
 
@@ -769,15 +820,18 @@ export class Dispatcher {
 	 * a run directory and a PR are tied to one job — except for a `cp_dispatch pr`
 	 * job, which checks out the bound PR's head instead (`checkoutBoundBranch`).
 	 */
-	async #createJobBranch(worktree: string, branch: string, base: string): Promise<void> {
+	async #createJobBranch(worktree: string, branch: string, base: string, pin?: string): Promise<void> {
 		const git = this.#options.git ?? defaultGit;
 		const verify = await git(worktree, ["rev-parse", "--verify", "--quiet", `origin/${base}`]);
 		if (verify.status !== 0) {
 			throw new DispatchError(`origin/${base} is missing in ${worktree} — fetch first, or name a base that exists on origin`);
 		}
-		const switched = await git(worktree, ["switch", "--no-track", "-c", branch, `origin/${base}`]);
+		if (pin && (await git(worktree, ["merge-base", "--is-ancestor", pin, `origin/${base}`])).status !== 0) {
+			throw new DispatchError(`${branch}: the feature base is no longer reachable on origin/${base}`);
+		}
+		const switched = await git(worktree, ["switch", "--no-track", "-c", branch, pin ?? `origin/${base}`]);
 		if (switched.status === 0) return;
-		const checkedOut = await git(worktree, ["checkout", "--no-track", "-b", branch, `origin/${base}`]);
+		const checkedOut = await git(worktree, ["checkout", "--no-track", "-b", branch, pin ?? `origin/${base}`]);
 		if (checkedOut.status === 0) return;
 		throw new DispatchError(
 			`cannot create branch ${branch} at origin/${base} in ${worktree}: ${lastLine(switched.stderr) || lastLine(checkedOut.stderr)} — pick a new job id, or re-dispatch with pr <n> when this branch is an open PR's head`,

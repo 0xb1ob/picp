@@ -11,6 +11,7 @@ import { Value } from "typebox/value";
 import { isScriptFleetRecord, type JobKind, type Usage } from "../contracts.ts";
 import { assertNotDraining } from "../drain.ts";
 import { checkBudget } from "../failures.ts";
+import { atomicWriteText } from "../json-store.ts";
 import { FleetStore } from "../fleet.ts";
 import { projectDenial } from "../mandate-defaults.ts";
 import { rebuildStatus } from "../run-artifacts.ts";
@@ -158,15 +159,28 @@ export function removeNativeScratch(sessionFile: string): { removed?: string; ke
 	}
 }
 
-export function enqueueFollowUp(runDir: string, message: string): void {
-	writeFileSync(join(runDir, NATIVE_FOLLOWUPS_FILE), `${JSON.stringify({ message })}\n`, { flag: "a", mode: 0o600 });
+export function enqueueFollowUp(runDir: string, message: string, messageId?: string): void {
+	writeFileSync(join(runDir, NATIVE_FOLLOWUPS_FILE), `${JSON.stringify({ message, message_id: messageId })}\n`, { flag: "a", mode: 0o600 });
 }
 
 /** The durable busy-send queue, oldest first; an unreadable queue throws a named error, never an empty one. */
 export function queuedFollowUps(runDir: string, file = join(runDir, NATIVE_FOLLOWUPS_FILE)): string[] {
+	return queueRecords(file).map((entry) => entry.message);
+}
+
+function queueRecords(file: string): Array<{ message: string; message_id?: string }> {
 	if (!existsSync(file)) return [];
 	try {
-		return readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => String((JSON.parse(line) as { message: unknown }).message));
+		const seen = new Set<string>();
+		return readFileSync(file, "utf8").split("\n").filter(Boolean).flatMap((line) => {
+			const row = JSON.parse(line) as { message: string; message_id?: string };
+			if (typeof row.message !== "string" || (row.message_id !== undefined && typeof row.message_id !== "string")) {
+				throw new Error("invalid queued input");
+			}
+			if (row.message_id && seen.has(row.message_id)) return [];
+			if (row.message_id) seen.add(row.message_id);
+			return [row];
+		});
 	} catch (error) {
 		throw new NativeDriverError(`the native follow-up queue ${file} is unreadable (${(error as Error).message})`);
 	}
@@ -185,6 +199,38 @@ export function claimFollowUps(runDir: string): string[] {
 		rmSync(file);
 	} else if (existsSync(file)) renameSync(file, claimed);
 	return queuedFollowUps(runDir, claimed);
+}
+
+/** Remove identified inputs from retryable claims before the first possible provider write. */
+export function nativeInput(runDir: string, first: string | undefined, write: (event: Record<string, unknown>) => void) {
+	const file = claimedFile(runDir);
+	const rows = queueRecords(file);
+	const ids = [...(first ? [first] : []), ...rows.flatMap((row) => row.message_id ? [row.message_id] : [])];
+	let submitted = false, recorded = false;
+	return {
+		onSubmitting: () => {
+			if (rows.some((row) => row.message_id)) {
+				const legacy = rows.filter((row) => !row.message_id).map((row) => JSON.stringify(row) + "\n").join("");
+				atomicWriteText(file, legacy, { mode: 0o600, syncDir: true });
+			}
+			submitted = true;
+			if (ids.length) write({ type: "native_input_submitted", message_ids: ids });
+		},
+		onRecorded: () => {
+			recorded = true;
+			if (ids.length) write({ type: "native_input_recorded", message_ids: ids });
+		},
+		finishClaim: () => {
+			if (!submitted) {
+				returnClaim(runDir);
+				if (rows.length) write({ type: "native_followup_refused", count: rows.length, reason: "turn ended before provider submission" });
+				return false;
+			}
+			settleClaim(runDir);
+			if (rows.length) write({ type: recorded ? "native_followup_delivered" : "native_followup_unconfirmed", count: rows.length });
+			return true;
+		},
+	};
 }
 
 /** The claimed follow-ups were delivered: drop exactly them. */
@@ -317,8 +363,9 @@ export async function sendNativeRevive(
 	record: (payload: Record<string, unknown>) => void,
 	kind: JobKind,
 	note?: string,
+	prompt = nativeRevivePrompt(kind),
 ): Promise<string | undefined> {
-	const sent = await worker.send(note ? `${nativeRevivePrompt(kind)}\n\n${note}` : nativeRevivePrompt(kind), "prompt");
+	const sent = await worker.send(note ? `${prompt}\n\n${note}` : prompt, "prompt");
 	record({ receipt: sent.receipt, ...(sent.disposition ? { disposition: sent.disposition } : {}), native_revive: true, ...(sent.error ? { error: sent.error } : {}) });
 	return sent.receipt === "failed" ? `the native worker refused the revive prompt (${sent.error ?? "no error text"})` : undefined;
 }

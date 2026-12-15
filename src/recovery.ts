@@ -36,6 +36,7 @@
  * announces once, from the outcome and the job's current liveness.
  */
 
+import { prepareRelaunchWorkspace } from "./workspace.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import {
 	describeUnreportedWork,
@@ -521,6 +522,7 @@ export class BoundedRecovery {
 		mkdirSync(runDir, { recursive: true });
 		if (record.kind === "research") mkdirSync(`${home}/${paths.artifactDir(jobId)}`, { recursive: true });
 		await manager.ready();
+		await prepareRelaunchWorkspace(home, record);
 		const managed = manager.spawn({
 			identity: {
 				jobId,

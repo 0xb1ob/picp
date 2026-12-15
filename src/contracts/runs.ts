@@ -45,9 +45,12 @@ export const CP_EVENT_KINDS = [
 	 * ordinary failure classification (`provider_limit`) to pick up.
 	 */
 	"outer_retry_exhausted",
+	"worker_message",
+	"peer_message",
 	"steer_sent",
 	"follow_up_sent",
 	"envelope_received",
+	"learning_proposal",
 	"envelope_rejected",
 	/**
 	 * A promote reopened a reported job's envelope slot: the filed envelope was
@@ -188,6 +191,9 @@ export const CP_EVENT_KINDS = [
 	"revive_refused",
 	/** A live, idle held author's process was stopped to free a spawn slot (phase and lease kept); `cp_send` restores it. */
 	"held_released",
+	"feature_wait",
+	"feature_resume",
+	"feature_blocked",
 	/** awaiting_merge: the worker was observed closed and the lease returned; the job waits on a team merge. */
 	"awaiting_merge_parked",
 	/** A park stopped before the job was parked: `{ code, message, fix, stage? }`; nothing it had not reached changed. */
@@ -335,6 +341,16 @@ export const RunStatusSchema = Type.Object(
 		schema_version: Type.Integer({ minimum: 1 }),
 		job_id: JobIdSchema,
 		phase: RunPhaseSchema,
+		peer_questions: Type.Optional(Type.Array(Type.Object({
+			id: Type.String({ minLength: 1, maxLength: 128 }),
+			sender: JobIdSchema,
+			to: Type.String({ minLength: 1, maxLength: 128 }),
+			question: Type.String({ minLength: 1, maxLength: 800 }),
+		}, { additionalProperties: false }), { maxItems: 16 })),
+		pending_messages: Type.Optional(Type.Array(Type.Object({
+			id: Type.String({ minLength: 1, maxLength: 128 }),
+			state: StringEnum(["submitted", "queued", "accepted", "unconfirmed"]),
+		}, { additionalProperties: false }), { maxItems: 16 })),
 		session_id: Type.Optional(Type.String({ minLength: 1 })),
 		session_file: Type.Optional(Type.String({ minLength: 1 })),
 		/** A native worker's Log transcript (`state/sessions/native/<job>.jsonl`); `session_file` stays its resume record. */

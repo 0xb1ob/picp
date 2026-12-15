@@ -20,11 +20,14 @@ import { setRunningVersion } from "../../src/drain.ts";
 import { summarizeReconcile } from "../../src/fleet.ts";
 import { formatGuardDecision } from "../../src/guards.ts";
 import { pendingNotice } from "../../src/curation.ts";
+import { prepareCollaborationRuntime } from "../../src/collaboration-runtime.ts";
+import { runtimeRootFor } from "../../src/contracts/layout.ts";
 import { PACKAGE_ROOT } from "../../src/home.ts";
 import { computeInstallNudge } from "../../src/install-nudge.ts";
 import { formatIntake } from "../../src/intake.ts";
 import { beginOperation, daemonLogWriter, operation, startLoopStallMonitor, stopLoopStallMonitor } from "../../src/loop-stall.ts";
 import { CONTRACT_SECTION, contractInjectionOrNone, ModeError, packageContractLoaded } from "../../src/mode.ts";
+import { recoverPermits } from "../../src/resource-permits.ts";
 import { acquireParentLock, formatParentLock, readParentLock } from "../../src/parent-lock.ts";
 import { LOADED_COMMIT } from "../../src/viewer/loaded-commit.ts";
 import { recordModelWindows } from "../../src/model-windows.ts";
@@ -191,12 +194,42 @@ export function registerSessionHooks(pi: ExtensionAPI, s: SessionState, session:
 			return;
 		}
 		const home = runtime.home;
+		let lockCreatedFrom: string | undefined;
 
-		// T30: a fresh install has no data/, state/, projects/ or ledger, and an
-		// operator should not have to know that. Idempotent, so the steady state is
-		// one silent check; only the first session (or a broken home) says anything.
+		// Scaffolding migrates routing and mandate defaults. Save the originals under the parent lock first.
+		if (!s.parentLock) {
+			const acquired = acquireParentLock({ home, commit: (await LOADED_COMMIT)?.sha });
+			if (!acquired.ok) {
+				const message = `pi-command-post: ${formatParentLock(acquired)}`;
+				if (ctx.hasUI) ctx.ui.notify(message, "error");
+				else process.stderr.write(`${message}\n`);
+				return;
+			}
+			try {
+				prepareCollaborationRuntime(runtimeRootFor(home));
+			} catch (error) {
+				acquired.lock.release();
+				const reason = "Runtime upgrade refused. " + (error as Error).message;
+				if (ctx.hasUI) ctx.ui.notify(reason, "error");
+				else process.stderr.write(reason + "\n");
+				return;
+			}
+			s.parentLock = acquired.lock;
+			lockCreatedFrom = acquired.firstCreatedDir;
+			try { recoverPermits(home); }
+			catch (error) { process.stderr.write(`resource permit recovery: ${String(error)}\n`); }
+			startLoopStallMonitor(daemonLogWriter(home));
+			if (acquired.lock.reclaimed) {
+				// A reclaim is a fact worth reading: the previous parent died holding
+				// this home, so its workers are gone and its jobs are revivable.
+				const message = `pi-command-post: ${formatParentLock(acquired)}`;
+				if (ctx.hasUI) ctx.ui.notify(message, "warning");
+				else process.stderr.write(`${message}\n`);
+			}
+		}
+
 		try {
-			const report = scaffoldHome({ home });
+			const report = scaffoldHome({ home, lockCreatedFrom });
 			const interesting = report.steps
 				.filter((step) => (step.action === "created" && !step.quiet) || step.action === "failed");
 			if (interesting.length > 0) {
@@ -208,32 +241,6 @@ export function registerSessionHooks(pi: ExtensionAPI, s: SessionState, session:
 			const message = `pi-command-post: scaffold failed for ${home}: ${(error as Error).message}`;
 			if (ctx.hasUI) ctx.ui.notify(message, "error");
 			else process.stderr.write(`${message}\n`);
-		}
-
-		// cp-epy2 §4.2: one parent per home, taken before this session forms any
-		// belief about the fleet. Scaffolding above is idempotent and writes no
-		// fleet state, so it runs either way; everything below this point does —
-		// the answered outbox, the CI watch and above all `reconcile`, which is
-		// the whole-array read-modify-write on fleet.json that cp-ga6j showed two
-		// parents use to erase each other's live jobs. A refusal is therefore
-		// total: notify, and end the startup here.
-		if (!s.parentLock) {
-			const acquired = acquireParentLock({ home, commit: (await LOADED_COMMIT)?.sha });
-			if (!acquired.ok) {
-				const message = `pi-command-post: ${formatParentLock(acquired)}`;
-				if (ctx.hasUI) ctx.ui.notify(message, "error");
-				else process.stderr.write(`${message}\n`);
-				return;
-			}
-			s.parentLock = acquired.lock;
-			startLoopStallMonitor(daemonLogWriter(home));
-			if (acquired.lock.reclaimed) {
-				// A reclaim is a fact worth reading: the previous parent died holding
-				// this home, so its workers are gone and its jobs are revivable.
-				const message = `pi-command-post: ${formatParentLock(acquired)}`;
-				if (ctx.hasUI) ctx.ui.notify(message, "warning");
-				else process.stderr.write(`${message}\n`);
-			}
 		}
 
 		// cp-drain-stale-record-2: clear a drain this process did not write before any step that can throw or return early

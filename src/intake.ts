@@ -26,6 +26,8 @@
  * "the findings body never travels in the envelope", now mechanical.
  */
 
+import { verifyDelivery } from "./delivery-proof.ts";
+import { resolveFeatureInputs, captureFeatureOutputs } from "./feature-outputs.ts";
 import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { FailJob } from "./failure-announcer.ts";
@@ -57,6 +59,9 @@ import { boardLink } from "./viewer/board-link.ts";
 import { type EscalationStore, raiseLoopExhausted } from "./escalation.ts";
 import type { FleetStore } from "./fleet.ts";
 import { readStatusFile } from "./run-artifacts.ts";
+import { noteCombinedMove } from "./combined-receipts.ts";
+import { pinGeneration } from "./checkpoint-history.ts";
+import { captureProposal } from "./project-knowledge.ts";
 import { reopenEnvelopeSlot } from "./supersede.ts";
 import type { RunRegistry } from "./runs.ts";
 import type { WorkerEvent, WorkerProcess } from "./worker-process.ts";
@@ -105,6 +110,7 @@ export interface IntakeResult {
 	 * checked. A corrected url is never silent, and an uncheckable one is never a pass.
 	 */
 	pr_url_note?: string;
+	learning_note?: string;
 	failure?: Failure;
 	/**
 	 * Set when this intake refused an unstamped envelope, quarantined it and
@@ -307,6 +313,15 @@ export class EnvelopeIntake {
 			return this.#refuse(record, `pr_url for ${jobId}: ${prResolution.reason}`, now);
 		}
 
+		if (record.kind === "ship" && envelope.status === "done") {
+			try {
+				await resolveFeatureInputs(home, fleet, jobId);
+				if (record.delivery === "pr") await verifyDelivery(home, fleet, jobId, envelope.head_sha);
+				await captureFeatureOutputs(home, record, envelope, generation);
+			} catch (error) {
+				return this.#refuse(record, 'Feature verification failed for ' + jobId + ': ' + (error as Error).message, now);
+			}
+		}
 		// Receipts survive a supersession (they are facts about the job, not about
 		// one envelope), so a re-reported PR or artifact is merged, never duplicated.
 		const receipts: Receipt[] = [...(record.receipts ?? [])];
@@ -367,6 +382,10 @@ export class EnvelopeIntake {
 			});
 		}
 
+		if (envelope.learning_proposal) {
+			base.learning_note = captureProposal(home, record.project, jobId, generation, envelope.learning_proposal);
+			runs.open(jobId).cp("learning_proposal", { generation, note: base.learning_note });
+		}
 		const reportedAt = isoTimestamp(now());
 		// cp-p6m: the moment this generation was stamped travels with the news, so a
 		// wake-up built from this result names one specific report.
@@ -382,6 +401,7 @@ export class EnvelopeIntake {
 		if (prNote) base.pr_url_note = prNote;
 		// Populate the fleet record's usage from the run status at intake.
 		const runStatus = readStatusFile(this.#options.home, jobId);
+		const publishCheckpoint = record.kind === "ship" ? await pinGeneration(this.#options.home, record, generation, envelope.head_sha) : undefined;
 		// cp-rud: the fleet patch (reported_at + phase) and the unreported-settles
 		// clear MUST be a single atomic mutation. Two sequential fleet.patch calls
 		// left a window where a thrown second write left reported_at set but the
@@ -410,7 +430,10 @@ export class EnvelopeIntake {
 			// was work sitting unreported is no longer true of this generation.
 			delete (jobs[index] as Record<string, unknown>).unreported_work;
 		});
+		const checkpoint = publishCheckpoint?.();
+		if (record.kind === "ship") noteCombinedMove(this.#options.home, jobId, envelope.head_sha);
 		runs.open(jobId).markEnvelope({
+			...(checkpoint ? { checkpoint } : {}),
 			status: envelope.status,
 			kind: envelope.kind,
 			attempt: parsed.value.attempt,
@@ -494,6 +517,7 @@ export class EnvelopeIntake {
 		return resolvePr(
 			{
 				branch: record.branch,
+				...(record.base ? { base: record.base, head: envelope.head_sha } : {}),
 				cwd: record.worktree,
 				...(envelope.pr_url ? { given: envelope.pr_url } : {}),
 			},
@@ -720,7 +744,7 @@ export function formatIntake(result: IntakeResult): string {
 				? `\n  call cp_pipeline advance ${result.job_id} (keep the planner: a gate revise is promoted to it)`
 				: "";
 	const board = result.board_url ? `\n  board: ${result.board_url}${result.board_url_note ? `\n  ${result.board_url_note}` : ""}` : "";
-	return `${parts.join(" ")}\n  ${result.summary}${pr?.url ? `\n  PR: ${pr.url}` : ""}${prNote}${board}${artifact}${escalated}${blockers}`;
+	return `${parts.join(" ")}\n  ${result.summary}${pr?.url ? `\n  PR: ${pr.url}` : ""}${prNote}${board}${result.learning_note ? "\n  " + result.learning_note : ""}${artifact}${escalated}${blockers}`;
 }
 
 /** Planner blockers travel verbatim. Strings stay the one-line join they always were. */

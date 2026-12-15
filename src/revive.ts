@@ -1,35 +1,6 @@
-/**
- * `cp_revive` — relaunch (never "reattach") a fresh child bound to a dead
- * job's worktree, lease, model and session file.
- *
- * This is the mechanism `docs/contracts.md`'s `revivable` outcome always
- * promised and never had (cp-0hj / cp-8km). Everything here follows from the
- * spike that resolved the blocking unknown behind it:
- *
- *  - pi never resumes an interrupted turn on its own (no events until
- *    prompted) and repairs a dangling tool call at request-assembly time with
- *    a synthetic `isError: true` result the model will believe, whether or
- *    not the tool actually completed. Revival must never hide that from the
- *    operator (Constraint 9).
- *  - Two processes on one session file fork the transcript silently. A pid
- *    that is still alive is refused, re-probed at revive time rather than
- *    trusted from a startup classification (Constraint 8).
- *  - `--model` on resume silently overrides the session's model and can drop
- *    or flatten restored thinking blocks. Revival always passes the recorded
- *    model, profile and thinking level explicitly (Constraint 10).
- *  - A revived worker resumes idle; nothing is sent as part of revival
- *    (Constraint 6). The operator's own `cp_send` is the first turn.
- *
- * New in this pass: the session-resume spike said nothing about the
- * *repository*. A ship job killed mid-`git rebase` leaves `.git/rebase-merge`
- * behind, and resuming its session does not clean that up — the revived
- * worker would carry on believing the tree is what its transcript describes.
- * So before a plan is offered, the worktree itself is inspected; an
- * in-progress rebase/merge/cherry-pick, a detached HEAD or uncommitted
- * changes each refuse revival with the exact state named, rather than
- * silently handing an unproven worktree back to a resumed conversation.
- */
-
+/** Resume on the original worker session and lease only after checking the recorded exit and Git state. */
+import { sliceReviveInstruction } from "./feature-slice.ts";
+import { resolveFeatureInputs } from "./feature-outputs.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { type Failure, type FleetRecord, isScriptFleetRecord, isoTimestamp, paths, type Role, type ThinkingLevel } from "./contracts.ts";
@@ -50,6 +21,7 @@ import type { RunRegistry } from "./runs.ts";
 import { type CarriedBounds, resolveJobHardBounds } from "./bounds.ts";
 import { attachWorkerObservers, type WorkerObserverOptions } from "./dispatch.ts";
 import type { WorkerManager } from "./worker-manager.ts";
+import { prepareRelaunchWorkspace } from "./workspace.ts";
 import { readCheckpoint } from "./checkpoint-ref.ts";
 import { policyBlockedRefusal, sessionPolicyBlocked } from "./worker-session-policy.ts";
 import { resolveJobSkills } from "./job-skills.ts";
@@ -160,6 +132,7 @@ export type RevivePlanResult = RevivePlan | ReviveRefusal;
  * bounded recovery, and never touches the automatic attempt counter.
  */
 export interface RevivePlanOptions {
+	featureResume?: { note: string; conflict?: string };
 	recovering?: boolean;
 	continueFailed?: boolean;
 	/** A native bounded recovery: planned as a plain revive, journaled as `continuation: "bounded_recovery"`. */
@@ -447,7 +420,7 @@ export class Reviver {
 		const revivablePhases: readonly typeof record.phase[] = native || options?.recovering || options?.continueFailed
 			? ["held", "waiting", "failed"]
 			: ["held", "waiting"];
-		if (!revivablePhases.includes(record.phase)) {
+		if (!revivablePhases.includes(record.phase) && !(record.phase === "awaiting_contributions" && options?.featureResume)) {
 			return refuse(
 				jobId,
 				"not_revivable_phase",
@@ -553,7 +526,10 @@ export class Reviver {
 
 		const git = this.#options.git ?? defaultGit;
 		const worktreeState = await inspectWorktree(record.worktree, git);
-		if (worktreeState.inProgressOp) {
+		const conflict = options?.featureResume?.conflict;
+		const approvedMerge = conflict && record.phase === "awaiting_contributions" && worktreeState.inProgressOp === "merge" &&
+			(await git(record.worktree, ["rev-parse", "--verify", "MERGE_HEAD"])).stdout.trim() === conflict;
+		if (worktreeState.inProgressOp && !approvedMerge) {
 			return refuse(
 				jobId,
 				"repo_operation_in_progress",
@@ -630,6 +606,8 @@ export class Reviver {
 		const continuing = record.phase === "failed";
 		const now = this.#options.now ?? (() => new Date());
 		const profile = loadProfile(this.#options.profilesDir, plan.profile);
+		const resumePrompt = options?.featureResume ? "Continue the feature on the current branch. Follow the host integration result."
+			: record.worker.driver && record.kind === "ship" ? sliceReviveInstruction(this.#options.home, jobId) : undefined;
 
 		// cp-mub7: two processes on one session file fork it — the stale worker goes first.
 		if (plan.closesWorker) await this.#options.manager.shutdown(jobId);
@@ -650,7 +628,9 @@ export class Reviver {
 			const bound = record.bound_pr?.head_sha && !record.worker.driver
 				? await prepareBoundHooks(this.#options.git ?? defaultGit, record.worktree, this.#options.runs.open(jobId).runDir, record.branch, record.bound_pr.head_sha, false) : {};
 			const piEnv = { ...siblings.env, ...bound };
+			await resolveFeatureInputs(this.#options.home, this.#options.fleet, jobId);
 			await this.#options.manager.ready();
+			await prepareRelaunchWorkspace(this.#options.home, record, this.#options.mandates);
 			managed = observeNative(this.#options.home, this.#options.manager.spawn({
 				identity: {
 					jobId,
@@ -666,7 +646,7 @@ export class Reviver {
 				...(plan.skills?.length ? { skills: plan.skills.map((s) => s.dir) } : {}),
 				sessionFile: plan.session_file,
 				// N3c: a native job respawns its native worker, which resumes the recorded Claude session.
-				...(record.worker.driver ? { driver: record.worker.driver as NativeDriver, extraEnv: { CP_NATIVE_RESUME: "1", ...(unreviewedFile ? { [NATIVE_UNREVIEWED_FILE_ENV]: unreviewedFile } : {}), ...nativeThinkingEnv(plan.thinking), ...nativeBaseEnv(nativeReviveBase(record.bound_pr?.base, record.worker.session_file, () => projectBaseBranch(this.#options.home, record.project))), ...siblings.env } }
+				...(record.worker.driver ? { driver: record.worker.driver as NativeDriver, extraEnv: { CP_NATIVE_RESUME: "1", ...(unreviewedFile ? { [NATIVE_UNREVIEWED_FILE_ENV]: unreviewedFile } : {}), ...nativeThinkingEnv(plan.thinking), ...nativeBaseEnv(nativeReviveBase(record.bound_pr?.base ?? record.base, record.worker.session_file, () => projectBaseBranch(this.#options.home, record.project))), ...siblings.env } }
 					: Object.keys(piEnv).length ? { extraEnv: piEnv } : {}),
 				// No `brief`: a revived pi worker resumes idle. `report_result` stays
 				// write-once (worker-reporter), so nothing here can double-report.
@@ -710,7 +690,7 @@ export class Reviver {
 			// A stale exit (a release, a restart reconcile) would drop the live worker from its CLI's slot count.
 			const { exited_at: _exited, exit_code: _code, ...kept } = record.worker;
 			const worker = { ...kept, model: plan.model, pid: managed.worker.pid as number, started_at: isoTimestamp(now()) };
-			if (options?.recovering || continuing) {
+			if (options?.recovering || continuing || options?.featureResume) {
 				// This record entered `revive()` as `phase: failed` (bounded recovery or
 				// operator continuation): the worker just relaunched, so `failed` is no
 				// longer true and must not stay the fleet's belief. Cleared only now, in
@@ -739,8 +719,8 @@ export class Reviver {
 			await safely(() => this.#options.manager.shutdown(jobId));
 			throw new ReviveError(`revive ${jobId}: spawned but failed to record it (${(error as Error).message}); worker shut down`);
 		}
-		const note = [plan.unreviewedChanges ? unreviewedChangesNote(plan.unreviewedChanges) : undefined, record.worker.driver ? siblings.note : undefined].filter(Boolean).join("\n\n") || undefined;
-		const refusedPrompt = record.worker.driver ? await sendNativeRevive(managed.worker, (payload) => this.#options.runs.open(jobId).cp("prompt_sent", payload), record.kind, note) : undefined;
+		const note = [options?.featureResume?.note, plan.unreviewedChanges ? unreviewedChangesNote(plan.unreviewedChanges) : undefined, record.worker.driver ? siblings.note : undefined].filter(Boolean).join("\n\n") || undefined;
+		const refusedPrompt = record.worker.driver ? await sendNativeRevive(managed.worker, (payload) => this.#options.runs.open(jobId).cp("prompt_sent", payload), record.kind, note, resumePrompt) : undefined;
 		if (refusedPrompt) throw new ReviveError(`revive ${jobId}: ${refusedPrompt}`);
 
 		return {

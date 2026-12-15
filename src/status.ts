@@ -122,6 +122,7 @@ const PHASE_RANK: Readonly<Record<JobPhase, number>> = Object.freeze({
 	waiting: 1,
 	held: 2,
 	failed: 3,
+	awaiting_contributions: 4,
 	awaiting_merge: 4,
 	done: 5,
 });
@@ -358,6 +359,7 @@ export function assembleStatus(facts: StatusFacts): StatusSnapshot {
 			launching: jobs.filter((job) => job.phase === "launching").length,
 			waiting: jobs.filter((job) => job.phase === "waiting").length,
 			held: jobs.filter((job) => job.phase === "held").length,
+			awaiting_contributions: jobs.filter(job => job.phase === "awaiting_contributions").length,
 			awaiting_merge: jobs.filter((job) => job.phase === "awaiting_merge").length,
 			done: jobs.filter((job) => job.phase === "done").length,
 			failed: jobs.filter((job) => job.phase === "failed").length,
@@ -587,7 +589,7 @@ export function statusHeadline(snapshot: StatusSnapshot): string {
 	const { counts } = snapshot;
 	const total = `${counts.jobs} job${counts.jobs === 1 ? "" : "s"}`;
 	const phaseParts: string[] = [];
-	for (const phase of ["waiting", "held", "awaiting_merge", "failed", "done"] as const) {
+	for (const phase of ["waiting", "held", "awaiting_contributions", "awaiting_merge", "failed", "done"] as const) {
 		if (counts[phase] > 0) phaseParts.push(`${counts[phase]} ${phase}`);
 	}
 	const livenessParts: string[] = [];

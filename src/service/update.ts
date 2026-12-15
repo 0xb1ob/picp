@@ -40,6 +40,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { runtimeTransitionRefusal } from "../collaboration-runtime.ts";
 import { parseArgs } from "node:util";
 import { configureLayout, isoTimestamp, layoutForHome } from "../contracts.ts";
 import { type DrainRecord, liveWorkerJobs, readDrain } from "../drain.ts";
@@ -324,6 +325,8 @@ async function updateOnce(options: UpdateOptions, ports: UpdatePorts, pending: {
 	const rollback = async (from: string, to: string, lock: boolean, why: string): Promise<UpdateState> => {
 		// No `bad_sha` here: only a verified rollback attributes the failure to `to`; rollback_failed keeps the prior one.
 		const patch = { from, to };
+		const refusal = runtimeTransitionRefusal(options.stateDir, from, git);
+		if (refusal) return finish("rollback_failed", refusal, patch);
 		ports.log(`rolling back to ${short(from)}: ${why}`);
 		// Not `held` while this run works: the watchdog stands down through the stop/restart window.
 		save({ phase: "rolling_back", detail: clip(why), held: undefined });
@@ -332,6 +335,8 @@ async function updateOnce(options: UpdateOptions, ports: UpdatePorts, pending: {
 		if (held) return finish("rollback_failed", `${why}; ${held}; nothing stopped, ${short(to)} still runs; the rollback is retried`, { ...patch, phase: "rolling_back", held: true });
 		const stop = await stopFleet();
 		if (stop) ports.log(`rollback: ${stop}; continuing`);
+		const changed = runtimeTransitionRefusal(options.stateDir, from, git);
+		if (changed) return finish("rollback_failed", [changed, await restartUnits()].filter(Boolean).join("; "), patch);
 		const reset = git("reset", "--quiet", "--keep", from);
 		if (reset.status !== 0) return finish("rollback_failed", `${why}; git reset --keep ${short(from)} failed: ${reset.stderr.trim()}`, patch);
 		const failed = (lock ? npmCi() : undefined) ?? (await restartUnits());
@@ -390,6 +395,8 @@ async function updateOnce(options: UpdateOptions, ports: UpdatePorts, pending: {
 		from = must("rev-parse", "HEAD");
 		to = must("rev-parse", "origin/main");
 		if (from === to) return finish("up_to_date", `at ${short(to)}`, { from, to });
+		const refusal = runtimeTransitionRefusal(options.stateDir, to, git);
+		if (refusal && !dry) return finish("failed", refusal, { from, to });
 		if (to === prior.bad_sha) return finish("skipped_bad_sha", `origin/main ${short(to)} rolled back before; waiting for a newer commit`, { to, behind: behind() });
 		// A burst of merges is one restart: the tip must stay unchanged for quiet_min since this updater first saw it. Never reached by a rollback or a run resuming after `drained` (handled above).
 		const quietMin = config.quiet_min ?? QUIET_MIN_DEFAULT;
@@ -402,6 +409,8 @@ async function updateOnce(options: UpdateOptions, ports: UpdatePorts, pending: {
 		if (scripts.length > 0) return finish("skipped_busy", `live script job(s): ${scripts.join(", ")} (a drain never waits for a script); nothing drained`, { behind: behind() });
 		const starved = prior.busy_since !== undefined && since(prior.busy_since) >= BUSY_FORCE_FACTOR * interval;
 		if (working.length > 0 && !starved) return finish("skipped_busy", `mid-turn worker(s): ${working.join(", ")}; nothing drained (drained anyway after ${BUSY_FORCE_FACTOR}× interval_min busy)`, { behind: behind(), to, busy_since: prior.busy_since ?? at });
+		// A preview still classifies live workers, but must never promise an incompatible update.
+		if (refusal) return void ports.log("dry-run: update refused. " + refusal);
 		if (working.length > 0) ports.log(`busy since ${prior.busy_since}: draining anyway; the drain waits for ${working.join(", ")} to settle`);
 		lock = git("diff", "--quiet", from, to, "--", "package-lock.json").status !== 0;
 	} catch (error) {
@@ -437,6 +446,9 @@ async function updateOnce(options: UpdateOptions, ports: UpdatePorts, pending: {
 	save({ phase: "updating" });
 	const stop = await stopFleet();
 	if (stop) return failBeforeMerge(stop, { from, to });
+	// The drain can overlap the first launch of a versioned parent.
+	const changed = runtimeTransitionRefusal(options.stateDir, to, git);
+	if (changed) return failBeforeMerge(changed, { from, to });
 	const merged = git("merge", "--ff-only", "--quiet", to);
 	if (merged.status !== 0) return failBeforeMerge(`git merge --ff-only ${short(to)} failed: ${merged.stderr.trim()}`, { from, to });
 	const broken = (lock ? npmCi() : undefined) ?? (await restartUnits());

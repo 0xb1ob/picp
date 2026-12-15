@@ -2,6 +2,7 @@
  * Codex run core: one planner run on `codex app-server`, unwired. Gates: picp's hook, its ticket, `untrusted` approvals
  * and the kernel profile; a lockdown; a tripwire that kills on any unasked tool; usage from totals; a full stop.
  */
+import { peerContext } from "../peer-tools.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir, userInfo } from "node:os";
@@ -59,6 +60,7 @@ import { type CodexRpc, CodexRpcError, type CodexRpcExit, spawnCodexRpc } from "
 import {
 	type CodexDynamicTool, codexGitGuard, codexMcpApproval, codexMcpRoute, codexPatchRefusal, codexRoleTools, type CodexReportState, codexSecretGuard, codexToolCall,
 } from "./codex-tools.ts";
+import { slicePending } from "../feature-slice.ts";
 import { type NormalizedCall, type SpikeGuard, type SpikeJob, spikeGuards } from "./native-guards.ts";
 
 export { CODEX_BUILTIN_SKILLS, type CodexLockdown, codexLockdownVerdict } from "./codex-lockdown.ts";
@@ -145,6 +147,8 @@ export interface CodexSpikeOptions {
 	/** Planner, (C6) gate-reviewer or (C7a) implementer; another role throws. */
 	job: SpikeJob;
 	prompt: string;
+	onSubmitting?: () => void;
+	onRecorded?: () => void;
 	model?: string;
 	effort?: string;
 	systemPrompt?: string;
@@ -305,7 +309,8 @@ class CodexRun {
 		this.reviewer = options.job.role === "gate-reviewer";
 		const role = options.job.role;
 		// The git guard only refuses; first, so an implementer's git refusal names the picp tool, not pi's git.
-		this.guards = [codexGitGuard(role), ...spikeGuards(job, secrets, role, false), codexSecretGuard(resolve(codexHome), role), ...(options.extraGuards ?? [])];
+		const parked = () => role === "implementer" && slicePending(hostEnv.CP_HOME, job.job_id) ? "Slice checkpointed, end the turn." : undefined;
+		this.guards = [parked, codexGitGuard(role), ...spikeGuards(job, secrets, role, false), codexSecretGuard(resolve(codexHome), role), ...(options.extraGuards ?? [])];
 		this.tools = codexRoleTools(options.job, hostEnv, this.reported);
 	}
 
@@ -450,6 +455,7 @@ class CodexRun {
 			?? this.guard({ name: params.tool, input: (params.arguments ?? {}) as Record<string, unknown> })
 			?? (this.take(params.callId, ticketKey(params.tool, params.arguments)) !== undefined ? undefined : "Refused: no hook verdict for this call; a call picp's hook did not allow does not run.");
 		const reply = why === undefined && tool !== undefined ? await tool.run(params.arguments) : { text: this.deny(params.tool, why ?? "", "tool_call"), success: false };
+		if (reply.success && params.tool !== "report_result" && !params.tool.startsWith("cp_")) reply.text += await peerContext();
 		this.answers.set(params.callId, reply.text);
 		return text(reply.text, reply.success);
 	}
@@ -718,8 +724,10 @@ class CodexRun {
 		const control = this.options.control;
 		try {
 			const effort = this.options.effort === undefined ? {} : { effort: this.options.effort };
-			const started = await rpc.request<TurnStartResponse>(M.turnStart, { threadId: this.threadId, input: [{ type: "text", text: this.options.prompt }], ...effort });
+			this.options.onSubmitting?.();
+			const started = await rpc.request<TurnStartResponse>(M.turnStart, { threadId: this.threadId, input: [{ type: "text", text: this.options.prompt + await peerContext() }], ...effort });
 			this.turnId = started.turn.id;
+			this.options.onRecorded?.();
 			if (control !== undefined) control.steer = (text) => this.steer(rpc, text);
 			const first = await Promise.race([done, aborted, exited]);
 			if (first === "aborted") {

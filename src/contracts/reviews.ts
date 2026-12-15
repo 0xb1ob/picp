@@ -275,6 +275,7 @@ export const DiffVerdictSchema = Type.Object(
 		decided_at: IsoTimestampSchema,
 		/** The branch commit this verdict reviewed — the "has the code changed" signal. */
 		head_sha: Type.String({ minLength: 1 }),
+		target_branch: Type.Optional(Type.String({ minLength: 1 })),
 		/** Stable git patch-id of the complete branch diff against its base. */
 		patch_id: Type.Optional(Type.String({ minLength: 1 })),
 		/** Present when no reviewer ran because this patch already passed. */

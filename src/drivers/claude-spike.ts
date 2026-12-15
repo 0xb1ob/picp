@@ -2,6 +2,8 @@
  * Native worker run core (N2 spike, production since N3b): one isolated Claude research-role run through the official
  * Agent SDK `query()` on the user's installed `claude`. src/drivers/claude-worker.ts wraps it for dispatch.
  */
+import { sliceTool, FINISH_SLICE, slicePending } from "../feature-slice.ts";
+import { peerContext, peerDefinitions, peerEnabled, peerRequest } from "../peer-tools.ts";
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -123,8 +125,11 @@ export function normalizeToolCall(toolName: string, input: unknown): NormalizedC
 	if (toolName === "WebFetch") return { name: "fetch_content", input: { url: args.url, prompt: args.prompt } };
 	if (toolName === "WebSearch") return { name: "web_search", input: { query: args.query, allowed_domains: args.allowed_domains, blocked_domains: args.blocked_domains } };
 	if (toolName === TODO_TOOL) return { name: "todo_write", input: {} };
+	if (toolName === `mcp__picp__${FINISH_SLICE}`) return { name: FINISH_SLICE, input: args };
 	if (toolName === REPORT_TOOL) return { name: "report_result", input: args };
 	if (toolName === VERDICT_TOOL) return { name: "report_verdict", input: args };
+	const peer = peerDefinitions.find(spec => toolName === `mcp__picp__${spec.name}`);
+	if (peer && Object.keys(args).every(key => key in peer.parameters.properties)) return { name: peer.name, input: args };
 	const forge = FORGE_TOOL_NAMES.find((name) => toolName === `mcp__picp__${name}`);
 	if (forge !== undefined) return { name: forge, input: args };
 	return undefined;
@@ -199,7 +204,7 @@ interface ReportState extends VerdictState {
 }
 
 /** picp's `report_result` as an in-process SDK MCP tool: validated, written once, wrong-job refused. */
-function reportServer(job: SpikeJob, state: ReportState, extra: ReturnType<typeof forgeTools> = []) {
+function reportServer(job: SpikeJob, state: ReportState, slice: ReturnType<typeof sliceTool>, extra: ReturnType<typeof forgeTools> = []) {
 	const context: JobContext = {
 		job_id: job.job_id,
 		kind: job.kind,
@@ -221,6 +226,10 @@ function reportServer(job: SpikeJob, state: ReportState, extra: ReturnType<typeo
 	const artifact = job.kind === "ship" && job.artifactPath
 		? ` Details go in your own artifact ${job.artifactPath}, written with Write (no other path outside your worktree is writable); name it as artifact_path.`
 		: "";
+	const finish = slice ? [tool(slice.name, slice.description, {}, async () => {
+		try { return text(await slice.execute(), false); }
+		catch (error) { return text((error as Error).message, true); }
+	})] : [];
 	const report = tool(
 		"report_result",
 		`Finish this job by reporting the envelope (job_id, kind, status, summary, artifact_path, plan_summary). Call it once.${artifact}`,
@@ -255,12 +264,23 @@ function reportServer(job: SpikeJob, state: ReportState, extra: ReturnType<typeo
 			return text(`Reported ${job.job_id}. Stop now.`, false);
 		},
 	);
-	return createSdkMcpServer({ name: "picp", version: "0.0.0", tools: [report, ...extra] });
+	const peers = peerEnabled(job.role) ? peerDefinitions.map(({ name, description }) => tool(name, description,
+		name === "cp_peers" ? {} : {
+			to: z.string(), type: z.enum(["question", "answer", "finding", "warning", "proposal"]),
+			message: z.string().min(1).max(800), correlation_id: z.string().optional(), retry_id: z.string().optional(),
+			to_generation: z.number().int().positive().optional(),
+		}, async args => {
+			const reply = await peerRequest(name, args);
+			return text(reply.text, !reply.success);
+		})) : [];
+	return createSdkMcpServer({ name: "picp", version: "0.0.0", tools: [report, ...finish, ...extra, ...peers] });
 }
 
 export interface SpikeRunOptions {
 	job: SpikeJob;
 	prompt: string;
+	onSubmitting?: () => void;
+	onRecorded?: () => void;
 	/** Explicit provider variables for the child (a fake model's base URL and synthetic token). */
 	providerEnv?: Record<string, string>;
 	/** WP3: named variables merged after the built child env (`nativeWorkerChildEnv`); never a whole host env.
@@ -301,9 +321,9 @@ export interface SpikeRunOptions {
  * A pushed text joins the CLI at the next non-report tool call (priority "next") once the first prompt's echo arrived.
  */
 export interface SpikeLiveInput {
-	push?: (text: string) => boolean;
+	push?: (text: string, messageId?: string) => boolean;
 	/** The CLI echoed a pushed text into the conversation: once per text, in order. */
-	onSteered?: (text: string) => void;
+	onSteered?: (text: string, messageId?: string) => void;
 }
 
 export interface SpikeExit {
@@ -340,7 +360,7 @@ export interface SpikeResult {
 	durationMs: number;
 	error?: string;
 	/** Live input never handed to the CLI (no eligible tool call before intake closed), oldest first. */
-	unsubmitted?: string[];
+	unsubmitted?: Array<{ text: string; id?: string }>;
 	/** Live input handed to the CLI whose echo never arrived: logged, never resent. */
 	unconfirmed?: number;
 }
@@ -387,7 +407,10 @@ async function runInScratch(
 	const mcpHelpers = userServers.length > 0 ? CLAUDE_MCP_HELPER_TOOLS : [];
 	const tools = options.tools ?? [...roleTools(options.job.role, { web }), ...mcpHelpers];
 	// The lockdown expects the role's MCP surface: a reviewer's server holds report_verdict alone.
-	const mcpTools = native === "reviewer" ? [VERDICT_TOOL] : [REPORT_TOOL, ...roleMcpTools(options.job.role)];
+	const slice = native === "implementer" ? sliceTool(hostEnv.CP_HOME, options.job.job_id) : undefined;
+	const mcpTools = native === "reviewer" ? [VERDICT_TOOL] : [REPORT_TOOL, ...roleMcpTools(options.job.role), ...(slice ? [`mcp__picp__${FINISH_SLICE}`] : [])];
+	const peers = peerEnabled(options.job.role);
+	if (peers) mcpTools.push(...peerDefinitions.map(spec => `mcp__picp__${spec.name}`));
 	const forge = native === "reviewer" ? [] : forgeTools(options.job, hostEnv).filter((t) => roleForgeTools(options.job.role).includes(t.name));
 	const denials: SpikeResult["denials"] = [];
 	const models = new Set<string>();
@@ -421,9 +444,9 @@ async function runInScratch(
 	// Live input: `pending` waits for a tool call, `inbox` is handed to the CLI, `submitted` awaits its echo by uuid.
 	let intake = live !== undefined;
 	let [echoed, locked] = [false, false];
-	const pending: string[] = [];
+	const pending: Array<{ text: string; id?: string }> = [];
 	const inbox: SDKUserMessage[] = [];
-	const submitted = new Map<string, string>();
+	const submitted = new Map<string, { text: string; id?: string }>();
 	let wake: () => void = () => {};
 	const handing: Array<() => void> = [];
 	const handed = () => {
@@ -435,11 +458,12 @@ async function runInScratch(
 	};
 	const openIntake = () => {
 		if (!live || !intake || !locked) return;
-		live.push = (text) => intake && (pending.push(text), true);
+		live.push = (text, id) => intake && (pending.push({ text, ...(id ? { id } : {}) }), true);
 	};
 	abort.signal.addEventListener("abort", close, { once: true });
 	async function* input(): AsyncGenerator<SDKUserMessage> {
-		yield { type: "user", message: { role: "user", content: options.prompt }, parent_tool_use_id: null, ...(live ? { uuid: firstUuid } : {}) };
+		options.onSubmitting?.();
+		yield { type: "user", message: { role: "user", content: options.prompt + await peerContext() }, parent_tool_use_id: null, ...(live ? { uuid: firstUuid } : {}) };
 		while (live) {
 			while (inbox.length > 0) yield inbox.shift()!;
 			// The SDK asks for the next message only after writing the last: the CLI holds every handed text.
@@ -454,10 +478,10 @@ async function runInScratch(
 		if (!intake || !echoed || pending.length === 0 || state.accepted !== undefined || state.verdict !== undefined) return;
 		if (toolName === REPORT_TOOL || toolName === VERDICT_TOOL) return;
 		const written = new Promise<void>((done) => handing.push(done));
-		for (const text of pending.splice(0)) {
+		for (const input of pending.splice(0)) {
 			const uuid = randomUUID();
-			submitted.set(uuid, text);
-			inbox.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, uuid, priority: "next" });
+			submitted.set(uuid, input);
+			inbox.push({ type: "user", message: { role: "user", content: input.text }, parent_tool_use_id: null, uuid, priority: "next" });
 		}
 		wake();
 		await Promise.race([written, settled]);
@@ -486,7 +510,8 @@ async function runInScratch(
 		proc.stderr.resume();
 		return proc;
 	};
-	const guard = preToolUseHook([...spikeGuards({ ...options.job, tmp: dirs.tmp }, secrets, options.job.role, web), ...(options.extraGuards ?? [])], (tool, reason) => denials.push({ tool, reason }), ready, options.mcp);
+	const parked = () => slice && slicePending(hostEnv.CP_HOME, options.job.job_id) ? "Slice checkpointed, end the turn." : undefined;
+	const guard = preToolUseHook([parked, ...spikeGuards({ ...options.job, tmp: dirs.tmp }, secrets, options.job.role, web), ...(options.extraGuards ?? [])], (tool, reason) => denials.push({ tool, reason }), ready, options.mcp);
 	const preToolUse: HookCallback = !live ? guard : async (hookInput, toolUseId, context) => {
 		const decided = await guard(hookInput, toolUseId, context);
 		if (hookInput.hook_event_name === "PreToolUse") await offer(hookInput.tool_name);
@@ -505,7 +530,7 @@ async function runInScratch(
 		// Binds as allowManagedHooksOnly: settings-file and project hooks never run; picp's SDK callback still does.
 		managedSettings: CHILD_MANAGED_SETTINGS,
 		strictMcpConfig: true,
-		mcpServers: { ...options.mcp?.servers, picp: native === "reviewer" ? verdictServer(options.job, state) : reportServer(options.job, state, forge) },
+		mcpServers: { ...options.mcp?.servers, picp: native === "reviewer" ? verdictServer(options.job, state) : reportServer(options.job, state, slice, forge) },
 		tools: [...tools],
 		// No bare allow rules: they shadow canUseTool, and the PreToolUse hook already allows every guarded call.
 		disallowedTools: ["Agent", "Task", ...(web ? [] : NATIVE_WEB_TOOLS)],
@@ -515,11 +540,16 @@ async function runInScratch(
 		permissionMode: "default",
 		canUseTool,
 		hooks: {
+			...(peers ? { PostToolUse: [{ hooks: [async input => {
+				if (input.hook_event_name !== "PostToolUse" || input.tool_name.startsWith("mcp__picp__cp_") || input.tool_name === REPORT_TOOL) return {};
+				const additionalContext = await peerContext();
+				return additionalContext ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } } : {};
+			}] }] } : {}),
 			PreToolUse: [
 				{ hooks: [preToolUse], onFailure: "block" },
 			],
 			// A report already on file (an earlier run's) is one this run cannot replace: nothing to ask for.
-			...(native === "reviewer" ? {} : { Stop: [{ hooks: [stopHook(() => state.accepted !== undefined || existsSync(join(options.job.runDir, ENVELOPE_FILE)), () => liveTasks.size)] }] }),
+			...(native === "reviewer" ? {} : { Stop: [{ hooks: [stopHook(() => state.accepted !== undefined || slicePending(hostEnv.CP_HOME, options.job.job_id) || existsSync(join(options.job.runDir, ENVELOPE_FILE)), () => liveTasks.size)] }] }),
 		},
 		maxTurns: options.maxTurns ?? 12,
 		abortController: abort,
@@ -537,10 +567,13 @@ async function runInScratch(
 			if (message.type === "user" && "isReplay" in message && message.isReplay) {
 				// An echo of our own input: the first prompt's proves replay works, a live text lands once; never relayed.
 				const text = submitted.get(message.uuid);
-				if (message.uuid === firstUuid) echoed = true;
+				if (message.uuid === firstUuid) {
+						if (!echoed) options.onRecorded?.();
+						echoed = true;
+					}
 				else if (text !== undefined && submitted.delete(message.uuid)) {
 					try {
-						live?.onSteered?.(text);
+						live?.onSteered?.(text.text, text.id);
 					} catch {
 						// An observer must never end the run.
 					}

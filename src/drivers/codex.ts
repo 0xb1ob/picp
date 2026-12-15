@@ -2,6 +2,7 @@
  * The Codex CLI research driver's dispatch side (C1b): which job may run on it and the spawn that starts
  * src/drivers/codex-worker.ts in place of pi. Every refusal is named and happens before any process starts.
  */
+import { sliceInstruction } from "../feature-slice.ts";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -182,6 +183,11 @@ export const CODEX_LOCAL_SHIP_ADDENDUM = [
 
 /** The addendum for the spawn's role and delivery. */
 function codexAddendum(env: NodeJS.ProcessEnv): string {
+	const slice = env.CP_ROLE === "implementer" && sliceInstruction(env.CP_HOME, env.CP_JOB_ID ?? "");
+	if (slice) return [
+		env.CP_DELIVERY === "local" ? SHIP_TOOLS.join("\n") : CODEX_SHIP_ADDENDUM,
+		"Use cp_finish_slice first. Publication instructions apply to the integrated owner's branch only.", slice,
+	].join("\n");
 	if (env.CP_ROLE === "gate-reviewer") return CODEX_REVIEW_ADDENDUM;
 	if (env.CP_ROLE === "implementer") return env.CP_DELIVERY === "local" ? CODEX_LOCAL_SHIP_ADDENDUM : CODEX_SHIP_ADDENDUM;
 	return env.CP_DELIVERY === "board" ? CODEX_BOARD_ADDENDUM : CODEX_ADDENDUM;

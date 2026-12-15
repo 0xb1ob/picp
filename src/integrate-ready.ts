@@ -5,7 +5,7 @@
 import type { IntegrationNext } from "./contracts.ts";
 import { shaMatches } from "./merge-ask.ts";
 
-type View = { ok: true; value: { state?: string; headRefName?: string; headRefOid?: string; isDraft?: boolean; mergeStateStatus?: string; autoMergeRequest?: unknown } } | { ok: false; next: IntegrationNext; detail: string };
+type View = { ok: true; value: { state?: string; baseRefName?: string; headRefName?: string; headRefOid?: string; isDraft?: boolean; mergeStateStatus?: string; autoMergeRequest?: unknown } } | { ok: false; next: IntegrationNext; detail: string };
 type Gh = (args: string[]) => Promise<{ status: number | null; stdout: string; stderr: string }>;
 export type ReadyOutcome<H> = { hold: H } | { next: IntegrationNext; fact: string; headSha?: string; ready?: { undone: boolean } };
 
@@ -24,11 +24,12 @@ export function readsDraft(view: { isDraft?: boolean; mergeStateStatus?: string 
 	return view.isDraft === true || (view.mergeStateStatus ?? "").trim().toUpperCase() === "DRAFT";
 }
 
-export async function readyOnce<H>(input: { prUrl: string; head: string; branch: string }, ports: { gh: Gh; view: () => Promise<View>; held: () => H | undefined }): Promise<ReadyOutcome<H>> {
+export async function readyOnce<H>(input: { prUrl: string; head: string; branch: string; target?: string }, ports: { gh: Gh; view: () => Promise<View>; held: () => H | undefined }): Promise<ReadyOutcome<H>> {
 	const { prUrl, head } = input;
 	const seen = await ports.view();
 	if (!seen.ok) return { next: seen.next, fact: `PR unreadable before gh pr ready (${seen.detail})` };
 	const now = hexSha(seen.value.headRefOid);
+	if (input.target && input.target !== seen.value.baseRefName) return { next: "surface", fact: "PR target changed before ready" };
 	// The branch must be read back, never assumed: a view without it cannot confirm identity.
 	if ((seen.value.state ?? "").toUpperCase() !== "OPEN" || seen.value.headRefName !== input.branch || !shaMatches(now, head)) {
 		return { next: "wait", fact: `PR state, branch or head unconfirmed before gh pr ready (now ${now?.slice(0, 12) ?? "unresolvable"})`, ...(now ? { headSha: now } : {}) };
@@ -42,8 +43,9 @@ export async function readyOnce<H>(input: { prUrl: string; head: string; branch:
 	if (ready.status !== 0) return { next: "surface", fact: `gh pr ready refused: ${firstLine(ready)}` };
 	const view = await ports.view();
 	const after = view.ok ? hexSha(view.value.headRefOid) : undefined;
-	const undo = !(after && shaMatches(after, head)) ? await ports.gh(["pr", "ready", "--undo", prUrl]) : undefined;
-	const moved = view.ok ? `head moved to ${after ?? "an unresolvable commit"} after gh pr ready` : `head unconfirmed after gh pr ready (${view.detail})`;
+	const retargeted = view.ok && input.target && view.value.baseRefName !== input.target;
+	const undo = retargeted || !(after && shaMatches(after, head)) ? await ports.gh(["pr", "ready", "--undo", prUrl]) : undefined;
+	const moved = retargeted ? "target changed after gh pr ready" : view.ok ? `head moved to ${after ?? "an unresolvable commit"} after gh pr ready` : `head unconfirmed after gh pr ready (${view.detail})`;
 	const base = { headSha: after ?? head, ready: { undone: undo?.status === 0 } };
 	if (undo || !view.ok) {
 		if (undo?.status === 0) return { ...base, next: view.ok ? "wait" : view.next, fact: `${moved}; returned to draft` };

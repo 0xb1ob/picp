@@ -32,6 +32,7 @@
  * "set by whoever observes the merge", and which nothing set until now.
  */
 
+import { noteCombinedLanding, noteCombinedMove } from "./combined-receipts.ts";
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -189,6 +190,7 @@ export class MergeStore {
 
 		const existing = this.get(jobId);
 		if (existing) {
+			this.#requireTarget(record, existing.base_branch);
 			if (existing.job_id !== jobId || existing.head_branch !== record.branch) {
 				throw new MergeError(`${jobId}: the stored merge receipt names ${existing.job_id} on ${existing.head_branch}, not this job's ${record.branch} — it discharges nothing here`);
 			}
@@ -230,12 +232,22 @@ export class MergeStore {
 		if (!record) throw new MergeError(`no fleet record for ${jobId} — a merge receipt is a fact about a job this home dispatched`);
 		const existing = this.get(jobId);
 		if (existing) {
+			this.#requireTarget(record, view.target_branch);
+			this.#requireTarget(record, existing.base_branch);
 			if (existing.job_id !== jobId || existing.head_branch !== record.branch) {
 				throw new MergeError(`${jobId}: the stored merge receipt names ${existing.job_id} on ${existing.head_branch}, not this job's ${record.branch} — it discharges nothing here`);
 			}
 			return { receipt: existing, recorded: false, receipt_status_updated: await this.#markReceiptMerged(jobId, existing) };
 		}
 		return this.#write(record, view, { jobId, by }, undefined);
+	}
+
+	/** A stack's observed parking base alone never pins its final destination. */
+	#requireTarget(record: FleetRecord, actual?: string) {
+		const target = record.bound_pr?.base ?? record.base;
+		if (!target || actual === target) return;
+		noteCombinedMove(this.#options.home, record.job_id, undefined, actual);
+		throw new MergeError(`${record.job_id}: merge into ${actual ?? "an unknown branch"} does not establish delivery to authorized target ${target}.`);
 	}
 
 	/** Validate an observation and write its receipt; `cwd` undefined skips every git read. */
@@ -249,6 +261,7 @@ export class MergeStore {
 					"A merge receipt is an observation, never a claim.",
 			);
 		}
+		this.#requireTarget(record, view.target_branch);
 		const headSha = view.head_sha?.trim();
 		if (!headSha) {
 			throw new MergeError(`${jobId}: ${label} reports ${view.url} with no head commit — nothing is recorded.`);
@@ -296,6 +309,7 @@ export class MergeStore {
 			throw new MergeError(`refusing to write an invalid merge receipt for ${jobId}:\n  ${parsed.errors.join("\n  ")}`);
 		}
 		atomicWriteJson(this.file(jobId), parsed.value);
+		noteCombinedLanding(this.#options.home, parsed.value);
 
 		this.#options.runs?.open(jobId).cp("merge_recorded", {
 			job_id: jobId,

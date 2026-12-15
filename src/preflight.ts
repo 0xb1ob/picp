@@ -119,7 +119,7 @@ export interface OccupancyInput {
 }
 
 function isLive(job: FleetRecord): boolean {
-	return LIVE_PHASES.includes(job.phase);
+	return LIVE_PHASES.includes(job.phase) || job.phase === "awaiting_contributions";
 }
 
 /**
@@ -134,6 +134,9 @@ function isLive(job: FleetRecord): boolean {
  * already has a live worker is promoted, never given a second one.
  */
 export function decideOccupancy(jobs: readonly FleetRecord[], input: OccupancyInput): OccupancyDecision {
+	const lead = jobs.find(job => job.job_id === input.jobId && job.phase === "awaiting_contributions");
+	if (lead) return { kind: "refuse", job: lead, message: `${input.jobId} is waiting on its own lease`,
+		fix: "finish the outstanding contributions, never dispatch a second owner" };
 	const parked = jobs.find((job) => job.job_id === input.jobId && job.phase === "awaiting_merge");
 	if (parked) {
 		return { kind: "refuse", job: parked, message: `${input.jobId} is parked awaiting a team merge (no worker or lease)`,
@@ -326,7 +329,7 @@ export class Preflight {
 			}
 		}
 		const baseRef = await this.#git(clone, ["rev-parse", "--verify", "--quiet", `origin/${base}`]);
-		if (baseRef.status !== 0) {
+		if (baseRef.status !== 0 || (request.base && (await this.#git(clone, ["check-ref-format", `refs/heads/${base}`])).status !== 0)) {
 			findings.push({
 				code: "base_missing",
 				level: "fail",
@@ -345,8 +348,8 @@ export class Preflight {
 					message: `primary checkout ${primary} is detached (want ${base})`,
 					fix: `git -C ${primary} switch ${base}`,
 				});
-			} else if (branch !== base && !request.pr) {
-				// A bound job is built from origin/<head> in its lease; the primary is never switched.
+			} else if (branch !== base && !request.pr && !(request.base && branch === await this.#defaultBase(clone))) {
+				// An explicit target can be checked out in the lease while the primary stays on origin's default.
 				findings.push({
 					code: "primary_off_base",
 					level: "fail",

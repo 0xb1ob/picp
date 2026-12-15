@@ -1,5 +1,6 @@
 /** Review the pushed three-dot diff; packet bounds and verdict policy are documented in docs/contracts.md. */
 
+import { verifyDelivery } from "./delivery-proof.ts";
 import { execFile, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { diffReviseMessage, REVIEWER_RAW_FILE } from "./diff-revise-message.ts";
@@ -463,6 +464,7 @@ export class DiffReview {
 			);
 		}
 
+		if (this.#options.fleet) await verifyDelivery(home, this.#options.fleet, jobId, headSha);
 		// 2. Attempt bookkeeping, from disk: the review cap survives a restart.
 		// `capExhausted` is this subject's rule (reviews per branch), not the plan
 		// gate's (revises per artifact) — same reader, same ladder, different budget.
@@ -498,7 +500,11 @@ export class DiffReview {
 		if (repair && evidence.observed_base !== repair.base) {
 			throw new DiffReviewError(`Canonical diff unavailable: bound PR target ${repair.base}, live target ${evidence.observed_base ?? "unavailable"}.`);
 		}
-		const base = repair?.base ?? await resolveDefaultBase(git, clone);
+		const expected = repair?.base ?? record.bound_pr?.base ?? record.base;
+		if (expected && evidence.observed_base && expected !== evidence.observed_base) {
+			throw new DiffReviewError("PR target changed from " + expected + " to " + evidence.observed_base + ". Review stopped.");
+		}
+		const base = expected ?? await resolveDefaultBase(git, clone);
 		if (repair && (repair.head !== branch || (await git(clone, ["check-ref-format", `refs/heads/${base}`])).status !== 0)) {
 			throw new DiffReviewError("Invalid bound PR target or head; cannot review the canonical diff.");
 		}
@@ -511,7 +517,7 @@ export class DiffReview {
 		const currentPatchId = await patchId(clone, full.stdout, fullRange);
 		const priorPass = prior.decisions
 			.map((decision) => decision as DiffVerdict)
-			.findLast((decision) => isCompletePass(decision) && decision.patch_id === currentPatchId);
+			.findLast((decision) => isCompletePass(decision) && decision.patch_id === currentPatchId && (decision.target_branch ? decision.target_branch === base : !expected));
 		if (priorPass) {
 			const verdict: DiffVerdict = {
 				...priorPass,
@@ -523,7 +529,7 @@ export class DiffReview {
 		}
 		const last = prior.decisions.at(-1) as DiffVerdict | undefined;
 		// The orchestrator's own incomplete-subject stop: the same head is the same subject, never re-spent.
-		if (last?.head_sha === headSha && last.cause === "policy" && last.diff_stat.truncated && !last.model) {
+		if (last?.head_sha === headSha && (last.target_branch ? last.target_branch === base : !expected) && last.cause === "policy" && last.diff_stat.truncated && !last.model) {
 			return { verdict: last, next: nextAction(last), path: join(home, paths.reviewFile(jobId, last.attempt)) };
 		}
 
@@ -534,8 +540,10 @@ export class DiffReview {
 		// A continuation's first review starts at its bind head; the source's review on exactly that head is its prior verdict.
 		const source = record.bound_pr?.continues, bindHead = own || !source ? undefined : record.bound_pr?.head_sha;
 		const sourceReview = source && bindHead ? latestContentReview(home, source, readPriorAttempts(home, source, paths.reviewFile, DiffVerdictSchema, { capExhausted: reviewCapExhausted }).decisions) : undefined;
-		const previous = own ?? (sourceReview?.head_sha === bindHead ? sourceReview : undefined);
-		const from = own?.head_sha ?? bindHead;
+		const candidate = own ?? (sourceReview?.head_sha === bindHead ? sourceReview : undefined);
+		const changedTarget = candidate && (candidate.target_branch ? candidate.target_branch !== base : !!expected);
+		const previous = changedTarget ? undefined : candidate;
+		const from = changedTarget ? undefined : own?.head_sha ?? bindHead;
 		// Delta only along the branch's own history: a rebase or a merge of the base would carry upstream changes.
 		const deltaFrom = from && from !== headSha && (await deltaBaselineHolds(git, clone, base, branch, from)) ? from : undefined;
 		const runDir = join(home, paths.reviewRunDir(jobId, attempt));
@@ -578,6 +586,7 @@ export class DiffReview {
 				reasons: capped.reasons,
 				decided_at: isoTimestamp(now()),
 				head_sha: headSha,
+				target_branch: base,
 				diff_stat: { files: materialized.files, truncated: true },
 			};
 			return this.#persist({ jobId, attempt, verdict, raw: capped.raw });
@@ -971,6 +980,9 @@ export class DiffReview {
 	}): DiffReviewResult {
 		const { home } = this.#options;
 		const { jobId, attempt, verdict } = input;
+		const record = this.#options.fleet?.get(jobId);
+		const target = input.diff?.base ?? verdict.target_branch ?? record?.bound_pr?.base ?? record?.base;
+		if (target) verdict.target_branch = target;
 		const validated = validate<DiffVerdict>(DiffVerdictSchema, verdict);
 		if (!validated.ok) {
 			throw new DiffReviewError(

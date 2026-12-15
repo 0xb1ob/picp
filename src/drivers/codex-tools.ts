@@ -2,6 +2,9 @@
  * The Codex planner's, (C6) reviewer's and (C7a) implementer's tools: picp's dynamic tools, the hook's tool vocabulary,
  * the Codex secret and git guards, and the MCP route and approval rules for the operator's servers. SDK-free.
  */
+import { sliceTool, FINISH_SLICE } from "../feature-slice.ts";
+import { derivedFiles } from "../feature-outputs.ts";
+import { PEER_TOOLS, peerDefinitions, peerEnabled, peerRequest } from "../peer-tools.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ENVELOPE_FILE, formatRejection, type JobContext, LenientGateReviewSchema, localChecks } from "../../extensions/worker-reporter/index.ts";
@@ -107,7 +110,7 @@ export function codexToolCall(toolName: string, toolInput: unknown): NormalizedC
 	const args = (toolInput !== null && typeof toolInput === "object" ? toolInput : {}) as Record<string, unknown>;
 	if (toolName === "Bash") return { name: "bash", input: { command: args.command } };
 	if (toolName === REPORT_TOOL) return { name: "report_result", input: args };
-	if (toolName === "read_input") return { name: toolName, input: args };
+	if (toolName === FINISH_SLICE || toolName === "read_input" || PEER_TOOLS.some(name => name === toolName)) return { name: toolName, input: args };
 	if ((FORGE_TOOL_NAMES as readonly string[]).includes(toolName) || (CODEX_GIT_TOOLS as readonly string[]).includes(toolName)) return { name: toolName, input: args };
 	// C6: the guard vocabulary's own keys (`path`, `pattern`), so reviewerReadGuard checks the raw arguments.
 	if (toolName === VERDICT_TOOL_NAME || (PACKET_TOOL_NAMES as readonly string[]).includes(toolName)) return { name: toolName, input: args };
@@ -270,10 +273,12 @@ function plannerForgeTools(job: SpikeJob, hostEnv: NodeJS.ProcessEnv): CodexDyna
 
 function approvedReader(job: SpikeJob): CodexDynamicTool[] {
 	const ref = binding(job.runDir);
-	if (!ref) return [];
-	const files = verifyGeneration(job.runDir, ref.digest);
-	if (files.length === 1 && requestKey(files[0]?.text) === ref.request) return [];
-	return [{ spec: { type: "function", name: "read_input", description: `Read an approved input by logical name (${ref.digest}); offset counts Unicode characters from zero.`,
+	const extra = derivedFiles(job.runDir);
+	const files = ref ? verifyGeneration(job.runDir, ref.digest) : [];
+	if (!extra.length && (!ref || (files.length === 1 && requestKey(files[0]?.text) === ref.request))) return [];
+	if (extra.some(i => files.some(f => f.name === i.name))) throw new Error("duplicate derived input name");
+	files.push(...extra);
+	return [{ spec: { type: "function", name: "read_input", description: `Read an approved input by logical name (${ref?.digest ?? "derived data"}); offset counts Unicode characters from zero.`,
 		inputSchema: { type: "object", properties: { name: { type: "string" }, offset: { type: "integer", minimum: 0 } }, required: ["name"], additionalProperties: false } },
 		async run(args) {
 			const { name, offset = 0 } = (args ?? {}) as { name?: string; offset?: number };
@@ -288,7 +293,19 @@ function approvedReader(job: SpikeJob): CodexDynamicTool[] {
 export function codexRoleTools(job: SpikeJob, hostEnv: NodeJS.ProcessEnv, report: CodexReportState, forge: ForgeState = processState): CodexDynamicTool[] {
 	if (job.role === "gate-reviewer") return [verdictTool(job, report), ...packetDynamicTools(job.worktree)];
 	const reads = approvedReader(job);
-	if (job.role === "implementer") return [reportTool(job, report), ...reads, ghReadTool(job, hostEnv, forge), ...implementerForgeTools(job, hostEnv)];
+	const slice = job.role === "implementer" ? sliceTool(hostEnv.CP_HOME, job.job_id) : undefined;
+	if (slice) reads.push({
+		spec: { type: "function", name: slice.name, description: slice.description, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+		async run(args) {
+			if (!args || typeof args !== "object" || Object.keys(args).length) return { text: "No arguments allowed", success: false };
+			try { return { text: await slice.execute(), success: true }; }
+			catch (error) { return { text: (error as Error).message, success: false }; }
+		},
+	});
+	const peers: CodexDynamicTool[] = peerEnabled(job.role) ? peerDefinitions.map(({ name, description, parameters }) => ({
+		spec: { type: "function", name, description, inputSchema: parameters }, run: args => peerRequest(name, args),
+	})) : [];
+	if (job.role === "implementer") return [reportTool(job, report), ...peers, ...reads, ghReadTool(job, hostEnv, forge), ...implementerForgeTools(job, hostEnv)];
 	return [reportTool(job, report), ...reads, ghReadTool(job, hostEnv, forge), ...plannerForgeTools(job, hostEnv)];
 }
 

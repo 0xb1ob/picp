@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { peerLogMessage } from "../viewer/peer-log.ts";
 
 export const TRANSCRIPT_BLOCK_CAP = 64 * 1024;
 
@@ -56,7 +57,8 @@ export function nativeTranscript(file: string, header: { id: string; cwd: string
 	};
 	const stamp = (at?: string) => ({ id: randomUUID().slice(0, 8), timestamp: at ?? new Date().toISOString() });
 	const entry = (type: string, fields: Record<string, unknown>, at?: string) => append({ type, ...stamp(at), ...fields });
-	const message = (role: string, content: unknown[], extra: Record<string, unknown> = {}, at?: string) => entry("message", { message: { role, content, timestamp: at ? Date.parse(at) : Date.now(), ...extra } }, at);
+	const message = (role: string, content: unknown[], extra: Record<string, unknown> = {}, at?: string) =>
+		entry("message", { message: peerLogMessage({ role, content, timestamp: at ? Date.parse(at) : Date.now(), ...extra }) }, at);
 	return {
 		file,
 		entry,

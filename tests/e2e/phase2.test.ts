@@ -20,6 +20,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { startViewer } from "../harness/dashboard.ts";
 import { CommandPost } from "../../src/command-post.ts";
 import { assertNotDraining, drainFile, readDrain } from "../../src/drain.ts";
 import { type Failure, LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
@@ -30,6 +31,8 @@ import type { IntakeResult } from "../../src/intake.ts";
 import { readEventLog } from "../../src/run-artifacts.ts";
 
 import {
+	COMMAND_POST_EXTENSION,
+	startPiChild,
 	routeNamed,
 	createAgentDir,
 	createScratchHome,
@@ -323,7 +326,7 @@ test("m2: a dirty worktree keeps everything until it is clean", { skip: SKIP, ti
 			calls: [
 				{
 					name: "report_result",
-					args: () => ({ job_id: jobId, kind: "ship", status: "done", summary: "Left a note behind.", branch: jobId, head_sha: worktreeHeadOf(f.home, jobId) }),
+					args: () => ({ job_id: jobId, kind: "ship", status: "done", summary: "Left a note behind.", learning_proposal: "Workspace notes are scratch files.", branch: jobId, head_sha: worktreeHeadOf(f.home, jobId) }),
 				},
 			],
 		},
@@ -347,6 +350,12 @@ test("m2: a dirty worktree keeps everything until it is clean", { skip: SKIP, ti
 	);
 	assert.equal(f.reported.at(-1)?.next, "teardown", "delivery:local is ready for teardown at once");
 	assert.equal(held?.delivery, "local");
+	await f.post.intake.intake(jobId);
+	const proposals = f.post.curationPlan("demo").pending;
+	assert.equal(proposals.length, 1);
+	assert.ok(proposals[0]!.includes(jobId + "#1] Workspace notes are scratch files."));
+	assert.equal(f.post.memory("demo").lines, 0);
+	assert.equal(f.post.memory().candidates, 0);
 
 	const refused = await f.post.tearDown(jobId);
 	assert.equal(refused.torn_down, false);
@@ -656,4 +665,60 @@ test("m2: a budget breach escalates and the worker survives", { skip: SKIP, time
 	assert.equal(torn.torn_down, true, JSON.stringify(torn));
 	assert.equal(torn.reason, undefined);
 	assert.equal(existsSync(join(f.home, paths.runDir(jobId), "status.json")), true, "the run's evidence outlives the job");
+});
+
+test("ship history: /watch and the viewer retain each accepted change after teardown", { skip: SKIP, timeout: 180_000 }, async (t) => {
+	const f = await fleet(t);
+	const jobId = await f.intake("history", { delivery: "local", slug: "history" });
+	const base = git(f.clone, "rev-parse", "HEAD");
+	const change = (value: number): ScriptStep[] => [
+		{ kind: "tool_calls", calls: [{ name: "bash", args: {
+			command: `echo 'export const x = ${value};' > src/app.ts && git add src/app.ts && git commit -qm edit && git push -qu origin ${jobId}`,
+		} }] },
+		{ kind: "tool_calls", calls: [{ name: "report_result", args: () => ({
+			job_id: jobId, kind: "ship", status: "done", summary: "Updated x.", branch: jobId, head_sha: worktreeHeadOf(f.home, jobId),
+		}) }] },
+	];
+	const model = f.script("checkpoints", [...change(2), ...change(3), ...change(4)]);
+	routeNamed(f.home, [model]);
+	await f.post.dispatch({ jobId, task: "Bump x in src/app.ts.", model, fetch: false });
+	const heads = [base];
+	for (const gen of [1, 2, 3]) {
+		if (gen > 1) {
+			const sent = await f.post.send({ jobId, message: "Bump x again.", purpose: "repair", ...(gen === 3 ? { repairStage: "ci" } : {}) });
+			assert.equal(sent.receipt, "delivered", JSON.stringify(sent));
+		}
+		await waitFor(() => f.reported.at(-1), (r) => r?.generation === gen, { what: `generation ${gen}` });
+		await waitFor(() => readRunStatus(f.home, jobId), (r) => r.phase === "idle", { what: "reporting turn to settle" });
+		heads.push(worktreeHeadOf(f.home, jobId));
+	}
+	const torn = await f.post.tearDown(jobId);
+	assert.equal(torn.torn_down, true, JSON.stringify(torn));
+	assert.equal(git(f.clone, "for-each-ref", "--format=%(refname)", `refs/cp-checkpoints/${jobId}`), "");
+	await f.post.shutdown();
+
+	const view = await startViewer(t, { home: f.home });
+	const endpoint = `/api/checkpoint-diff?id=${jobId}`;
+	const list = (await view.get(endpoint)).body.checkpoints as Array<{ stage: string; sha: string; ref: string }>;
+	assert.deepEqual(list.map((p) => p.stage), ["dispatch", "implementation", "review_repair", "ci_fix"]);
+	assert.deepEqual(list.map((p) => p.sha), heads);
+	for (const gen of [1, 2, 3]) {
+		const reply = await view.get(`${endpoint}&generation=${gen}`);
+		assert.equal(reply.status, 200, reply.text);
+		assert.deepEqual([reply.body.base, reply.body.head], heads.slice(gen - 1, gen + 1));
+		assert.ok(String(reply.body.text).includes(`-export const x = ${gen};\n+export const x = ${gen + 1};`), reply.text);
+	}
+	assert.equal((await view.get(`${endpoint}&generation=HEAD`)).status, 400);
+	assert.equal((await view.get(`${endpoint}&generation=1&path=..`)).status, 400);
+
+	const agent = createAgentDir({ provider: f.provider });
+	const parent = startPiChild({ cwd: f.home, model, env: { ...agent.env, CP_HOME: f.home }, extensions: [COMMAND_POST_EXTENSION] });
+	t.after(async () => { await parent.close(); agent.cleanup(); });
+	await parent.prompt(`/watch ${jobId} --diff 2`);
+	const line = await parent.waitFor((r) => r.type === "extension_ui_request" && String(r.message).includes(jobId));
+	assert.match(String(line.message), /-export const x = 2;\n\+export const x = 3;/);
+	git(f.clone, "update-ref", "-d", list[2]!.ref);
+	const missing = (await view.get(`${endpoint}&generation=2`)).body;
+	assert.equal(missing.text, "");
+	assert.match(String(missing.unavailable), /missing or changed/);
 });

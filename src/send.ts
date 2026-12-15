@@ -35,6 +35,8 @@
  * needs this, because it already resolves to `prompt` for an idle worker.
  */
 
+import { featureForJob } from "./feature-plan.ts";
+import { resolveFeatureInputs } from "./feature-outputs.ts";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assertNoAuthorityHold } from "./authority-hold.ts";
@@ -62,11 +64,13 @@ import { LIVE_PHASES } from "./preflight.ts";
 import { assertNotDraining } from "./drain.ts";
 import { inferredRiskGate, recordedProvenance, recordedRisk } from "./risk-warning.ts";
 import { OPS_PROFILE_NAME } from "./ops-jobs.ts";
-import { rebuildStatus } from "./run-artifacts.ts";
+import { readStatusFile, rebuildStatus } from "./run-artifacts.ts";
 import type { RunRegistry } from "./runs.ts";
+import { noteNextGeneration } from "./checkpoint-history.ts";
 import { decideReopen, reopenEnvelopeSlot, restoreEnvelopeSlot, type Supersession, type TaskUpdate, updateFrozenTask } from "./supersede.ts";
 import { type BudgetSource, resolveBudgetSource } from "./worker-manager.ts";
 import { readTaskAddenda, taskAddendaText } from "./task-addenda.ts";
+import type { MessageState } from "./worker-messages.ts";
 import type { WorkerManager } from "./worker-manager.ts";
 import { policyBlockedRefusal, sessionPolicyBlocked } from "./worker-session-policy.ts";
 
@@ -85,6 +89,10 @@ export type SendMode = (typeof SEND_MODES)[number];
 export type DeliveryMode = Exclude<SendMode, "auto">;
 
 export interface SendRequest {
+	retryId?: string;
+	correlationId?: string;
+	/** Native capacity queue only. */
+	waitingMessageId?: string;
 	jobId: string;
 	message: string;
 	/** `auto` picks `prompt` when idle and `steer` when busy. */
@@ -114,6 +122,7 @@ export interface SendRequest {
 	 * as the mandate's `repair` use before delivery; a ship brief (`task`/`taskFile`) is a `promote` instead.
 	 */
 	purpose?: "repair";
+	repairStage?: "ci" | "conflict";
 	/** A quota continuation resumes its interrupted round: delivery never restarts the hard wall-clock bound. */
 	keepRound?: boolean;
 	/** Internal (the wait queue's replay): a full CLI rethrows its refusal instead of queueing again. */
@@ -123,6 +132,10 @@ export interface SendRequest {
 }
 
 export interface SendResult {
+	message_id?: string;
+	correlation_id?: string;
+	state?: MessageState;
+	deduplicated?: boolean;
 	job_id: string;
 	worker: string;
 	mode: DeliveryMode;
@@ -188,6 +201,7 @@ export class Sender {
 	readonly #options: SenderOptions;
 	/** In-flight sends per job (a counter: two concurrent sends to one job both count). */
 	readonly #sending = new Map<string, number>();
+	readonly #pending = new Map<string, Promise<SendResult>>();
 
 	constructor(options: SenderOptions) {
 		this.#options = options;
@@ -198,11 +212,43 @@ export class Sender {
 		return (this.#sending.get(jobId) ?? 0) > 0;
 	}
 
+	reconcile(entries: readonly { job_id: string; outcome: string }[]): void {
+		const { fleet, runs } = this.#options;
+		for (const { job_id: id, outcome } of entries) {
+			if (outcome === "live" || outcome === "parked" || outcome === "terminal") continue;
+			if (!readStatusFile(fleet.home, id)?.pending_messages?.length) continue;
+			const owned = runs.get(id);
+			runs.open(id).messages.reconcile("parent recovery");
+			if (!owned) runs.close(id);
+		}
+	}
+
 	async send(request: SendRequest): Promise<SendResult> {
-		this.#sending.set(request.jobId, (this.#sending.get(request.jobId) ?? 0) + 1);
+		const { jobId } = request;
+		const record = this.#options.fleet.get(jobId);
+		if (!record || isScriptFleetRecord(record)) return this.#send(request);
+		const run = this.#options.runs.open(jobId);
+		const { row, repeat } = run.messages.begin(request, run.generation, record.worker.driver ?? "pi");
+		const id = row.message_id;
+		if (repeat) {
+			const active = this.#pending.get(id);
+			if (active) return { ...await active, deduplicated: true };
+			return run.messages.repeat(row);
+		}
+		this.#sending.set(jobId, (this.#sending.get(jobId) ?? 0) + 1);
 		try {
-			return await this.#send(request);
+			const pending = this.#send({ ...request, waitingMessageId: id }).then((result) => {
+				const current = result.waiting ? run.messages.transport(id, result) : run.messages.get(id);
+				return { ...result, message_id: id, state: current.state,
+					...(row.correlation_id ? { correlation_id: row.correlation_id } : {}) };
+			});
+			this.#pending.set(id, pending);
+			return await pending;
+		} catch (error) {
+			if (!request.nativeReplay || waitingLabel(error) === undefined) run.messages.refused(id);
+			throw error;
 		} finally {
+			this.#pending.delete(id);
 			const left = (this.#sending.get(request.jobId) ?? 1) - 1;
 			if (left > 0) this.#sending.set(request.jobId, left);
 			else this.#sending.delete(request.jobId);
@@ -237,6 +283,10 @@ export class Sender {
 			throw new SendError(`no fleet record for ${request.jobId} — dispatch it first (cp_dispatch)`);
 		}
 		if (isScriptFleetRecord(record)) throw new SendError(`${request.jobId} is a script job; cp_send cannot promote or replay it`);
+		if (featureForJob(home, request.jobId)) {
+			if (request.task !== undefined || request.taskFile !== undefined) throw new SendError("the approved feature task is immutable");
+			await resolveFeatureInputs(home, fleet, request.jobId);
+		}
 		const native = record.worker?.driver !== undefined;
 		const spec = native ? nativeDriverSpec(record.worker.driver as NativeDriver) : undefined;
 		if (spec && !spec.steers && request.mode === "steer") throw new SendError(nativeDoorRefusal(request.jobId, "steer"));
@@ -511,6 +561,12 @@ export class Sender {
 			runs,
 			jobId: request.jobId,
 			reason: `promoted with a new brief (cp_send ${request.mode ?? "auto"})`,
+		}).then((prior) => {
+			if (prior && record.kind === "ship") {
+				try { noteNextGeneration(home, record, prior.generation + 1, request.purpose ? request.repairStage ?? "review" : undefined); }
+				catch (error) { runs.open(request.jobId).cp("checkpoint_captured", { error: String(error) }); }
+			}
+			return prior;
 		});
 		let superseded = native && mode === "steer" ? undefined : await reopenSlot();
 		// Same invariant from the other side (cp-settle-without-report): a new brief
@@ -523,15 +579,22 @@ export class Sender {
 		// A native worker queues a busy prompt and starts a turn on an idle one, but refuses an idle follow_up:
 		// the busy read above can be stale by delivery, so the native follow_up travels as the verb both states take.
 		const siblingsNote = native ? undefined : claimSiblingsNote(home, request.jobId); // left by a pi revive
-		let outcome = await managed.worker.send(siblingsNote ? `${siblingsNote.text}\n\n${message}` : message, native && mode === "follow_up" ? "prompt" : mode)
+		const messageId = request.waitingMessageId!;
+		const run = runs.open(request.jobId);
+		const wire = siblingsNote ? `${siblingsNote.text}\n\n${message}` : message;
+		run.messages.beforeWrite(messageId, run.generation, mode, busy, wire);
+		let outcome = await managed.worker.send(wire, native && mode === "follow_up" ? "prompt" : mode, undefined, messageId)
 			.catch((error: unknown) => { siblingsNote?.settle(false); throw error; });
 		siblingsNote?.settle(outcome.receipt !== "failed");
 		// The worker's report landed after the recheck and it refused the steer, nothing taken: auto queues a new turn.
 		if (native && mode === "steer" && request.mode !== "steer" && outcome.error?.includes(STEER_AFTER_REPORT)) {
 			mode = "follow_up";
 			superseded = await reopenSlot();
-			outcome = await managed.worker.send(message, "prompt");
+			run.messages.beforeWrite(messageId, run.generation, mode, busy, message);
+			outcome = await managed.worker.send(message, "prompt", undefined, messageId);
 		}
+		const uncertain = outcome.receipt === "failed" && /timeout|exited|closed|failed to write/i.test(outcome.error ?? "");
+		run.messages.transport(messageId, { receipt: outcome.receipt, mode, busy_before: busy }, uncertain ? "uncertain" : outcome.disposition);
 		// A native worker that failed the prompt, for any reason, took no brief: its filed envelope stands again (N4l).
 		if (native && superseded && outcome.receipt === "failed") {
 			await restoreEnvelopeSlot({ home: this.#options.home ?? fleet.home, fleet, runs, jobId: request.jobId, reason: outcome.error ?? "the native worker failed the prompt", supersession: superseded, phase: record.phase });
@@ -549,6 +612,7 @@ export class Sender {
 		// exactly the kind of fact a run log exists to keep.
 		runs.open(request.jobId).cp(MARKER_FOR_MODE[mode], {
 			receipt: outcome.receipt,
+			message_id: messageId,
 			...(outcome.disposition ? { disposition: outcome.disposition } : {}),
 			bytes: message.length,
 			busy_before: busy,
@@ -606,13 +670,13 @@ export class Sender {
 		const status = why ? `${label}: ${why}` : label;
 		const plain = request.task === undefined && request.taskFile === undefined && request.model === undefined && request.mode !== "steer";
 		if (!this.#options.wait || !plain) throw new SendError(`${request.jobId} is ${status}; a steer or a task/model promotion is never queued — send again once a slot frees. Nothing was sent.`);
-		const file = join(this.#options.runs.open(request.jobId).runDir, `waiting-send-${Date.now()}.md`);
-		writeFileSync(file, request.message, { mode: 0o600 });
+		const file = join(this.#options.runs.open(request.jobId).runDir, `waiting-send-${request.waitingMessageId}.md`);
+		writeFileSync(file, request.message, { mode: 0o600, flag: "wx" });
 		const mode = request.mode === "steer" ? undefined : request.mode;
 		let queued: ReturnType<NonNullable<SenderOptions["wait"]>>;
 		try {
 			queued = this.#options.wait({ kind: "send", job_id: request.jobId, driver, text: status, request: {
-				message_file: file, ...(mode ? { mode } : {}), ...(request.purpose ? { purpose: request.purpose } : {}), ...(request.keepRound ? { keep_round: true } : {}) } });
+				message_file: file, ...(request.repairStage ? { repair_stage: request.repairStage } : {}), message_id: request.waitingMessageId, correlation_id: request.correlationId, ...(mode ? { mode } : {}), ...(request.purpose ? { purpose: request.purpose } : {}), ...(request.keepRound === undefined ? {} : { keep_round: request.keepRound }) } });
 		} catch (failure) {
 			rmSync(file, { force: true }); // a draining home or a full queue keeps no body behind
 			throw new SendError(`${request.jobId} is ${status} and was not queued: ${(failure as Error).message}. Nothing was sent.`);

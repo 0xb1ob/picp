@@ -239,7 +239,7 @@ export function evaluateMergePermission(input: {
  * reads permission from it, only the cause text a `BLOCKED` verdict carries.
  */
 export function ghBranchRulesArgs(base: string): string[] {
-	return ["api", `repos/{owner}/{repo}/rules/branches/${base}`];
+	return ["api", `repos/{owner}/{repo}/rules/branches/${encodeURIComponent(base)}`];
 }
 
 /** Tolerant of gh's field drift and of a 403 body: anything unexpected is `[]`. */

@@ -9,6 +9,7 @@ import { askDetails, evidenceLink } from "./decision-views.ts";
 import { localPaths } from "./linkify.ts";
 import { attachPrChips, projectRepos } from "./pr-chips.ts";
 import { parseChangeRequestUrl } from "../forge-url.ts";
+import { peerLogMessage } from "./peer-log.ts";
 import { ASK_GUARD_TYPE, HEADER_GUARD_TYPE, NO_ASK, NO_PROJECT, projectByRefs, splitReply } from "./reply-split.ts";
 import { applyReplySplits, readReplySplits, replyKey } from "./reply-splits.ts";
 import { decisions } from "./overview-decisions.ts";
@@ -139,8 +140,9 @@ function parseTranscript(state: ViewerState, file: string, sides: {user:string;a
    entries.push(customEntry);
    continue;
   }
-  const message = obj(record.message);
-  if (!message || record.type !== "message") continue;
+  const rawMessage = obj(record.message);
+  if (!rawMessage || record.type !== "message") continue;
+  const message = peerLogMessage(rawMessage);
   const role = str(message.role) ?? "message";
   if (role === "assistant") {
    const first = entries.length, cost = num(obj(obj(message.usage)?.cost)?.total);

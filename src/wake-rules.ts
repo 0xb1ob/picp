@@ -279,13 +279,16 @@ export function createWakeRules(deps: WakeRulesDeps) {
 			const outcome: ContinuationOutcome | undefined = await Promise.race([pending, bound]).finally(() => clearTimeout(timer));
 			if (!outcome) return woke(`continuation unsettled after ${waitMs}ms`);
 			const reviewing = outcome.action === "review_started" || outcome.action === "review_pending";
-			if (outcome.job_id !== only.job_id || !reviewing || outcome.next !== "review") return woke(`outcome ${outcome.action}/${outcome.next ?? "none"}`);
+			// A broken ledger can now fail the feature lock before the pending review is observed.
+			const checkingReview = reviewing && outcome.next === "review";
+			if (outcome.job_id !== only.job_id || (!checkingReview && outcome.action !== "error")) return woke(`outcome ${outcome.action}/${outcome.next ?? "none"}`);
 			let kind: NextActionKind;
 			try {
 				kind = (await next()).action.kind;
 			} catch (error) {
 				return woke(`cp_next failed: ${firstLine(error)}`);
 			}
+			if (!checkingReview) return woke(`outcome ${outcome.action}/${outcome.next ?? "none"}`, { next_kind: kind });
 			if (!isQuietKind(kind)) return woke(`cp_next ${kind}`, { next_kind: kind });
 			const project = homeProjectResolver(at)(only.job_id);
 			const relay = `${project ? `[${project}] ` : ""}CI GREEN — ${outcome.reason} — handled in code, no parent turn.${only.pr_url ? ` ${only.pr_url}` : ""}`;

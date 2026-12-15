@@ -3,6 +3,7 @@
  * call. Its gates, holds, authority, rescue refs and main-red pause are specified in docs/contracts.md, Integration.
  */
 
+import { cooperativeDelivery, retireContributions, verifyDelivery } from "./delivery-proof.ts";
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -26,6 +27,8 @@ import {
 	validate,
 } from "./contracts.ts";
 import { awaitingId } from "./awaiting.ts";
+import { noteCombinedMove } from "./combined-receipts.ts";
+import { combinedGate, featureStep } from "./combined-validation.ts";
 import { readLiveReport } from "./supersede.ts";
 import { CheckpointStore } from "./checkpoint.ts";
 import { type CiConfiguredVerdict, ghWorkflowsArgs, readCiConfigured } from "./ci-configured.ts";
@@ -127,7 +130,7 @@ export interface LedgerLike {
 }
 
 /** `cp_send`, as the one call this module makes on it; `superseded` is the filed generation it reopened, if any. */
-export type IntegrateSender = (jobId: string, message: string, options?: { finalFix?: true }) => Promise<{ receipt: string; error?: string; superseded?: number }>;
+export type IntegrateSender = (jobId: string, message: string, options?: { finalFix?: true; repairStage?: "ci" | "conflict" }) => Promise<{ receipt: string; error?: string; superseded?: number }>;
 
 export interface IntegratorOptions {
 	home: string;
@@ -255,6 +258,10 @@ export class Integrator {
 	 * has been touched.
 	 */
 	async advance(request: IntegrateRequest): Promise<IntegrateResult> {
+		return featureStep(this.#options.home, request.jobId, () => this.#advance(request));
+	}
+
+	async #advance(request: IntegrateRequest): Promise<IntegrateResult> {
 		const { fleet } = this.#options;
 		const jobId = request.jobId;
 		const record = fleet.get(jobId);
@@ -269,6 +276,11 @@ export class Integrator {
 		const branch = record.branch;
 		const cwd = this.#options.projectDir(record.project, record.worktree);
 		const facts: string[] = [];
+		const target = record.bound_pr?.base ?? record.base;
+		if (target && request.base?.trim() && target !== request.base.trim()) {
+			return this.#write({ jobId, branch, step: "start", next: "surface", facts, reason: "Authorized target is " + target + ". Refusing conflicting base." });
+		}
+		if (target) request = { ...request, base: target };
 		// Parked: its worktree may be another job's; the batched watch (awaiting-merge-exits.ts) finishes the merge.
 		if (record.phase === "awaiting_merge") return this.#write({ jobId, branch, step: "start", next: "wait", facts: [`${jobId} is parked with the team; nothing is touched here`], ...(record.awaiting_merge ? { prUrl: record.awaiting_merge.pr_url } : {}), reason: `${jobId} waits on a team merge: the awaiting_merge watch observes the PR and closes the job without a worktree` });
 		// Held entry admits only the existing bounded CI repair; all integration stays paused.
@@ -304,7 +316,14 @@ export class Integrator {
 		// Forge PR 3: a GitLab MR is observed, never merged; only a merged MR reaches the tail.
 		if (gitlab) {
 			const mr = await observeGitlabMr({ jobId, branch, pr, observer: (this.#options.observer ?? ((ref, at) => changeRequestObserver(this.#options.home, record.project, ref, { run: (dir, bin, args) => this.#run(dir, bin, args), cwd: at })))(pr, cwd) });
+			noteCombinedMove(this.#options.home, jobId, mr.head, mr.base);
+			if (target && (mr.merged || mr.open) && mr.base !== target) return this.#write({ jobId, branch, step: "start", next: "surface", facts, reason: "MR is outside authorized target " + target });
 			if (mr.merged) return this.#finish({ jobId, branch, cwd, facts: [...facts, mr.fact], prUrl: mr.prUrl, ...(mr.head ? { headSha: mr.head } : {}), base: mr.base, gitlab, request });
+			if (mr.open) {
+				if (!mr.head || !mr.prUrl) return this.#write({ jobId, branch, step: "start", next: "surface", facts, reason: "Cannot verify open MR head" });
+				const stop = await this.#combined({ jobId, branch, head: mr.head, prUrl: mr.prUrl, facts });
+				if (stop) return stop;
+			}
 			return this.#write({ jobId, branch, step: "start", next: mr.next, facts: [...facts, ...mr.facts], ...(mr.prUrl ? { prUrl: mr.prUrl } : {}), ...(mr.head ? { headSha: mr.head } : {}), reason: mr.reason });
 		}
 
@@ -322,13 +341,14 @@ export class Integrator {
 		}
 		const state = (view.value.state ?? "").toUpperCase();
 		const prUrl = view.value.url ?? pr;
-		// Only a real object name is carried forward: everything downstream (the
-		// checkpoint's file name, the record's `head_sha`) is schema-bound to hex, and
-		// a surprising value from gh must degrade to "no head" rather than throw out
-		// of the middle of a merge.
+		// Keep malformed forge values out of schema-bound checkpoint names.
 		const head = hexSha(view.value.headRefOid);
+		noteCombinedMove(this.#options.home, jobId, head, view.value.baseRefName);
 		facts.push(`gh: ${prUrl} is ${state || "in an unknown state"}${head ? ` at ${head.slice(0, 12)}` : ""}`);
 
+		if (target && target !== view.value.baseRefName) {
+			return this.#write({ jobId, branch, step: "start", next: "surface", facts, prUrl, reason: "PR target changed or unavailable. Restore authorized target " + target });
+		}
 		if (view.value.headRefName && view.value.headRefName !== branch) {
 			return this.#write({
 				jobId,
@@ -548,6 +568,8 @@ export class Integrator {
 				reason: permView.reason,
 			});
 		}
+		noteCombinedMove(this.#options.home, jobId, permView.value.headRefOid, permView.value.baseRefName);
+		if (target && target !== permView.value.baseRefName) return this.#write({ jobId, branch, step: "permit", next: "surface", facts, prUrl, reason: "PR target changed during permission checks" });
 		const permHead = hexSha(permView.value.headRefOid);
 		if (!permHead || !shaMatches(permHead, head)) {
 			return this.#write({
@@ -620,14 +642,15 @@ export class Integrator {
 		});
 		// jje.5: an unreviewed draft is an intentional hold (next: review), never a merge-pending reminder.
 		if (verdict.cause === "draft") return (await this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd })) ?? this.#ready({ jobId, branch, facts, prUrl, head, cwd });
-		const handed = verdict.permission === "permitted" || verdict.permission === "pending" ? await this.#options.handoff?.({ jobId, branch, facts, prUrl, head, project: record.project, base: view.value.baseRefName?.trim() || undefined, at: "permit", verdict: ruleRequiresUpdate ? { ...verdict, cause: "behind" } : verdict, review: () => this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd }), write: (w) => this.#write(w) }) : undefined;
+		const handed = verdict.permission === "permitted" || verdict.permission === "pending" ? await this.#options.handoff?.({ jobId, branch, facts, prUrl, head, project: record.project, base: view.value.baseRefName?.trim() || undefined, at: "permit", verdict: ruleRequiresUpdate ? { ...verdict, cause: "behind" } : verdict, review: async () => (await this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd })) ?? this.#combined({ jobId, branch, facts, prUrl, head }), write: (w) => this.#write(w) }) : undefined;
 		if (handed) return handed; // human_handoff: after green (or positively no) CI, before update-branch/retry/pending; a rule-required update counts as behind, as below
 
 		if (verdict.permission === "pending" && (verdict.cause === "behind" || ruleRequiresUpdate)) {
 			// `gh pr update-branch --rebase` is server-side: it advances
 			// origin/<branch> without touching any worktree, which is what keeps this
 			// from being a second writer in the clobber sense.
-			const updated = await this.#run(cwd, "gh", ["pr", "update-branch", "--rebase", prUrl]);
+			const preserve = cooperativeDelivery(this.#options.home, jobId);
+			const updated = await this.#run(cwd, "gh", ["pr", "update-branch", ...(preserve ? [] : ["--rebase"]), prUrl]);
 			if (updated.status !== 0) {
 				return this.#write({
 					jobId,
@@ -646,7 +669,7 @@ export class Integrator {
 				branch,
 				step: "fresh",
 				next: "advance",
-				facts: [...facts, `updated ${prUrl} onto ${base} (server-side rebase)`],
+				facts: [...facts, `updated ${prUrl} onto ${base} (server-side ${preserve ? "merge" : "rebase"})`],
 				prUrl,
 				// Deliberately *not* carrying the old head forward: the update moved it, so CI and cp_review must pass
 				// again on the new commit. Reading the new head is the next call's first job.
@@ -712,11 +735,7 @@ export class Integrator {
 		if (blocked) return blocked;
 
 		// permitted: withdraw any open "merge pending" reminder, then merge.
-		// **No `--delete-branch`**: teardown's strongest pass reason (`pushed`)
-		// needs origin/<branch> to still exist, and deleting it first is what
-		// forced `force`. `--match-head-commit` makes the head binding server-side
-		// and atomic — the mechanical replacement for what the removed checkpoint's
-		// file name used to guarantee.
+		// Teardown needs the remote branch to prove publication.
 		await this.#withdrawReminder(jobId, prUrl);
 		const authority: MergeAuthority = {
 			kind: "repo_derived",
@@ -727,19 +746,18 @@ export class Integrator {
 			decided_at: isoTimestamp(this.#now()),
 		};
 		const strategy: MergeStrategy = request.strategy ?? "squash";
+		const combined = await this.#combined({ jobId, branch, facts, prUrl, head });
+		if (combined) return combined;
 		const window = this.#reviewWindowWait({ jobId, branch, facts, prUrl, head });
 		if (window) return window;
+		const targetCheck = await this.#targetCheck(jobId, branch, cwd, facts, prUrl, head);
+		if (targetCheck) return targetCheck;
 		const heldBeforeMerge = this.#readHold(jobId);
 		if (heldBeforeMerge) return this.#heldResult(jobId, branch, heldBeforeMerge, { facts, prUrl, headSha: head });
 		const blockedBeforeMerge = this.#deliveryBlocked({ jobId, branch, facts, prUrl, head }) ?? mainRedMoved(facts);
 		if (blockedBeforeMerge) return blockedBeforeMerge;
 		const merged = await this.#run(cwd, "gh", [
-			"pr",
-			"merge",
-			prUrl,
-			`--${strategy === "unknown" ? "squash" : strategy}`,
-			"--match-head-commit",
-			head,
+			"pr", "merge", prUrl, `--${strategy === "unknown" ? "squash" : strategy}`, "--match-head-commit", head,
 		]);
 		if (merged.status !== 0) {
 			return this.#write({
@@ -777,20 +795,29 @@ export class Integrator {
 		cwd: string;
 	}): Promise<IntegrateResult | undefined> {
 		const { jobId, branch, facts, prUrl, head } = input;
-		if (readReviewPassVerdict(this.#options.home, jobId, head)) return undefined;
-		if (this.#flaggedDiffAuthorized(jobId, head)) return undefined;
+		const cleared = async () => {
+			try {
+				await verifyDelivery(this.#options.home, this.#options.fleet, jobId, head);
+			} catch (error) {
+				return this.#write({ jobId, branch, step: "review", next: "surface", facts, prUrl, headSha: head, reason: (error as Error).message });
+			}
+		};
+		const pass = readReviewPassVerdict(this.#options.home, jobId, head);
+		const job = this.#options.fleet.get(jobId);
+		const target = job?.bound_pr?.base ?? job?.base;
+		if (pass && (!target || pass.target_branch === target || (!pass.target_branch && !job?.base && !job?.bound_pr?.head_sha))) return cleared();
+		if (this.#flaggedDiffAuthorized(jobId, head, target)) return cleared();
 		const short = head.slice(0, 12);
 		const common = { jobId, branch, step: "review" as const, prUrl, headSha: head };
 		// jje.3: at the cap, one operator-approved final fix is the only exit, never a sixth review.
-		const job = this.#options.fleet.get(jobId);
 		const git = (args: readonly string[]) => this.#run(input.cwd, "git", args);
 		const fix = job ? await finalFixGate(this.#options.home, { job, head, prUrl, facts, now: this.#now(), ...(this.#options.send ? { send: this.#options.send } : {}), reread: () => this.#options.fleet.get(jobId), git }) : undefined;
-		if (fix && "admitted" in fix) return undefined;
+		if (fix && "admitted" in fix) return cleared();
 		const promoted = fix?.promoted;
 		if (promoted) this.#event(jobId, "integration_advanced", { step: "review", final_fix: "promoted", capped_head: promoted.capped_head, fix_generation: promoted.fix_generation, decided_by: promoted.decided_by });
 		if (fix) return this.#write({ ...common, next: fix.next, facts: [...facts, fix.fact], reason: fix.reason, ...(fix.resolveError ? { resolveError: fix.resolveError } : {}) });
 		const policy = await policyReviewHold(this.#options.home, { jobId, head, facts });
-		if (policy) return policy === "accepted" ? undefined : this.#write({ ...common, ...policy });
+		if (policy) return policy === "accepted" ? cleared() : this.#write({ ...common, ...policy });
 		return this.#write({
 			...common,
 			next: "review",
@@ -799,17 +826,28 @@ export class Integrator {
 		});
 	}
 
-	/** jje.5/option B: the reviewed head of a draft → confirm, `gh pr ready` once, re-read (src/integrate-ready.ts). */
+	async #targetCheck(jobId: string, branch: string, cwd: string, facts: string[], prUrl: string, head: string) {
+		const record = this.#options.fleet.get(jobId);
+		if (!record) return this.#write({ jobId, branch, step: "permit", next: "surface", facts, prUrl, reason: jobId + " cannot be revalidated at merge issuance. The fleet record is missing." });
+		const target = record.bound_pr?.base ?? record.base;
+		if (!target) return undefined;
+		const fresh = await this.#viewPr(cwd, prUrl);
+		if (fresh.ok) noteCombinedMove(this.#options.home, jobId, fresh.value.headRefOid, fresh.value.baseRefName);
+		if (fresh.ok && fresh.value.baseRefName === target && fresh.value.headRefName === branch && fresh.value.headRefOid === head) return undefined;
+		return this.#write({ jobId, branch, step: "permit", next: "surface", facts, prUrl, reason: "Unable to verify reviewed head and target " + target + " immediately before merge" });
+	}
+
 	async #ready(input: { jobId: string; branch: string; facts: string[]; prUrl: string; head: string; cwd: string }): Promise<IntegrateResult> {
 		const { jobId, prUrl, head } = input;
-		const out = await readyOnce(input, { gh: (args) => this.#run(input.cwd, "gh", args), view: () => this.#viewPr(input.cwd, prUrl), held: () => this.#readHold(jobId) });
+		const job = this.#options.fleet.get(jobId);
+		const out = await readyOnce({ ...input, target: job?.bound_pr?.base ?? job?.base }, { gh: (args) => this.#run(input.cwd, "gh", args), view: () => this.#viewPr(input.cwd, prUrl), held: () => this.#readHold(jobId) });
 		if ("hold" in out) return this.#heldResult(jobId, input.branch, out.hold, { facts: input.facts, prUrl, headSha: head });
 		if (out.ready) this.#event(jobId, "integration_advanced", { step: "ready", pr_url: prUrl, head_sha: head, undone: out.ready.undone });
 		return this.#write({ jobId, branch: input.branch, step: "permit", next: out.next, facts: [...input.facts, out.fact], prUrl, headSha: out.headSha ?? head, reason: `${jobId}: ${out.fact}. ${out.next === "advance" ? "Call cp_integrate again: CI and merge permission are re-read before any merge." : "Nothing was merged and nothing retries this."}` });
 	}
 
 	/** Teardown's clearance: a complete-subject `escalate`/`flagged` on this head plus an approved `kind: "diff"` checkpoint. */
-	#flaggedDiffAuthorized(jobId: string, head: string): boolean {
+	#flaggedDiffAuthorized(jobId: string, head: string, target?: string): boolean {
 		const checkpoint = new CheckpointStore(this.#options.home, { kind: "diff" }).get(jobId);
 		if (checkpoint?.decision !== "approved") return false;
 		for (let attempt = REVIEW_MAX_ATTEMPTS; attempt >= 1; attempt -= 1) {
@@ -818,7 +856,7 @@ export class Integrator {
 			try {
 				const parsed = validate<DiffVerdict>(DiffVerdictSchema, JSON.parse(readFileSync(file, "utf8")));
 				if (!parsed.ok || !shaMatches(parsed.value.head_sha, head)) continue;
-				return parsed.value.verdict === "escalate" && parsed.value.cause === "flagged" && !parsed.value.diff_stat.truncated;
+				return (!target || parsed.value.target_branch === target) && parsed.value.verdict === "escalate" && parsed.value.cause === "flagged" && !parsed.value.diff_stat.truncated;
 			} catch {
 				continue;
 			}
@@ -910,19 +948,18 @@ export class Integrator {
 			decided_at: existing.decided_at ?? isoTimestamp(this.#now()),
 		};
 		const strategy: MergeStrategy = request.strategy ?? "squash";
+		const combined = await this.#combined({ jobId, branch, facts, prUrl, head });
+		if (combined) return combined;
 		const window = this.#reviewWindowWait({ jobId, branch, facts, prUrl, head });
 		if (window) return window;
+		const targetCheck = await this.#targetCheck(jobId, branch, cwd, facts, prUrl, head);
+		if (targetCheck) return targetCheck;
 		const heldBeforeMerge = this.#readHold(jobId);
 		if (heldBeforeMerge) return this.#heldResult(jobId, branch, heldBeforeMerge, { facts, prUrl, headSha: head });
 		const blockedBeforeMerge = this.#deliveryBlocked({ jobId, branch, facts, prUrl, head }) ?? input.mainRedMoved(facts);
 		if (blockedBeforeMerge) return blockedBeforeMerge;
 		const merged = await this.#run(cwd, "gh", [
-			"pr",
-			"merge",
-			prUrl,
-			`--${strategy === "unknown" ? "squash" : strategy}`,
-			"--match-head-commit",
-			head,
+			"pr", "merge", prUrl, `--${strategy === "unknown" ? "squash" : strategy}`, "--match-head-commit", head,
 		]);
 		if (merged.status !== 0) {
 			return this.#write({
@@ -1121,6 +1158,7 @@ export class Integrator {
 			this.#event(jobId, "integration_advanced", { step: "teardown", reason: teardown.reason ?? null });
 		}
 
+		facts.push(...await retireContributions(this.#options.home, fleet, jobId, cwd, merge.receipt.head_sha));
 		// 4. delete the head — only now, only if it is still there, and never a
 		//    bound PR's branch: the job did not create it (record.bound_pr).
 		const bound = record?.bound_pr !== undefined;
@@ -1287,7 +1325,7 @@ export class Integrator {
 		let error: string | undefined;
 		this.#resolving.add(input.jobId);
 		try {
-			const outcome = await send(input.jobId, input.message);
+			const outcome = await send(input.jobId, input.message, { repairStage: input.step === "ci" ? "ci" : "conflict" });
 			receipt = outcome.receipt;
 			if (outcome.error) error = outcome.error;
 		} catch (thrown) {
@@ -1827,6 +1865,10 @@ export class Integrator {
 			? `${jobId}: ${lead}integration held: ${hold.text}. Release the hold before integration continues.`
 			: `${jobId}: ${lead}${hold.text}. Integration waits until the hold can be read or explicitly released.`;
 		return this.#write({ jobId, branch, step: "merge", next: "wait", facts: [...seen.facts, reason], ...(seen.prUrl ? { prUrl: seen.prUrl } : {}), ...(seen.headSha ? { headSha: seen.headSha } : {}), reason });
+	}
+
+	#combined(input: Parameters<typeof combinedGate>[1]) {
+		return combinedGate(this.#options.home, input, (cwd, url) => this.#viewPr(cwd, url), stop => this.#write(stop));
 	}
 
 	/** picp-03o/N3: active work and a live blocked (or unreadable) report are never merged. Re-read before each merge. */

@@ -29,6 +29,7 @@
  *    releases dispatches armed on that job (src/dependency-dispatch.ts).
  */
 
+import { combinedPeers } from "./combined-receipts.ts";
 import { isWatched } from "./ci-watch.ts";
 import type { IntegrationNext } from "./contracts.ts";
 import { type DiffReviewStart, isDiffReviewWait } from "./diff-review.ts";
@@ -91,7 +92,7 @@ export interface ContinuationOutcome {
 export interface HeldContinuationDeps {
 	/** Off: triggers do nothing, and `serialize` still orders a manual `cp_integrate`. */
 	enabled: () => boolean;
-	fleet: Pick<FleetStore, "get" | "list">;
+	fleet: Pick<FleetStore, "get" | "list"> & Partial<Pick<FleetStore, "home">>;
 	/** One `Integrator.advance` step — raw, never re-entering `serialize`. */
 	advance: (jobId: string) => Promise<IntegrateResult>;
 	/** Start one `cp_review` (a revise still goes to the job's own implementer). */
@@ -257,6 +258,21 @@ export class HeldContinuation {
 	onEnvelope(result: { job_id: string; accepted: boolean; already: boolean; next?: string; generation?: number }): void {
 		if (!result.accepted || result.already || result.next !== "hold") return;
 		void this.trigger({ jobId: result.job_id, event: "envelope", ...(result.generation !== undefined ? { generation: result.generation } : {}) });
+		this.#resumeCombined(result.job_id, `report-${result.generation}`);
+	}
+
+	onCombinedLanding(jobId: string): void {
+		this.#resumeCombined(jobId, "landed");
+	}
+
+	#resumeCombined(id: string, event: string): void {
+		const home = this.#deps.fleet.home;
+		if (!home || !this.#deps.enabled()) return;
+		for (const jobId of combinedPeers(home, id)) {
+			if (this.#readRecord(jobId)?.phase === "held") {
+				void this.trigger({ jobId, event: "envelope", run: `combined-${id}-${event}` });
+			}
+		}
 	}
 
 	onCi(jobId: string, observation: { event: ContinuationEvent; head_sha: string; run_identity?: string; key?: string }): void {

@@ -2105,21 +2105,174 @@ Invariants:
   `BRIEF_PLACEHOLDERS`, and the mechanism it described (reviewer reports a path
   in its envelope) was superseded — a reviewer has no envelope.
 
+### Project workspace preparation
+
+The operator can add a `workspace` field to a project's entry in the host's
+`data/projects.json`. Only this trusted registry supplies executable policy.
+`cp_project show` lists the command counts. A repository file, a task or a
+worker message cannot add a host command. Projects with no `workspace` keep
+the existing npm lockfile check and installation warning.
+
+```json
+{
+  "workspace": {
+    "inputs": ["pnpm-workspace.yaml"],
+    "setup": [
+      ["pnpm", "install", "--frozen-lockfile"],
+      { "argv": ["pnpm", "generate"], "cwd": "apps/web", "timeout_seconds": 120 },
+      { "argv": ["pnpm", "warm-cache"], "mode": "background", "independent": true }
+    ],
+    "contribution_validate": [["pnpm", "lint"]],
+    "validate": [["pnpm", "typecheck"], ["pnpm", "test"]]
+  }
+}
+```
+
+A configured ship job runs setup in its linked checkout before spawning an
+implementation worker. This applies to a new lease, a pooled checkout, revive,
+parked resume and recovery. Setup must be idempotent. Configured research
+jobs skip ship setup. Explicit script jobs retain their own execution contract.
+
+A command is an argv array or an object with `argv`, repository-relative
+`cwd` (default `.`) and `timeout_seconds` (default 600, range 1–7200).
+Setup runs in order. The default `required` mode stops on failure, records the
+failed step and leaves later serial steps skipped. Initial dispatch cleans up
+its branch and lease before returning an environment failure. A failed
+`optional` step produces a warning. A `background` step must declare
+`independent: true` and may overlap setup only when it has no dependencies on
+the readiness chain and the worker needs none of its results. All processes
+finish before handoff. Validation steps are required and serial.
+
+Use a host executable name or an absolute path, including an installed Unity
+editor for a Unity project. The executable search path contains the running
+Node directory, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and `/bin`.
+No shell interprets arguments. Commands receive a disposable home and temp
+directory, a fixed locale and CI and noninteractive Git settings. Parent
+credentials and shell startup settings stay out. Commands run with the host user’s filesystem permissions.
+Only enable commands for trusted project code, including
+package scripts those commands invoke. Keep secrets out of configuration.
+
+`state/runs/<job>/workspace.json` records the latest setup attempt, and
+`workspace-validation.json` records the latest explicit host validation.
+Receipts include lease identity, commit, configuration digest, file hashes,
+step durations and outcomes. They omit command output and argv. Required
+`inputs` are regular files under the checkout. The host also fingerprints
+common lockfiles and Unity manifests when present. A moved HEAD, changed
+configuration or changed dependency input invalidates an in-flight attempt.
+A prior receipt never skips setup. Per-step failures use a one-based step
+number in the brief and a zero-based index in the receipt.
+
+For a shared PR, configure optional `contribution_validate` commands for checks
+that make sense on *each isolated slice*. Before accepting a contribution
+the parent runs these checks on its exact pushed commit. Failure prevents
+handoff. Keep checks requiring every slice under `validate` for the lead's
+combined revision. Both use the job's validation receipt and resource queue.
+
+Validation commands are listed in the worker brief. Host callers can run
+`validateWorkspace` from `src/workspace.ts` against a clean checkout and a
+specified commit. Missing checks yield no validation receipt. Validation
+evidence grants no merge authority and never replaces review or CI.
+
+### Temporary resources for workspace commands
+
+A setup or validation command can request one slot on each named resource.
+For example, use `{"argv":["pnpm","test"],"resources":["gpu","unity"]}`.
+Only the host registry declares these requests. Each command accepts 1–8
+unique names in the same format as deploy resources. Commands without
+`resources` need no permits. In `data/resource-capacities.json`, the
+operator can set per-home capacities such as `{"unity":2,"gpu":1}`.
+Each value is an integer from 1 to 64. Omitted resources default to one.
+Malformed configuration refuses acquisition. Capacity is frozen per request.
+When limits differ, overlapping grants observe the smallest active limit.
+
+The parent journals the complete request to `state/resource-permits.json`
+and grants all its resources together. Waiters preserve arrival order on
+shared resources. Independent commands can proceed. A `resource:<name>`
+job label remains exclusive for the entire job. Its owner can run a command
+using that resource. Other jobs' commands refuse the conflict, and a new
+whole-job claim refuses an existing waiter or holder.
+
+The subprocess waits for the host to persist its process group before
+launching the executable. The execution timeout starts after grant. The host
+releases on verified process-group exit, including timeout and failed launch.
+After a crash, the new parent records abandoned requests as interrupted
+once the owning parent and any group are gone. The ledger keeps the latest
+100 interruptions. Recovery never replays commands or prompts workers.
+The normal lease preparation or validation path requests fresh permits.
+
+### Combined validation for multi-project features
+
+For a feature spanning registered projects, the operator can set
+`workspace.combined_validate` on one or more projects in
+`data/projects.json`. The syntax matches `validate`. For example, an API
+project with a sibling project named `client` can run the following checks.
+
+```json
+{
+  "workspace": {
+    "setup": [["pnpm", "install", "--frozen-lockfile"]],
+    "validate": [["pnpm", "typecheck"]],
+    "combined_validate": [
+      { "argv": ["pnpm", "check-contract", "../client/contract.json"],
+        "resources": ["integration-db"], "timeout_seconds": 120 }
+    ]
+  }
+}
+```
+
+With no combined checks, the status is `unconfigured` and each PR keeps
+its existing delivery path. Ordinary `validate` commands alone imply no
+cross-project coverage. Combined checks require one PR per distinct project,
+all able to reach the held state before any merge. A plan requiring one member
+to close before another starts must be replanned before dispatch. Feature
+membership and targets come from the immutable ledger manifest and its
+mandate. Only trusted operator configuration supplies commands.
+
+Before an automatic or manual merge, an approved fallback merge or a human
+handoff, integration reads each member's accepted report, PR branch and
+target, then checks the full object IDs against the registered origin.
+It prepares detached sibling checkouts named by project and runs configured
+setup in each. All combined checks run from their own projects with the same
+environment, working-directory, timeout and permit rules as workspace setup.
+Every checkout must retain the selected HEAD and remain clean. The parent
+removes the disposable worktrees when the attempt ends. Workers keep their
+leases and never share these checkouts.
+
+The parent checks the inputs again after testing. A pass applies only to
+that manifest, all remote heads, targets and target tips, reported generations,
+configuration and resource capacities. The next integration step reads CI,
+review, permission and the candidate again. A missing report waits for its
+peer. A failed command identifies the job running it and stops delivery.
+Repair the incompatible member and submit its updated report. An accepted
+report resumes held peers. A changed input requires a fresh combined pass.
+Review, CI and authorization requirements continue separately for each PR.
+
+Repositories merge independently. A later failure can leave partial delivery.
+After a merge, the next check uses the verified merge commit on its intended
+target alongside the remaining pushed heads, even when the forge deleted
+the merged branch. An observed merge is never undone automatically.
+An external human merge cannot be prevented by a local gate.
+
+Each member's `state/runs/<job>/combined-validation.json` records the most
+recent status, selected commits, digest, failed job IDs and reason. The owner
+copy binds the cached pass. Command receipts are `combined-setup.json` and
+`combined-checks.json` beside it. `cp_integrate` includes the result in its
+facts. The dashboard reader is `readCombinedValidation(stateDir, jobId)`.
+An interrupted or unreadable result grants no pass.
+
 ### Dispatch repo map
 
-Every model dispatch appends a **Repo map** section, on by default for every
-project. It indexes the committed tree at the newly created job branch's base
-commit, not dirty or untracked worktree files: a depth-two tree excluding
-`node_modules`, `state`, `data`, `projects` (at any depth), plus recursive `src/`
-file line counts and approximate JS/TS exported names. Symlinks are not followed.
-Export discovery uses declaration regexes, never an LSP or an extra dependency.
+Every fresh model dispatch builds the same bounded navigation section across worker drivers.
+The shared index contains the committed tree at the job base, file paths, line counts, relative imports,
+approximate JS/TS exports and development script names. The overview uses a short README title, root directories
+and guidance file paths. Script bodies and documentation bodies stay out of the map. Git links are never followed.
+Paths under `node_modules`, `state`, `data` and `projects` are excluded. Source over 512 KiB gets path indexing only.
 
-The section, including its heading and truncation note, is capped at 6 KiB
-(UTF-8 bytes). Details are dropped from the largest directory groups first.
-Maps are cached atomically at `state/repo-map/<project>/<commit>.md`; a repeat
-dispatch at that commit reads the cache without rescanning source. Navigation
-hints are separate from the frozen task and do not add acceptance criteria.
-Failures produce an explicit unavailable note in the brief, never a partial cache.
+The task ranks the index at dispatch. Explicit paths, identifier matches, imports and corresponding tests
+take precedence, then smaller directories. The shared cache under `state/repo-map/<project>/index/<commit>.json`
+contains no task. The adjacent `<commit>.md` remains the task-neutral preview. The whole navigation section
+is capped at 6 KiB (UTF-8 bytes). Hints remain separate from frozen acceptance and can never authorize execution.
+Index failures produce an explicit unavailable note.
 
 To opt a project out, run `git config --local command-post.repoMap false` in
 its canonical clone; linked leases share that config. Set it to `true` or unset
@@ -3312,6 +3465,10 @@ is an **observation**: the store refuses, and writes nothing, for a PR gh does
 not call merged, a merged PR with no merge commit, a PR whose head branch is not
 this job's branch, or a `gh` it cannot run at all.
 
+When dispatch sets an explicit base or binds a PR, the merge must name
+that target. `cp_merged` checks both new observations and stored receipts
+before marking the PR merged or triggering follow-up work.
+
 The ship gate reads it: no branch on origin **and** a receipt whose `head_sha`
 is this HEAD ⇒ pass reason `merged`, whatever the merge strategy was. A receipt
 for a *different* head is a refusal, not a pass — commits made after the merge
@@ -4202,6 +4359,10 @@ marks the parked record `pending` and journals one wake-up per cycle and event;
 closes the ledger, tears nothing down (nothing is held), queues a stacked child's
 merge-and-retarget action, releases armed dispatches and wakes once. Sweep
 failures are journaled once per cause as `recovery` wake-ups and never throw.
+If the team merges into a different branch from the job's explicit target,
+the watch records that observation and raises one `base_changed` wake-up.
+The job stays parked, without a merge receipt or release of dependents.
+A stack base observed only at handoff can still change when its parent lands.
 `cp_integrate status` prints the parked cycle, PR, head, base and pending event,
 and the stack actions the job owes; `cp_integrate stack_ack stack_action:<id>
 disposition:done|disposed` settles one. The viewer shows a parked head's native CI
@@ -8239,7 +8400,25 @@ what they did, turn ends, assistant text, envelopes, gate decisions, budget
 warnings, the observed exit — and behaves identically while a worker runs and
 long after it is gone.
 
-Surface: `/watch <job-id> [--detailed] [--last N] [--export]`, in the parent
+For a ship job, `/watch <job-id> --diff` lists the current run's retained
+commits. Generation zero is the dispatch baseline. Subsequent generations
+correspond to accepted envelopes, including review repairs, CI fixes,
+conflict fixes and follow-ups. `/watch <job-id> --diff 2` compares generation
+one to two. The dashboard's **Diff** tab offers the same comparison alongside
+the existing recorded PR diff. The PR diff keeps its merge-base behavior.
+A generation comparison uses the two snapshots directly, including after a rebase.
+
+The parent records full commit IDs in `state/runs/<job>/checkpoints.json`
+and pins them under `refs/cp-history/<job>/<dispatch-ms>/g<N>` in the project
+clone. Teardown removes the temporary revive ref and retains these history
+refs locally. Missing objects, a reported head differing from the checkout,
+or a moved pin make evidence unavailable. The reader never falls back to a
+live branch. `GET /api/checkpoint-diff` accepts only a job `id` and optional
+positive `generation`. Both surfaces use the viewer's existing path filters,
+disabled text conversion and external diff, and a 256,000-byte patch limit.
+There is no restore action or implied review, test or merge authority.
+
+Surface: `/watch <job-id> [--detailed] [--last N] [--export | --diff [generation]]`, in the parent
 session. **There is no CLI** (T30): `cmdp watch` existed, nothing but a human
 ever ran it, and `/watch` already did everything it did except an unbounded live
 tail. A second entry point had to keep agreeing with the parent about the home,
@@ -11036,6 +11215,27 @@ schedules, and a worker that cannot receive is `failed` with a cause.
 promote reopens the slot before the message is delivered. A `delivery:pr` hold
 that takes a small CI fix still answers in its **reply** — nothing forces a
 second envelope — but a worker that was given real work can always file one.
+
+### Tracking worker corrections
+
+Each `cp_send` has a `message_id`. Pass a stable `retry_id` to retrieve the
+same job's receipt after a lost reply. Changing that request under the same
+key is refused. Two identical messages with separate keys remain independent.
+An optional `correlation_id` links related messages. Both input IDs accept
+1–128 letters, digits, dots, underscores, colons or hyphens and start with a letter or digit.
+
+`worker_message` events record the parent, recipient, worker generation,
+intent, timestamps, transport receipt and later evidence. They contain hashes
+instead of message bodies. `queued` or `accepted` describes transport.
+`recorded` means Pi emitted a matching user input, Claude echoed the input
+UUID, or Codex acknowledged the turn input. None proves the worker followed it.
+
+`/watch` and the dashboard job timeline show message state. A refusal is
+`rejected`. Outstanding inputs can become `unconfirmed` on settlement or
+interruption. Shutdown can cancel queued work. Late evidence retains the original
+ID. Recovery never starts a worker to chase a receipt. Only an existing native
+queue with an unsent input can deliver it on an admitted turn. Once submission
+may have started, an absent acknowledgment alone cannot trigger a retry.
 
 ### Authorized task addenda
 

@@ -46,6 +46,7 @@ import {
 } from "./contracts.ts";
 import { readStatusFile } from "./run-artifacts.ts";
 import { formatAge, formatCost, formatTokens, shortModel } from "./status.ts";
+import { isPeerTool } from "./viewer/peer-log.ts";
 
 export class WatchError extends Error {
 	readonly code: "unknown_run" | "no_session" | "unsafe_id";
@@ -148,6 +149,7 @@ function textOfContent(content: unknown): string {
 
 /** A one-line summary of a tool's arguments: the field that says what it did. */
 export function summarizeToolArgs(toolName: string, args: unknown): string {
+	if (isPeerTool(toolName)) return "";
 	if (typeof args !== "object" || args === null) return "";
 	const record = args as Record<string, unknown>;
 	for (const key of ["command", "file_path", "path", "pattern", "url", "query", "claim", "responseId", "job_id", "message"]) {
@@ -206,6 +208,15 @@ function renderOne(event: RunEvent, mode: WatchMode, state: RenderState): string
 					"+",
 					`spawned ${payload.profile ?? "?"} pid=${payload.pid ?? "?"} model=${payload.model ?? "?"}`,
 				);
+			case "peer_message": {
+				const head = `${payload.type} ${payload.sender} → ${payload.to} · ${payload.state}${payload.unanswered ? " · unanswered" : ""}`;
+				return [...line("↔", `${head} · ${payload.message_id}`), ...detailLines(String(payload.message))];
+			}
+			case "worker_message": {
+				const mode = payload.mode ?? payload.intent;
+				return line("→", `${mode} ${payload.message_id} · ${payload.state}${payload.late ? " (late)" : ""}` +
+					(payload.evidence ? ` · ${payload.evidence}` : "") + (payload.correlation_id ? ` · reply to ${payload.correlation_id}` : ""));
+			}
 			case "prompt_sent":
 			case "steer_sent":
 			case "follow_up_sent": {
@@ -355,6 +366,7 @@ function renderOne(event: RunEvent, mode: WatchMode, state: RenderState): string
 		case "tool_execution_end": {
 			const name = String(payload.toolName ?? "unknown");
 			const isError = payload.isError === true;
+			if (isError && isPeerTool(name)) return line("✗", `${name} refused (input withheld)`);
 			const result = payload.result as { content?: unknown } | undefined;
 			const text = textOfContent(result?.content);
 			// cp-ti5: WATCH_DETAIL_LINES bounds one event, not a session. Repeated
@@ -451,6 +463,8 @@ export function renderHeader(
 		parts.push(`turns ${status.turns}`, `tools ${status.tool_calls}`);
 		parts.push(`${formatTokens(status.usage.total_tokens)} ${formatCost(status.usage.cost_usd)}`);
 		parts.push(`events ${status.event_count}`);
+		for (const q of status.peer_questions?.slice(-3) ?? []) parts.push(`unanswered ${q.sender} → ${q.to} ${q.id}`);
+		for (const pending of status.pending_messages?.slice(-3) ?? []) parts.push(`${pending.id} ${pending.state}`);
 		parts.push(`last activity ${formatAge(Math.max(0, Math.floor((Date.parse(now) - Date.parse(status.last_activity_at)) / 1000)))} ago`);
 		if (status.current_tool) {
 			const toolSeconds = Math.max(0, Math.floor((Date.parse(now) - Date.parse(status.current_tool.started_at)) / 1000));

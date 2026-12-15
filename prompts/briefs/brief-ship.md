@@ -91,12 +91,8 @@ Run it in order, once the change is complete. This list is authoritative.
    worktree is a lease and is recycled, so an unpushed branch is lost work.
 6. **Deliver.** `delivery: pr` — unless Review scope applies, open exactly one
    PR from this branch, `--draft`, if none exists (reuse it as is; title as an
-   argument, body via `--body-file`). `delivery: local` —
-   **no PR**; the push is the delivery. Address automated review findings that
-   have already arrived; a finding can be right about the defect and wrong
-   about the fix, so if you judge one wrong, say so on the PR and in your
-   summary rather than dropping it silently. Do not wait for findings that have
-   not arrived.
+   argument, body via `--body-file`). Target `--base ${base}`. `delivery: local` —
+   **no PR**; the push is the delivery. Address available automated findings. Explain disputed fixes on the PR and in your summary. Do not wait for findings.
 7. **Do not wait for CI. Report the pushed head sha and stop.** The parent
    re-verifies CI against your `head_sha` before every merge and does not take
    it on your word, so a worker watching CI duplicates that check and holds the

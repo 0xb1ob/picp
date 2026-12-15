@@ -47,6 +47,7 @@ import { revisions, streamViews, subscribe, type ViewName } from "./view-sources
 import { awaitingScreen, decidedScreen, decisionsScreen } from "./decision-views.ts";
 import { BOARD_CSP, BOARD_CSS, type BoardWarn, contentType, listBoards, onceWarner, readBoard, resolveBoardFile } from "./boards.ts";
 import { gitView, listOrRead, roots } from "./explorer.ts";
+import { checkpointDiff } from "./checkpoint-diff.ts";
 import { jobDiff } from "./job-diff.ts";
 import { dashboard, jobDetail } from "./fleet-view.ts";
 import { sidebar, type ViewerState } from "./sessions.ts";
@@ -499,8 +500,9 @@ export function dispatch(req: IncomingMessage, res: ServerResponse, options: Vie
 			else sendJson(res, 404, { error: "no such job" });
 			return;
 		}
+		case "/api/checkpoint-diff":
 		case "/api/diff":
-			jobDiff(options, url.searchParams).then((out) => sendJson(res, out.status, out.body)).catch(() => {
+			(url.pathname === "/api/diff" ? jobDiff : checkpointDiff)(options, url.searchParams).then((out) => sendJson(res, out.status, out.body)).catch(() => {
 				if (!res.headersSent) sendJson(res, 500, { error: "internal" });
 			});
 			return;

@@ -2,6 +2,8 @@
  * cp_awaiting, cp_pipeline, cp_gate and cp_review.
  * Moved from index.ts as is, except that index.ts's closure state is read through `deps` (./shared.ts).
  */
+import { FeatureRequestSchema, StrategySchema } from "../../src/contracts/feature.ts";
+import { executionAdvice } from "../../src/feature-plan.ts";
 import { StringEnum } from "../../src/contracts/string-enum.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -82,6 +84,7 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 		description:
 			"Run the research -> gate -> checkpoint -> implement pipeline. " +
 			"classify: recommend single vs pipeline vs qa for a task, with reasons (qa means it is a question: use cp_ask). " +
+			"plan: bind a direct ship/pr job to an immutable execution roster, then use cp_next. " +
 			"start: create the two jobs (dep-linked) and dispatch the planner. " +
 			"advance: take the next step from what is on disk (gate, close, authorization, implementer dispatch). " +
 			"recover: re-dispatch a failed implementer from the same task file, on the persisted implementer model. " +
@@ -95,10 +98,17 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 			"Use cp_pipeline advance after a research envelope lands; it gates, closes and dispatches for you.",
 			"cp_pipeline never dispatches an implementer without valid authority: a human answer through cp_decide, or an active mandate that permits the job. next 'authorize' means it stayed pending — ask the operator.",
 			"classify is advisory: it recommends a workflow with reasons, and you may force it. It is not a routing decision — scope and risk choose the model, and a high-risk keyword is not a reason to build a pipeline.",
+			"Use normal reasoning to choose the smallest useful split. Keep tightly coupled work single. For a split use start with feature when planning, or plan with job_id before direct dispatch. Set workers only for an operator count. Never add a third worker automatically.",
 			"Pass kind when the operator already settled it: kind:research classifies as one research job, never a pipeline.",
 		],
 		parameters: Type.Object({
-			action: StringEnum(["classify", "start", "advance", "recover", "reanchor"]),
+			action: StringEnum(["classify", "plan", "start", "advance", "recover", "reanchor"]),
+			job_id: Type.Optional(Type.String({ description: "plan: existing open ship/pr owner" })),
+			strategy: Type.Optional(StrategySchema),
+			workers: Type.Optional(Type.Integer({ minimum: 1, maximum: 16, description: "Operator-requested implementer count including owner" })),
+			feature: Type.Optional(FeatureRequestSchema),
+			mandate_id: Type.Optional(Type.String({ description: "plan/start: active mandate for this feature" })),
+			base: Type.Optional(Type.String({ description: "Target branch for planner and implementers" })),
 			research_id: Type.Optional(
 				Type.String({ description: "advance/recover/reanchor: the research job that owns the pipeline (reanchor: the superseded one)" }),
 			),
@@ -169,6 +179,19 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 			tc.setLive();
 			const post = commandPost(tc.registry);
 			const runner = post.pipeline();
+			const execution = {
+				...(params.feature ? { feature: params.feature } : {}),
+				...(params.strategy ? { strategy: params.strategy } : {}),
+				...(params.workers ? { workers: params.workers } : {}),
+				...(params.mandate_id ? { mandateId: params.mandate_id } : {}),
+				...(params.base ? { base: params.base } : {}),
+			};
+			if (params.action === "plan") {
+				if (!params.job_id) throw new Error("cp_pipeline plan needs job_id");
+				const result = await runner.plan({ ...execution, jobId: params.job_id, task: params.task, scope: params.scope as "S" | "M" | "L" | undefined });
+				tc.refresh();
+				return { content: [{ type: "text", text: JSON.stringify(result) }], details: { ...result } };
+			}
 			if (params.action === "classify") {
 				if (!params.task) throw new Error("cp_pipeline classify needs `task`");
 				const classification = classifyIntake({
@@ -182,9 +205,12 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 					...(params.risk ? { risk: params.risk as "low" | "high" } : {}),
 					...(params.force ? { force: params.force as "single" | "pipeline" | "qa" } : {}),
 				});
+				const advice = executionAdvice({ ...execution, task: params.task, scope: params.scope as "S" | "M" | "L" | undefined,
+					kind: params.kind, force: classification.mode, delivery: params.delivery });
+				const details = { ...classification, execution: advice };
 				return {
-					content: [{ type: "text", text: JSON.stringify(classification) }],
-					details: classification as unknown as Record<string, unknown>,
+					content: [{ type: "text", text: JSON.stringify(details) }],
+					details,
 				};
 			}
 			if (params.action === "start") {
@@ -195,6 +221,7 @@ export function registerReviewTools(pi: ExtensionAPI, deps: ExtensionDeps): void
 				checkStoredPick(post.home, "(new cp_pipeline job)", params.model, params.operator_quote);
 				checkStoredPick(post.home, "(new cp_pipeline job)", params.implementer_model ?? undefined, params.implementer_operator_quote);
 				const result = await runner.start({
+					...execution,
 					title: params.title,
 					project: resolveProjectArg(currentRuntime(), params.project, "cp_pipeline start"),
 					task: params.task,

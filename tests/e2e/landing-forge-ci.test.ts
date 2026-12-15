@@ -1532,3 +1532,33 @@ test(
 
 
 
+
+test("an integration branch survives dispatch, independent review and refusal of a retargeted PR", { skip: SKIP }, async t => {
+	const s = await startStack(t);
+	const base = "release/pilot";
+	git(s.remote, "branch", base, "main");
+	const live = await s.held("Implement on integration target", 918, { base });
+	assert.equal(s.post.fleet.get(live.jobId)?.base, base);
+	const view = { url: live.prUrl, headRefOid: live.head, headRefName: live.jobId, body: "", state: "OPEN", isDraft: true };
+	const observe = (baseRefName: string) => s.setGh({ routes: [{ match: "pr view", replies: [json({ ...view, baseRefName })] }] });
+	const model = s.provider.addScript("target-review", [{ kind: "tool_calls", calls: [{ name: "report_verdict", args: {
+		job_id: live.jobId, verdict: "pass", flags: { destructive_scope: false, scope_growth: false, blocking_unknowns: false },
+		reasons: ["Validated against release target"],
+	} }] }]);
+	s.agentDir.writeModels(s.provider);
+	routeNamed(s.home, [model]);
+	observe(base);
+	const started = await s.post.diffReview({ jobId: live.jobId, model });
+	assert.ok("key" in started);
+	s.post.reviewRuns.handBack(started.key);
+	await s.post.reviewRuns.settled(started.key);
+	const verdict = JSON.parse(readFileSync(join(s.home, paths.reviewFile(live.jobId, 1)), "utf8"));
+	assert.equal(verdict.target_branch, base);
+	assert.equal(verdict.verdict, "pass");
+	observe("main");
+	const blocked = await s.integrate(live.jobId);
+	assert.equal(blocked.record.next, "surface");
+	assert.match(blocked.text, /target changed/);
+	assert.equal(mergedCalls(blocked.calls).length, 0);
+	await assert.rejects(s.post.diffReview({ jobId: live.jobId, model }), /target changed/);
+});

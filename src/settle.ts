@@ -271,6 +271,7 @@ export type SettleOutcome =
 	| { action: "recorded"; settles: number; failure?: Failure; work?: UnreportedWork; reason?: string };
 
 export interface SettleWatcherOptions {
+	finishSlice?: (jobId: string) => Promise<boolean>;
 	fleet: FleetStore;
 	/** The only failed transition. Journals the durable wake-up. */
 	fail: FailJob;
@@ -420,6 +421,9 @@ export class SettleWatcher {
 		const record = fleet.get(jobId);
 		if (!record) return this.#ignore(jobId, "no fleet record (yet)");
 		if (record.reported_at !== undefined) return { action: "reported" };
+		if (record.phase === "waiting" && !hasEnvelopeOnDisk(fleet.home, jobId) && await this.#options.finishSlice?.(jobId)) {
+			return this.#ignore(jobId, "waiting for feature contributions");
+		}
 
 		// cp-rud: if intake failed (threw and was caught above) but the worker DID
 		// write an envelope to disk, the job has reported — we just failed to stamp

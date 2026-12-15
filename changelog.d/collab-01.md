@@ -1,0 +1,1 @@
+- Rank the worker navigation map against its assignment, including related imports, tests, architecture references and declared scripts, within the existing 6 KiB budget.
