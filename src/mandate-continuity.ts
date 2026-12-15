@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { type Job, type Mandate, isoTimestamp, paths, REVIEW_ORIGINAL_TASK_MAX_BYTES } from "./contracts.ts";
 import { ledgerJobsView, parseJobLabels } from "./ledger.ts";
@@ -145,11 +145,12 @@ export async function continueAdmittedWork(
 			return afterAdmissionCutoff(initialSource, job.created_at) || job.created_at > store.authorityNow() || (proof !== undefined && proof.scope_digest !== originalScopeDigest(job)) ||
 				(at !== undefined && (at < initialSource.issued_at || afterAdmissionCutoff(initialSource, at) || at > store.authorityNow() || job.created_at > at));
 		})) return result("ineligible", "original scope changed or admission was outside the original window");
-		if (jobs.some((job) => readTaskAddenda(store.home, job.id).some((entry) => entry.added_at > store.authorityNow() ||
+		const inputs = governingInputs(store.home, jobs);
+		if (inputs.some(({ job, addenda }) => addenda.some((entry) => entry.added_at > store.authorityNow() ||
 			(afterAdmissionCutoff(initialSource, entry.added_at) && !independentAuthority(store, initialSource, job.id, entry.added_at))))) {
 			return result("ineligible", "scope additions after admission closed require independent authority: approve a scope_expansion escalation naming the job with cp_decide and an operator quote, or issue an active grant naming the job");
 		}
-		const scopeText = governingInputs(store.home, jobs).map(({ task, job, addenda }) => [task, job.description ?? "", job.notes ?? "", ...addenda.map((entry) => entry.text)].join("\n")).join("\n");
+		const scopeText = inputs.map(({ task, job, addenda }) => [task, job.description ?? "", job.notes ?? "", ...addenda.map((entry) => entry.text)].join("\n")).join("\n");
 		if (pathExcluded(source, undefined, scopeText) || subsystemExcluded(source, undefined, scopeText)) return result("ineligible", "original exclusions remain binding");
 		let coverageConfirmation: string | undefined;
 		if (options.replacement_id && !source.coverage_superseded) {
@@ -171,16 +172,21 @@ export async function continueAdmittedWork(
 		if (!source.admissions!.some((entry) => entry.continuation_work !== false)) return result("ineligible", "no unfinished original work owned by this accounting root");
 		const { continuity: previous, ...authority } = source;
 		const fingerprint = sourceFingerprint(source);
-		const inputs = governingInputs(store.home, jobs);
 		const snapshot = `${store.file(sourceId)}.governing-inputs`;
 		let text = previous ? readFileSync(snapshot, "utf8") : JSON.stringify({ authority, inputs });
+		// A crash after the receipt took the new digest but before the swap leaves the matching bytes in `.next`.
+		if (previous && digest(text) !== previous.governing_input_digest && existsSync(`${snapshot}.next`) &&
+			digest(readFileSync(`${snapshot}.next`, "utf8")) === previous.governing_input_digest) {
+			renameSync(`${snapshot}.next`, snapshot);
+			text = readFileSync(snapshot, "utf8");
+		}
 		let extended = false;
 		if (previous && (Buffer.byteLength(text) > REVIEW_ORIGINAL_TASK_MAX_BYTES || digest(text) !== previous.governing_input_digest)) {
 			return result("ineligible", "frozen governing snapshot is missing or changed", source.job_ids);
 		}
 		if (previous) {
 			const frozen = JSON.parse(text) as { authority: unknown; inputs: typeof inputs };
-			// An independently authorized append-only addendum extends the frozen snapshot; the frozen prefix must be byte-identical.
+			// Independently authorized append-only addenda extend the snapshot; the frozen prefix must stay identical.
 			const appended = (entry: (typeof inputs)[number], index: number) => inputs[index]!.addenda.slice(entry.addenda.length);
 			if (frozen.inputs.length !== inputs.length || frozen.inputs.some((entry, index) => {
 				const original = join(store.home, paths.originalTaskFile(entry.job.id));
@@ -200,10 +206,12 @@ export async function continueAdmittedWork(
 		if (previous && (previous.source_fingerprint !== fingerprint || (previous.governing_input_digest !== inputDigest && !extended))) {
 			return result("ineligible", "governing source changed since preparation", source.job_ids);
 		}
-		if (previous?.phase === "committed" && extended) {
-			atomicWriteText(snapshot, text, { mode: 0o600, syncDir: true });
+		if (previous && extended) {
+			// Receipt first, snapshot swap last: the old snapshot stays valid until the new digest is durable.
+			atomicWriteText(`${snapshot}.next`, text, { mode: 0o600, syncDir: true });
 			write({ ...source, continuity: { ...previous, governing_input_digest: inputDigest } });
-			return result("committed", "original admission and accounting root retained", source.job_ids);
+			renameSync(`${snapshot}.next`, snapshot);
+			if (previous.phase === "committed") return result("committed", "original admission and accounting root retained", source.job_ids);
 		}
 		if (previous?.phase === "committed") {
 			if (!existsSync(snapshot) || digest(readFileSync(snapshot, "utf8")) !== inputDigest) throw new MandateError("committed governing snapshot is missing or changed");
