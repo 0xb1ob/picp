@@ -1289,7 +1289,7 @@ export class PipelineRunner {
 		assertCurrent?.();
 		if (replacementResearchId === researchId) throw new PipelineError(`reanchor needs a research job different from ${researchId}`);
 		const old = this.store.require(researchId);
-		if (featureForPlanner(this.#options.home, researchId)) throw new PipelineError("an immutable feature roster cannot change planners");
+		if (old.delivery === "pr" && featureForPlanner(this.#options.home, researchId)) throw new PipelineError("an immutable feature roster cannot change planners");
 		if (old.superseded_by && old.superseded_by !== replacementResearchId) {
 			throw new PipelineError(`${researchId} is already superseded by ${old.superseded_by} — reanchor that one instead`);
 		}
