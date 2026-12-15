@@ -249,6 +249,35 @@ test("NF-3: review threads are read, replied to and resolved on the job's own PR
 	assert.equal(accepted(h.b.home, id), 1);
 });
 
+// Scenario (snipeclub #304 closed #296): Given a ship job whose PR text cites PR #14, When pr_create says "Before the
+//   fix: #14 failed" and pr_edit says "Resolves: <#14 url>", Then both are refused before gh writes; a body with "See #14"
+//   and "follows #14" opens the PR verbatim. NF-2's "Closes #13" (an issue) still opens its PR.
+test("NF-6: PR text with a closing keyword aimed at another PR is refused; plain references pass", { skip, timeout: 300_000 }, async (t) => {
+	let id = "";
+	const plain = "See #14; follows #14. Before the change, run 1 on PR #14 failed.";
+	const h: Home = await nativeWorkerHome(t, [
+		calls(picp("pr_create", () => (githubOrigin(h.worktree(id)), { title: "Fix the flake", body: "Before the fix: #14 run 1 failed." }))),
+		calls(picp("pr_create", { title: "Fix the flake", body: plain })),
+		calls(picp("pr_edit", { body: "Resolves: https://github.com/o/r/pull/14" })),
+		calls({ name: REPORT_TOOL, input: () => blocked(id) }),
+		done,
+	]);
+	const ghCalls = forgeGh(t, h);
+	const job = await h.job("ship", "pr");
+	id = job.id;
+	const ends = await h.run([job.dispatch("Fix the flake PR #14 hit."), h.awaitEnvelope(id)], workerCredentials("nf6"));
+	assert.notEqual(ends[0]?.isError, true, text(ends[0]));
+	const results = toolResults(h.claude.requests);
+	const all = results.join("\n---\n");
+	assert.match(results[0] ?? "", /^\[error\] Refused: pr_create: "fix: #14" would close its target on merge, and o\/r#14 is a pull request\./, all);
+	assert.match(results[1] ?? "", /^Draft PR for .*: https:\/\/github\.com\/o\/r\/pull\/7$/, all);
+	assert.match(results[2] ?? "", /^\[error\] Refused: pr_edit: "Resolves: https:\/\/github\.com\/o\/r\/pull\/14" would close .* o\/r#14 is a pull request\./, all);
+	const writes = ghCalls().filter((line) => line.startsWith("pr create") || line.startsWith("pr edit"));
+	assert.equal(writes.length, 1, JSON.stringify(writes));
+	assert.ok(writes[0]?.endsWith(` --title Fix the flake --body ${plain}`), JSON.stringify(writes));
+	assert.equal(accepted(h.b.home, id), 1);
+});
+
 // Scenario (S5): Given a ship job dispatched with pr 7 (head bound-head), When the native worker commits and calls
 //   git_push, git_push {branch: <job id>} and pr_create, Then the first push fast-forwards bound-head through the
 //   binding, the second is refused naming bound-head, pr_create names the bound PR, and origin/<job id> never exists.

@@ -10,7 +10,7 @@ import { hitsNeedle } from "../mandate.ts";
 import { workflowScopeRefusal } from "../workflow-scope.ts";
 import { type RepairBinding, repairBinding } from "../repair-binding.ts";
 import { verifyRepair } from "./native-repair.ts";
-import { exec, FORGE_PR_FILE, type ForgeJob, type RecordedPr, recordedPr } from "./native-gh-read.ts";
+import { exec, FORGE_PR_FILE, type ForgeJob, originRepoOf, type RecordedPr, recordedPr } from "./native-gh-read.ts";
 import { workerSigning } from "./worker-signing.ts";
 import { leaseSelection } from "../lease-selection.ts";
 import { gitEnv } from "../git-env.ts";
@@ -34,6 +34,29 @@ const refuse = (text: string): ForgeReply => reply(`Refused: ${text}`, true);
 export interface ForgeOptions {
 	hooksOff?: boolean;
 	prDelivery?: boolean;
+}
+
+// GitHub's closing keywords before #n, owner/repo#n or an issue/PR URL: on merge GitHub closes that target.
+const CLOSING_REF = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?::\s*|\s+)(?:([\w.-]+\/[\w.-]+)?#|https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(issues|pull)\/)(\d+)\b/gi;
+
+/** The refusal for the first closing keyword in `texts` aimed at anything but an issue of the origin repo. */
+async function closingRefusal(tool: string, texts: Array<string | undefined>, worktree: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
+	const found = texts.flatMap((text) => [...(text ?? "").matchAll(CLOSING_REF)]);
+	if (found.length === 0) return undefined;
+	const repo = await originRepoOf(worktree, env);
+	for (const [phrase, short, long, kind, n] of found) {
+		const target = short ?? long ?? repo;
+		let why: string | undefined;
+		if (repo === undefined || target?.toLowerCase() !== repo.toLowerCase()) why = `${target ?? "its repo"}#${n} is not an issue of this job's github.com origin`;
+		else if (kind?.toLowerCase() === "pull") why = `${repo}#${n} is a pull request`;
+		else {
+			const read = await exec("gh", ["api", `repos/${repo}/issues/${n}`, "--jq", ".pull_request != null"], worktree, env);
+			if (!read.ok) why = `${repo}#${n} could not be read as an issue`;
+			else if (read.out.trim() !== "false") why = `${repo}#${n} is a pull request`;
+		}
+		if (why) return `${tool}: "${phrase}" would close its target on merge, and ${why}. Reword it without close/fix/resolve before the reference, e.g. "see #${n}".`;
+	}
+	return undefined;
 }
 
 function recordPr(runDir: string, pr: RecordedPr): void {
@@ -108,6 +131,8 @@ export function forgeWrites(job: ForgeJob, env: NodeJS.ProcessEnv = process.env,
 			const recorded = recordedPr(job.runDir);
 			if (recorded !== undefined) return Promise.resolve(reply(`pr_create already opened this job's PR: ${recorded.url}`, false));
 			creating ??= (async () => {
+				const closing = await closingRefusal("pr_create", [args.title, args.body], job.worktree, env);
+				if (closing) return refuse(closing);
 				const made = await gh(["pr", "create", "--draft", "--head", branch, ...(base ? ["--base", base] : []), "--title", args.title, "--body", args.body]);
 				const url = /https:\/\/\S+\/pull\/(\d+)/.exec(made.out);
 				// gh names the open PR when one already exists, so a lost record still finds it.
@@ -122,6 +147,8 @@ export function forgeWrites(job: ForgeJob, env: NodeJS.ProcessEnv = process.env,
 			if (typeof pr === "string") return refuse(pr);
 			if (pr === undefined) return refuse("pr_edit edits only this job's PR, and pr_create has not opened it yet.");
 			if (args.title === undefined && args.body === undefined) return refuse("pr_edit needs a title or a body.");
+			const closing = await closingRefusal("pr_edit", [args.title, args.body], job.worktree, env);
+			if (closing) return refuse(closing);
 			const edited = await gh(["pr", "edit", pr.url, ...(args.title === undefined ? [] : ["--title", args.title]), ...(args.body === undefined ? [] : ["--body", args.body])]);
 			return reply(edited.ok ? `Edited ${pr.url}.\n${edited.out}` : `pr_edit failed:\n${edited.out}`, !edited.ok);
 		},
@@ -220,6 +247,8 @@ export async function gitCommit(job: ForgeJob, args: { message: string; paths?: 
 	} catch (error) {
 		return refuse(`git_commit: ${(error as Error).message}.`);
 	}
+	const closing = await closingRefusal("git_commit", [args.message], job.worktree, options.env);
+	if (closing) return refuse(closing);
 	const env = gitEnv(options.env, identity, workerSigning(options.env, job.worktree).env);
 	const git = (more: string[], index?: string) => exec("git", [...(options.hooksOff ? GIT_HOOKS_OFF : []), ...more], job.worktree, index ? { ...env, GIT_INDEX_FILE: index } : env);
 	let preview;
