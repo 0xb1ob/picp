@@ -116,6 +116,12 @@ function observed(seen: NativeObservation | undefined): void {
 /** picp's MCP report tools keep pi's names (`report_result`, `report_verdict`), so intake and awaitVerdict see them. */
 const toolName = (name: string): string => (name === REPORT_TOOL ? "report_result" : name === VERDICT_TOOL ? "report_verdict" : name);
 
+/** A Bash result that handed its command to the background (explicitly or on timeout): a launch, not a completion. */
+function backgrounded(content: unknown): boolean {
+	const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((part) => String((part as { text?: unknown } | null)?.text ?? "")).join("\n") : "";
+	return /\brunning in (?:the )?background\b/i.test(text.slice(0, 4096));
+}
+
 /** SDK messages as the pi events the recorder, intake and bounds already watch. */
 function relay(message: SDKMessage): void {
 	const seen = observe(message);
@@ -141,7 +147,7 @@ function relay(message: SDKMessage): void {
 		} else if (block.type === "tool_result") {
 			const name = toolNames.get(String(block.tool_use_id)) ?? "unknown";
 			if ((name === "report_result" || name === "report_verdict") && block.is_error !== true) accepted = reportedNow = true;
-			write({ type: "tool_execution_end", toolCallId: block.tool_use_id, toolName: name, isError: block.is_error === true });
+			write({ type: "tool_execution_end", toolCallId: block.tool_use_id, toolName: name, isError: block.is_error === true, ...(name === "Bash" && backgrounded(block.content) ? { background: true } : {}) });
 		}
 	}
 	if (message.type === "assistant") write({ type: "turn_end" });

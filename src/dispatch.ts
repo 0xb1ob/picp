@@ -62,6 +62,7 @@ import { assembleBrief, loadProfile, profileForRole, readBriefTemplate } from ".
 import type { ProjectRegistry } from "./projects.ts";
 import { formatRoutingDecision, type ModelProbe, type RouteRequest, rowDefault, RoutingError } from "./routing.ts";
 import type { RunRecorder } from "./run-artifacts.ts";
+import type { TimingScope } from "./local-timing.ts";
 import { RunRegistry } from "./runs.ts";
 import type { WorkerManager } from "./worker-manager.ts";
 import type { WorkerProcess } from "./worker-process.ts";
@@ -126,6 +127,8 @@ export interface WorkerObserverOptions {
 	hardBounds?: JobHardBounds;
 	carriedBounds?: CarriedBounds;
 	onUsage?: (jobId: string, previous: Usage, current: Usage) => void; // per model message that advanced run usage
+	/** Project, role and driver for the parent's opt-in command timing (src/local-timing.ts). */
+	timingScope?: TimingScope;
 }
 
 /**
@@ -135,7 +138,7 @@ export interface WorkerObserverOptions {
  * wiring can never diverge between a fresh spawn and a revived one.
  */
 export function attachWorkerObservers(options: WorkerObserverOptions): void {
-	options.recorder.attach(options.worker);
+	options.recorder.attach(options.worker, options.timingScope);
 	// H1 (Pier 2.6): command-post's own outer retry ladder, above pi's own —
 	// every worker gets it, unconditionally; see src/provider-retry.ts. Attached
 	// before `settle` so `isPending()` exists by the time it is handed over —
@@ -636,6 +639,7 @@ export class Dispatcher {
 			});
 			attachWorkerObservers({
 				recorder, worker: managed.worker, jobId: issue.id,
+				timingScope: { surface: "worker", project: labels.project, role: profile.frontmatter.role, driver: routing.driver ?? "pi" },
 				...(options.intake ? { intake: options.intake } : {}),
 				...(options.settle ? { settle: options.settle } : {}),
 				...(options.failures ? { failures: options.failures } : {}),

@@ -1,0 +1,308 @@
+/**
+ * Local command timing (slice A): opt-in, parent-only. Pairs live shell tool start/end per worker attachment,
+ * classifies the command into a constant family, and appends one bounded row with a host snapshot at both edges
+ * to `state/local-timing/commands.jsonl`. No argv, target, path, output or environment value ever reaches disk.
+ */
+import { createHash, randomBytes } from "node:crypto";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { performance } from "node:perf_hooks";
+import { LAYOUT } from "./contracts.ts";
+import { extract, lexCommands } from "./drivers/claude-bash-lex.ts";
+import { type HostSnapshot, hostFields, type ProcReader, readProc, sampleHost } from "./local-host-sample.ts";
+import { rotateLog } from "./service/daemon-files.ts";
+import type { WorkerEvent } from "./worker-process.ts";
+
+export const LOCAL_TIMING_CONFIG = "local-timing.json";
+const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
+const WARN_INTERVAL_MS = 10 * 60_000;
+const MAX_WORKLOADS_PER_JOB = 1000;
+const ALIAS = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const TOKEN = /^[a-z][a-z0-9-]{0,31}$/;
+
+/** External OS inputs, injectable for tests only; defaults are the real /proc, `performance.now()` and wall clock. */
+export interface TimingPorts {
+	readProc?: ProcReader;
+	monotonic?: () => number;
+	now?: () => number;
+	warn?: (line: string) => void;
+}
+
+export interface TimingConfig {
+	/** Approved project name -> alias written on rows; any other project writes nothing. */
+	projects: Record<string, string>;
+	device?: string;
+	max_bytes?: number;
+}
+
+/** What an attachment is; a missing project authorizes no row, but the worker still counts as active. */
+export interface TimingScope {
+	surface: "worker" | "gate" | "review" | "quality";
+	project?: string;
+	role?: string;
+	driver?: string;
+}
+
+export interface TimingObserver {
+	event(event: WorkerEvent, seq: number | undefined): void;
+	close(): void;
+}
+
+function parseConfig(raw: unknown): (TimingConfig & { enabled: boolean }) {
+	const value = raw as { enabled?: unknown; projects?: unknown; device?: unknown; max_bytes?: unknown } | null;
+	if (typeof value !== "object" || value === null) throw new Error("not an object");
+	if (typeof value.enabled !== "boolean") throw new Error("enabled must be true or false");
+	const projects = value.projects as Record<string, unknown> | undefined;
+	if (typeof projects !== "object" || projects === null || Array.isArray(projects)) throw new Error("projects must map project names to aliases");
+	for (const [name, alias] of Object.entries(projects)) if (typeof alias !== "string" || !ALIAS.test(alias)) throw new Error(`alias for ${name} must match ${ALIAS}`);
+	if (value.device !== undefined && (typeof value.device !== "string" || !/^[\w-]{1,32}$/.test(value.device))) throw new Error("device must be one block device name");
+	if (value.max_bytes !== undefined && (!Number.isInteger(value.max_bytes) || (value.max_bytes as number) < 4096)) throw new Error("max_bytes must be an integer >= 4096");
+	return { enabled: value.enabled, projects: projects as Record<string, string>,
+		...(value.device ? { device: value.device as string } : {}), ...(value.max_bytes ? { max_bytes: value.max_bytes as number } : {}) };
+}
+
+/** The parent's timing context, or undefined when `data/local-timing.json` is absent, disabled or invalid. */
+export function localTimingFor(home: string, ports: TimingPorts = {}): LocalTiming | undefined {
+	const file = join(home, LAYOUT.data, LOCAL_TIMING_CONFIG);
+	if (!existsSync(file)) return undefined;
+	try {
+		const config = parseConfig(JSON.parse(readFileSync(file, "utf8")));
+		return config.enabled ? new LocalTiming(home, config, ports) : undefined;
+	} catch (error) {
+		(ports.warn ?? defaultWarn)(`[local-timing] disabled: ${file}: ${(error as Error).message}`);
+		return undefined;
+	}
+}
+
+const defaultWarn = (line: string): void => void process.stderr.write(`${line}\n`);
+
+const DISPLAY_ONLY = new Set(["head", "tail", "grep", "tee", "cat", "less", "sort", "wc", "cut", "uniq"]);
+const UNRESOLVED_WORDS = new Set(["cd", "pushd", "popd", "for", "while", "until", "if", "case", "select", "function", "do", "done", "{", "}", "eval", "exec", "source", "."]);
+const NPM_SCRIPTS = new Set(["test", "test:one", "test:e2e", "test:unit", "build", "build:viewer", "lint", "typecheck"]);
+const NPX_TOOLS = new Set(["tsc", "eslint", "vitest", "jest"]);
+
+function npmScript(name: string): string | undefined {
+	if (NPM_SCRIPTS.has(name)) return name;
+	return /^test[\w:-]+$/.test(name) ? "test:other" : /^build[\w:-]+$/.test(name) ? "build:other" : /^lint[\w:-]+$/.test(name) ? "lint:other" : undefined;
+}
+
+/** The constant family of one simple command after literal prefixes (env assignments, `time`, `timeout N`). */
+function familyOf(words: readonly string[]): { family: string; rest: string[] } | undefined {
+	let i = 0;
+	while (i < words.length) {
+		const word = words[i] as string;
+		if (/^[A-Za-z_]\w*=/.test(word) || word === "time" || word === "env") i++;
+		else if (word === "timeout" && /^\d+(?:\.\d+)?[smhd]?$/.test(words[i + 1] ?? "")) i += 2;
+		else break;
+	}
+	const [a, b, c] = [words[i], words[i + 1], words[i + 2]];
+	const take = (family: string | undefined, used: number) => (family ? { family, rest: words.slice(i + used) } : undefined);
+	if (a === "npm") {
+		if (b === "test" || b === "t") return take("test", 2);
+		if (b === "ci") return take("npm-ci", 2);
+		if (b === "install" || b === "i") return take("npm-install", 2);
+		if ((b === "run" || b === "run-script") && c) return take(npmScript(c), 3);
+	}
+	if (a === "npx" && b && NPX_TOOLS.has(b)) return take(b, 2);
+	if (a === "npx" && b === "playwright" && c === "test") return take("playwright", 3);
+	if (a === "node" && b === "--test") return take("node-test", 2);
+	if (a === "docker" && b === "build") return take("docker-build", 2);
+	if (a === "docker" && b === "compose" && c === "build") return take("docker-build", 3);
+	return undefined;
+}
+
+export interface Classified {
+	family: string;
+	/** In-memory workload identity (family + target + flags); never written. Absent for batches and unresolved. */
+	key?: string;
+}
+
+/**
+ * A measured family, `batch` (several measured commands, one duration) or `unresolved` (a measured command inside
+ * a compound, loop, substitution, directory change or background launch); undefined when nothing is measured.
+ */
+export function classifyCommand(command: unknown): Classified | undefined {
+	if (typeof command !== "string" || command.length > 16_384) return undefined;
+	const nested: string[] = [];
+	const cmds = lexCommands(extract(command, nested)).filter((cmd) => cmd.words.length > 0);
+	const measured: Array<{ family: string; rest: string[] }> = [];
+	let unresolved = nested.length > 0, other = false;
+	cmds.forEach((cmd, k) => {
+		const words = cmd.words.map((word) => word.text);
+		const hit = familyOf(words);
+		if (cmd.depth > 0 || cmd.sep === "&" || UNRESOLVED_WORDS.has(words[0] as string)) unresolved = true;
+		if (hit) measured.push(hit);
+		else if (!(k > 0 && cmds[k - 1]?.sep === "|" && DISPLAY_ONLY.has(words[0] as string))) other = true;
+	});
+	if (measured.length === 0) return undefined;
+	if (unresolved || other) return { family: "unresolved" };
+	if (measured.length > 1) return { family: "batch" };
+	const only = measured[0] as { family: string; rest: string[] };
+	return { family: only.family, key: [only.family, ...only.rest].join("\u0000") };
+}
+
+interface Identity { epoch: string; ordinals: Map<string, number>; resumed: boolean }
+
+interface Inflight {
+	attach: number;
+	jobId: string;
+	scope: TimingScope;
+	generation: number;
+	family: string;
+	ordinal: number | null;
+	workload: "first" | "repeat" | "unknown";
+	epoch: string;
+	background: boolean;
+	seq: number | null;
+	startMs: number;
+	mono: number;
+	snapshot: HostSnapshot;
+	workers: number;
+	commands: number;
+}
+
+const bounded = (value: unknown): string | null => (typeof value === "string" && TOKEN.test(value) ? value : null);
+
+export class LocalTiming {
+	readonly #home: string;
+	readonly #config: TimingConfig;
+	readonly #read: ProcReader;
+	readonly #monotonic: () => number;
+	readonly #now: () => number;
+	readonly #warn: (line: string) => void;
+	readonly #active = new Set<number>();
+	readonly #inflight = new Map<string, Inflight>();
+	readonly #jobs = new Map<string, Identity>();
+	#attachments = 0;
+	#warnedAt = Number.NEGATIVE_INFINITY;
+
+	constructor(home: string, config: TimingConfig, ports: TimingPorts = {}) {
+		this.#home = home;
+		this.#config = config;
+		this.#read = ports.readProc ?? readProc;
+		this.#monotonic = ports.monotonic ?? (() => performance.now());
+		this.#now = ports.now ?? Date.now;
+		this.#warn = ports.warn ?? defaultWarn;
+	}
+
+	get file(): string {
+		return join(this.#home, LAYOUT.state, "local-timing", "commands.jsonl");
+	}
+
+	/** One live attachment; `generation` is the worker ordinal (spawned/revived markers) at attach time. */
+	observe(jobId: string, scope: TimingScope, generation: number): TimingObserver {
+		const id = ++this.#attachments;
+		let closed = false;
+		return {
+			event: (event, seq) => {
+				if (!closed) this.#guard(() => this.#event(id, jobId, scope, generation, event, seq));
+			},
+			close: () => {
+				if (closed) return;
+				closed = true;
+				this.#guard(() => this.#close(id));
+			},
+		};
+	}
+
+	#event(id: number, jobId: string, scope: TimingScope, generation: number, event: WorkerEvent, seq: number | undefined): void {
+		if (event.type === "agent_start") this.#active.add(id);
+		else if (event.type === "agent_end" || event.type === "agent_settled") this.#active.delete(id);
+		else if (event.type === "tool_execution_start" && String(event.toolName).toLowerCase() === "bash") {
+			const args = (event.args ?? {}) as { command?: unknown; run_in_background?: unknown };
+			const classified = classifyCommand(args.command);
+			const key = `${id}\u0000${String(event.toolCallId)}`;
+			if (!classified || this.#inflight.has(key)) return;
+			this.#active.add(id);
+			const identity = this.#identity(jobId, generation);
+			const known = classified.key === undefined ? undefined : identity.ordinals.get(classified.key);
+			let ordinal: number | null = known ?? null;
+			if (classified.key !== undefined && known === undefined && identity.ordinals.size < MAX_WORKLOADS_PER_JOB) {
+				ordinal = identity.ordinals.size + 1;
+				identity.ordinals.set(classified.key, ordinal);
+			}
+			const workload = known !== undefined ? "repeat" : ordinal !== null && !identity.resumed ? "first" : "unknown";
+			const entry: Inflight = { attach: id, jobId, scope, generation, family: classified.family, ordinal, workload, epoch: identity.epoch,
+				background: args.run_in_background === true, seq: seq ?? null, startMs: 0, mono: 0, snapshot: { psi: {} }, workers: 0, commands: 0 };
+			this.#inflight.set(key, entry);
+			entry.workers = this.#active.size;
+			entry.commands = this.#inflight.size;
+			entry.mono = this.#monotonic();
+			entry.startMs = this.#now();
+			entry.snapshot = sampleHost(this.#read, this.#config.device);
+		} else if (event.type === "tool_execution_end") {
+			const key = `${id}\u0000${String(event.toolCallId)}`;
+			const entry = this.#inflight.get(key);
+			if (!entry) return;
+			const [workers, commands] = [this.#active.size, this.#inflight.size];
+			const mono = this.#monotonic(), endMs = this.#now(), snapshot = sampleHost(this.#read, this.#config.device);
+			this.#inflight.delete(key);
+			const outcome = entry.background || event.background === true ? "background" : event.isError === true ? "tool_error" : "returned";
+			this.#write(entry, { endMs, elapsedMs: Math.round(mono - entry.mono), seq: seq ?? null, workers, commands, snapshot, outcome,
+				exitCode: typeof event.exitCode === "number" && Number.isInteger(event.exitCode) ? event.exitCode : null });
+		}
+	}
+
+	/** Exit or detach: the worker stops counting and its open calls become incomplete rows, never durations. */
+	#close(id: number): void {
+		this.#active.delete(id);
+		for (const [key, entry] of [...this.#inflight]) {
+			if (entry.attach !== id) continue;
+			this.#inflight.delete(key);
+			this.#write(entry, { endMs: null, elapsedMs: null, seq: null, workers: null, commands: null, snapshot: undefined, outcome: "incomplete", exitCode: null });
+		}
+	}
+
+	#identity(jobId: string, generation: number): Identity {
+		let identity = this.#jobs.get(jobId);
+		if (!identity) {
+			// A map that starts after an earlier worker generation has no cache history: its first sightings are unknown.
+			identity = { epoch: randomBytes(8).toString("hex"), ordinals: new Map(), resumed: generation > 1 };
+			this.#jobs.set(jobId, identity);
+		}
+		return identity;
+	}
+
+	#write(entry: Inflight, end: { endMs: number | null; elapsedMs: number | null; seq: number | null; workers: number | null; commands: number | null;
+		snapshot: HostSnapshot | undefined; outcome: string; exitCode: number | null }): void {
+		const alias = entry.scope.project === undefined ? undefined : this.#config.projects[entry.scope.project];
+		if (alias === undefined) return;
+		const row = {
+			v: 1, kind: "command",
+			start: new Date(entry.startMs).toISOString(), end: end.endMs === null ? null : new Date(end.endMs).toISOString(),
+			elapsed_ms: end.elapsedMs,
+			project_alias: alias,
+			job_key: createHash("sha256").update(entry.jobId).digest("hex").slice(0, 16),
+			observation_epoch: entry.epoch, workload_ordinal: entry.ordinal, workload: entry.workload,
+			generation: entry.generation, surface: entry.scope.surface, role: bounded(entry.scope.role), driver: bounded(entry.scope.driver),
+			seq_start: entry.seq, seq_end: end.seq,
+			family: entry.family, outcome: end.outcome, exit_code: end.exitCode,
+			workers_start: entry.workers, commands_start: entry.commands, workers_end: end.workers, commands_end: end.commands,
+			sample_scope: "host", device: this.#config.device ?? null,
+			...hostFields(entry.snapshot, end.snapshot, end.elapsedMs),
+		};
+		this.#append(`${JSON.stringify(row)}\n`);
+	}
+
+	#append(line: string): void {
+		const dir = join(this.#home, LAYOUT.state, "local-timing"), prev = `${this.file}.1`;
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		for (const path of [dir, this.file, prev]) {
+			if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${path} is a symlink; refusing to write`);
+		}
+		rotateLog(this.file, prev, this.#config.max_bytes ?? DEFAULT_MAX_BYTES);
+		appendFileSync(this.file, line, { mode: 0o600 });
+	}
+
+	/** Timing never breaks recording, intake or usage; a failure is one rate-limited line, not a silent zero. */
+	#guard(run: () => void): void {
+		try {
+			run();
+		} catch (error) {
+			const at = this.#now();
+			if (at - this.#warnedAt < WARN_INTERVAL_MS) return;
+			this.#warnedAt = at;
+			this.#warn(`[local-timing] row not written: ${String((error as Error).message).slice(0, 200)}`);
+		}
+	}
+}

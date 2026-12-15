@@ -64,6 +64,7 @@ import { type ModelProbe, type ReviewerRoute, reviewerRoutingEvent, reviewerRout
 import { borrowedFrom, holdReviewerSlot, reserveReviewerSlot, resolveReviewerRoute } from "./reviewer-route.ts";
 import { nativeSpawn } from "./dispatch-driver.ts";
 import { RunRecorder } from "./run-artifacts.ts";
+import type { RunRegistry } from "./runs.ts";
 import type { WorkerManager } from "./worker-manager.ts";
 
 export class QualityError extends Error {}
@@ -176,6 +177,8 @@ export interface QualityOptions {
 	routing: RoutingConfig;
 	probe: ModelProbe;
 	fleet?: FleetStore;
+	/** Only its opt-in command timing is read: voters count as active workers. */
+	runs?: RunRegistry;
 	voteTimeoutMs?: number;
 	now?: () => Date;
 	/** The registry that makes the panel asynchronous (spec 2026-09-05). */
@@ -447,7 +450,7 @@ export class QualityPass {
 		});
 		writeFileSync(join(runDir, "brief.md"), brief);
 
-		const recorder = RunRecorder.open({ home, jobId: request.jobId, dir: runDir });
+		const recorder = RunRecorder.open({ home, jobId: request.jobId, dir: runDir, timing: this.#options.runs?.timing });
 		// One voter, one recorded decision (cp-reviewer-routing): the slot is this
 		// panel's unit of work, so each voter records the route it actually spawned.
 		// No `attempt` — the panel does not number attempts (one pass per job,
@@ -479,7 +482,7 @@ export class QualityPass {
 			// the panel's own holdReviewerSlot (`wait`) releases the last re-take when the panel settles.
 			const managed = await holdReviewerSlot(home, request.jobId, async () => spawn(route.decision));
 			recorder.markSpawned({ pid: managed.worker.pid, model, profile: profile.frontmatter.name });
-			recorder.attach(managed.worker);
+			recorder.attach(managed.worker, { surface: "quality", ...(record ? { project: record.project } : {}), role: profile.frontmatter.role, driver: route.decision.driver ?? "pi" });
 			const receipt = await managed.worker.send(brief);
 			recorder.cp("prompt_sent", { receipt: receipt.receipt, bytes: brief.length });
 			if (receipt.receipt === "failed") {
