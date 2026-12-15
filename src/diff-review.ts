@@ -517,7 +517,7 @@ export class DiffReview {
 		const currentPatchId = await patchId(clone, full.stdout, fullRange);
 		const priorPass = prior.decisions
 			.map((decision) => decision as DiffVerdict)
-			.findLast((decision) => isCompletePass(decision) && decision.patch_id === currentPatchId && (!expected || decision.target_branch === expected));
+			.findLast((decision) => isCompletePass(decision) && decision.patch_id === currentPatchId && (decision.target_branch ? decision.target_branch === base : !expected));
 		if (priorPass) {
 			const verdict: DiffVerdict = {
 				...priorPass,
@@ -529,7 +529,7 @@ export class DiffReview {
 		}
 		const last = prior.decisions.at(-1) as DiffVerdict | undefined;
 		// The orchestrator's own incomplete-subject stop: the same head is the same subject, never re-spent.
-		if (last?.head_sha === headSha && last.cause === "policy" && last.diff_stat.truncated && !last.model) {
+		if (last?.head_sha === headSha && (last.target_branch ? last.target_branch === base : !expected) && last.cause === "policy" && last.diff_stat.truncated && !last.model) {
 			return { verdict: last, next: nextAction(last), path: join(home, paths.reviewFile(jobId, last.attempt)) };
 		}
 
@@ -541,8 +541,9 @@ export class DiffReview {
 		const source = record.bound_pr?.continues, bindHead = own || !source ? undefined : record.bound_pr?.head_sha;
 		const sourceReview = source && bindHead ? latestContentReview(home, source, readPriorAttempts(home, source, paths.reviewFile, DiffVerdictSchema, { capExhausted: reviewCapExhausted }).decisions) : undefined;
 		const candidate = own ?? (sourceReview?.head_sha === bindHead ? sourceReview : undefined);
-		const previous = expected && candidate?.target_branch !== expected && !repair ? undefined : candidate;
-		const from = own?.head_sha ?? bindHead;
+		const changedTarget = candidate && (candidate.target_branch ? candidate.target_branch !== base : !!expected);
+		const previous = changedTarget ? undefined : candidate;
+		const from = changedTarget ? undefined : own?.head_sha ?? bindHead;
 		// Delta only along the branch's own history: a rebase or a merge of the base would carry upstream changes.
 		const deltaFrom = from && from !== headSha && (await deltaBaselineHolds(git, clone, base, branch, from)) ? from : undefined;
 		const runDir = join(home, paths.reviewRunDir(jobId, attempt));
@@ -585,6 +586,7 @@ export class DiffReview {
 				reasons: capped.reasons,
 				decided_at: isoTimestamp(now()),
 				head_sha: headSha,
+				target_branch: base,
 				diff_stat: { files: materialized.files, truncated: true },
 			};
 			return this.#persist({ jobId, attempt, verdict, raw: capped.raw });
@@ -979,7 +981,7 @@ export class DiffReview {
 		const { home } = this.#options;
 		const { jobId, attempt, verdict } = input;
 		const record = this.#options.fleet?.get(jobId);
-		const target = record?.bound_pr?.base ?? record?.base;
+		const target = input.diff?.base ?? verdict.target_branch ?? record?.bound_pr?.base ?? record?.base;
 		if (target) verdict.target_branch = target;
 		const validated = validate<DiffVerdict>(DiffVerdictSchema, verdict);
 		if (!validated.ok) {

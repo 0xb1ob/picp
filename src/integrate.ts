@@ -795,13 +795,13 @@ export class Integrator {
 			}
 		};
 		const pass = readReviewPassVerdict(this.#options.home, jobId, head);
-		const target = this.#options.fleet.get(jobId)?.base;
-		if (pass && (!target || pass.target_branch === target)) return cleared();
-		if (this.#flaggedDiffAuthorized(jobId, head)) return cleared();
+		const job = this.#options.fleet.get(jobId);
+		const target = job?.bound_pr?.base ?? job?.base;
+		if (pass && (!target || pass.target_branch === target || (!pass.target_branch && !job?.base && !job?.bound_pr?.head_sha))) return cleared();
+		if (this.#flaggedDiffAuthorized(jobId, head, target)) return cleared();
 		const short = head.slice(0, 12);
 		const common = { jobId, branch, step: "review" as const, prUrl, headSha: head };
 		// jje.3: at the cap, one operator-approved final fix is the only exit, never a sixth review.
-		const job = this.#options.fleet.get(jobId);
 		const git = (args: readonly string[]) => this.#run(input.cwd, "git", args);
 		const fix = job ? await finalFixGate(this.#options.home, { job, head, prUrl, facts, now: this.#now(), ...(this.#options.send ? { send: this.#options.send } : {}), reread: () => this.#options.fleet.get(jobId), git }) : undefined;
 		if (fix && "admitted" in fix) return cleared();
@@ -819,7 +819,8 @@ export class Integrator {
 	}
 
 	async #targetCheck(jobId: string, branch: string, cwd: string, facts: string[], prUrl: string, head: string) {
-		const record = this.#options.fleet.require(jobId);
+		const record = this.#options.fleet.get(jobId);
+		if (!record) return this.#write({ jobId, branch, step: "permit", next: "surface", facts, prUrl, reason: jobId + " cannot be revalidated at merge issuance. The fleet record is missing." });
 		const target = record.bound_pr?.base ?? record.base;
 		if (!target) return undefined;
 		const fresh = await this.#viewPr(cwd, prUrl);
@@ -837,7 +838,7 @@ export class Integrator {
 	}
 
 	/** Teardown's clearance: a complete-subject `escalate`/`flagged` on this head plus an approved `kind: "diff"` checkpoint. */
-	#flaggedDiffAuthorized(jobId: string, head: string): boolean {
+	#flaggedDiffAuthorized(jobId: string, head: string, target?: string): boolean {
 		const checkpoint = new CheckpointStore(this.#options.home, { kind: "diff" }).get(jobId);
 		if (checkpoint?.decision !== "approved") return false;
 		for (let attempt = REVIEW_MAX_ATTEMPTS; attempt >= 1; attempt -= 1) {
@@ -846,7 +847,7 @@ export class Integrator {
 			try {
 				const parsed = validate<DiffVerdict>(DiffVerdictSchema, JSON.parse(readFileSync(file, "utf8")));
 				if (!parsed.ok || !shaMatches(parsed.value.head_sha, head)) continue;
-				return parsed.value.verdict === "escalate" && parsed.value.cause === "flagged" && !parsed.value.diff_stat.truncated;
+				return (!target || parsed.value.target_branch === target) && parsed.value.verdict === "escalate" && parsed.value.cause === "flagged" && !parsed.value.diff_stat.truncated;
 			} catch {
 				continue;
 			}
