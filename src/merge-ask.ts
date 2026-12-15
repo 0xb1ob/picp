@@ -312,7 +312,7 @@ export const GREEN_CONCLUSIONS: ReadonlySet<string> = new Set(["success", "neutr
 function skipKind(run: CiRun): "draft" | "mixed" | undefined {
 	const conclusion = (run.conclusion ?? "").toLowerCase(), skipped = run.jobs?.filter((job) => job.conclusion?.toLowerCase() === "skipped").length ?? 0;
 	if (run.status !== "completed") return undefined;
-	if (conclusion === "skipped" || (GREEN_CONCLUSIONS.has(conclusion) && run.jobs && skipped === run.jobs.length)) return "draft";
+	if (conclusion === "skipped" || (GREEN_CONCLUSIONS.has(conclusion) && run.jobs && skipped === run.jobs.length && (run.event === "pull_request" || run.jobs.length > 0))) return "draft";
 	return GREEN_CONCLUSIONS.has(conclusion) && skipped ? "mixed" : undefined;
 }
 
