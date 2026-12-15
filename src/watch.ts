@@ -206,6 +206,10 @@ function renderOne(event: RunEvent, mode: WatchMode, state: RenderState): string
 					"+",
 					`spawned ${payload.profile ?? "?"} pid=${payload.pid ?? "?"} model=${payload.model ?? "?"}`,
 				);
+			case "peer_message": {
+				const head = `${payload.type} ${payload.sender} → ${payload.to} · ${payload.state}${payload.unanswered ? " · unanswered" : ""}`;
+				return [...line("↔", `${head} · ${payload.message_id}`), ...detailLines(String(payload.message))];
+			}
 			case "worker_message": {
 				const mode = payload.mode ?? payload.intent;
 				return line("→", `${mode} ${payload.message_id} · ${payload.state}${payload.late ? " (late)" : ""}` +
@@ -456,6 +460,7 @@ export function renderHeader(
 		parts.push(`turns ${status.turns}`, `tools ${status.tool_calls}`);
 		parts.push(`${formatTokens(status.usage.total_tokens)} ${formatCost(status.usage.cost_usd)}`);
 		parts.push(`events ${status.event_count}`);
+		for (const q of status.peer_questions?.slice(-3) ?? []) parts.push(`unanswered ${q.sender} → ${q.to} ${q.id}`);
 		for (const pending of status.pending_messages?.slice(-3) ?? []) parts.push(`${pending.id} ${pending.state}`);
 		parts.push(`last activity ${formatAge(Math.max(0, Math.floor((Date.parse(now) - Date.parse(status.last_activity_at)) / 1000)))} ago`);
 		if (status.current_tool) {

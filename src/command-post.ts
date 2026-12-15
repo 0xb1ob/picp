@@ -147,6 +147,7 @@ import { StatusReporter, type StatusQuery } from "./status.ts";
 import { viewerAddress } from "./viewer/cli.ts";
 import { Teardown, type TeardownCallOptions, type TeardownResult } from "./teardown.ts";
 import { type RenderOptions, RunWatcher, type RunView } from "./watch.ts";
+import { FeaturePeers } from "./feature-peers.ts";
 import { type DrainProjection, WorkerManager } from "./worker-manager.ts";
 import { tryResolveWorkerPackages } from "./worker-packages.ts";
 
@@ -375,6 +376,7 @@ export class CommandPost {
 		});
 		// Getters, not snapshots: `this.budgets()` re-reads data/budgets.json per call, so a raise needs no restart (cp-sr5).
 		this.manager = new WorkerManager({
+			peers: new FeaturePeers(this, () => this.#ownsHome()),
 			home: options.home,
 			workerReporterPath: join(options.packageRoot, "extensions/worker-reporter/index.ts"),
 			budget: () => this.budgets(),

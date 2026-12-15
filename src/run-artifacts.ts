@@ -171,22 +171,11 @@ function hasExited(status: RunStatus): boolean {
 	return status.exited_at !== undefined;
 }
 
-/**
- * A `cp:wakeup_suppressed` marker is the one run event that is not about this
- * run doing anything: it records a message the PARENT declined to send. A
- * later session re-checks the same queued wake-ups and re-records the same
- * markers into a job that closed hours or days ago, so advancing
- * `last_activity_at` on one made a finished job read as freshly active
- * (pi-command-post-long-idle-sessions-8sz: cp-o77y exited 12:44:31Z and merged,
- * yet carried `last_activity_at: 15:31:54Z` from suppression markers alone,
- * which is what made two ordinary overnight jobs look like 14-17h sessions).
- * The marker is still logged and still advances `event_count` — the log is the
- * history — it just does not count as activity.
- */
 const isWorkerStart = (event: RunEvent): boolean => event.source === "cp" && (event.type === "spawned" || event.type === "worker_revived");
 
+/** Parent-side updates must not reset a worker’s idle clock. */
 function isParentBookkeeping(event: RunEvent): boolean {
-	return event.source === "cp" && (event.type === "wakeup_suppressed" || event.type === "worker_message");
+	return event.source === "cp" && (event.type === "wakeup_suppressed" || event.type === "worker_message" || event.type === "peer_message");
 }
 
 const TODO_STATUSES = new Set(["pending", "in_progress", "completed"]);
@@ -221,6 +210,15 @@ export function applyEvent(state: ProjectionState, event: RunEvent): ProjectionS
 
 	if (event.source === "cp") {
 		switch (event.type as CpEventKind) {
+			case "peer_message": {
+				const { message_id, sender, to, message, unanswered } = payload;
+				if ([message_id, sender, to, message].some(value => typeof value !== "string")) break;
+				const pending = (status.peer_questions ?? []).filter(q => q.id !== message_id);
+				if (unanswered) pending.push({ id: String(message_id), sender: String(sender), to: String(to), question: String(message) });
+				if (pending.length) status.peer_questions = pending.slice(-16);
+				else delete status.peer_questions;
+				break;
+			}
 			case "worker_message": {
 				const id = payload.message_id;
 				if (typeof id !== "string") break;
@@ -488,6 +486,7 @@ export class RunRecorder {
 	#detach: Array<() => void> = [];
 	/** Worker ordinal: `cp:spawned` / `cp:worker_revived` markers seen in this log. */
 	#generation = 0;
+	observePeer?: (event: RunEvent) => void;
 	readonly messages = new WorkerMessages((row) => this.cp("worker_message", row));
 
 	get generation(): number {
@@ -584,6 +583,7 @@ export class RunRecorder {
 		if (isWorkerStart(event)) this.#generation++;
 		this.#project(event);
 		this.messages.observe(event, this.#generation);
+		if (source === "cp" && type !== "peer_message") this.observePeer?.(event);
 		this.#writeStatus();
 		return event;
 	}

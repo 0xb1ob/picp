@@ -46,6 +46,7 @@ export const CP_EVENT_KINDS = [
 	 */
 	"outer_retry_exhausted",
 	"worker_message",
+	"peer_message",
 	"steer_sent",
 	"follow_up_sent",
 	"envelope_received",
@@ -340,6 +341,12 @@ export const RunStatusSchema = Type.Object(
 		schema_version: Type.Integer({ minimum: 1 }),
 		job_id: JobIdSchema,
 		phase: RunPhaseSchema,
+		peer_questions: Type.Optional(Type.Array(Type.Object({
+			id: Type.String({ minLength: 1, maxLength: 128 }),
+			sender: JobIdSchema,
+			to: Type.String({ minLength: 1, maxLength: 128 }),
+			question: Type.String({ minLength: 1, maxLength: 800 }),
+		}, { additionalProperties: false }), { maxItems: 16 })),
 		pending_messages: Type.Optional(Type.Array(Type.Object({
 			id: Type.String({ minLength: 1, maxLength: 128 }),
 			state: StringEnum(["submitted", "queued", "accepted", "unconfirmed"]),

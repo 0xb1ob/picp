@@ -1,0 +1,1 @@
+- Let feature implementers on Pi, Codex and Claude discover peers and exchange bounded advice during ongoing work. Track questions and answers in `/watch` and dashboard job details.

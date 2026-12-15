@@ -361,15 +361,12 @@ export interface SpawnRequest {
 }
 
 export interface WorkerManagerOptions {
+	peers?: import("./feature-peers.ts").FeaturePeers;
 	/** Command post home. */
 	home: string;
 	/** Path to the worker-reporter extension entry point. */
 	workerReporterPath: string;
-	/**
-	 * A live value or a getter (cp-sr5). Pass a getter that re-reads
-	 * `data/budgets.json` so a raise takes effect on the very next spawn or
-	 * send — not only after the parent process restarts.
-	 */
+	/** A getter lets a budget raise apply on the next spawn or send. */
 	budget?: BudgetSource;
 	piBin?: string;
 	parentEnv?: NodeJS.ProcessEnv;
@@ -455,12 +452,6 @@ export class WorkerManager {
 		await this.#packagesPending;
 	}
 
-	/**
-	 * Resolved fresh on every read (cp-sr5): when the caller handed a getter,
-	 * this calls it now rather than returning whatever was true when the
-	 * manager was constructed. That is what makes a mid-session raise to
-	 * `data/budgets.json` reach the very next spawn or send.
-	 */
 	get budgetConfig(): BudgetConfig {
 		return resolveBudgetSource(this.#options.budget);
 	}
@@ -527,7 +518,9 @@ export class WorkerManager {
 			frontmatter: { ...request.profile.frontmatter, tools: [...new Set([...request.profile.frontmatter.tools, ...(optional.tools ?? [])])] },
 		});
 		if (request.profile.frontmatter.role === "implementer" && sliceRole(this.#options.home, request.identity.jobId)) tools.push(FINISH_SLICE);
-		const unresolvedTools = tools.filter((tool) => ![...PARENT_BUILTIN_TOOLS, FINISH_SLICE, ...reporterTools(request.profile.frontmatter.role), ...(optional.tools ?? [])].includes(tool));
+		const peers = this.#options.peers?.tools(request) ?? [];
+		tools.push(...peers);
+		const unresolvedTools = tools.filter((tool) => ![...peers, ...PARENT_BUILTIN_TOOLS, FINISH_SLICE, ...reporterTools(request.profile.frontmatter.role), ...(optional.tools ?? [])].includes(tool));
 		const extraArgs = [...(request.extraArgs ?? []), ...(optional.flags ?? [])];
 		if (request.brief !== undefined) {
 			assertBriefIsSafe(request.brief, `brief for ${request.identity.jobId}`);
@@ -648,6 +641,7 @@ export class WorkerManager {
 			jobId,
 			model: request.model,
 			tools: plan.tools,
+			...(this.#options.peers?.tools(request).length ? { onPeer: this.#options.peers.bind(jobId) } : {}),
 			...(onDialog ? { onDialog } : {}),
 			extensions: [this.#options.workerReporterPath, ...(request.extensions ?? []), ...optional.extensions],
 			...(optional.skills.length + (request.skills?.length ?? 0) > 0 ? { skills: withJobSkills(optional.skills, request.skills) } : {}),
