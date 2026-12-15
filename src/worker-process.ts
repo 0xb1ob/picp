@@ -50,6 +50,7 @@ import { scopedCommand, WORKER_MEMORY_MAX_ENV } from "./worker-scope.ts";
  * live elsewhere and consume this.
  */
 
+import type { PeerReply, PeerRequest } from "./peer-tools.ts";
 import { type ChildProcess, spawn } from "node:child_process";
 import {
 	type SendReceipt,
@@ -78,6 +79,7 @@ export interface SessionEntry {
 export const TRANSCRIPT_MAX_ENTRIES = 400;
 
 export interface WorkerSpawnOptions {
+	onPeer?: (source: WorkerProcess, request: PeerRequest) => PeerReply;
 	/** Leased worktree. The worker never changes directory. */
 	cwd: string;
 	/** `provider/model-id` (already resolved by routing). */
@@ -290,6 +292,12 @@ export class WorkerProcess {
 	private constructor(child: ChildProcess, options: WorkerSpawnOptions) {
 		this.#child = child;
 		this.#options = options;
+		if (options.onPeer) child.on("message", packet => {
+			const request = packet as PeerRequest & { peer?: string };
+			if (typeof request?.peer !== "string" || request.peer.length > 64) return;
+			const reply = options.onPeer!(this, request);
+			this.#notifyPeer({ peer: request.peer, reply });
+		});
 		if (options.onEvent) this.#listeners.add(options.onEvent);
 
 		this.#closed = new Promise<WorkerExit>((resolve) => {
@@ -335,11 +343,19 @@ export class WorkerProcess {
 		const { [WORKER_MEMORY_MAX_ENV]: _limit, ...workerEnv } = env ?? process.env;
 		const child = spawn(command.binary, command.args, {
 			cwd: options.cwd,
-			env: bridge ? env : workerEnv,
-			stdio: ["pipe", "pipe", "pipe"],
+			env: bridge ? env : options.onPeer ? { ...workerEnv, CP_PEER_IPC: "1" } : workerEnv,
+			stdio: options.onPeer ? ["pipe", "pipe", "pipe", "ipc"] : ["pipe", "pipe", "pipe"],
 		});
 		return new WorkerProcess(child, options);
 	}
+
+	#notifyPeer(packet: { peer: string; reply?: PeerReply }): void {
+		if (this.#child.connected) this.#child.send(packet, (err) => {
+			if (err) console.warn("[cp] peer notification failed:", err.message);
+		});
+	}
+
+	peerAvailable(): void { this.#notifyPeer({ peer: "available" }); }
 
 	get pid(): number | undefined {
 		return this.#child.pid;
@@ -443,10 +459,12 @@ export class WorkerProcess {
 		message: string,
 		mode: "prompt" | "steer" | "follow_up" = "prompt",
 		streamingBehavior?: "steer" | "followUp",
+		messageId?: string,
 	): Promise<{ receipt: SendReceipt; disposition?: string; error?: string }> {
 		try {
-			const response =
-				mode === "steer"
+			const response = messageId
+				? await this.#expectOk(mode, { message, message_id: messageId, ...(streamingBehavior ? { streamingBehavior } : {}) })
+				: mode === "steer"
 					? await this.steer(message)
 					: mode === "follow_up"
 						? await this.followUp(message)

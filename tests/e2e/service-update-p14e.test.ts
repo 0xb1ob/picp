@@ -13,6 +13,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { DEFAULT_ORIGIN, EMPTY_USAGE, type FleetRecord, isoTimestamp, layoutForHome, paths } from "../../src/contracts.ts";
+import { LEGACY_EXCLUDE_PATHS, SCAFFOLD_MANDATE_DEFAULTS } from "../../src/mandate-defaults.ts";
 import { FleetStore } from "../../src/fleet.ts";
 import { PARENT_CONTROL_BUSY, PARENT_UNSETTLED } from "../../src/parent-diagnostics.ts";
 import { parentHostPaths } from "../../src/parent-host.ts";
@@ -21,7 +22,7 @@ import { daemonPaths } from "../../src/service/daemon-files.ts";
 import { whichAll } from "../../src/doctor.ts";
 import { FORWARD_TIMEOUT_MS } from "../../src/service/daemon-outer.ts";
 import { HEALTH_WAIT_MS, HOST_CONNECT_MS, PROBE_CONNECT_MS, STATUS_PROBE_MS, type UpdateState } from "../../src/service/update.ts";
-import { createScratchHome, REPO_ROOT } from "../harness/index.ts";
+import { COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, REPO_ROOT, startRpc } from "../harness/index.ts";
 import { until } from "../harness/dashboard.ts";
 import { advanceBase, createScratchRepo } from "../harness/scratch-repo.ts";
 
@@ -591,4 +592,79 @@ test("P14e-update-converge: a newer tip or a drain timeout never restarts the bu
 	assert.deepEqual([timeout?.last_result, timeout?.busy_since, b.hostCalls()], ["drain_timeout", busy?.busy_since, ["host drain [600]", "host drainCancel"]], last(b));
 	const updated = await b.run(61);
 	assert.deepEqual([updated?.last_result, updated?.busy_since, b.repo.head()], ["updated", undefined, to], "the next run drains at once and clears the clock");
+});
+
+test("collaboration runtime refuses a legacy update with unfinished jobs before stopping services", async t => {
+	const b = await bench(t);
+	const root = join(b.stateDir, "..");
+	const from = b.repo.head();
+	advanceBase(b.repo, "README.md", "legacy runner\n");
+	const backup = join(root, "before-collaboration-v1");
+	const marker = join(root, "collaboration-version.json");
+	const launch = async () => {
+		const agent = createAgentDir();
+		const rpc = startRpc({ cwd: b.home, env: { ...agent.env, CP_HOME: b.home }, args: ["--no-extensions", "-e", COMMAND_POST_EXTENSION, "--no-session"] });
+		try {
+			rpc.send({ type: "get_state", id: "started" });
+			await rpc.waitFor(r => r.type === "response" && r.id === "started", 30_000);
+		} finally {
+			rpc.endInput();
+			await rpc.close();
+			agent.cleanup();
+		}
+	};
+	const defaults = join(b.dataDir, "mandate-defaults.json");
+	const legacy = JSON.stringify({ ...SCAFFOLD_MANDATE_DEFAULTS, exclude_paths: LEGACY_EXCLUDE_PATHS });
+	writeFileSync(defaults, legacy);
+	await launch();
+	assert.ok(existsSync(marker));
+	assert.equal(readFileSync(join(backup, "runtime", "data", "mandate-defaults.json"), "utf8"), legacy);
+	assert.notEqual(readFileSync(defaults, "utf8"), legacy, "scaffold migrated the live copy only");
+	assert.ok(existsSync(join(b.dataDir, "routing.json")));
+	assert.equal(existsSync(join(backup, "runtime", "data", "routing.json")), false, "snapshot precedes migration");
+	assert.equal(existsSync(join(backup, "runtime", "state", "parent.lock")), false);
+	const original = readFileSync(join(backup, "snapshot.json"), "utf8");
+	rmSync(marker);
+	const partial = await b.run();
+	assert.match(partial?.detail ?? "", /missing collaboration runtime marker/);
+	assert.deepEqual(b.hostCalls(), []);
+	await launch();
+	assert.equal(readFileSync(join(backup, "snapshot.json"), "utf8"), original, "reuse complete snapshot after interruption");
+	assert.ok(existsSync(marker));
+	b.reset();
+	writeFileSync(join(root, "jobs.json"), JSON.stringify({ jobs: [{ id: "cp-a123", status: "open" }],
+		features: [{ members: [{ job_id: "cp-a123" }] }] }));
+	const result = await b.run();
+	assert.equal(result?.last_result, "failed", last(b));
+	assert.match(result?.detail ?? "", /drain 1 active feature/);
+	assert.equal(b.repo.head(), from);
+	assert.deepEqual(b.calls(), ["daemon health"]);
+
+	writeFileSync(join(backup, "snapshot.json"), '{"format":1}');
+	assert.match((await b.run())?.detail ?? "", /invalid pre-upgrade runtime snapshot/);
+	writeFileSync(join(backup, "snapshot.json"), original);
+	rmSync(join(backup, "runtime", "data", "update.json"));
+	assert.match((await b.run())?.detail ?? "", /incomplete pre-upgrade runtime snapshot/);
+	rmSync(join(backup, "runtime"), { recursive: true });
+	assert.match((await b.run())?.detail ?? "", /missing or unsafe pre-upgrade runtime snapshot/);
+	assert.deepEqual(b.hostCalls(), []);
+});
+
+test("an unmarked feature ledger appearing during drain prevents both a legacy install and rollback", async t => {
+	const b = await bench(t);
+	const from = b.repo.head();
+	const to = advanceBase(b.repo, "README.md", "legacy change\n");
+	const path = join(b.stateDir, "..", "jobs.json");
+	const text = JSON.stringify({ jobs: [{ id: "cp-a123", status: "closed" }], features: [{ members: [{ job_id: "cp-a123" }] }] });
+	b.plan({ onStop: [{ path, text }] });
+	const refused = await b.run();
+	assert.match(refused?.detail ?? "", /Incompatible collaboration runtime/);
+	assert.equal(b.repo.head(), from);
+	assert.equal(readFileSync(path, "utf8"), text);
+	b.reset();
+	b.state({ phase: "verifying", from, to });
+	const rollback = await b.run();
+	assert.equal(rollback?.last_result, "rollback_failed");
+	assert.match(rollback?.detail ?? "", /Incompatible collaboration runtime/);
+	assert.deepEqual(b.hostCalls(), []);
 });

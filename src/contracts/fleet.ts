@@ -24,7 +24,7 @@ import type { Narrow, Replace } from "./internal.ts";
  * `stalled` from command-post is retired: with RPC facts a worker is either
  * running, settled, or observed-dead. There is nothing left to guess.
  */
-export const JOB_PHASES = ["launching", "waiting", "held", "awaiting_merge", "done", "failed"] as const;
+export const JOB_PHASES = ["launching", "waiting", "held", "awaiting_contributions", "awaiting_merge", "done", "failed"] as const;
 export type JobPhase = (typeof JOB_PHASES)[number];
 export const JobPhaseSchema = StringEnum([...JOB_PHASES]);
 
@@ -378,6 +378,9 @@ export function validateFleetFile(value: unknown): ValidationResult<FleetFile> {
 			errors.push(`/jobs: duplicate job_id "${job.job_id}" — fleet.json is keyed by job id`);
 		}
 		seen.add(job.job_id);
+		if (job.phase === "awaiting_contributions" && (job.kind !== "ship" || job.delivery !== "pr" || job.reported_at)) {
+			errors.push(`${job.job_id}: only a nonterminal ship/pr owner can wait for contributions`);
+		}
 		if (job.phase === "held" && !job.reported_at) {
 			errors.push(`/jobs/${job.job_id}: phase "held" requires reported_at (a hold follows an envelope)`);
 		}

@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { configureLayout, type Delivery, paths, SIBLINGS_DIR, SIBLINGS_DIR_ENV, type Usage } from "../contracts.ts";
 import { agentDirOf, claudeMcpSection, type CodexMcpServers, codexMcpConfig, readUserMcpServers } from "../worker-mcp.ts";
 import {
-	assertNativeResume, claimFollowUps, enqueueFollowUp, NATIVE_CODEX_SCRATCH_PREFIX, NATIVE_CODEX_SESSION_FILE, NATIVE_UNREVIEWED_FILE_ENV, type NativeSession,
+	assertNativeResume, claimFollowUps, nativeInput, enqueueFollowUp, NATIVE_CODEX_SCRATCH_PREFIX, NATIVE_CODEX_SESSION_FILE, NATIVE_UNREVIEWED_FILE_ENV, type NativeSession,
 	nativeSessionMoved, queuedFollowUps,
 	readNativeSession, readNativeUnreviewed, removeNativeScratch, REPORT_SLOT_WAIT_MS, reportSlotHandshake, returnClaim, settleClaim, slotForQueuedTurn,
 	STEER_AFTER_REPORT, writeNativeSession,
@@ -207,7 +207,7 @@ function stopOf(result: CodexSpikeResult | undefined, cli: string | undefined): 
 interface Turn { reported: boolean; settles: boolean; stopped: boolean; stop?: string; code: number; runId: string; pending?: Usage }
 
 /** One app-server run: fresh on a dispatch, else a resume of the recorded thread over its recorded totals. */
-async function turn(prompt: string): Promise<Turn> {
+async function turn(prompt: string, firstId?: string): Promise<Turn> {
 	const worktree = env.CP_WORKTREE;
 	if (!ship && (env.CP_KIND !== "research" || (env.CP_ROLE !== "planner" && !reviewer))) {
 		throw new Error(`the Codex CLI runs research/planner, research/gate-reviewer and ship/implementer jobs only, not ${env.CP_KIND}/${env.CP_ROLE}`);
@@ -248,6 +248,7 @@ async function turn(prompt: string): Promise<Turn> {
 	let error: string | undefined;
 	try {
 		result = await runCodexSpike({
+			...nativeInput(runDir, firstId, write),
 			job: {
 				job_id: jobId, kind: ship ? "ship" : "research", role: ship ? "implementer" : reviewer ? "gate-reviewer" : "planner", delivery: env.CP_DELIVERY as Delivery, runDir, worktree,
 				...(artifactPath ? { artifactPath } : {}), ...(excludePaths ? { excludePaths } : {}),
@@ -357,7 +358,7 @@ async function checkpointed(last: Turn | undefined): Promise<number> {
 }
 
 /** Turns until no admitted follow-up is queued; settles when the open slot's turn reported or the last ended clean. */
-async function serve(first: string | undefined): Promise<number> {
+async function serve(first: string | undefined, firstId?: string): Promise<number> {
 	busy = true;
 	let reported = false;
 	let last: Turn | undefined;
@@ -369,11 +370,12 @@ async function serve(first: string | undefined): Promise<number> {
 		let prompt: string | undefined = [...(first === undefined ? [] : [first]), ...claimed].join("\n\n");
 		const envelopeFile = join(runDir, ENVELOPE_FILE);
 		while (prompt !== undefined) {
-			// A claim settles only once its turn ran: a throw puts the sends back ahead of newer ones, never delivered.
-			const ran = await turn(prompt).catch((error: unknown) => {
+			// A refusal before submission returns the claim. An uncertain provider write must not be replayed.
+			const ran = await turn(prompt, firstId).catch((error: unknown) => {
 				returnClaim(runDir);
 				throw error;
 			});
+			firstId = undefined;
 			settleClaim(runDir);
 			if (claimed.length > 0) write({ type: "native_followup_delivered", count: claimed.length });
 			reported ||= ran.reported;
@@ -399,8 +401,8 @@ async function serve(first: string | undefined): Promise<number> {
 }
 
 /** Starts `serve`; a run that fails or ends non-zero exits the worker. `first` undefined runs the queue alone. */
-function begin(first: string | undefined): void {
-	run = serve(first).catch((error: unknown) => {
+function begin(first: string | undefined, firstId?: string): void {
+	run = serve(first, firstId).catch((error: unknown) => {
 		if (resuming) write({ type: "native_resume_failed", reason: (error as Error).message });
 		freezing = false;
 		for (const answer of checkpointReplies.splice(0)) answer({ success: false, error: `the turn failed before a checkpoint: ${(error as Error).message}` });
@@ -453,12 +455,12 @@ function lateQueuedTurn(): void {
 }
 
 /** Queues a steer the CLI refused, unless this busy period already reported: then it fails with nothing queued. */
-function queueSteer(message: string, reply: (body: Record<string, unknown>) => void): void {
+function queueSteer(message: string, reply: (body: Record<string, unknown>) => void, messageId?: string): void {
 	if (reportedNow) {
 		return reply({ success: false, error: `${jobId}: ${STEER_AFTER_REPORT}. Send it again to start a new turn.` });
 	}
 	try {
-		enqueueFollowUp(runDir, message);
+		enqueueFollowUp(runDir, message, messageId);
 	} catch (error) {
 		return reply({ success: false, error: `${jobId}: the steer was not queued (${(error as Error).message})` });
 	}
@@ -466,19 +468,19 @@ function queueSteer(message: string, reply: (body: Record<string, unknown>) => v
 }
 
 /** C2b: `steered` only on the CLI's ack; `-32600` or no live turn queues; any other error fails, nothing queued. */
-function steer(message: string, reply: (body: Record<string, unknown>) => void): void {
+function steer(message: string, reply: (body: Record<string, unknown>) => void, messageId?: string): void {
 	const live = control.steer;
-	if (live === undefined) return queueSteer(message, reply);
+	if (live === undefined) return queueSteer(message, reply, messageId);
 	live(message).then((answer) => {
-		if (!answer.steered) return queueSteer(message, reply);
+		if (!answer.steered) return queueSteer(message, reply, messageId);
 		transcript?.steer(message);
-		write({ type: "native_steered", turn_id: answer.turnId });
+		write({ type: "native_steered", message_id: messageId, turn_id: answer.turnId });
 		reply({ success: true, data: { disposition: "steered" } });
 	}, (error: unknown) => reply({ success: false, error: `${jobId}: the steer was not delivered (${(error as Error).message}); nothing was queued` }));
 }
 
 function command(line: string): void {
-	let request: { id?: unknown; type?: unknown; message?: unknown; for?: unknown; ok?: unknown; error?: unknown };
+	let request: { id?: unknown; type?: unknown; message?: unknown; message_id?: unknown; for?: unknown; ok?: unknown; error?: unknown };
 	try {
 		request = JSON.parse(line) as typeof request;
 	} catch {
@@ -502,10 +504,11 @@ function command(line: string): void {
 		return;
 	}
 	const message = typeof request.message === "string" ? request.message : undefined;
-	if (message !== undefined && busy && request.type === "steer") return steer(message, reply);
+	const messageId = typeof request.message_id === "string" ? request.message_id : undefined;
+	if (message !== undefined && busy && request.type === "steer") return steer(message, reply, messageId);
 	if (message !== undefined && busy && (request.type === "prompt" || request.type === "follow_up")) {
 		try {
-			enqueueFollowUp(runDir, message);
+			enqueueFollowUp(runDir, message, messageId);
 		} catch (error) {
 			return reply({ success: false, error: `${jobId}: the follow-up was not queued (${(error as Error).message})` });
 		}
@@ -519,7 +522,7 @@ function command(line: string): void {
 		const start = () => {
 			admitting = false;
 			reply({ success: true, data: { disposition: resuming ? "resuming" : "started" } });
-			begin(message);
+			begin(message, messageId);
 		};
 		void startIdlePrompt({ home: env.CP_HOME ?? "", jobId, resumed: resuming }, start).then((refused) => {
 			if (refused === undefined) return;

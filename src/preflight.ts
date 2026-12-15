@@ -119,7 +119,7 @@ export interface OccupancyInput {
 }
 
 function isLive(job: FleetRecord): boolean {
-	return LIVE_PHASES.includes(job.phase);
+	return LIVE_PHASES.includes(job.phase) || job.phase === "awaiting_contributions";
 }
 
 /**
@@ -134,6 +134,9 @@ function isLive(job: FleetRecord): boolean {
  * already has a live worker is promoted, never given a second one.
  */
 export function decideOccupancy(jobs: readonly FleetRecord[], input: OccupancyInput): OccupancyDecision {
+	const lead = jobs.find(job => job.job_id === input.jobId && job.phase === "awaiting_contributions");
+	if (lead) return { kind: "refuse", job: lead, message: `${input.jobId} is waiting on its own lease`,
+		fix: "finish the outstanding contributions, never dispatch a second owner" };
 	const parked = jobs.find((job) => job.job_id === input.jobId && job.phase === "awaiting_merge");
 	if (parked) {
 		return { kind: "refuse", job: parked, message: `${input.jobId} is parked awaiting a team merge (no worker or lease)`,

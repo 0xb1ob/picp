@@ -91,7 +91,7 @@ CI_WATCH_IDLE_MULTIPLIER	value	cbe2649ca1afe1cc	ef2d127de37b942b
 CI_WATCH_INTERVAL_MS	value	7167448c735abb91	d55d01d0341ed0ba
 CI_WATCH_KEEP_ANNOUNCED	value	565599989d7b8406	1a6562590ef19d10
 CI_WATCH_MAX_BACKOFF_MS	value	6ecd5f312ec3ee6a	d1d282f04815e254
-CP_EVENT_KINDS	value	d804783de7f12887	4e76f4a2a9984f67
+CP_EVENT_KINDS	value	94a54c62a1a7509f	6ecbcd3ab17c5a90
 Checkpoint	type	d1c462e0c6aa9937	-
 CheckpointDecision	type	1a7bb07fade60614	-
 CheckpointDecisionSchema	value	e4ce39719c2509de	fc45a9911b41c900
@@ -125,7 +125,7 @@ CiWatchJobSchema	value	bdb72f0e135d76ef	898debb712735da7
 Confidence	type	b626807470740910	-
 ContractError	class	e6cbe92ed1ab171c	e200d9d8db2fc02b
 CpEventKind	type	d73f96cfd2161fd9	-
-CpEventKindSchema	value	28b4ba70f9a2809b	88370b87937fd808
+CpEventKindSchema	value	28b4ba70f9a2809b	b021592a84f99cd0
 CurrentToolSchema	value	8ac5ec202fe7c032	cbcc4590e0baed94
 DEATH_MESSAGE_TYPE	value	0bd493782cc0def1	210bdf086fd1826b
 DECISION_CONTEXT_LINE_MAX_CHARS	value	5a616797cd2968ab	a512db2741cd2069
@@ -168,7 +168,7 @@ DeliverySchema	value	e155dd77f2685f82	c00c6339b8bc41e5
 DiffReviewConfig	type	b288bf8a3bd544c0	-
 DiffReviewConfigSchema	value	653bd2f8a3e802a6	45f7df13f61b505a
 DiffVerdict	type	3d9db624a1d998e8	-
-DiffVerdictSchema	value	6a3f1fe754dba070	6ddeb0af39bd4960
+DiffVerdictSchema	value	0c007d4903a122c2	a47683aca7625062
 DispatchQueueEntry	type	dad77fe22fd82e46	-
 DispatchQueueEntrySchema	value	e28f7638cb208558	ef526fdbb4c47f67
 DispatchQueueFile	type	0c6a3a55f0e3d4f5	-
@@ -219,8 +219,8 @@ EnvelopeContext	type	f98158acec92deb0	-
 EnvelopeCorrection	type	90c49d1b31230a6e	-
 EnvelopeCorrectionSchema	value	9bd5e8a8549a2fdb	cd1e70a432567334
 EnvelopeRecord	type	8a929ca45468f75d	-
-EnvelopeRecordSchema	value	3b433acd76f25d80	cef221a4fed99aca
-EnvelopeSchema	value	fc4dae5f6e493adc	9a41e1571c3e1fc1
+EnvelopeRecordSchema	value	3b433acd76f25d80	8b148093c31c6cda
+EnvelopeSchema	value	4b1ad055b0acb2b9	c23c739af63667da
 EnvelopeStatus	type	f6c907afd7458777	-
 Escalation	type	5dd49c0b7a062912	-
 EscalationAuthorityHold	type	9c605dd6ec777478	-
@@ -253,9 +253,9 @@ FeatureMember	type	6194e9a443ed7278	-
 FeatureRequest	type	44b03923c82a1d72	-
 FeatureRequestSchema	value	dc3c95a6a551257c	6f14f6a9ae807182
 FleetFile	type	296e2f8058552d67	-
-FleetFileSchema	value	392f27c9bf875f52	43c0972fe3c5b5fd
+FleetFileSchema	value	392f27c9bf875f52	2ba29ebb21104cfd
 FleetRecord	type	9a5f1e5080407648	-
-FleetRecordSchema	value	a92ea94785f2e402	c04c49d3510b894e
+FleetRecordSchema	value	a92ea94785f2e402	e847ccc83f8b2c10
 ForeignCiEvent	type	8d1b00c8be47fc57	-
 ForeignCiWatchFile	type	565f7401ba125830	-
 ForeignCiWatchFileSchema	value	826ca6f687cfcec6	618ebc9ab0a49b46
@@ -312,7 +312,7 @@ JOB_ID_MINT_RETRIES	value	d31ffa5162056aa6	2c624232cdd22177
 JOB_ID_PATTERN	value	ea7540aa3bfbdab6	2d66a5d8e84e3228
 JOB_ID_SUFFIX_LENGTH	value	106c055bb72bace3	4b227777d4dd1fc6
 JOB_KINDS	value	afa6856632a1c305	c566a8e69484c793
-JOB_PHASES	value	7d0f271f5fb95dae	03d101a490804820
+JOB_PHASES	value	c7d6bd82865961db	3a8a6437b58e6d4d
 JOB_SLUG_PATTERN	value	97d0bdc7095759dd	0835070d35637226
 JOB_STATUSES	value	c5fb3c85232e7abd	1b2777afef383d71
 Job	type	9c008332e3194797	-
@@ -324,7 +324,7 @@ JobIdSchema	value	f3fd7e3cc5d62c59	9d7be160af503d44
 JobKind	type	8a20d91d4173052d	-
 JobKindSchema	value	7c644814442da9bd	382db18b95d5734b
 JobPhase	type	0bfc483d0a31464d	-
-JobPhaseSchema	value	10d061443c7b7892	d26ddca298833fff
+JobPhaseSchema	value	10d061443c7b7892	cbbace9803945054
 JobRouting	type	1277de9550d2b2a2	-
 JobRoutingSchema	value	5fd6976b4a957cc6	77b3d3234a6d026c
 JobSchema	value	5d1fe3aa286f98cf	c0dcc3b8d9166d91
@@ -398,12 +398,12 @@ NATIVE_WAIT_KINDS	value	3bc3a2783ad86230	7e6abb6d5c5831d0
 NATIVE_WAIT_MAX	value	c02e28643922f1c5	e29c9c180c6279b0
 NEVER_COMMIT_PATHS	value	f943508c3d8c3401	a9d4fe1ead24a645
 NativeWaitEntry	type	df5228537d56dd1f	-
-NativeWaitEntrySchema	value	f56b3470f02e6dff	c16e4089078e32f2
+NativeWaitEntrySchema	value	f56b3470f02e6dff	ec54df9f8d3b9cb2
 NativeWaitFile	type	f7bff6b49fc2bc34	-
-NativeWaitFileSchema	value	885617c9c2c49568	03ea0d918f6e18ba
+NativeWaitFileSchema	value	885617c9c2c49568	5b1de82cb90e9b07
 NativeWaitKind	type	795b7ef7b1859871	-
 NativeWaitRequest	type	4205135c2389ef63	-
-NativeWaitRequestSchema	value	613f4bf1356ee4d1	acc8644ba329ddcc
+NativeWaitRequestSchema	value	09bf3233b7d2ce2b	aade923ecaaf091e
 OPEN_JOB_STATUSES	value	8ae535ae0130c823	1fccd4d12c43ae6a
 OPERATOR_DRIVER_PICK_VERSION	value	f7b85561bdd2da48	d4735e3a265e16ee
 OPERATOR_PICK_ERRORS	value	3a1292010ddcef55	7bd3ee8b670ed766
@@ -562,7 +562,7 @@ RunEventSource	type	83802223656de58f	-
 RunPhase	type	7ba2c7024c48a4b8	-
 RunPhaseSchema	value	99108e04884437cc	dd9d7122f8400701
 RunStatus	type	4b6629f299cdc87f	-
-RunStatusSchema	value	505b8418488b3dd0	2e66a6ae56abcf69
+RunStatusSchema	value	7361b2a78e8f68ac	3f859a39b3239672
 Runtime	type	feb4fc1ac8fb4197	-
 RuntimeSchema	value	6528bdc65b8c3c94	8180e7e02a025354
 RuntimeSource	type	f21a1cdecafd69e0	-
@@ -591,7 +591,7 @@ SIBLINGS_DIR_ENV	value	09a16cc136d829f1	8241030ac038f0a6
 SKILL_NAME_PATTERN	value	4c493b4cc694f9b6	487d40de31a98d69
 STACK_ACTION_STATUSES	value	8609c07193a55628	5cc5a35a0f10a470
 STATE_WAKEUP_ANNOUNCEMENTS	value	9ece273ff642df31	3f8062a21da69e20
-STATUS_ACTIVE_PHASES	value	926b793f765e79b5	1fbe2abb868d5d85
+STATUS_ACTIVE_PHASES	value	6cc5f814122fbaba	104a51e6ff815748
 STATUS_INCLUDES	value	cf9b361a200a1abe	5282fecaefb2bcad
 STATUS_TIME_SOURCES	value	efa780b70c3f6030	e3936a1dc000ffe1
 SUGGESTED_MODEL_MAX_CHARS	value	025f4c64187c5de1	48449a14a4ff7d79
@@ -662,11 +662,11 @@ StateWakeupAnnouncement	type	c704adb295124277	-
 StatusInclude	type	89e7e1814053bada	-
 StatusIncludeSchema	value	c0a096e462b8f96f	8bcedc5af99c0f3e
 StatusJob	type	27dc5fafe2a575a5	-
-StatusJobSchema	value	6a35b8d777de08ba	a13a16b27bf04a85
+StatusJobSchema	value	6a35b8d777de08ba	56ec3cf61008e4fa
 StatusLedger	type	8178eaece4cd2f0f	-
 StatusLedgerSchema	value	faacec4c6359ddee	34826a0f3ad2cbc3
 StatusSnapshot	type	5be3a3ca721911b9	-
-StatusSnapshotSchema	value	a51d6889ee656ccb	6d21b2db31dee853
+StatusSnapshotSchema	value	775f777448d2309a	897a1d30e501340d
 StatusTimeSource	type	b55fadace30c371c	-
 StatusTimeSourceSchema	value	30a71518df7ca5fe	5eb4636820771d9d
 StatusUnclaimed	type	521ceb0baaa24de9	-
@@ -772,7 +772,7 @@ validateDurableWakeupOutboxFile	value	6f8df83942a7eec1	6b8dc6f2e78b9dd3
 validateEnvelope	value	349db48e29e78780	fe3d1a5b11addfe1
 validateEscalation	value	65cbd3b07dabf2a5	4f4e6b23fb2be5a2
 validateEscalationFile	value	48e885737e1ec9ed	5be73cb12d5fd7d3
-validateFleetFile	value	b752a1d9ffe2bea3	4e53812f66038254
+validateFleetFile	value	af26372636225380	4e53812f66038254
 validateForeignCiWatchFile	value	e801715c2abe090c	9bbe9a2472aa57cd
 validateJobsDocument	value	036ead313eaf0730	c93595774409dc08
 validateModeSettings	value	5b546bd44c3d30ab	54bc82f8f0ea6131

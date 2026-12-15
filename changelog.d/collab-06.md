@@ -1,0 +1,1 @@
+- Added shared PR delivery for feature rosters. Contributors publish verified commits on their own branches. The owner keeps its lease while waiting and resumes to resolve conflicts, check the combined changes and deliver one draft PR.

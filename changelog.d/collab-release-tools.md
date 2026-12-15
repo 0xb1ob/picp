@@ -1,0 +1,1 @@
+- Save the runtime before startup migrations and stop incompatible updates or rollbacks when collaboration data or an incomplete snapshot is present.

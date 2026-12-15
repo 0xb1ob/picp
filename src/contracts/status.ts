@@ -107,7 +107,7 @@ export type StatusInclude = (typeof STATUS_INCLUDES)[number];
 export const StatusIncludeSchema = StringEnum([...STATUS_INCLUDES]);
 
 /** Job phases a default (`active`) snapshot shows: everything not torn down. */
-export const STATUS_ACTIVE_PHASES: readonly JobPhase[] = Object.freeze(["launching", "waiting", "held", "awaiting_merge", "failed"]);
+export const STATUS_ACTIVE_PHASES: readonly JobPhase[] = Object.freeze(["launching", "waiting", "held", "awaiting_contributions", "awaiting_merge", "failed"]);
 
 /**
  * One row of the fleet view. Two liveness facts are kept apart on purpose:
@@ -336,6 +336,7 @@ export const StatusSnapshotSchema = Type.Object(
 				waiting: Type.Integer({ minimum: 0 }),
 				held: Type.Integer({ minimum: 0 }),
 				/** Parked with the team: no worker, no lease, so never part of `live` or `working`. */
+				awaiting_contributions: Type.Integer({ minimum: 0 }),
 				awaiting_merge: Type.Integer({ minimum: 0 }),
 				done: Type.Integer({ minimum: 0 }),
 				failed: Type.Integer({ minimum: 0 }),

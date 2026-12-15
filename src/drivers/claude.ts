@@ -2,6 +2,7 @@
  * The Claude CLI research driver's dispatch side (N3b): which job may run on it, and the spawn that starts
  * src/drivers/claude-worker.ts in place of pi. Every refusal names its reason and happens before any process starts.
  */
+import { sliceInstruction } from "../feature-slice.ts";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -216,7 +217,13 @@ export function nativeSpawnOptions(model: string, env: NodeJS.ProcessEnv, system
 	const web = options.web === true && env.CP_ROLE === "planner";
 	const file = join(runDir, NATIVE_SYSTEM_PROMPT_FILE);
 	mkdirSync(runDir, { recursive: true });
-	writeFileSync(file, `${systemPrompt.trimEnd()}\n\n${nativeAddendum(env.CP_KIND, env.CP_DELIVERY, env.CP_ROLE, web)}\n`, { mode: 0o600 });
+	const feature = env.CP_ROLE === "implementer" ? sliceInstruction(env.CP_HOME, env.CP_JOB_ID ?? "") : "";
+	const addendum = feature ? [
+		"Commit with git in Bash only in your own worktree. Respect write and excluded path restrictions.",
+		"Use cp_finish_slice for feature work. Only the owner can use git_push and pr_create after integration.",
+		feature, NATIVE_TODO_LINES,
+	].join("\n") : nativeAddendum(env.CP_KIND, env.CP_DELIVERY, env.CP_ROLE, web);
+	writeFileSync(file, `${systemPrompt.trimEnd()}\n\n${addendum}\n`, { mode: 0o600 });
 	chmodSync(file, 0o600);
 	const { CP_NATIVE_WEB: _inherited, CP_NATIVE_PROFILE: _profile, ...rest } = env;
 	// A reported run waits up to NATIVE_REPORTED_GRACE_MS for its result after stdin ends; a SIGTERM would cut it.

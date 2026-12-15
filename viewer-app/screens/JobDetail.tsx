@@ -203,7 +203,17 @@ export function JobDetail({data, wide, initial, embedded = false}: {data: JobRes
    <div class="job-badges"><span class={`job-badge job-badge-${job.phase}`}><PhaseDot phase={job.phase}/>{job.phase}</span>
     <RoleBadge role={job.worker_role}/>{job.pr_url && <a class="job-badge job-badge-pr" href={job.pr_url}>{prNumber(job.pr_url)}{job.pr_status && ` ${job.pr_status}`} ↗</a>}<CiSignal job={job} badge/><span class="job-badge job-badge-review">review {reviewFact(job)}</span></div>
    {job.phase === "held" && <p>{parkedPendingText(job.parked_pending) ?? "held = waiting on CI or review, normal for hours"}</p>}
+   {job.collaboration?.length ? <details open class="job-meta">
+    <summary>Delivery and validation</summary>
+    {job.collaboration.map((line,index)=><p key={index}>{line}</p>)}
+   </details> : null}
    <WaitDetail wait={job.queue_wait} waited={job.waited}/>
+   {job.peer_questions?.length ? <div role="status" class="job-meta">Unanswered peer questions
+    {job.peer_questions.slice(-3).map(q=><p key={q.id}>{q.sender} → {q.to} · {q.question} · <code>{q.id}</code></p>)}
+   </div> : null}
+   {job.pending_messages?.length ? <div role="status" class="job-meta">Worker input awaiting confirmation
+    {job.pending_messages.slice(-3).map(message=><p key={message.id}><code>{message.id}</code> · {message.state}</p>)}
+   </div> : null}
    {job.phase === "awaiting_merge" && <p>with the team{job.handed_at ? ` since ${observedTime(job.handed_at)}` : ""}: waiting on a human merge, no worker or slot; execution clock stopped</p>}
   </header>
   <div class="job-detail-top">

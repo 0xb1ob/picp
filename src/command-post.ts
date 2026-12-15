@@ -141,11 +141,13 @@ import { QuotaContinuation, type QuotaContinuationOptions } from "./quota-contin
 import { BoundedRecovery } from "./recovery.ts";
 import { RunRegistry } from "./runs.ts";
 import { Sender, type SendRequest, type SendResult } from "./send.ts";
+import { FeatureCoordinator } from "./feature-coordinator.ts";
 import { SettleWatcher, type SettleOutcome } from "./settle.ts";
 import { StatusReporter, type StatusQuery } from "./status.ts";
 import { viewerAddress } from "./viewer/cli.ts";
 import { Teardown, type TeardownCallOptions, type TeardownResult } from "./teardown.ts";
 import { type RenderOptions, RunWatcher, type RunView } from "./watch.ts";
+import { FeaturePeers } from "./feature-peers.ts";
 import { type DrainProjection, WorkerManager } from "./worker-manager.ts";
 import { tryResolveWorkerPackages } from "./worker-packages.ts";
 
@@ -269,6 +271,7 @@ export class CommandPost {
 	readonly finalFixCheckpoints: CheckpointStore; // jje.3: one operator-approved fix at the review cap (src/final-fix.ts)
 	readonly failures: FailureMonitor;
 	readonly settle: SettleWatcher;
+	readonly features: FeatureCoordinator;
 	readonly bounds: HardBoundsWatch;
 	readonly quota: QuotaContinuation; // P3: usage-limit continuation intents (src/quota-continuation.ts)
 	/** Bounded recovery without the operator (cur.4.2): one revive/redispatch per class per job, then escalation. */
@@ -373,6 +376,7 @@ export class CommandPost {
 		});
 		// Getters, not snapshots: `this.budgets()` re-reads data/budgets.json per call, so a raise needs no restart (cp-sr5).
 		this.manager = new WorkerManager({
+			peers: new FeaturePeers(this, () => this.#ownsHome()),
 			home: options.home,
 			workerReporterPath: join(options.packageRoot, "extensions/worker-reporter/index.ts"),
 			budget: () => this.budgets(),
@@ -429,6 +433,7 @@ export class CommandPost {
 				this.scheduleResults.accepted(result);
 				options.onReported?.(result);
 				this.continuation.onEnvelope(result);
+				this.features.wake();
 			},
 			escalations: () => this.escalations,
 			fail: (jobId, failure) => this.fail(jobId, failure),
@@ -478,7 +483,10 @@ export class CommandPost {
 		});
 		// cp-settle-without-report: the settle boundary, not a parent-side poll.
 		// It shares intake so "did it report?" is answered from disk, once.
+		this.features = new FeatureCoordinator(this, this.#claims, wake => this.#journalDurable(wake));
+		this.manager.onSlotFree(() => this.features.wake());
 		this.settle = new SettleWatcher({
+			finishSlice: id => this.features.finish(id),
 			fleet: this.fleet,
 			runs: this.runs,
 			intake: this.intake,
@@ -668,25 +676,21 @@ export class CommandPost {
 		});
 	}
 
-	/**
-	 * The startup truth pass (pi-command-post-3ip). `FleetStore.reconcile` classifies but never
-	 * stamps, so a worker that wrote `envelope.json` and lost its parent to a restart would stay
-	 * stuck. This ends where the live path does: ordinary `intake`, once per unstamped envelope,
-	 * idempotent (an already-stamped generation returns `already`). Fail-closed and never throws:
-	 * a contract violation is marked `failed` by intake, and an intake that throws is returned as
-	 * a `failure` on its job without taking the rest of the pass down.
-	 */
+	/** Restart intake stamps completed reports and reconciles messages without re-sending uncertain input. */
 	async reconcile(options: ReconcileOptions = {}): Promise<{ report: ReconcileReport; intake: IntakeResult[] }> {
 		// The drain record is cleared even when an earlier step throws: a kept file refuses every start (cp-drain-stale-record).
 		try {
 			return await this.#reconcileSteps(options);
 		} finally {
 			this.drain.startup();
+			this.features.wake();
 		}
 	}
 
 	async #reconcileSteps(options: ReconcileOptions): Promise<{ report: ReconcileReport; intake: IntakeResult[] }> {
+		await this.features.recover();
 		const report = await this.fleet.reconcile({ ...options, quotaPending: (jobId) => this.quota.holding(jobId) });
+		this.sender.reconcile(report.entries);
 		const results: IntakeResult[] = [];
 		for (const jobId of report.needs_intake) {
 			try {
@@ -1184,26 +1188,17 @@ export class CommandPost {
 	async tearDown(jobId: string, options: TeardownCallOptions = {}): Promise<TeardownResult> {
 		const result = await this.teardown.teardown(jobId, options);
 		// The exit's slot-free drain ran while the fleet record still held its native slot; the closed record frees it.
-		if (result.torn_down) void this.nativeWait.drain();
+		if (result.torn_down) {
+			void this.nativeWait.drain();
+			this.features.wake();
+		}
 		return result;
 	}
 
-	/**
-	 * Record that a job's PR landed, from what `gh` reports (cp-vk1). The honest
-	 * path out of a squash-merged, head-deleted job: `force` proves nothing and
-	 * says so, while a receipt is evidence the gate can read.
-	 */
 	async recordMerge(request: RecordMergeRequest): Promise<RecordMergeResult> {
 		return this.merges.record(request);
 	}
 
-	/**
-	 * One step of the merge sequence for one PR (cp-uug). Idempotent and
-	 * resumable: it recomputes which step is due from git and `gh` every call, so
-	 * a restarted parent picks up exactly where it stopped and a stale record can
-	 * never re-merge anything. It never decides to merge — the authorization is a
-	 * `CheckpointStore` record a human answers, per PR and per head sha.
-	 */
 	async integrate(request: IntegrateRequest): Promise<IntegrateResult> {
 		return this.continuation.serialize(request.jobId, () => this.#advance(request));
 	}
@@ -1511,13 +1506,19 @@ export class CommandPost {
 		return sessionStartDigest(this.home);
 	}
 
-	memory(): MemoryStatus {
-		return memoryStatus(this.home);
+	private memoryScope(project?: string) {
+		if (project === undefined) return this.home;
+		this.registry.require(project);
+		return { home: this.home, project };
+	}
+
+	memory(project?: string): MemoryStatus {
+		return memoryStatus(this.memoryScope(project));
 	}
 
 	/** Capture appends to `candidates.md` — never to the curated learnings. */
-	capture(lesson: string): CaptureResult {
-		return captureCandidate(this.home, lesson);
+	capture(lesson: string, project?: string): CaptureResult {
+		return captureCandidate(this.memoryScope(project), lesson);
 	}
 
 	/** Curation's only destructive step, and it is a move, not a delete. */
@@ -1525,36 +1526,28 @@ export class CommandPost {
 		return archiveEntry(this.home, line, options);
 	}
 
-	/**
-	 * Curation, autonomous (cp-autonomous-memory-curation). The judgment is the
-	 * parent's; the safety properties are `src/curation.ts`'s, which is why these
-	 * are thin pass-throughs and not policy of their own.
-	 */
-	curationPlan(): CurationPlan {
-		return curationPlan(this.home);
+	curationPlan(project?: string): CurationPlan {
+		return curationPlan(this.memoryScope(project));
 	}
 
-	promote(options: PromoteOptions): PromoteResult {
-		return promoteCandidate(this.home, options);
+	promote(options: PromoteOptions, project?: string): PromoteResult {
+		return promoteCandidate(this.memoryScope(project), options);
 	}
 
-	reject(options: RejectOptions): RejectResult {
-		return rejectCandidate(this.home, options);
+	reject(options: RejectOptions, project?: string): RejectResult {
+		return rejectCandidate(this.memoryScope(project), options);
 	}
 
-	retire(options: RetireOptions): RetireResult {
-		return retireLearning(this.home, options);
+	retire(options: RetireOptions, project?: string): RetireResult {
+		return retireLearning(this.memoryScope(project), options);
 	}
 
 	/** The audit trail; with a line, only the decisions that touched it. */
-	curationAudit(line?: string): CurationRecord[] {
-		return line ? traceLearning(this.home, line) : readCurationLog(this.home);
+	curationAudit(line?: string, project?: string): CurationRecord[] {
+		const scope = this.memoryScope(project);
+		return line ? traceLearning(scope, line) : readCurationLog(scope);
 	}
 
-	/**
-	 * Diagnosis (T25). The probe is passed through, so a session with a live
-	 * model registry checks real auth and a context without one says so.
-	 */
 	async doctor(options: { piVersion?: string; sessionTools?: readonly RecordedSessionTool[] } = {}): Promise<DoctorReport> {
 		const doctorOptions: DoctorOptions = {
 			home: this.home,

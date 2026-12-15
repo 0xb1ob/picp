@@ -256,6 +256,9 @@ export interface ViewerJob extends FlightJob {
  waited?: QueueWaited | null;
  /** Job detail only: the Claude CLI worker's last task list; absent when it kept none. */
  todos?: JobTodo[];
+ peer_questions?: Array<{id:string;sender:string;to:string;question:string}>;
+ collaboration?: string[];
+ pending_messages?: Array<{id:string;state:string}>;
 }
 export interface JobTodo { content: string; status: "pending" | "in_progress" | "completed"; active_form: string }
 export type QueueWaitKind = "dependency" | "cli_slot" | "worker_slot" | "grant_slot" | "no_grant" | "grant_paused"
