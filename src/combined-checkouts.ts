@@ -12,7 +12,7 @@ const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const fullCommit = (sha: unknown): sha is string => typeof sha === "string" && SHA.test(sha);
 
 async function git(cwd: string, ...args: string[]) {
-	const result = await exec("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
+	const result = await exec("git", ["--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
 		cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" }, timeout: 60_000, maxBuffer: 512_000,
 	});
 	return result.stdout.trim();

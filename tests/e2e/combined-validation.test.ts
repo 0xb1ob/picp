@@ -14,7 +14,7 @@ import { json, mergedCalls, run, SKIP, startStack } from "./landing-helpers.ts";
 
 const options = { skip: SKIP, timeout: 180_000 };
 
-async function group(t: TestContext, configured = true) {
+async function group(t: TestContext, configured = true, parallel = 2) {
 	const s = await startStack(t);
 	const { post, home } = s;
 	const client = createScratchRepo({ name: "client", files: { "README.md": "Client" } });
@@ -36,7 +36,7 @@ async function group(t: TestContext, configured = true) {
 	const task = "Ship the API and client contract.";
 	const owner = await post.ledger().create({ title: task, description: task, project: "demo", kind: "ship", delivery: "pr" });
 	post.mandates.issue({ projects: ["demo", "client"], objective: task, expiry: "2099-01-01T00:00:00Z",
-		spend_cap: { usd: 10, tokens: 1_000_000 }, job_cap: 3, dispatch_parallelism: 2, ask_on: ["risk:high"] });
+		spend_cap: { usd: 10, tokens: 1_000_000 }, job_cap: 3, dispatch_parallelism: parallel, ask_on: ["risk:high"] });
 	const feature: FeatureRequest = {
 		feature: task, strategy: "independent", delivery: "independent", owner: "api", interfaces: ["contract"], acceptance: ["match"],
 		members: [{ slice_id: "api", responsibility: "API" }, { slice_id: "ui", responsibility: "Client", project: "client" }],
@@ -90,7 +90,7 @@ async function group(t: TestContext, configured = true) {
 }
 
 test("combined: green PRs with incompatible contracts stop, changed inputs invalidate, partial landing is rechecked", options, async t => {
-	const { s, api, ui, dispatch, move, configure, log, state, heads } = await group(t);
+	const { s, api, ui, dispatch, move, configure, log, state, heads } = await group(t, true, 1);
 	await dispatch(api, "v1");
 	const pending = await s.integrate(api);
 	assert.equal(pending.record.next, "wait", pending.text);

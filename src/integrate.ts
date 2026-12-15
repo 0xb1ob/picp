@@ -316,8 +316,14 @@ export class Integrator {
 		// Forge PR 3: a GitLab MR is observed, never merged; only a merged MR reaches the tail.
 		if (gitlab) {
 			const mr = await observeGitlabMr({ jobId, branch, pr, observer: (this.#options.observer ?? ((ref, at) => changeRequestObserver(this.#options.home, record.project, ref, { run: (dir, bin, args) => this.#run(dir, bin, args), cwd: at })))(pr, cwd) });
-			if (mr.merged && target && mr.base !== target) return this.#write({ jobId, branch, step: "start", next: "surface", facts, reason: "MR landed outside authorized target " + target });
+			noteCombinedMove(this.#options.home, jobId, mr.head, mr.base);
+			if (target && (mr.merged || mr.open) && mr.base !== target) return this.#write({ jobId, branch, step: "start", next: "surface", facts, reason: "MR is outside authorized target " + target });
 			if (mr.merged) return this.#finish({ jobId, branch, cwd, facts: [...facts, mr.fact], prUrl: mr.prUrl, ...(mr.head ? { headSha: mr.head } : {}), base: mr.base, gitlab, request });
+			if (mr.open) {
+				if (!mr.head || !mr.prUrl) return this.#write({ jobId, branch, step: "start", next: "surface", facts, reason: "Cannot verify open MR head" });
+				const stop = await this.#combined({ jobId, branch, head: mr.head, prUrl: mr.prUrl, facts });
+				if (stop) return stop;
+			}
 			return this.#write({ jobId, branch, step: "start", next: mr.next, facts: [...facts, ...mr.facts], ...(mr.prUrl ? { prUrl: mr.prUrl } : {}), ...(mr.head ? { headSha: mr.head } : {}), reason: mr.reason });
 		}
 
@@ -335,11 +341,9 @@ export class Integrator {
 		}
 		const state = (view.value.state ?? "").toUpperCase();
 		const prUrl = view.value.url ?? pr;
-		// Only a real object name is carried forward: everything downstream (the
-		// checkpoint's file name, the record's `head_sha`) is schema-bound to hex, and
-		// a surprising value from gh must degrade to "no head" rather than throw out
-		// of the middle of a merge.
+		// Keep malformed forge values out of schema-bound checkpoint names.
 		const head = hexSha(view.value.headRefOid);
+		noteCombinedMove(this.#options.home, jobId, head, view.value.baseRefName);
 		facts.push(`gh: ${prUrl} is ${state || "in an unknown state"}${head ? ` at ${head.slice(0, 12)}` : ""}`);
 
 		if (target && target !== view.value.baseRefName) {
@@ -388,7 +392,6 @@ export class Integrator {
 			});
 		}
 
-		noteCombinedMove(this.#options.home, jobId, head, view.value.baseRefName);
 		if (head) voidCapOverrides(this.#options.home, jobId, head); // any observed move voids other heads' cap overrides
 		const deliveryBlocked = this.#deliveryBlocked({ jobId, branch, facts, prUrl, ...(head ? { head } : {}) });
 		if (deliveryBlocked) return deliveryBlocked;
@@ -565,6 +568,7 @@ export class Integrator {
 				reason: permView.reason,
 			});
 		}
+		noteCombinedMove(this.#options.home, jobId, permView.value.headRefOid, permView.value.baseRefName);
 		if (target && target !== permView.value.baseRefName) return this.#write({ jobId, branch, step: "permit", next: "surface", facts, prUrl, reason: "PR target changed during permission checks" });
 		const permHead = hexSha(permView.value.headRefOid);
 		if (!permHead || !shaMatches(permHead, head)) {
@@ -825,6 +829,7 @@ export class Integrator {
 		const target = record.bound_pr?.base ?? record.base;
 		if (!target) return undefined;
 		const fresh = await this.#viewPr(cwd, prUrl);
+		if (fresh.ok) noteCombinedMove(this.#options.home, jobId, fresh.value.headRefOid, fresh.value.baseRefName);
 		if (fresh.ok && fresh.value.baseRefName === target && fresh.value.headRefName === branch && fresh.value.headRefOid === head) return undefined;
 		return this.#write({ jobId, branch, step: "permit", next: "surface", facts, prUrl, reason: "Unable to verify reviewed head and target " + target + " immediately before merge" });
 	}

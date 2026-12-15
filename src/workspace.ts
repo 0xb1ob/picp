@@ -219,7 +219,7 @@ async function runWorkspace(input: WorkspaceInput, phase: WorkspacePhase): Promi
 		scratch = workspaceScratch("environment");
 		const env = {
 			HOME: scratch, TMPDIR: scratch, PATH: HOST_PATH.join(":"), LANG: "en_US.UTF-8", CI: "true",
-			GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat",
+			GIT_CONFIG_GLOBAL: "/dev/null", GIT_NO_REPLACE_OBJECTS: "1", GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat",
 		};
 		receipt.head = await checkHead(root, clone, env, phase);
 		if (input.expectedHead && receipt.head !== input.expectedHead) throw new WorkspaceFailure("HEAD differs from requested commit");

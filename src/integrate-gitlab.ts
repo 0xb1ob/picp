@@ -13,7 +13,7 @@ import type { ForgeObserver } from "./forges/adapter.ts";
 export type GitlabIntegrateStep =
 	/** Merged on GitLab: finish against the MR's own target branch. */
 	| { merged: true; prUrl: string; base: string; head?: string; fact: string }
-	| { merged: false; next: IntegrationNext; reason: string; facts: string[]; prUrl?: string; head?: string };
+	| { merged: false; open?: boolean; base?: string; next: IntegrationNext; reason: string; facts: string[]; prUrl?: string; head?: string };
 
 /** What a held GitLab job's step leads with: the hold is the only thing that applies. */
 export const GITLAB_HELD_LEAD = "GitLab CI is not read in v1 and nothing is merged from here";
@@ -57,6 +57,8 @@ export async function observeGitlabMr(input: { jobId: string; branch: string; pr
 		merged: false,
 		next: "surface",
 		facts: [fact],
+		open: mr.state === "open",
+		base: mr.target_branch,
 		...seen,
 		reason: `${jobId}: ${mr.url} is ${mr.state}. v1 reads no GitLab CI and never merges an MR: merge it on GitLab, then re-run cp_integrate (the watch also wakes you when it merges). Nothing was touched.`,
 	};
