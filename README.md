@@ -36,16 +36,28 @@ There are three layers, smallest first:
 2. **The parent.** A headless pi session with the fleet tools. It records
    jobs, leases a worktree per job, starts workers, waits for their reports,
    runs reviews, and merges or tears jobs down. It never writes code itself.
-3. **Workers.** One headless pi session per job, in its own
+3. **Workers.** One worker per job, in its own
    [treehouse](https://github.com/kunchenguid/treehouse) worktree on a branch
-   named after the job. A worker finishes by calling a `report_result` tool
-   with a checked report; for code changes it pushes the branch and opens a
-   draft pull request.
+   named after the job. Workers can use pi, native Codex or native Claude.
+   They finish with a checked `report_result`. The delivery owner opens
+   the draft pull request.
 
 The parent only acts inside a **mandate** you gave it (a project, an
 objective, and caps from the home's defaults). Anything outside it — a risky
 change, more scope, an exhausted budget, a merge the repository refuses —
 comes back to you as one question.
+
+### Collaborating on a feature
+
+A small change stays with one implementer. For a feature with a clear split,
+the parent can assign the API and UI to separate workers. They can exchange
+questions within the approved feature. The host verifies their commits and
+combines them on the lead's branch for one draft and one independent review
+of the complete change. Each worker counts against the mandate.
+
+See [feature planning](docs/feature-planning.md) for an example, [project
+knowledge](docs/project-knowledge.md) for sharing verified lessons, and the
+[rollout guide](docs/collaboration-release.md) before upgrading an existing home.
 
 ### GitHub delivery, GitLab recovery
 
@@ -315,7 +327,7 @@ Redact secrets, tokens and any paths you consider private before you post.
 
 ## Not in scope
 
-Slack relays or threads, workers on other agent CLIs than pi, and an HTML
+Slack relays or threads and an HTML
 dashboard served by the parent itself (the old `--serve` flag) — the
 dashboard is the separate `cp-view` service. Known thin spots: repositories
 with no CI, `delivery: local` jobs (no PR, so no review), and work marked

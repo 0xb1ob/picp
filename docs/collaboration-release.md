@@ -24,3 +24,24 @@ The integration branch is a development build. Keep the installed command post o
 The managed updater checks the candidate's collaboration format before draining and again before changing code, including rollback. A feature ledger still requires a compatible build when the marker is absent. An unsupported version, unreadable marker or incomplete snapshot stops the transition. If startup was interrupted between publishing the snapshot and writing the marker, start a compatible parent to verify the snapshot and finish writing the marker. Preserve a damaged backup for inspection. A legacy reader can lose additional fields even after all jobs are closed. A manual checkout of older code bypasses the updater, so never launch it on a newer runtime.
 
 Stop new intake. Drain jobs, close or explicitly recover parked leads, and reconcile published heads, reviews, spending, queues, decisions and active permits. Verify final delivery from the forge. Retain the current build, runtime and Git refs together. For an older build, restore the corresponding pre-upgrade backup into an isolated home while services are stopped. Check every post-snapshot change before admitting more work. In particular, prevent duplicate PRs and grants with replenished budgets. Resume the compatible build if any job lacks a verified recovery point. No upgrade or downgrade rewrites project branches automatically.
+
+## Offline comparison
+
+The original fixtures from `718e07b5` were run unchanged apart from timing and logging instrumentation against that baseline and the combined build `3fd8b81f`. Each measurement is one run on this Mac with Node 24, a separate scratch home and the mock provider. Both runs used the same two scenarios from `tests/e2e/phase2.test.ts` and `tests/e2e/landing-forge-ci.test.ts`. The first deliberately leaves a dirty worktree to exercise refusal and cleanup. The second observes an automatic review after simulated green CI.
+
+| Observation | Local job, baseline | Local job, combined | PR with review, baseline | PR with review, combined |
+|---|---:|---:|---:|---:|
+| Worker requests | 2 | 2 | 2 | 2 |
+| Reviewer requests | 0 | 0 | 1 | 1 |
+| Worker input / output tokens | 200 / 40 | 200 / 40 | 200 / 40 | 200 / 40 |
+| Reviewer input / output tokens | 0 / 0 | 0 / 0 | 100 / 20 | 100 / 20 |
+| First worker messages, UTF-8 bytes | 32,813 | 32,637 | 32,869 | 32,679 |
+| First worker tool event, ms | 4,855 | 2,091 | 1,729 | 1,556 |
+| Elapsed to accepted report or completed review, ms | 6,122 | 3,447 | 5,439 | 5,232 |
+| Worker / reviewer mock cost, USD | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Blocked reports / repair attempts | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Expected fixture outcomes | 1/1 | 1/1 | 1/1 | 1/1 |
+
+Count requests by script in the mock provider. Measure the serialized first request's messages with UTF-8 byte length. Read worker and reviewer usage from the respective run status files. Measure the first tool start from intake with the event timestamp, then stop timing at report acceptance or the persisted pass. The local cleanup happens after the timed interval. No production delivery rate was measured.
+
+The mock reports fixed token counts. These two observations support unchanged request counts for ordinary work. They cannot establish real model savings, throughput or reliability. Startup bytes include generated paths. The 6 KiB repository navigation limit applies to one section of a brief. The project observations limit is separate. Extra implementation slices consume separate worker calls, with no dedicated forwarding model or per-contributor review.

@@ -97,6 +97,7 @@ Preserve the exact merged commits when updating the base. A rewritten or
 squashed contribution cannot pass the ancestry check. The owner runs the
 required suite, opens one draft PR and files its final report. The normal
 review, CI and merge rules apply to that combined PR.
+
 ## Peer advice
 
 Feature implementers on Pi, Codex and Claude can use `cp_peers()` to refresh their roster, see unanswered questions and read the last three exchanged answers. These are temporary working assumptions for this feature alone. Check `can_message` before writing. A worker in another project appears only through explicit membership in the same approved roster. Reviewers and unrelated workers have no peer channel.
