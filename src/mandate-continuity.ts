@@ -173,26 +173,37 @@ export async function continueAdmittedWork(
 		const fingerprint = sourceFingerprint(source);
 		const inputs = governingInputs(store.home, jobs);
 		const snapshot = `${store.file(sourceId)}.governing-inputs`;
-		const text = previous ? readFileSync(snapshot, "utf8") : JSON.stringify({ authority, inputs });
+		let text = previous ? readFileSync(snapshot, "utf8") : JSON.stringify({ authority, inputs });
+		let extended = false;
 		if (previous && (Buffer.byteLength(text) > REVIEW_ORIGINAL_TASK_MAX_BYTES || digest(text) !== previous.governing_input_digest)) {
 			return result("ineligible", "frozen governing snapshot is missing or changed", source.job_ids);
 		}
 		if (previous) {
-			const frozen = JSON.parse(text) as { inputs: typeof inputs };
+			const frozen = JSON.parse(text) as { authority: unknown; inputs: typeof inputs };
+			// An independently authorized append-only addendum extends the frozen snapshot; the frozen prefix must be byte-identical.
+			const appended = (entry: (typeof inputs)[number], index: number) => inputs[index]!.addenda.slice(entry.addenda.length);
 			if (frozen.inputs.length !== inputs.length || frozen.inputs.some((entry, index) => {
 				const original = join(store.home, paths.originalTaskFile(entry.job.id));
 				if (entry.task_file !== undefined && entry.task_file !== original) return true;
 				const task = entry.task_file ? readFileSync(original, "utf8") : inputs[index]!.job.description;
 				return entry.job.id !== inputs[index]!.job.id || entry.task !== task ||
-					JSON.stringify(entry.addenda) !== JSON.stringify(inputs[index]!.addenda);
+					JSON.stringify(entry.addenda) !== JSON.stringify(inputs[index]!.addenda.slice(0, entry.addenda.length)) ||
+					appended(entry, index).some((added) => !independentAuthority(store, initialSource, entry.job.id, added.added_at));
 			})) {
 				return result("ineligible", "governing inputs changed since preparation", source.job_ids);
 			}
+			extended = frozen.inputs.some((entry, index) => appended(entry, index).length > 0);
+			if (extended) text = JSON.stringify({ authority: frozen.authority, inputs: frozen.inputs.map((entry, index) => ({ ...entry, addenda: inputs[index]!.addenda })) });
 		}
 		if (Buffer.byteLength(text) > REVIEW_ORIGINAL_TASK_MAX_BYTES) throw new MandateError("continuity governing inputs exceed the byte cap; nothing truncated");
 		const inputDigest = digest(text);
-		if (previous && (previous.source_fingerprint !== fingerprint || previous.governing_input_digest !== inputDigest)) {
+		if (previous && (previous.source_fingerprint !== fingerprint || (previous.governing_input_digest !== inputDigest && !extended))) {
 			return result("ineligible", "governing source changed since preparation", source.job_ids);
+		}
+		if (previous?.phase === "committed" && extended) {
+			atomicWriteText(snapshot, text, { mode: 0o600, syncDir: true });
+			write({ ...source, continuity: { ...previous, governing_input_digest: inputDigest } });
+			return result("committed", "original admission and accounting root retained", source.job_ids);
 		}
 		if (previous?.phase === "committed") {
 			if (!existsSync(snapshot) || digest(readFileSync(snapshot, "utf8")) !== inputDigest) throw new MandateError("committed governing snapshot is missing or changed");
