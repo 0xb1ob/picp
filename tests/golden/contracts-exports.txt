@@ -91,7 +91,7 @@ CI_WATCH_IDLE_MULTIPLIER	value	cbe2649ca1afe1cc	ef2d127de37b942b
 CI_WATCH_INTERVAL_MS	value	7167448c735abb91	d55d01d0341ed0ba
 CI_WATCH_KEEP_ANNOUNCED	value	565599989d7b8406	1a6562590ef19d10
 CI_WATCH_MAX_BACKOFF_MS	value	6ecd5f312ec3ee6a	d1d282f04815e254
-CP_EVENT_KINDS	value	4ca244c7cd7d2d1a	c83f08765f527aef
+CP_EVENT_KINDS	value	406dd4dbe3222c39	0c76f673c5065193
 Checkpoint	type	d1c462e0c6aa9937	-
 CheckpointDecision	type	1a7bb07fade60614	-
 CheckpointDecisionSchema	value	e4ce39719c2509de	fc45a9911b41c900
@@ -125,7 +125,7 @@ CiWatchJobSchema	value	bdb72f0e135d76ef	898debb712735da7
 Confidence	type	b626807470740910	-
 ContractError	class	e6cbe92ed1ab171c	e200d9d8db2fc02b
 CpEventKind	type	d73f96cfd2161fd9	-
-CpEventKindSchema	value	28b4ba70f9a2809b	e0890ad2d3a95227
+CpEventKindSchema	value	28b4ba70f9a2809b	2c56ad0d0900efb3
 CurrentToolSchema	value	8ac5ec202fe7c032	cbcc4590e0baed94
 DEATH_MESSAGE_TYPE	value	0bd493782cc0def1	210bdf086fd1826b
 DECISION_CONTEXT_LINE_MAX_CHARS	value	5a616797cd2968ab	a512db2741cd2069
@@ -168,7 +168,7 @@ DeliverySchema	value	e155dd77f2685f82	c00c6339b8bc41e5
 DiffReviewConfig	type	b288bf8a3bd544c0	-
 DiffReviewConfigSchema	value	653bd2f8a3e802a6	45f7df13f61b505a
 DiffVerdict	type	3d9db624a1d998e8	-
-DiffVerdictSchema	value	6a3f1fe754dba070	6ddeb0af39bd4960
+DiffVerdictSchema	value	0c007d4903a122c2	a47683aca7625062
 DispatchQueueEntry	type	dad77fe22fd82e46	-
 DispatchQueueEntrySchema	value	e28f7638cb208558	ef526fdbb4c47f67
 DispatchQueueFile	type	0c6a3a55f0e3d4f5	-
@@ -219,8 +219,8 @@ EnvelopeContext	type	f98158acec92deb0	-
 EnvelopeCorrection	type	90c49d1b31230a6e	-
 EnvelopeCorrectionSchema	value	9bd5e8a8549a2fdb	cd1e70a432567334
 EnvelopeRecord	type	8a929ca45468f75d	-
-EnvelopeRecordSchema	value	3b433acd76f25d80	cef221a4fed99aca
-EnvelopeSchema	value	fc4dae5f6e493adc	9a41e1571c3e1fc1
+EnvelopeRecordSchema	value	3b433acd76f25d80	8b148093c31c6cda
+EnvelopeSchema	value	4b1ad055b0acb2b9	c23c739af63667da
 EnvelopeStatus	type	f6c907afd7458777	-
 Escalation	type	5dd49c0b7a062912	-
 EscalationAuthorityHold	type	9c605dd6ec777478	-
@@ -398,12 +398,12 @@ NATIVE_WAIT_KINDS	value	3bc3a2783ad86230	7e6abb6d5c5831d0
 NATIVE_WAIT_MAX	value	c02e28643922f1c5	e29c9c180c6279b0
 NEVER_COMMIT_PATHS	value	f943508c3d8c3401	a9d4fe1ead24a645
 NativeWaitEntry	type	df5228537d56dd1f	-
-NativeWaitEntrySchema	value	f56b3470f02e6dff	6e0f8f7dd489302b
+NativeWaitEntrySchema	value	f56b3470f02e6dff	ec54df9f8d3b9cb2
 NativeWaitFile	type	f7bff6b49fc2bc34	-
-NativeWaitFileSchema	value	885617c9c2c49568	de37dea5a368beca
+NativeWaitFileSchema	value	885617c9c2c49568	5b1de82cb90e9b07
 NativeWaitKind	type	795b7ef7b1859871	-
 NativeWaitRequest	type	4205135c2389ef63	-
-NativeWaitRequestSchema	value	348c8690d0d071a2	3e64fce77800e7ab
+NativeWaitRequestSchema	value	09bf3233b7d2ce2b	aade923ecaaf091e
 OPEN_JOB_STATUSES	value	8ae535ae0130c823	1fccd4d12c43ae6a
 OPERATOR_DRIVER_PICK_VERSION	value	f7b85561bdd2da48	d4735e3a265e16ee
 OPERATOR_PICK_ERRORS	value	3a1292010ddcef55	7bd3ee8b670ed766
@@ -472,8 +472,8 @@ ProfileFrontmatterSchema	value	2f85979d5984464d	2d54d401951ab792
 Project	type	7e05ebef591d0321	-
 ProjectMandateOverride	type	7c9741e9d89295c6	-
 ProjectRegistryFile	type	0a553c9c4f643cff	-
-ProjectRegistrySchema	value	1cc8877e8fc45666	a6efab3ca2852f7b
-ProjectSchema	value	afbc48df59f57afe	cfa2291c11539001
+ProjectRegistrySchema	value	1cc8877e8fc45666	d1a1097bbd43dab8
+ProjectSchema	value	afbc48df59f57afe	b00e654605d7f2e4
 QUALITY_LENSES	value	9d9728612bd80e96	da1ad1cd9d71c6cc
 QUALITY_PANEL_SLOT	value	9dac97ccd7bc9dfb	e80fdef4566bcfb0
 QUESTION_ANSWER_MAX_CHARS	value	72be5ce6a6f549aa	40510175845988f1
@@ -562,7 +562,7 @@ RunEventSource	type	83802223656de58f	-
 RunPhase	type	7ba2c7024c48a4b8	-
 RunPhaseSchema	value	99108e04884437cc	dd9d7122f8400701
 RunStatus	type	4b6629f299cdc87f	-
-RunStatusSchema	value	505b8418488b3dd0	2e66a6ae56abcf69
+RunStatusSchema	value	08a8fbbdae7df54a	f3f7e6d22201a6c3
 Runtime	type	feb4fc1ac8fb4197	-
 RuntimeSchema	value	6528bdc65b8c3c94	8180e7e02a025354
 RuntimeSource	type	f21a1cdecafd69e0	-

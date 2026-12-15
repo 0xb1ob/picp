@@ -45,9 +45,11 @@ export const CP_EVENT_KINDS = [
 	 * ordinary failure classification (`provider_limit`) to pick up.
 	 */
 	"outer_retry_exhausted",
+	"worker_message",
 	"steer_sent",
 	"follow_up_sent",
 	"envelope_received",
+	"learning_proposal",
 	"envelope_rejected",
 	/**
 	 * A promote reopened a reported job's envelope slot: the filed envelope was
@@ -338,6 +340,10 @@ export const RunStatusSchema = Type.Object(
 		schema_version: Type.Integer({ minimum: 1 }),
 		job_id: JobIdSchema,
 		phase: RunPhaseSchema,
+		pending_messages: Type.Optional(Type.Array(Type.Object({
+			id: Type.String({ minLength: 1, maxLength: 128 }),
+			state: StringEnum(["submitted", "queued", "accepted", "unconfirmed"]),
+		}, { additionalProperties: false }), { maxItems: 16 })),
 		session_id: Type.Optional(Type.String({ minLength: 1 })),
 		session_file: Type.Optional(Type.String({ minLength: 1 })),
 		/** A native worker's Log transcript (`state/sessions/native/<job>.jsonl`); `session_file` stays its resume record. */

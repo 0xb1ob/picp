@@ -2166,21 +2166,46 @@ Validation commands are listed in the worker brief. Host callers can run
 specified commit. Missing checks yield no validation receipt. Validation
 evidence grants no merge authority and never replaces review or CI.
 
+### Temporary resources for workspace commands
+
+A setup or validation command can request one slot on each named resource.
+For example, use `{"argv":["pnpm","test"],"resources":["gpu","unity"]}`.
+Only the host registry declares these requests. Each command accepts 1–8
+unique names in the same format as deploy resources. Commands without
+`resources` need no permits. In `data/resource-capacities.json`, the
+operator can set per-home capacities such as `{"unity":2,"gpu":1}`.
+Each value is an integer from 1 to 64. Omitted resources default to one.
+Malformed configuration refuses acquisition. Capacity is frozen per request.
+When limits differ, overlapping grants observe the smallest active limit.
+
+The parent journals the complete request to `state/resource-permits.json`
+and grants all its resources together. Waiters preserve arrival order on
+shared resources. Independent commands can proceed. A `resource:<name>`
+job label remains exclusive for the entire job. Its owner can run a command
+using that resource. Other jobs' commands refuse the conflict, and a new
+whole-job claim refuses an existing waiter or holder.
+
+The subprocess waits for the host to persist its process group before
+launching the executable. The execution timeout starts after grant. The host
+releases on verified process-group exit, including timeout and failed launch.
+After a crash, the new parent records abandoned requests as interrupted
+once the owning parent and any group are gone. The ledger keeps the latest
+100 interruptions. Recovery never replays commands or prompts workers.
+The normal lease preparation or validation path requests fresh permits.
+
 ### Dispatch repo map
 
-Every model dispatch appends a **Repo map** section, on by default for every
-project. It indexes the committed tree at the newly created job branch's base
-commit, not dirty or untracked worktree files: a depth-two tree excluding
-`node_modules`, `state`, `data`, `projects` (at any depth), plus recursive `src/`
-file line counts and approximate JS/TS exported names. Symlinks are not followed.
-Export discovery uses declaration regexes, never an LSP or an extra dependency.
+Every fresh model dispatch builds the same bounded navigation section across worker drivers.
+The shared index contains the committed tree at the job base, file paths, line counts, relative imports,
+approximate JS/TS exports and development script names. The overview uses a short README title, root directories
+and guidance file paths. Script bodies and documentation bodies stay out of the map. Git links are never followed.
+Paths under `node_modules`, `state`, `data` and `projects` are excluded. Source over 512 KiB gets path indexing only.
 
-The section, including its heading and truncation note, is capped at 6 KiB
-(UTF-8 bytes). Details are dropped from the largest directory groups first.
-Maps are cached atomically at `state/repo-map/<project>/<commit>.md`; a repeat
-dispatch at that commit reads the cache without rescanning source. Navigation
-hints are separate from the frozen task and do not add acceptance criteria.
-Failures produce an explicit unavailable note in the brief, never a partial cache.
+The task ranks the index at dispatch. Explicit paths, identifier matches, imports and corresponding tests
+take precedence, then smaller directories. The shared cache under `state/repo-map/<project>/index/<commit>.json`
+contains no task. The adjacent `<commit>.md` remains the task-neutral preview. The whole navigation section
+is capped at 6 KiB (UTF-8 bytes). Hints remain separate from frozen acceptance and can never authorize execution.
+Index failures produce an explicit unavailable note.
 
 To opt a project out, run `git config --local command-post.repoMap false` in
 its canonical clone; linked leases share that config. Set it to `true` or unset
@@ -8300,7 +8325,25 @@ what they did, turn ends, assistant text, envelopes, gate decisions, budget
 warnings, the observed exit — and behaves identically while a worker runs and
 long after it is gone.
 
-Surface: `/watch <job-id> [--detailed] [--last N] [--export]`, in the parent
+For a ship job, `/watch <job-id> --diff` lists the current run's retained
+commits. Generation zero is the dispatch baseline. Subsequent generations
+correspond to accepted envelopes, including review repairs, CI fixes,
+conflict fixes and follow-ups. `/watch <job-id> --diff 2` compares generation
+one to two. The dashboard's **Diff** tab offers the same comparison alongside
+the existing recorded PR diff. The PR diff keeps its merge-base behavior.
+A generation comparison uses the two snapshots directly, including after a rebase.
+
+The parent records full commit IDs in `state/runs/<job>/checkpoints.json`
+and pins them under `refs/cp-history/<job>/<dispatch-ms>/g<N>` in the project
+clone. Teardown removes the temporary revive ref and retains these history
+refs locally. Missing objects, a reported head differing from the checkout,
+or a moved pin make evidence unavailable. The reader never falls back to a
+live branch. `GET /api/checkpoint-diff` accepts only a job `id` and optional
+positive `generation`. Both surfaces use the viewer's existing path filters,
+disabled text conversion and external diff, and a 256,000-byte patch limit.
+There is no restore action or implied review, test or merge authority.
+
+Surface: `/watch <job-id> [--detailed] [--last N] [--export | --diff [generation]]`, in the parent
 session. **There is no CLI** (T30): `cmdp watch` existed, nothing but a human
 ever ran it, and `/watch` already did everything it did except an unbounded live
 tail. A second entry point had to keep agreeing with the parent about the home,
@@ -11097,6 +11140,27 @@ schedules, and a worker that cannot receive is `failed` with a cause.
 promote reopens the slot before the message is delivered. A `delivery:pr` hold
 that takes a small CI fix still answers in its **reply** — nothing forces a
 second envelope — but a worker that was given real work can always file one.
+
+### Tracking worker corrections
+
+Each `cp_send` has a `message_id`. Pass a stable `retry_id` to retrieve the
+same job's receipt after a lost reply. Changing that request under the same
+key is refused. Two identical messages with separate keys remain independent.
+An optional `correlation_id` links related messages. Both input IDs accept
+1–128 letters, digits, dots, underscores, colons or hyphens and start with a letter or digit.
+
+`worker_message` events record the parent, recipient, worker generation,
+intent, timestamps, transport receipt and later evidence. They contain hashes
+instead of message bodies. `queued` or `accepted` describes transport.
+`recorded` means Pi emitted a matching user input, Claude echoed the input
+UUID, or Codex acknowledged the turn input. None proves the worker followed it.
+
+`/watch` and the dashboard job timeline show message state. A refusal is
+`rejected`. Outstanding inputs can become `unconfirmed` on settlement or
+interruption. Shutdown can cancel queued work. Late evidence retains the original
+ID. Recovery never starts a worker to chase a receipt. Only an existing native
+queue with an unsent input can deliver it on an admitted turn. Once submission
+may have started, an absent acknowledgment alone cannot trigger a retry.
 
 ### Authorized task addenda
 

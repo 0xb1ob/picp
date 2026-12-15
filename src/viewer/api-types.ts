@@ -256,6 +256,7 @@ export interface ViewerJob extends FlightJob {
  waited?: QueueWaited | null;
  /** Job detail only: the Claude CLI worker's last task list; absent when it kept none. */
  todos?: JobTodo[];
+ pending_messages?: Array<{id:string;state:string}>;
 }
 export interface JobTodo { content: string; status: "pending" | "in_progress" | "completed"; active_form: string }
 export type QueueWaitKind = "dependency" | "cli_slot" | "worker_slot" | "grant_slot" | "no_grant" | "grant_paused"
@@ -414,6 +415,14 @@ export interface JobDiffResponse {
  base: string | null; head: string | null; branch: string | null;
  provenance: {base: "envelope" | null; head: "ci_watch" | "envelope" | null; root: string | null; command: string};
  root: string | null; truncated: boolean; text: string; files_href: string | null;
+}
+export interface CodeCheckpoint {
+ generation: number; sha: string | null; ref: string; unavailable: string | null;
+ stage: "dispatch" | "implementation" | "review_repair" | "ci_fix" | "conflict_fix" | "follow_up";
+}
+export interface CheckpointDiffResponse {
+ job_id: string; checkpoints: CodeCheckpoint[]; generation: number | null;
+ base: string | null; head: string | null; truncated: boolean; text: string; unavailable: string | null;
 }
 /** Why a handoff belongs to a project: an exact ledger job id, a registered project name or repository URL. */
 export interface HandoffEvidence { kind: "job" | "project" | "repo"; value: string; project: string | null }

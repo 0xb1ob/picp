@@ -146,6 +146,8 @@ export interface CodexSpikeOptions {
 	/** Planner, (C6) gate-reviewer or (C7a) implementer; another role throws. */
 	job: SpikeJob;
 	prompt: string;
+	onSubmitting?: () => void;
+	onRecorded?: () => void;
 	model?: string;
 	effort?: string;
 	systemPrompt?: string;
@@ -720,8 +722,10 @@ class CodexRun {
 		const control = this.options.control;
 		try {
 			const effort = this.options.effort === undefined ? {} : { effort: this.options.effort };
+			this.options.onSubmitting?.();
 			const started = await rpc.request<TurnStartResponse>(M.turnStart, { threadId: this.threadId, input: [{ type: "text", text: this.options.prompt }], ...effort });
 			this.turnId = started.turn.id;
+			this.options.onRecorded?.();
 			if (control !== undefined) control.steer = (text) => this.steer(rpc, text);
 			const first = await Promise.race([done, aborted, exited]);
 			if (first === "aborted") {

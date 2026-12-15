@@ -27,7 +27,7 @@ import { modelFamily, type NativeObservation, OBSERVATION_EVENT, turnObserver } 
 import { classifyTurn, nativeRunStop, startIdlePrompt, type TurnEnd } from "./claude-lifecycle.ts";
 import {
 	assertNativeResume,
-	claimFollowUps,
+	claimFollowUps, nativeInput,
 	enqueueFollowUp,
 	NATIVE_SCRATCH_PREFIX,
 	NATIVE_SESSION_FILE,
@@ -79,9 +79,9 @@ let accepted = false;
 let reportedNow = false;
 // The running query's live input (slice A): a steer joins it after a tool batch and lands on the CLI's echo.
 const live: SpikeLiveInput = {
-	onSteered: (text) => {
+	onSteered: (text, messageId) => {
 		transcript?.prompt(text, false);
-		write({ type: "native_steered" });
+		write({ type: "native_steered", message_id: messageId });
 	},
 };
 // Set by the first stop: no queued follow-up starts a new turn after it.
@@ -212,7 +212,7 @@ interface Turn {
 }
 
 /** One claude process: fresh on a dispatch, else a resume of the recorded session over its recorded baseline. */
-async function turn(prompt: string): Promise<Turn> {
+async function turn(prompt: string, firstId?: string): Promise<Turn> {
 	const [kind, role] = [env.CP_KIND, env.CP_ROLE] as ["research" | "ship", "planner" | "gate-reviewer" | "implementer"];
 	if (!["research/planner", "research/gate-reviewer", "ship/implementer"].includes(`${kind}/${role}`)) {
 		throw new Error(`the Claude CLI runs research/planner, research/gate-reviewer and ship/implementer jobs only, not ${kind}/${role}`);
@@ -253,6 +253,7 @@ async function turn(prompt: string): Promise<Turn> {
 	// Per turn, so a checkpoint aborts only this run; a stop or freeze already under way keeps its aborted controller.
 	if (!stopping && !freezing) abort = new AbortController();
 	const result = await runClaudeSpike({
+		...nativeInput(runDir, firstId, write),
 		job: {
 			job_id: jobId, kind, role, delivery: env.CP_DELIVERY as Delivery, runDir, worktree, ...(artifactPath ? { artifactPath } : {}),
 			...(implementer ? { excludePaths: implementerExclusions(env.CP_HOME ?? "", jobId) } : {}),
@@ -277,7 +278,7 @@ async function turn(prompt: string): Promise<Turn> {
 	resuming = current.session_id !== undefined;
 	// Live input the CLI never took joins the durable queue ahead of serve's turn-end claim; an unechoed one is not resent.
 	const fallback = result.unsubmitted ?? [];
-	for (const text of fallback) enqueueFollowUp(runDir, text);
+	for (const input of fallback) enqueueFollowUp(runDir, input.text, input.id);
 	if (fallback.length > 0) write({ type: "native_steer_fallback", count: fallback.length, reason: "no tool call took it before the query closed" });
 	if ((result.unconfirmed ?? 0) > 0) write({ type: "native_steer_unconfirmed", count: result.unconfirmed });
 	// The resumed process restores the session's cumulative modelUsage and cost: count only the growth over the baseline.
@@ -338,7 +339,7 @@ async function dueFollowUps(ran: Turn): Promise<string[]> {
 }
 
 /** Turns until no admitted follow-up is queued; settles when the open slot's turn reported or the last ended clean. */
-async function serve(first: string | undefined): Promise<number> {
+async function serve(first: string | undefined, firstId?: string): Promise<number> {
 	busy = true;
 	write({ type: "agent_start" });
 	let reported = false;
@@ -350,11 +351,12 @@ async function serve(first: string | undefined): Promise<number> {
 		let prompt: string | undefined = [...(first === undefined ? [] : [first]), ...claimed].join("\n\n");
 		const envelopeFile = join(runDir, ENVELOPE_FILE);
 		while (prompt !== undefined) {
-			// A claim settles only once its turn ran: a throw puts the sends back ahead of newer ones, never delivered.
-			const ran = await turn(prompt).catch((error: unknown) => {
+			// A refusal before submission returns the claim. An uncertain provider write must not be replayed.
+			const ran = await turn(prompt, firstId).catch((error: unknown) => {
 				returnClaim(runDir);
 				throw error;
 			});
+			firstId = undefined;
 			settleClaim(runDir);
 			if (claimed.length > 0) write({ type: "native_followup_delivered", count: claimed.length });
 			reported ||= ran.reported;
@@ -391,8 +393,8 @@ async function serve(first: string | undefined): Promise<number> {
 }
 
 /** Starts `serve`; a run that fails or ends non-zero exits the worker. `first` undefined runs the queue alone. */
-function begin(first: string | undefined): void {
-	run = serve(first).catch((error: unknown) => {
+function begin(first: string | undefined, firstId?: string): void {
+	run = serve(first, firstId).catch((error: unknown) => {
 		if (resuming) write({ type: "native_resume_failed", reason: (error as Error).message });
 		freezing = false;
 		for (const answer of checkpointReplies.splice(0)) answer({ success: false, error: `the turn failed before a checkpoint: ${(error as Error).message}` });
@@ -446,7 +448,7 @@ function lateQueuedTurn(): void {
 }
 
 /** A busy steer: refused after a report, stop or freeze; joins the live query, else the durable queue. */
-function steer(message: string, reply: (body: Record<string, unknown>) => void): void {
+function steer(message: string, reply: (body: Record<string, unknown>) => void, messageId?: string): void {
 	const jobId = env.CP_JOB_ID ?? "this job";
 	try {
 		assertBriefIsSafe(message, "steer");
@@ -455,9 +457,9 @@ function steer(message: string, reply: (body: Record<string, unknown>) => void):
 	}
 	if (reportedNow) return reply({ success: false, error: `${jobId}: ${STEER_AFTER_REPORT}. Send it again to start a new turn.` });
 	if (stopping || freezing) return reply({ success: false, error: `${jobId}: the worker is ${stopping ? "stopping" : "checkpointing"}; the steer was not delivered or queued` });
-	if (live.push?.(message)) return reply({ success: true, data: { disposition: "steer_pending" } });
+	if (live.push?.(message, messageId)) return reply({ success: true, data: { disposition: "steer_pending" } });
 	try {
-		enqueueFollowUp(env.CP_RUN_DIR ?? "", message);
+		enqueueFollowUp(env.CP_RUN_DIR ?? "", message, messageId);
 	} catch (error) {
 		return reply({ success: false, error: `${jobId}: the steer was not queued (${(error as Error).message})` });
 	}
@@ -466,7 +468,7 @@ function steer(message: string, reply: (body: Record<string, unknown>) => void):
 }
 
 function command(line: string): void {
-	let request: { id?: unknown; type?: unknown; message?: unknown; for?: unknown; ok?: unknown; error?: unknown };
+	let request: { id?: unknown; type?: unknown; message?: unknown; message_id?: unknown; for?: unknown; ok?: unknown; error?: unknown };
 	try {
 		request = JSON.parse(line) as typeof request;
 	} catch {
@@ -490,10 +492,11 @@ function command(line: string): void {
 		return;
 	}
 	const message = typeof request.message === "string" ? request.message : undefined;
-	if (message !== undefined && busy && request.type === "steer") return steer(message, reply);
+	const messageId = typeof request.message_id === "string" ? request.message_id : undefined;
+	if (message !== undefined && busy && request.type === "steer") return steer(message, reply, messageId);
 	if (message !== undefined && busy && (request.type === "prompt" || request.type === "follow_up")) {
 		try {
-			enqueueFollowUp(env.CP_RUN_DIR ?? "", message);
+			enqueueFollowUp(env.CP_RUN_DIR ?? "", message, messageId);
 		} catch (error) {
 			return reply({ success: false, error: `${jobId}: the follow-up was not queued (${(error as Error).message})` });
 		}
@@ -508,7 +511,7 @@ function command(line: string): void {
 			admitting = false;
 			// "resuming" is admitted and starting, not yet run: a resume that throws is journaled as native_resume_failed.
 			reply({ success: true, data: { disposition: resuming ? "resuming" : "started" } });
-			begin(message);
+			begin(message, messageId);
 		};
 		void startIdlePrompt({ home: env.CP_HOME ?? "", jobId, resumed: resuming }, start).then((refused) => {
 			if (refused === undefined) return;

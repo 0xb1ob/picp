@@ -267,6 +267,8 @@ function reportServer(job: SpikeJob, state: ReportState, slice: ReturnType<typeo
 export interface SpikeRunOptions {
 	job: SpikeJob;
 	prompt: string;
+	onSubmitting?: () => void;
+	onRecorded?: () => void;
 	/** Explicit provider variables for the child (a fake model's base URL and synthetic token). */
 	providerEnv?: Record<string, string>;
 	/** WP3: named variables merged after the built child env (`nativeWorkerChildEnv`); never a whole host env.
@@ -307,9 +309,9 @@ export interface SpikeRunOptions {
  * A pushed text joins the CLI at the next non-report tool call (priority "next") once the first prompt's echo arrived.
  */
 export interface SpikeLiveInput {
-	push?: (text: string) => boolean;
+	push?: (text: string, messageId?: string) => boolean;
 	/** The CLI echoed a pushed text into the conversation: once per text, in order. */
-	onSteered?: (text: string) => void;
+	onSteered?: (text: string, messageId?: string) => void;
 }
 
 export interface SpikeExit {
@@ -346,7 +348,7 @@ export interface SpikeResult {
 	durationMs: number;
 	error?: string;
 	/** Live input never handed to the CLI (no eligible tool call before intake closed), oldest first. */
-	unsubmitted?: string[];
+	unsubmitted?: Array<{ text: string; id?: string }>;
 	/** Live input handed to the CLI whose echo never arrived: logged, never resent. */
 	unconfirmed?: number;
 }
@@ -428,9 +430,9 @@ async function runInScratch(
 	// Live input: `pending` waits for a tool call, `inbox` is handed to the CLI, `submitted` awaits its echo by uuid.
 	let intake = live !== undefined;
 	let [echoed, locked] = [false, false];
-	const pending: string[] = [];
+	const pending: Array<{ text: string; id?: string }> = [];
 	const inbox: SDKUserMessage[] = [];
-	const submitted = new Map<string, string>();
+	const submitted = new Map<string, { text: string; id?: string }>();
 	let wake: () => void = () => {};
 	const handing: Array<() => void> = [];
 	const handed = () => {
@@ -442,10 +444,11 @@ async function runInScratch(
 	};
 	const openIntake = () => {
 		if (!live || !intake || !locked) return;
-		live.push = (text) => intake && (pending.push(text), true);
+		live.push = (text, id) => intake && (pending.push({ text, ...(id ? { id } : {}) }), true);
 	};
 	abort.signal.addEventListener("abort", close, { once: true });
 	async function* input(): AsyncGenerator<SDKUserMessage> {
+		options.onSubmitting?.();
 		yield { type: "user", message: { role: "user", content: options.prompt }, parent_tool_use_id: null, ...(live ? { uuid: firstUuid } : {}) };
 		while (live) {
 			while (inbox.length > 0) yield inbox.shift()!;
@@ -461,10 +464,10 @@ async function runInScratch(
 		if (!intake || !echoed || pending.length === 0 || state.accepted !== undefined || state.verdict !== undefined) return;
 		if (toolName === REPORT_TOOL || toolName === VERDICT_TOOL) return;
 		const written = new Promise<void>((done) => handing.push(done));
-		for (const text of pending.splice(0)) {
+		for (const input of pending.splice(0)) {
 			const uuid = randomUUID();
-			submitted.set(uuid, text);
-			inbox.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, uuid, priority: "next" });
+			submitted.set(uuid, input);
+			inbox.push({ type: "user", message: { role: "user", content: input.text }, parent_tool_use_id: null, uuid, priority: "next" });
 		}
 		wake();
 		await Promise.race([written, settled]);
@@ -545,10 +548,13 @@ async function runInScratch(
 			if (message.type === "user" && "isReplay" in message && message.isReplay) {
 				// An echo of our own input: the first prompt's proves replay works, a live text lands once; never relayed.
 				const text = submitted.get(message.uuid);
-				if (message.uuid === firstUuid) echoed = true;
+				if (message.uuid === firstUuid) {
+						if (!echoed) options.onRecorded?.();
+						echoed = true;
+					}
 				else if (text !== undefined && submitted.delete(message.uuid)) {
 					try {
-						live?.onSteered?.(text);
+						live?.onSteered?.(text.text, text.id);
 					} catch {
 						// An observer must never end the run.
 					}
