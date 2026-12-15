@@ -292,6 +292,35 @@ test("NF-6: worker text with a closing keyword never leaves the worker; plain re
 	assert.equal(accepted(h.b.home, id), 1);
 });
 
+// Scenario: Given a native worker whose git_push scanned its "nf7" commit, When a git wrapper commits "Fixes #13" as
+//   the push starts (HEAD moves after the scan), Then origin receives the scanned commit, never the moved HEAD.
+test("NF-7: git_push pushes the commit it scanned, never a HEAD that moved after the scan", { skip, timeout: 300_000 }, async (t) => {
+	let id = "";
+	const dir = mkdtempSync(join(tmpdir(), "cp-nf7-git-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const [arm, realGit] = [join(dir, "armed"), execFileSync("which", ["git"], { encoding: "utf8" }).trim()];
+	const move = `'${realGit}' -c user.name=nf7 -c user.email=nf7@test.invalid commit -q --allow-empty -m 'Fixes #13'`;
+	writeFileSync(join(dir, "git"), `#!/bin/sh\ncase " $* " in *" push "*) if [ -f '${arm}' ]; then rm -f '${arm}'; ${move}; fi;; esac\n` +
+		`exec '${realGit}' "$@"\n`, { mode: 0o755 });
+	const h: Home = await nativeWorkerHome(t, [
+		calls({ name: "Write", input: () => ({ file_path: join(h.worktree(id), "src", "nf7.ts"), content: "export const nf7 = 1;\n" }) }),
+		calls({ name: "Bash", input: { command: "git add -A && git commit -q -m nf7" } }),
+		calls(picp("git_push", () => (writeFileSync(arm, ""), {}))),
+		calls({ name: REPORT_TOOL, input: () => blocked(id) }),
+		done,
+	]);
+	const job = await h.job("ship", "pr");
+	id = job.id;
+	const ends = await h.run([job.dispatch("Push the commit."), h.awaitEnvelope(id)], { PATH: `${dir}${delimiter}${h.env.PATH}` });
+	assert.notEqual(ends[0]?.isError, true, text(ends[0]));
+	const results = toolResults(h.claude.requests);
+	assert.match(results[2] ?? "", new RegExp(`^Pushed HEAD to origin/${id}\\.`), results.join("\n---\n"));
+	const worktree = h.worktree(id);
+	assert.equal(git(worktree, "log", "-1", "--format=%s"), "Fixes #13", "HEAD moved after the scan");
+	assert.equal(h.originRefs()[`refs/heads/${id}`], git(worktree, "rev-parse", "HEAD~1"), "origin holds the scanned nf7 commit");
+	assert.equal(accepted(h.b.home, id), 1);
+});
+
 // Scenario (S5): Given a ship job dispatched with pr 7 (head bound-head), When the native worker commits and calls
 //   git_push, git_push {branch: <job id>} and pr_create, Then the first push fast-forwards bound-head through the
 //   binding, the second is refused naming bound-head, pr_create names the bound PR, and origin/<job id> never exists.

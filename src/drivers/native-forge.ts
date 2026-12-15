@@ -11,6 +11,7 @@ import { workflowScopeRefusal } from "../workflow-scope.ts";
 import { type RepairBinding, repairBinding } from "../repair-binding.ts";
 import { verifyRepair } from "./native-repair.ts";
 import { exec, FORGE_PR_FILE, type ForgeJob, type RecordedPr, recordedPr } from "./native-gh-read.ts";
+import { closingRefusal, outgoingRefusal } from "../closing-keywords.ts";
 import { workerSigning } from "./worker-signing.ts";
 import { leaseSelection } from "../lease-selection.ts";
 import { gitEnv } from "../git-env.ts";
@@ -34,25 +35,6 @@ const refuse = (text: string): ForgeReply => reply(`Refused: ${text}`, true);
 export interface ForgeOptions {
 	hooksOff?: boolean;
 	prDelivery?: boolean;
-}
-
-// GitHub's closing keywords before #n, owner/repo#n or an issue/PR URL: on merge GitHub closes that target.
-const CLOSING_REF = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?::\s*|\s+)(?:(?:[\w.-]+\/[\w.-]+)?#|https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/)(\d+)\b/gi;
-
-/** The refusal for the first closing keyword in `texts`: no worker text may close an issue or PR on merge. */
-function closingRefusal(tool: string, texts: Array<string | undefined>): string | undefined {
-	const [phrase, n] = texts.flatMap((text) => [...(text ?? "").matchAll(CLOSING_REF)])[0] ?? [];
-	if (phrase === undefined) return undefined;
-	return `${tool}: "${phrase}" would close that issue or PR when this merges, and worker text never closes one. ` +
-		`Reword it without close/fix/resolve before the reference, e.g. "see #${n}".`;
-}
-
-/** The refusal for a closing keyword in a commit HEAD would publish (one on no origin ref), Bash commits included. */
-async function outgoingRefusal(tool: string, worktree: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
-	const log = await exec("git", ["log", "--format=%B", "HEAD", "--not", "--remotes=origin"], worktree, env);
-	if (!log.ok) return `${tool}: reading the outgoing commit messages failed:\n${log.out}`;
-	const refused = closingRefusal(`${tool} (an outgoing commit message)`, [log.out]);
-	return refused && `${refused} Amend or recommit it, then push again.`;
 }
 
 function recordPr(runDir: string, pr: RecordedPr): void {
@@ -97,17 +79,20 @@ export function forgeWrites(job: ForgeJob, env: NodeJS.ProcessEnv = process.env,
 			if (args.force === true) return refuse(`git_push never forces a push; merge origin/${branch} and push again.`);
 			if (protectedBranches.includes(target)) return refuse(`git_push never pushes ${target} (main and the base branch are refused); it pushes HEAD to origin/${branch} only.`);
 			if (target !== branch) return refuse(`git_push pushes only to origin/${branch}, this job's branch, not ${target}.`);
-			const closing = await outgoingRefusal("git_push", job.worktree, env);
+			// One SHA is scanned and pushed, so a HEAD that moves after the scan is never what lands.
+			const head = await git(["rev-parse", "--verify", "HEAD^{commit}"]);
+			if (!head.ok) return reply(`git_push failed:\n${head.out}`, true);
+			const closing = await outgoingRefusal("git_push", git, [head.out]);
 			if (closing) return refuse(closing);
 			if (binding) {
 				try {
 					const current = repairBinding(job.runDir);
 					if (!current || current.url !== binding.url || current.head !== branch) throw new Error("repair binding changed");
-					await verifyRepair(job, current, env, true);
+					await verifyRepair(job, current, env, true, head.out);
 					return reply(`Pushed HEAD to ${current.url} (${branch}).`, false);
 				} catch (error) { return refuse(`${(error as Error).message}; hand off to the operator`); }
 			}
-			const pushed = await git(["push", "origin", `HEAD:refs/heads/${branch}`]);
+			const pushed = await git(["push", "origin", `${head.out}:refs/heads/${branch}`]);
 			if (!pushed.ok && /non-fast-forward|fetch first|\[rejected\]/.test(pushed.out)) {
 				const merge = options.hooksOff ? `git_merge {ref: "origin/${branch}"}` : `\`git merge origin/${branch}\``;
 				return refuse(`git_push: HEAD is not a fast-forward of origin/${branch}, and it never forces. git_fetch, ${merge}, then push again.\n${pushed.out}`);
@@ -297,16 +282,17 @@ type Checkpoint = { head: string; pushed: boolean; error?: string } | { error: s
  * head), never origin/<job>; unbound, to origin/<job>. A failed push is `pushed: false` with its error.
  */
 export async function pushCheckpoint(job: ForgeJob, head: string, env: NodeJS.ProcessEnv, binding: RepairBinding | undefined, hooksOff = false): Promise<Checkpoint> {
-	const closing = await outgoingRefusal("checkpoint push", job.worktree, env);
+	const git = (args: string[]) => exec("git", [...(hooksOff ? GIT_HOOKS_OFF : []), ...args], job.worktree, env);
+	const closing = await outgoingRefusal("checkpoint push", git, [head]);
 	if (closing) return { head, pushed: false, error: closing };
 	if (binding) {
-		try { await verifyRepair(job, binding, env, true); }
+		try { await verifyRepair(job, binding, env, true, head); }
 		catch (error) { return { head, pushed: false, error: `${(error as Error).message}; hand off to the operator` }; }
 		return { head, pushed: true };
 	}
 	const branch = job.job_id;
 	if (!branch || ["main", env.CP_BASE_BRANCH?.trim()].includes(branch)) return { head, pushed: false, error: `no job branch to push (${branch || "unset"})` };
-	const pushed = await exec("git", [...(hooksOff ? GIT_HOOKS_OFF : []), "push", "-q", "origin", `HEAD:refs/heads/${branch}`], job.worktree, env);
+	const pushed = await git(["push", "-q", "origin", `${head}:refs/heads/${branch}`]);
 	if (pushed.ok) return { head, pushed: true };
 	return { head, pushed: false, error: workflowScopeRefusal(pushed.out) ?? pushed.out.slice(0, 500) };
 }
