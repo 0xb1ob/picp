@@ -30,6 +30,7 @@
  * silently handing an unproven worktree back to a resumed conversation.
  */
 
+import { resolveFeatureInputs } from "./feature-outputs.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { type Failure, type FleetRecord, isScriptFleetRecord, isoTimestamp, paths, type Role, type ThinkingLevel } from "./contracts.ts";
@@ -651,6 +652,7 @@ export class Reviver {
 			const bound = record.bound_pr?.head_sha && !record.worker.driver
 				? await prepareBoundHooks(this.#options.git ?? defaultGit, record.worktree, this.#options.runs.open(jobId).runDir, record.branch, record.bound_pr.head_sha, false) : {};
 			const piEnv = { ...siblings.env, ...bound };
+			await resolveFeatureInputs(this.#options.home, this.#options.fleet, jobId);
 			await this.#options.manager.ready();
 			await prepareRelaunchWorkspace(this.#options.home, record);
 			managed = observeNative(this.#options.home, this.#options.manager.spawn({
