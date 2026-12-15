@@ -11,6 +11,7 @@ import { atomicWriteJson } from "./json-store.ts";
 import { DispatchError } from "./dispatch-error.ts";
 import type { DepsOutcome } from "./worktree-deps.ts";
 import { PermitError, withPermit, type PermitHandle } from "./resource-permits.ts";
+import { featureForJob } from "./feature-plan.ts";
 import { FleetStore } from "./fleet.ts";
 import { ledgerJobsView } from "./ledger.ts";
 import { assertNoAuthorityHold } from "./authority-hold.ts";
@@ -185,7 +186,7 @@ async function checkHead(root: string, clone: string, env: NodeJS.ProcessEnv, ph
 
 export function workspaceReceiptPath(input: Pick<WorkspaceInput, "home" | "jobId" | "combined">, phase: WorkspacePhase): string {
 	const file = phase === "setup" ? (input.combined ? "combined-setup.json" : "workspace.json")
-		: phase === "validate" ? "workspace-validation.json" : "combined-checks.json";
+		: phase === "combined_validate" ? "combined-checks.json" : "workspace-validation.json";
 	return join(input.home, paths.runDir(input.jobId), file);
 }
 
@@ -273,6 +274,7 @@ async function runWorkspace(input: WorkspaceInput, phase: WorkspacePhase): Promi
 }
 
 export const prepareWorkspace = (input: WorkspaceInput) => runWorkspace(input, "setup");
+export const validateContribution = (input: WorkspaceInput) => runWorkspace(input, "contribution_validate");
 export const validateCombinedWorkspace = (input: WorkspaceInput) => runWorkspace(input, "combined_validate");
 export const validateWorkspace = (input: WorkspaceInput) => runWorkspace(input, "validate");
 
@@ -283,7 +285,8 @@ export async function requireWorkspace(input: WorkspaceInput): Promise<DepsOutco
 	}
 	const warnings = receipt.steps.filter((step) => step.outcome === "failed").map((step) => `step ${step.index + 1}: ${step.detail}`);
 	const detail = `Host workspace setup ${receipt.outcome} (${receipt.steps.length} steps; ${receipt.digest.slice(0, 12)})`;
-	const validate = workspaceCommands(input.project, "validate").map(({ argv, cwd }) => `${JSON.stringify(argv)} in ${cwd}`);
+	const contributor = input.project.workspace?.contribution_validate && featureForJob(input.home, input.jobId)?.member.role === "contributor";
+	const validate = workspaceCommands(input.project, contributor ? "contribution_validate" : "validate").map(({ argv, cwd }) => `${JSON.stringify(argv)} in ${cwd}`);
 	const note = [detail, ...warnings, ...(validate.length ? [`Project validation: ${validate.join(", ")}`] : [])].join(". ");
 	return { outcome: receipt.steps.length ? "current" : "skipped", detail, note };
 }

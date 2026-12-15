@@ -11,6 +11,7 @@ import type { FleetStore } from "./fleet.ts";
 import { atomicWriteJson } from "./json-store.ts";
 import { ledgerJobsView, wasDropped } from "./ledger.ts";
 import { readMergeReceipt } from "./merges.ts";
+import { validateContribution } from "./workspace.ts";
 import { ProjectRegistry } from "./projects.ts";
 import { lastFiledEnvelopeFile } from "./supersede.ts";
 import { SECRET_PATTERNS } from "./secret-patterns.ts";
@@ -101,6 +102,7 @@ export interface Contribution {
 	head: string;
 	feature: string;
 	outputs: string;
+	validation?: string;
 	files: {name: string; sha256: string}[];
 	digest: string;
 }
@@ -130,11 +132,21 @@ export async function captureFeatureOutputs(home: string, record: FleetRecord, e
 		throw new Error(id + ": contribution changed a path outside its slice");
 	}
 	await requirePublished(home, member, head);
+	let validation: string | undefined;
+	if (member.role === "contributor") {
+		const project = new ProjectRegistry({ home }).require(member.project);
+		const checks = await validateContribution({ home, jobId: id, project, worktree: cwd, leaseId: record.lease_id, expectedHead: head });
+		if (checks) {
+			if (checks.outcome !== "passed" || checks.head !== head) throw new Error(id + ": contribution checks failed: " + checks.error);
+			await requirePublished(home, member, head);
+			validation = checks.digest;
+		}
+	}
 	const files: ApprovedInput[] = [];
 	for (const spec of member.outputs ?? []) files.push(await fileOutput(cwd, head, spec));
 	const outputs = publishGeneration(join(runPath(home,id), "outputs"), files);
 	const body = {schema_version: 1, job_id:id, generation, branch:id, project: member.project, base, head,
-		feature:manifest.digest, outputs, files: files.map(f => ({name:f.name, sha256:sha(f.text)}))};
+		feature:manifest.digest, outputs, ...(validation ? { validation } : {}), files: files.map(f => ({name:f.name, sha256:sha(f.text)}))};
 	const receipt = {...body, digest:featureDigest(body)};
 	const path = receiptPath(home,id,generation);
 	if (existsSync(path) && JSON.parse(readFileSync(path,"utf8")).digest !== receipt.digest) throw new Error(id + ": contribution generation already bound");

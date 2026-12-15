@@ -2122,6 +2122,7 @@ the existing npm lockfile check and installation warning.
       { "argv": ["pnpm", "generate"], "cwd": "apps/web", "timeout_seconds": 120 },
       { "argv": ["pnpm", "warm-cache"], "mode": "background", "independent": true }
     ],
+    "contribution_validate": [["pnpm", "lint"]],
     "validate": [["pnpm", "typecheck"], ["pnpm", "test"]]
   }
 }
@@ -2160,6 +2161,12 @@ common lockfiles and Unity manifests when present. A moved HEAD, changed
 configuration or changed dependency input invalidates an in-flight attempt.
 A prior receipt never skips setup. Per-step failures use a one-based step
 number in the brief and a zero-based index in the receipt.
+
+For a shared PR, configure optional `contribution_validate` commands for checks
+that make sense on *each isolated slice*. Before accepting a contribution
+the parent runs these checks on its exact pushed commit. Failure prevents
+handoff. Keep checks requiring every slice under `validate` for the lead's
+combined revision. Both use the job's validation receipt and resource queue.
 
 Validation commands are listed in the worker brief. Host callers can run
 `validateWorkspace` from `src/workspace.ts` against a clean checkout and a

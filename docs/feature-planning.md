@@ -72,7 +72,7 @@ Every member has a separate worktree. Only implementers on a shared PR have
 `cp_finish_slice`. It takes no arguments. The parent selects the repository,
 branch, permitted paths and base from the job and the approved roster.
 
-A contributor commits its changes, calls `cp_finish_slice` to publish the exact
+A contributor runs the checks for its slice, commits its changes, calls `cp_finish_slice` to publish the exact
 commit to its own branch and files `report_result` with that `head_sha`. The
 parent accepts and tears down that local delivery as usual. Keep the remote
 branch available through integration. A failed or missing contribution, a

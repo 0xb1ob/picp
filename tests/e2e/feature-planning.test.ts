@@ -274,6 +274,7 @@ for (const [count, serial, conflict, dedicated] of [[1, false, false, false], [2
 	test(`one PR with ${count} contributor(s), serial=${serial}, conflict=${conflict}, dedicated=${dedicated}`, { skip, timeout: 120_000 }, async t => {
 		const { owner, post, startOwner, produce } = await featureDelivery(t, count, serial, conflict, dedicated);
 		if (count === 1) await post.registry.update("demo", { workspace: {
+			contribution_validate: [[process.execPath, "-e", "require('fs').readFileSync('ui0.txt')"]],
 			validate: [[process.execPath, "-e", "for(const f of ['lead.txt','ui0.txt']) require('fs').readFileSync(f)"]],
 		} });
 		const before = serial ? undefined : await startOwner();
@@ -300,6 +301,12 @@ for (const [count, serial, conflict, dedicated] of [[1, false, false, false], [2
 		await assertFeatureIntegrated(post.home, post.fleet, owner.id, current.worktree, combined);
 		await assert.rejects(assertFeatureIntegrated(post.home, post.fleet, owner.id, current.worktree, produced[0]!.head), /missing exact/);
 		if (count === 1) {
+			const contributor = produced[0]!;
+			const step = workspaceReceiptPath({ home: post.home, jobId: contributor.id }, "contribution_validate");
+			const check = JSON.parse(readFileSync(step, "utf8"));
+			assert.equal(check.phase, "contribution_validate");
+			assert.equal(check.head, contributor.head);
+			assert.equal(check.outcome, "passed");
 			const validation = workspaceReceiptPath({ home: post.home, jobId: owner.id }, "validate");
 			await verifyForPublication(post.home, post.fleet, owner.id, current.worktree, combined);
 			const receipt = JSON.parse(readFileSync(validation, "utf8"));
