@@ -31,6 +31,7 @@ never by probing, with no fallback or alias:
   operator/    the operator session's workspace
     tasks/  handoffs/  reports/<topic>/  scratch/
   jobs.json  jobs-legacy-fields.jsonl  settings.json
+  collaboration-version.json  before-collaboration-v1/
 ~/.pi-command-post/app/  the standard home's code checkout (not state; never a home itself)
 ```
 
@@ -112,6 +113,9 @@ Writers name files, not line numbers, so this table does not rot on every edit.
 
 | Path | Writer | What | Class | Who may write |
 |---|---|---|---|---|
+| `feature-messages/<digest>.json` | `src/feature-peers.ts` | messages for one feature roster | H | code only |
+| `repo-map/<project>/` | `src/repo-map.ts` | cached repository maps | H | code only |
+| `resource-permits.json` | `src/resource-permits.ts` | workspace command queue, grants and interruptions | H | code only |
 | `fleet.json escalations.json awaiting.json answered.json wakeups.json answer-cards.json ci-watch.json foreign-ci-watch.json dispatch-queue.json native-wait.json armed-dispatches.json status-block-shipped.json` | `src/fleet.ts`, `src/escalation.ts`, `src/awaiting.ts`, `src/answered.ts`, `src/wakeup-outbox.ts`, `src/answer-delivery.ts`, `src/ci-watch.ts`, `src/foreign-ci-watch.ts`, `src/dispatch-queue.ts`, `src/native-wait-queue.ts`, `src/dependency-dispatch.ts`, `src/shipped-seen.ts` | fleet and outboxes | H | code only |
 | `parent.lock`, `parent-host.<gen>.json/.sock`, `parent-host.log` | `src/parent-lock.ts`, `src/parent-host.ts` | one-parent lock, host records; both carry an optional `commit` (the full sha the process loaded, `src/viewer/loaded-commit.ts`, cp-kz20) that only the version view reads — absent in older records | H | code only |
 | `settings.lock` | `src/settings-lock.ts` | per-transaction settings write lock (O_EXCL, 0600, `{schema_version, pid, started_at, nonce}`) | H | code only |
@@ -167,6 +171,7 @@ Writers name files, not line numbers, so this table does not rot on every edit.
 
 | Path | Writer | What | Class | Who may write |
 |---|---|---|---|---|
+| `<runtime root>/before-collaboration-v1/` and `collaboration-version.json` | `src/collaboration-runtime.ts` | protected snapshot and format marker created before startup migrations | H | parent under lock |
 | `<home>/.pi-command-post/projects/<name>/` | `src/projects.ts` (clone on demand) | canonical clones | H | code only |
 | `<home>/.pi-command-post/operator/{tasks,handoffs,reports/<topic>,scratch}/` | nothing in code | the operator workspace; `handoffs/*.md` (with `state/operator/compact-*.md` and an in-home `data/operator.json` `handoffs_dir`) is read, never written, by the project handoff index (`src/viewer/handoffs-view.ts`) | H | the **operator session** and the human only |
 | `<home>/.pi-command-post/jobs.json`, `jobs-legacy-fields.jsonl`, `settings.json` | `src/ledger.ts`; `settings.json` is read-only in code (`src/mode.ts`) | ledger (a retired job `origin` is dropped on read), mode preference | H | code (`cp_job`); settings.json: operator |
@@ -246,7 +251,8 @@ Warn-only; each finding names its fix ([`src/storage.ts`](../src/storage.ts)):
   --directory`); in a home without `.git`, any top-level entry other than
   `.pi-command-post/`, `.gitignore` and `operator-targets/` — or, in
   a flat standard home, other than the layout's own top-level entries,
-  `settings.json`, `app/` and `operator-targets/`. A leftover
+  `collaboration-version.json`, `before-collaboration-v1/`, `settings.json`,
+  `app/` and `operator-targets/`. A leftover
   top-level `data/`, `state/` or `projects/` in a nested home shows up here;
   any other entry is listed for review and kept (nothing moves or deletes it).
 - **`storage.alias`** (multi mode only): a flat-named home whose parent is
