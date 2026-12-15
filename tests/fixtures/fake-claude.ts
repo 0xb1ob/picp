@@ -183,6 +183,9 @@ function walk(root: string): string[] {
 		.flatMap((entry) => entry.isDirectory() ? walk(join(root, entry.name)) : [join(root, entry.name)]);
 }
 
+/** Bash's structured result per tool_use id, sent as the result message's `tool_use_result` (the CLI's shape). */
+const bashMeta = new Map<string, Block>();
+
 /** The built-ins `--tools` names that a case drives (Bash, Read, Write, Edit, Grep, Glob, WebFetch), run for real;
  * WebSearch answers the settings-env knob FAKE_CLAUDE_SEARCH_RESULTS. */
 async function builtin(name: string, input: Record<string, unknown>, toolUseId: string): Promise<Block> {
@@ -219,7 +222,18 @@ async function builtin(name: string, input: Record<string, unknown>, toolUseId: 
 			const found = walk(base).filter((each) => matchesGlob(isAbsolute(pattern) ? each : relative(base, each), pattern));
 			return done(found.length > 0 ? found.join("\n") : "No files found");
 		}
-		if (name === "Bash") return done(execFileSync("sh", ["-c", String(input.command ?? "")], { encoding: "utf8" }));
+		if (name === "Bash" && input.run_in_background === true) {
+			// As the CLI does: launched detached, answered at once, the handoff named in the result's tool_use_result.
+			spawn("sh", ["-c", String(input.command ?? "")], { detached: true, stdio: "ignore" }).unref();
+			const id = `bash_${toolUseId.slice(-6)}`;
+			bashMeta.set(toolUseId, { stdout: "", stderr: "", interrupted: false, backgroundTaskId: id });
+			return done(`Command running in background with ID: ${id}`);
+		}
+		if (name === "Bash") {
+			const stdout = execFileSync("sh", ["-c", String(input.command ?? "")], { encoding: "utf8" });
+			bashMeta.set(toolUseId, { stdout, stderr: "", interrupted: false });
+			return done(stdout);
+		}
 		if (name === "TodoWrite") return done("Todos have been modified successfully.");
 	} catch (error) {
 		return done((error as Error).message, true);
@@ -352,7 +366,8 @@ async function turn(item: Queued): Promise<void> {
 		}
 		const results: Block[] = [];
 		for (const use of uses) results.push(await runTool(use));
-		send({ type: "user", message: { role: "user", content: results }, parent_tool_use_id: null, session_id: sessionId, uuid: randomUUID() });
+		const meta = results.length === 1 ? bashMeta.get(String(results[0]?.tool_use_id)) : undefined;
+		send({ type: "user", message: { role: "user", content: results }, parent_tool_use_id: null, session_id: sessionId, uuid: randomUUID(), ...(meta ? { tool_use_result: meta } : {}) });
 		history.push({ role: "user", content: results });
 		// The pass between tool batches: input sent mid-turn (not at "later") joins the next model call as claude 2.1.318
 		// sends it (observed): a system-role message after the tool results, not a user turn.

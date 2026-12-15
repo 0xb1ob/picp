@@ -4,9 +4,10 @@
  * to `state/local-timing/commands.jsonl`. No argv, target, path, output or environment value ever reaches disk.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
+import { boundedText } from "./approved-inputs.ts";
 import { LAYOUT } from "./contracts.ts";
 import { extract, lexCommands } from "./drivers/claude-bash-lex.ts";
 import { type HostSnapshot, hostFields, type ProcReader, readProc, sampleHost } from "./local-host-sample.ts";
@@ -17,6 +18,7 @@ export const LOCAL_TIMING_CONFIG = "local-timing.json";
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
 const WARN_INTERVAL_MS = 10 * 60_000;
 const MAX_WORKLOADS_PER_JOB = 1000;
+const MAX_JOB_HISTORIES = 256;
 const ALIAS = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const TOKEN = /^[a-z][a-z0-9-]{0,31}$/;
 
@@ -29,8 +31,8 @@ export interface TimingPorts {
 }
 
 export interface TimingConfig {
-	/** Approved project name -> alias written on rows; any other project writes nothing. */
-	projects: Record<string, string>;
+	/** Approved project name -> alias written on rows; any other project writes nothing. A Map: no inherited names. */
+	projects: ReadonlyMap<string, string>;
 	device?: string;
 	max_bytes?: number;
 }
@@ -57,7 +59,7 @@ function parseConfig(raw: unknown): (TimingConfig & { enabled: boolean }) {
 	for (const [name, alias] of Object.entries(projects)) if (typeof alias !== "string" || !ALIAS.test(alias)) throw new Error(`alias for ${name} must match ${ALIAS}`);
 	if (value.device !== undefined && (typeof value.device !== "string" || !/^[\w-]{1,32}$/.test(value.device))) throw new Error("device must be one block device name");
 	if (value.max_bytes !== undefined && (!Number.isInteger(value.max_bytes) || (value.max_bytes as number) < 4096)) throw new Error("max_bytes must be an integer >= 4096");
-	return { enabled: value.enabled, projects: projects as Record<string, string>,
+	return { enabled: value.enabled, projects: new Map(Object.entries(projects as Record<string, string>)),
 		...(value.device ? { device: value.device as string } : {}), ...(value.max_bytes ? { max_bytes: value.max_bytes as number } : {}) };
 }
 
@@ -66,7 +68,8 @@ export function localTimingFor(home: string, ports: TimingPorts = {}): LocalTimi
 	const file = join(home, LAYOUT.data, LOCAL_TIMING_CONFIG);
 	if (!existsSync(file)) return undefined;
 	try {
-		const config = parseConfig(JSON.parse(readFileSync(file, "utf8")));
+		// The check arms O_NOFOLLOW; O_NONBLOCK and the regular-file and byte-cap checks keep a FIFO from stalling start.
+		const config = parseConfig(JSON.parse(boundedText(file, () => {})));
 		return config.enabled ? new LocalTiming(home, config, ports) : undefined;
 	} catch (error) {
 		(ports.warn ?? defaultWarn)(`[local-timing] disabled: ${file}: ${(error as Error).message}`);
@@ -101,7 +104,8 @@ function familyOf(words: readonly string[]): { family: string; rest: string[] } 
 		if (b === "test" || b === "t") return take("test", 2);
 		if (b === "ci") return take("npm-ci", 2);
 		if (b === "install" || b === "i") return take("npm-install", 2);
-		if ((b === "run" || b === "run-script") && c) return take(npmScript(c), 3);
+		// `rest` keeps the script name: test:api and test:ui share the family test:other, never the workload identity.
+		if ((b === "run" || b === "run-script") && c) return take(npmScript(c), 2);
 	}
 	if (a === "npx" && b && NPX_TOOLS.has(b)) return take(b, 2);
 	if (a === "npx" && b === "playwright" && c === "test") return take("playwright", 3);
@@ -173,6 +177,7 @@ export class LocalTiming {
 	readonly #active = new Set<number>();
 	readonly #inflight = new Map<string, Inflight>();
 	readonly #jobs = new Map<string, Identity>();
+	readonly #evicted = new Set<string>();
 	#attachments = 0;
 	#warnedAt = Number.NEGATIVE_INFINITY;
 
@@ -214,15 +219,16 @@ export class LocalTiming {
 			const key = `${id}\u0000${String(event.toolCallId)}`;
 			if (!classified || this.#inflight.has(key)) return;
 			this.#active.add(id);
-			const identity = this.#identity(jobId, generation);
-			const known = classified.key === undefined ? undefined : identity.ordinals.get(classified.key);
+			// An unlisted project's call still counts as load; it keeps no workload history and writes no row.
+			const identity = scope.project !== undefined && this.#config.projects.has(scope.project) ? this.#identity(jobId, generation) : undefined;
+			const known = classified.key === undefined ? undefined : identity?.ordinals.get(classified.key);
 			let ordinal: number | null = known ?? null;
-			if (classified.key !== undefined && known === undefined && identity.ordinals.size < MAX_WORKLOADS_PER_JOB) {
+			if (identity && classified.key !== undefined && known === undefined && identity.ordinals.size < MAX_WORKLOADS_PER_JOB) {
 				ordinal = identity.ordinals.size + 1;
 				identity.ordinals.set(classified.key, ordinal);
 			}
-			const workload = known !== undefined ? "repeat" : ordinal !== null && !identity.resumed ? "first" : "unknown";
-			const entry: Inflight = { attach: id, jobId, scope, generation, family: classified.family, ordinal, workload, epoch: identity.epoch,
+			const workload = known !== undefined ? "repeat" : ordinal !== null && identity?.resumed === false ? "first" : "unknown";
+			const entry: Inflight = { attach: id, jobId, scope, generation, family: classified.family, ordinal, workload, epoch: identity?.epoch ?? "",
 				background: args.run_in_background === true, seq: seq ?? null, startMs: 0, mono: 0, snapshot: { psi: {} }, workers: 0, commands: 0 };
 			this.#inflight.set(key, entry);
 			entry.workers = this.#active.size;
@@ -246,26 +252,35 @@ export class LocalTiming {
 	/** Exit or detach: the worker stops counting and its open calls become incomplete rows, never durations. */
 	#close(id: number): void {
 		this.#active.delete(id);
-		for (const [key, entry] of [...this.#inflight]) {
-			if (entry.attach !== id) continue;
-			this.#inflight.delete(key);
-			this.#write(entry, { endMs: null, elapsedMs: null, seq: null, workers: null, commands: null, snapshot: undefined, outcome: "incomplete", exitCode: null });
+		// Every open call leaves the counts before any write, so one failed write never strands a phantom command.
+		const open = [...this.#inflight].filter(([, entry]) => entry.attach === id);
+		for (const [key] of open) this.#inflight.delete(key);
+		for (const [, entry] of open) {
+			this.#guard(() => this.#write(entry, { endMs: null, elapsedMs: null, seq: null, workers: null, commands: null, snapshot: undefined, outcome: "incomplete", exitCode: null }));
 		}
 	}
 
 	#identity(jobId: string, generation: number): Identity {
 		let identity = this.#jobs.get(jobId);
-		if (!identity) {
-			// A map that starts after an earlier worker generation has no cache history: its first sightings are unknown.
-			identity = { epoch: randomBytes(8).toString("hex"), ordinals: new Map(), resumed: generation > 1 };
-			this.#jobs.set(jobId, identity);
+		if (identity) this.#jobs.delete(jobId);
+		else {
+			// A map that starts after an earlier worker generation, or after this job's history was evicted, has no cache
+			// history: its first sightings are unknown.
+			identity = { epoch: randomBytes(8).toString("hex"), ordinals: new Map(), resumed: this.#evicted.delete(jobId) || generation > 1 };
+		}
+		this.#jobs.set(jobId, identity);
+		const [oldest] = this.#jobs.keys();
+		if (this.#jobs.size > MAX_JOB_HISTORIES && oldest !== undefined) {
+			this.#jobs.delete(oldest);
+			// shortcut: evicted job ids (not their workloads) stay for this parent's life; bound them if parents run for years.
+			this.#evicted.add(oldest);
 		}
 		return identity;
 	}
 
 	#write(entry: Inflight, end: { endMs: number | null; elapsedMs: number | null; seq: number | null; workers: number | null; commands: number | null;
 		snapshot: HostSnapshot | undefined; outcome: string; exitCode: number | null }): void {
-		const alias = entry.scope.project === undefined ? undefined : this.#config.projects[entry.scope.project];
+		const alias = entry.scope.project === undefined ? undefined : this.#config.projects.get(entry.scope.project);
 		if (alias === undefined) return;
 		const row = {
 			v: 1, kind: "command",
@@ -287,11 +302,26 @@ export class LocalTiming {
 	#append(line: string): void {
 		const dir = join(this.#home, LAYOUT.state, "local-timing"), prev = `${this.file}.1`;
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		// Creation modes do not apply to existing paths: each must be ours and of its type, then is made private.
+		const uid = process.getuid?.();
 		for (const path of [dir, this.file, prev]) {
-			if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${path} is a symlink; refusing to write`);
+			const stat = lstatSync(path, { throwIfNoEntry: false });
+			if (!stat) continue;
+			if (!(path === dir ? stat.isDirectory() : stat.isFile()) || (uid !== undefined && stat.uid !== uid)) {
+				throw new Error(`${path} is not a ${path === dir ? "directory" : "regular file"} owned by this user; refusing to write`);
+			}
+			if ((stat.mode & 0o077) !== 0) chmodSync(path, path === dir ? 0o700 : 0o600);
 		}
 		rotateLog(this.file, prev, this.#config.max_bytes ?? DEFAULT_MAX_BYTES);
-		appendFileSync(this.file, line, { mode: 0o600 });
+		const fd = openSync(this.file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+		try {
+			const stat = fstatSync(fd);
+			if (!stat.isFile()) throw new Error(`${this.file} is not a regular file; refusing to write`);
+			if ((stat.mode & 0o077) !== 0) fchmodSync(fd, 0o600);
+			writeSync(fd, line);
+		} finally {
+			closeSync(fd);
+		}
 	}
 
 	/** Timing never breaks recording, intake or usage; a failure is one rate-limited line, not a silent zero. */

@@ -455,17 +455,20 @@ test("NP-7a: an ops job runs ssh natively, audited; key reads and repo writes st
 	}
 });
 
-// Scenario (A2): Given an opted-in parent and a Claude CLI implementer, When it runs a timed Bash call carrying a sentinel
-//   argument, an explicit background launch and a call whose result is the CLI's background handoff, Then the rows pair
-//   each call once, censor both handoffs as background, keep the sentinel off disk and flag the unreadable device.
+// Scenario (A2): Given an opted-in parent and a Claude CLI implementer, When it runs a timed Bash call with a sentinel
+//   argument, an explicit background launch, and foreground calls that print the CLI's handoff text and pass or fail,
+//   Then only the CLI's handoff metadata censors a row as background; the printed text is a returned or failed call,
+//   the sentinel stays off disk and the unreadable device is flagged.
 test("A2: Claude CLI Bash calls pair into timing rows with background handoff censored", { skip: NATIVE, timeout: 300_000 }, async (t) => {
 	let id = "";
 	const sentinel = `cp-sentinel-${Math.random().toString(36).slice(2)}`;
-	const scripts = { "test:one": "node -e 0", "test:e2e": "node -e \"console.log('Command running in background with ID: bash_9')\"" };
+	const print = "console.log('Command running in background with ID: bash_9')";
+	const scripts = { "test:one": "node -e 0", "test:e2e": `node -e "${print}"`, "test:unit": `node -e "${print}; process.exit(2)"` };
 	const h = await nativeWorkerHome(t, [
 		calls(bash(`npm run test:one -- ${sentinel}`)),
 		calls({ name: "Bash", input: { command: "npm run test:one -- other", run_in_background: true } }),
 		calls(bash("npm run test:e2e")),
+		calls(bash("npm run test:unit")),
 		calls({ name: REPORT_TOOL, input: () => blocked(id) }),
 		done,
 	], { files: { "package.json": `${JSON.stringify({ name: "demo", private: true, scripts })}\n` } });
@@ -477,7 +480,7 @@ test("A2: Claude CLI Bash calls pair into timing rows with background handoff ce
 	const file = join(h.b.home, LAYOUT.state, "local-timing", "commands.jsonl");
 	const rows = readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
 	assert.deepEqual(rows.map((r) => [r.family, r.workload_ordinal, r.outcome, r.driver]),
-		[["test:one", 1, "returned", "claude"], ["test:one", 2, "background", "claude"], ["test:e2e", 3, "background", "claude"]]);
+		[["test:one", 1, "returned", "claude"], ["test:one", 2, "background", "claude"], ["test:e2e", 3, "returned", "claude"], ["test:unit", 4, "tool_error", "claude"]]);
 	for (const row of rows) {
 		assert.deepEqual([row.disk_mib_s, row.device], [null, "cp-no-such-disk"]);
 		assert.ok((row.missing as string[]).includes("disk"));

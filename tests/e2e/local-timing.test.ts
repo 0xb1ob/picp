@@ -7,7 +7,8 @@ import { test } from "node:test";
 import { CommandPost } from "../../src/command-post.ts";
 import { DEFAULT_BUDGET_CONFIG, LAYOUT, paths } from "../../src/contracts.ts";
 import { dispatchS29 } from "../harness/dispatch-s29.ts";
-import { readRunEvents, readRunStatus, REPO_ROOT, routeNamed, waitFor, type ScriptStep } from "../harness/index.ts";
+import { enableTreehouse, readRunEvents, readRunStatus, REPO_ROOT, routeNamed, waitFor, type ScriptStep } from "../harness/index.ts";
+import { siblingFixtures } from "../harness/siblings.ts";
 
 /** One host state; `sda` is [sectors read, sectors written, io ms]; decoys move by a different, large amount. */
 interface Fx { stat: number[]; psi: [number, number, number]; load: [number, number, number]; mem: number; swapFree: number; pswp: [number, number]; sda: [number, number, number]; decoy: number }
@@ -56,8 +57,8 @@ test("A6: overlapping workers persist exact elapsed, host deltas and edge counts
 	const events = (id: string) => (existsSync(join(b.home, paths.eventsFile(id))) ? readRunEvents(b.home, id) : []);
 	const bash = (id: string, type: string) => waitFor(() => events(id), (seen) => seen.some((e) => e.type === type && (e.payload as { toolName?: string }).toolName === "bash"), { timeoutMs: 90_000, what: `${id} bash ${type}` });
 	const settled = (id: string) => waitFor(() => readRunStatus(b.home, id), (s) => s.reported && s.phase === "idle", { timeoutMs: 90_000, what: `${id} settled after its report` });
-	const start = async (name: string, steps: ScriptStep[]) => {
-		const job = await b.ledger.create({ title: name, project: "demo", delivery: "local", kind: "ship" });
+	const start = async (name: string, steps: ScriptStep[], project = "demo") => {
+		const job = await (project === "demo" ? b.ledger : post.ledger()).create({ title: name, project, delivery: "local", kind: "ship" });
 		const report = { kind: "tool_calls" as const, calls: [{ name: "report_result", args: { job_id: job.id, kind: "ship", status: "blocked", summary: "Timing fixture.", blockers: ["the e2e case ends here"] } }] };
 		const model = b.provider.addScript(name, [...steps, report, { kind: "text", text: "reported" }]);
 		b.agent.writeModels(b.provider);
@@ -146,9 +147,28 @@ test("A6: overlapping workers persist exact elapsed, host deltas and edge counts
 	await settled(w);
 	await settled(q);
 
+	// A project named like an Object.prototype member is still unlisted: its call counts as load and writes no row.
+	await siblingFixtures(t, b.home).cloneAs("constructor", undefined, { "package.json": `${PACKAGE}\n`, "hold.mjs": HOLD });
+	const pool = enableTreehouse(post.registry.pathOf("constructor"), { maxTrees: 4 });
+	t.after(() => pool.cleanup());
+	clock = 40_000;
+	const c = await start("c", [timed("c")], "constructor");
+	await bash(c, "tool_execution_start");
+	const r = await start("r", [timed("r")]);
+	await bash(r, "tool_execution_start");
+	clock = 41_000;
+	release("r");
+	await bash(r, "tool_execution_end");
+	assert.deepEqual(counts(rowOf(r)), [2, 2, 2, 2], "the unlisted worker and its call count");
+	release("c");
+	await bash(c, "tool_execution_end");
+	await settled(c);
+	await settled(r);
+	assert.equal(rowOf(c), undefined, "an unlisted constructor project writes no row");
+
 	const text = readFileSync(rowsFile, "utf8");
-	assert.equal(rows().length, 4, "one row per timed call, none for the held worker");
-	for (const leak of [barriers, b.home, x, y, "npm run", "hold.mjs"]) assert.ok(!text.includes(leak), `row leaks ${leak}`);
+	assert.equal(rows().length, 5, "one row per listed timed call, none for the held worker or the unlisted project");
+	for (const leak of [barriers, b.home, x, y, c, "npm run", "hold.mjs", "constructor"]) assert.ok(!text.includes(leak), `row leaks ${leak}`);
 	assert.equal(statSync(rowsFile).mode & 0o777, 0o600);
 	assert.equal(statSync(join(b.home, LAYOUT.state, "local-timing")).mode & 0o777, 0o700);
 });

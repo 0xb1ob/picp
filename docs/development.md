@@ -131,11 +131,18 @@ detached first; `end` and `elapsed_ms` null). `exit_code` is set only when the d
 per parent map); `workload` is `first`, `repeat`, or `unknown` when the map started after an earlier worker generation.
 
 Host counters are machine-wide (`sample_scope: "host"`), deltas between the start and end samples: `cpu_*_pct` from
-`/proc/stat`, `cpu|mem|io_psi_pct` (share of the interval with some task stalled) and `cpu_psi_avg10_start` with its
-`pressure_band` (`<10`, `10-<30`, `>=30`), `load_start|end`, `mem_available_gib_*`, `swap_used_gib_*`,
-`swap_in|out_pages_per_s`, `disk_read|write_mib_s` and `disk_busy_pct` for `device`. A counter that cannot be read is
-null and its group is named in `missing`, never zero. A write failure never touches the run log, intake or usage; it is
-one stderr line at most every 10 minutes.
+`/proc/stat`, `cpu|mem|io_psi_pct` (share of the interval with some task stalled), `pressure_band` (`<10`, `10-<30`,
+`>=30`) of that interval `cpu_psi_pct`, `cpu_psi_avg10_start` (the kernel's 10 s average at start), `load_start|end`,
+`mem_available_gib_*`, `swap_used_gib_*`, `swap_in_per_s`, `swap_out_per_s` and `swap_pages_per_s` (pages/s),
+`disk_read|write_mib_s`, `disk_mib_s` and `disk_busy_pct` for `device`. A counter that cannot be read is null and its
+group is named in `missing`, never zero. A write failure never touches the run log, intake or usage; it is one stderr
+line at most every 10 minutes.
+
+The config is read without following links or waiting on a FIFO, as a bounded regular file. Only own keys of
+`projects` select a project. An existing sink must be a directory and regular files owned by the parent's user; they are
+made private (0700/0600) before a write. Background handoff on Claude comes from the CLI's Bash result metadata
+(`backgroundTaskId`, `backgroundedByUser`, `timedOutAfterMs`), never from output text. At most 256 jobs keep workload
+history; an evicted job's next call starts a fresh epoch as `unknown`.
 
 ### Dagger (local, optional)
 

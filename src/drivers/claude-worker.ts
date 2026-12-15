@@ -116,10 +116,11 @@ function observed(seen: NativeObservation | undefined): void {
 /** picp's MCP report tools keep pi's names (`report_result`, `report_verdict`), so intake and awaitVerdict see them. */
 const toolName = (name: string): string => (name === REPORT_TOOL ? "report_result" : name === VERDICT_TOOL ? "report_verdict" : name);
 
-/** A Bash result that handed its command to the background (explicitly or on timeout): a launch, not a completion. */
-function backgrounded(content: unknown): boolean {
-	const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((part) => String((part as { text?: unknown } | null)?.text ?? "")).join("\n") : "";
-	return /\brunning in (?:the )?background\b/i.test(text.slice(0, 4096));
+/** The CLI's own Bash metadata says the command was handed to the background (explicitly, by the user or on timeout):
+ * a launch, not a completion. Never inferred from output, which the command itself controls. */
+function backgrounded(meta: unknown): boolean {
+	const bash = (meta ?? {}) as { backgroundTaskId?: unknown; backgroundedByUser?: unknown; timedOutAfterMs?: unknown };
+	return typeof bash.backgroundTaskId === "string" || bash.backgroundedByUser === true || typeof bash.timedOutAfterMs === "number";
 }
 
 /** SDK messages as the pi events the recorder, intake and bounds already watch. */
@@ -139,7 +140,10 @@ function relay(message: SDKMessage): void {
 	if ((message.type !== "assistant" && message.type !== "user") || message.parent_tool_use_id !== null) return;
 	const content = message.message.content;
 	// SAFETY: SDK content blocks are plain JSON objects; every field read below is checked or stringified.
-	for (const block of Array.isArray(content) ? (content as unknown as Array<Record<string, unknown>>) : []) {
+	const blocks = Array.isArray(content) ? (content as unknown as Array<Record<string, unknown>>) : [];
+	// `tool_use_result` is per message: it describes a tool_result only when that result is the message's one result.
+	const meta = message.type === "user" && blocks.filter((block) => block.type === "tool_result").length === 1 ? message.tool_use_result : undefined;
+	for (const block of blocks) {
 		if (block.type === "tool_use") {
 			const name = toolName(String(block.name));
 			toolNames.set(String(block.id), name);
@@ -147,7 +151,7 @@ function relay(message: SDKMessage): void {
 		} else if (block.type === "tool_result") {
 			const name = toolNames.get(String(block.tool_use_id)) ?? "unknown";
 			if ((name === "report_result" || name === "report_verdict") && block.is_error !== true) accepted = reportedNow = true;
-			write({ type: "tool_execution_end", toolCallId: block.tool_use_id, toolName: name, isError: block.is_error === true, ...(name === "Bash" && backgrounded(block.content) ? { background: true } : {}) });
+			write({ type: "tool_execution_end", toolCallId: block.tool_use_id, toolName: name, isError: block.is_error === true, ...(name === "Bash" && backgrounded(meta) ? { background: true } : {}) });
 		}
 	}
 	if (message.type === "assistant") write({ type: "turn_end" });
