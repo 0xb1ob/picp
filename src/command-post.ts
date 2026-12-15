@@ -668,14 +668,7 @@ export class CommandPost {
 		});
 	}
 
-	/**
-	 * The startup truth pass (pi-command-post-3ip). `FleetStore.reconcile` classifies but never
-	 * stamps, so a worker that wrote `envelope.json` and lost its parent to a restart would stay
-	 * stuck. This ends where the live path does: ordinary `intake`, once per unstamped envelope,
-	 * idempotent (an already-stamped generation returns `already`). Fail-closed and never throws:
-	 * a contract violation is marked `failed` by intake, and an intake that throws is returned as
-	 * a `failure` on its job without taking the rest of the pass down.
-	 */
+	/** Restart intake stamps completed reports and reconciles messages without re-sending uncertain input. */
 	async reconcile(options: ReconcileOptions = {}): Promise<{ report: ReconcileReport; intake: IntakeResult[] }> {
 		// The drain record is cleared even when an earlier step throws: a kept file refuses every start (cp-drain-stale-record).
 		try {
@@ -687,6 +680,7 @@ export class CommandPost {
 
 	async #reconcileSteps(options: ReconcileOptions): Promise<{ report: ReconcileReport; intake: IntakeResult[] }> {
 		const report = await this.fleet.reconcile({ ...options, quotaPending: (jobId) => this.quota.holding(jobId) });
+		this.sender.reconcile(report.entries);
 		const results: IntakeResult[] = [];
 		for (const jobId of report.needs_intake) {
 			try {

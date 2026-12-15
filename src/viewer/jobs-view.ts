@@ -137,7 +137,7 @@ export function boardView(state:ViewerState,now=Date.now()):BoardResponse {
   {key:"done",name:"Landed today",hint:"merged or closed"},{key:"failed",name:"Failed",hint:"stopped; may continue on its lease"}],
   revoked_hidden:hidden.length,hidden_mandates:hidden,stranded_count:base.blocked.stranded_count};
 }
-const eventLabels:Record<string,string>={spawned:"Spawned",envelope_received:"Report filed",review_decided:"Review",failure:"Failed",worker_revived:"Worker revived",question_asked:"Question asked",question_closed:"Question closed",ci_observed:"CI observed",merge_recorded:"Merge recorded",after_merge_deploy:"Deploy job created"};
+const eventLabels:Record<string,string>={worker_message:"Message",spawned:"Spawned",envelope_received:"Report filed",review_decided:"Review",failure:"Failed",worker_revived:"Worker revived",question_asked:"Question asked",question_closed:"Question closed",ci_observed:"CI observed",merge_recorded:"Merge recorded",after_merge_deploy:"Deploy job created"};
 export function jobEventsFile(state:ViewerState,id:string):string | undefined {
  if(!isSafeId(id)) return undefined;
  try {
@@ -181,16 +181,27 @@ export function jobView(state:ViewerState,id:string,now=Date.now()):JobResponse 
   const verdict=str(payload?.verdict); const observation=str(payload?.event);
   if(event.type==="review_decided") label=`Review ${nonnegative(payload?.attempt) ?? "-"} · ${verdict==="revise" ? "changes requested" : verdict ?? "unknown"}`;
   if(event.type==="ci_observed") label=({ci_green:"CI green",ci_failed:"CI red",pr_merged:"PR merged",pr_closed:"PR closed unmerged"} as Record<string,string>)[observation ?? ""] ?? "CI observed";
-  const meta=[str(payload?.model),str(payload?.reason),str(payload?.deploy_job_id),str(payload?.head_sha)].filter(Boolean).join(" · ");
+  if(event.type==="worker_message") {
+   if(payload?.state==="submitted" || payload?.state==="accepted") continue;
+   label=`${str(payload?.mode) ?? str(payload?.intent) ?? "Message"} · ${str(payload?.state) ?? "unknown"}${payload?.late ? " (late)" : ""}`;
+  }
+  const meta=[str(payload?.message_id),str(payload?.evidence),str(payload?.correlation_id),str(payload?.model),str(payload?.reason),str(payload?.deploy_job_id),str(payload?.head_sha)].filter(Boolean).join(" · ");
   const reference=rowReference(ask,event.type,payload);
   const {findings,elided}=reference?.kind==="review" ? reviewFindings(state,reference) : {findings:[],elided:0};
-  timeline.push({at:event.ts,label,meta,tone:observation==="ci_failed" ? "red" : observation==="ci_green" ? "green" : "neutral",...(reference ? {reference} : {}),...(findings.length ? {findings} : {}),...(elided ? {findings_elided:elided} : {})});
+  timeline.push({at:event.ts,label,meta,tone:observation==="ci_failed" || payload?.state==="unconfirmed" || payload?.state==="rejected" ? "red" : observation==="ci_green" ? "green" : "neutral",...(reference ? {reference} : {}),...(findings.length ? {findings} : {}),...(elided ? {findings_elided:elided} : {})});
   if(observation==="ci_green" || observation==="ci_failed") {seenCi={ci:observation==="ci_green" ? "green" : "failed",head:str(payload?.head_sha)};if(seenCi.head) ciSeen.push({ci:seenCi.ci,head:seenCi.head,at:event.ts});}
  }
  // ci-watch.json drops a row once the job leaves the watch (merged, closed), so the CI fact falls back to the last recorded CI event for this head, the same source as the timeline.
  if(!job.ci && seenCi && job.head && seenCi.head===job.head) job.ci=seenCi.ci;
  job.reviewer_driver=reviewerDriver(state,id);
- const todos=jobTodos(readStatus(state,id)); if(todos.length) job.todos=todos;
+ const status=readStatus(state,id);
+ const todos=jobTodos(status); if(todos.length) job.todos=todos;
+ if(Array.isArray(status?.pending_messages)) {
+  job.pending_messages=status.pending_messages.slice(-16).flatMap(raw=>{
+   const item=obj(raw), key=str(item?.id), stage=str(item?.state);
+   return key && isSafeId(key) && stage && ["queued","submitted","accepted","unconfirmed"].includes(stage) ? [{id:key,state:stage}] : [];
+  });
+ }
  if(job.merge_sha && job.finished_at) timeline.push({at:job.finished_at,label:"Merge",meta:job.merge_sha,tone:"green"});
  timeline.sort((a,b)=>a.at.localeCompare(b.at));
  const root=jobRoot(state,id); const artifact=jobArtifact(state,id);

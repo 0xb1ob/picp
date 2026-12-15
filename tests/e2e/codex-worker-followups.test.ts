@@ -94,6 +94,10 @@ test("CX-2b: a busy follow_up is queued durably and delivered once on a resumed 
 	assert.equal(sent?.result.details?.receipt, "queued", text(sent));
 	assert.match(String(sent?.result.details?.native), /^queued until the current turn ends/);
 	assert.equal(ofType(h, job.id, "native_followup_delivered").length, 1);
+	const id = sent?.result.details?.message_id;
+	assert.ok(id);
+	const tracked = ofType(h, job.id, "worker_message").map((event) => event.payload as Record<string, unknown>);
+	assert.deepEqual(tracked.filter((row) => row.state === "recorded").map((row) => [row.message_id, row.evidence]), [[id, "Codex turn/start"]]);
 	const delivered = fakePrompts(h.state).filter((each) => each.text.includes("Queued follow-up text."));
 	assert.deepEqual(delivered.map((each) => each.method), ["turn/start"]);
 	const methods = fakeRpcMethods(h.state);
@@ -299,6 +303,9 @@ test("CX-2f: a busy auto then explicit steer are each acknowledged by turn/steer
 		assert.deepEqual([sent.result.details?.receipt, sent.result.details?.mode], ["delivered", "steer"], text(sent));
 		assert.match(String(sent.result.details?.native), /^steered: the Codex CLI acknowledged turn\/steer/);
 	}
+	const logged = ofType(h, job.id, "worker_message").map((event) => event.payload as Record<string, unknown>);
+	assert.deepEqual(logged.filter((row) => row.evidence === "Codex turn/steer" && row.receipt).map((row) => row.message_id),
+		sends.map((send) => send.result.details?.message_id));
 	const markers = ofType(h, job.id, "steer_sent");
 	assert.deepEqual(markers.map((event) => (event.payload as { disposition?: string }).disposition), ["steered", "steered"]);
 	for (const marker of markers) assert.ok(!JSON.stringify(marker).includes("Steer:"), "a send marker holds metadata, never the body");

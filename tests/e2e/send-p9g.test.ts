@@ -162,6 +162,33 @@ test("P9g-send-promote: an idle worker takes a promote with its addenda, refuses
 	assert.equal(f.prompts("promote").length, 8);
 });
 
+test("cp_send persists distinct equal inputs, deduplicates a retry across parent reload and records consumption", { skip: SKIP, timeout: 180_000 }, async (t) => {
+	const f = await bench(t);
+	const jobId = await f.dispatch("receipts", () => [TEXT]);
+	await f.idle(jobId, "receipts", 2);
+	const input = { jobId, message: "Check the current release notes.", retryId: "correction-1" };
+	const [one, duplicate] = await Promise.all([f.post.send(input), f.post.send(input)]);
+	assert.ok(one.message_id);
+	assert.equal(duplicate.message_id, one.message_id);
+	assert.equal(duplicate.deduplicated, true);
+	await f.idle(jobId, "receipts", 4);
+	const two = await f.post.send({ ...input, retryId: "correction-2", correlationId: one.message_id });
+	assert.notEqual(two.message_id, one.message_id);
+	assert.equal(two.correlation_id, one.message_id);
+	await f.idle(jobId, "receipts", 6);
+	const current = () => f.events(jobId, "worker_message");
+	assert.equal(current().filter((row) => row.state === "recorded").length, 2, JSON.stringify(current()));
+	assert.ok(!JSON.stringify(current()).includes(input.message));
+	assert.ok(f.post.watch(jobId).lines.some((line) => line.includes(one.message_id!) && line.includes("recorded")));
+	await assert.rejects(f.post.send({ ...input, message: "Different purpose" }), /different request/);
+	await f.post.shutdown();
+	const reopened = new CommandPost({ home: f.home, packageRoot: REPO_ROOT, holdsParentLock: () => true });
+	t.after(() => reopened.shutdown());
+	const retry = await reopened.send(input);
+	assert.deepEqual([retry.message_id, retry.deduplicated, retry.state], [one.message_id, true, "recorded"]);
+	assert.equal(f.prompts("receipts").length, 6);
+});
+
 test("P9g-send-busy: a busy worker's auto send steers and queues, and no steer, follow_up or busy prompt changes scope", { skip: SKIP, timeout: 180_000 }, async (t) => {
 	const f = await bench(t);
 	const jobId = await f.dispatch("busy", () => [SLOW, TEXT], "Original scope.");
