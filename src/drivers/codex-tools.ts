@@ -3,6 +3,7 @@
  * the Codex secret and git guards, and the MCP route and approval rules for the operator's servers. SDK-free.
  */
 import { PEER_TOOLS, peerDefinitions, peerEnabled, peerRequest } from "../peer-tools.ts";
+import { derivedFiles } from "../feature-outputs.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ENVELOPE_FILE, formatRejection, type JobContext, LenientGateReviewSchema, localChecks } from "../../extensions/worker-reporter/index.ts";
@@ -271,10 +272,12 @@ function plannerForgeTools(job: SpikeJob, hostEnv: NodeJS.ProcessEnv): CodexDyna
 
 function approvedReader(job: SpikeJob): CodexDynamicTool[] {
 	const ref = binding(job.runDir);
-	if (!ref) return [];
-	const files = verifyGeneration(job.runDir, ref.digest);
-	if (files.length === 1 && requestKey(files[0]?.text) === ref.request) return [];
-	return [{ spec: { type: "function", name: "read_input", description: `Read an approved input by logical name (${ref.digest}); offset counts Unicode characters from zero.`,
+	const extra = derivedFiles(job.runDir);
+	const files = ref ? verifyGeneration(job.runDir, ref.digest) : [];
+	if (!extra.length && (!ref || (files.length === 1 && requestKey(files[0]?.text) === ref.request))) return [];
+	if (extra.some(i => files.some(f => f.name === i.name))) throw new Error("duplicate derived input name");
+	files.push(...extra);
+	return [{ spec: { type: "function", name: "read_input", description: `Read an approved input by logical name (${ref?.digest ?? "derived data"}); offset counts Unicode characters from zero.`,
 		inputSchema: { type: "object", properties: { name: { type: "string" }, offset: { type: "integer", minimum: 0 } }, required: ["name"], additionalProperties: false } },
 		async run(args) {
 			const { name, offset = 0 } = (args ?? {}) as { name?: string; offset?: number };

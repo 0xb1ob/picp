@@ -246,3 +246,50 @@ test("Claude's feature tools show planned peers, file parent advice and close qu
 	assert.equal(readRunStatus(h.b.home, id).peer_questions, undefined);
 	assert.equal(h.claude.overrun(), 0);
 });
+
+test("dispatch hands off only verified committed output and refuses missing or unaccepted producers", { skip }, async t => {
+	const { post, owner, provider, clone, agent } = await setup(t);
+	await post.pipeline().plan({ jobId: owner.id, feature: {
+		feature: "Activity feed", strategy: "collaborative", delivery: "single_pr", owner: "web",
+		interfaces: ["Activity"], acceptance: ["Render the API output."],
+		members: [
+			{ slice_id: "api", responsibility: "Publish schema", paths: ["response.json"], outputs: [
+				{ name: "schema", path: "response.json", format: "json", schema: {
+					type: "object", required: ["cursor"], properties: { cursor: { type: "integer" } }, additionalProperties: false,
+				} },
+			] },
+			{ slice_id: "web", responsibility: "Consume schema", inputs: [{ from: "api", output: "schema" }] },
+		],
+	} });
+	const { manifest } = featureForJob(post.home, owner.id)!;
+	const id = manifest.members.find(m => m.slice_id === "api")!.job_id;
+	await assert.rejects(post.dispatch({ jobId: owner.id }), /blocked by/);
+	const model = provider.addScript("produce-schema", [
+		{ kind: "tool_calls", calls: [{ name: "bash", args: { command:
+			"echo '{\"cursor\":42}' > response.json && git add response.json && git commit -qm schema && git push -q origin " + id } }] },
+		{ kind: "tool_calls", calls: [{ name: "report_result", args: () => ({
+			job_id: id, kind: "ship", status: "done", summary: "Published schema", branch: id,
+			head_sha: git(post.fleet.get(id)!.worktree, "rev-parse", "HEAD"),
+		}) }] },
+		{ kind: "text", text: "done" },
+	]);
+	agent.writeModels(provider);
+	const routingFile = join(post.home, LAYOUT.routingFile);
+	const routing = JSON.parse(readFileSync(routingFile, "utf8"));
+	routing.rubric[1].fallbacks = [model];
+	writeFileSync(routingFile, JSON.stringify(routing));
+	assert.equal((await post.dispatch({ jobId: id, model })).state, "dispatched");
+	await waitFor(() => post.fleet.get(id), r => r?.phase === "held", { timeoutMs: 30_000, what: "schema report" });
+	const closed = await post.tearDown(id);
+	assert.ok(closed.torn_down, JSON.stringify(closed));
+	git(clone, "fetch", "origin", id);
+	const head = git(clone, "rev-parse", "FETCH_HEAD");
+	git(clone, "push", "origin", "--delete", id);
+	await assert.rejects(post.dispatch({ jobId: owner.id }), /missing or moved output branch/);
+	assert.equal(post.fleet.get(owner.id), undefined);
+	git(clone, "push", "origin", head + ":refs/heads/" + id);
+	assert.equal((await post.dispatch({ jobId: owner.id })).state, "dispatched");
+	const brief = readFileSync(join(post.home, paths.briefFile(owner.id)), "utf8");
+	assert.ok(brief.includes(head));
+	assert.equal(readFileSync(brief.split("\n").find(line => line.endsWith("/derived.api.schema"))!, "utf8"), '{"cursor":42}\n');
+});
