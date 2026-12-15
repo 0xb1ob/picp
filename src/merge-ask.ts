@@ -317,14 +317,15 @@ function skipKind(run: CiRun): "draft" | "mixed" | undefined {
 }
 
 /**
- * Skipping PR runs on `head`: never evidence. A `draft` skip is `superseded` by an executed same-path run of any event on
- * the head (a job succeeded, none failed); while a job it listed has not run green in such a run, it is also `mixed`.
+ * Skipping PR runs on `head`: never evidence. A `draft` skip is `superseded` by a later (higher run id) executed same-path
+ * run of any event on the head (a job succeeded, none failed); while a job it listed has not run green in such a run, it is also `mixed`.
  */
 export function prSkips<T extends CiRun>(runs: readonly T[], head: string): { superseded: T[]; outstanding: T[]; mixed: T[] } {
 	const onHead = runs.filter((run) => shaMatches(run.headSha, head)), drafts = onHead.filter((run) => skipKind(run) === "draft");
 	const executed = (run: CiRun) => run.headSha.toLowerCase() === head.toLowerCase() && run.status === "completed" && run.conclusion === "success" && !!run.jobs?.some((job) => job.conclusion === "success") && run.jobs.every((job) => job.conclusion === "success" || job.conclusion === "skipped");
-	const superseded = drafts.filter((skip) => !!skip.workflowPath && onHead.some((run) => run.workflowPath === skip.workflowPath && executed(run)));
-	const unresolved = superseded.filter((skip) => skip.jobs?.some((job) => !onHead.some((run) => run.workflowPath === skip.workflowPath && executed(run) && run.jobs!.some((ran) => ran.name === job.name && ran.conclusion === "success"))));
+	const later = (skip: T) => onHead.filter((run) => run.workflowPath === skip.workflowPath && (run.databaseId ?? 0) > (skip.databaseId ?? 0) && executed(run));
+	const superseded = drafts.filter((skip) => !!skip.workflowPath && later(skip).length > 0);
+	const unresolved = superseded.filter((skip) => skip.jobs?.some((job) => !later(skip).some((run) => run.jobs!.some((ran) => ran.name === job.name && ran.conclusion === "success"))));
 	return { superseded, outstanding: drafts.filter((skip) => !superseded.includes(skip)), mixed: [...unresolved, ...onHead.filter((run) => skipKind(run) === "mixed")] };
 }
 /** The operator-facing wait line for an outstanding skipping PR run. */

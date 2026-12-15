@@ -44,7 +44,7 @@ export interface Route {
 export interface GhState {
 	prs: Record<string, { number: number; url: string }>;
 	runs: RunRow[];
-	/** Attempt jobs by run id; absent: one job mirroring the run, with one `npm test` step. */
+	/** Attempt jobs by run id (or `<id>.<attempt>`); absent: one job mirroring the run, with one `npm test` step. */
 	jobs?: Record<string, Array<Record<string, unknown>>>;
 	/** Page 2 onward starts this many rows early: a boundary shift that repeats the previous page's last run. */
 	overlap?: number;
@@ -266,7 +266,7 @@ if (args[0] === "api" && path.includes("/actions/runs?branch=")) out({ total_cou
 const jobs = /\\/actions\\/runs\\/(\\d+)\\/attempts\\/(\\d+)\\/jobs\\?/.exec(path);
 if (args[0] === "api" && jobs) {
   const row = all.find((entry) => entry.id === Number(jobs[1]));
-  const list = ((state.jobs || {})[jobs[1]] || (row ? [{ id: row.id * 10, name: "test", status: row.status, conclusion: row.conclusion,
+  const list = ((state.jobs || {})[jobs[1] + "." + jobs[2]] || (state.jobs || {})[jobs[1]] || (row ? [{ id: row.id * 10, name: "test", status: row.status, conclusion: row.conclusion,
     steps: [{ name: "npm test", status: row.status, conclusion: row.conclusion }] }] : [])).map((job) => ({ run_id: Number(jobs[1]), run_attempt: Number(jobs[2]), ...job }));
   out({ total_count: list.length, jobs: slice(list) });
 }

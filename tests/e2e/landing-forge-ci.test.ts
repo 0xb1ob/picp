@@ -61,8 +61,8 @@ test("landing: only successful required jobs on the pushed head permit integrati
 });
 
 // Option B (cp-opxv): a draft-guarded PR workflow leaves skip-only runs on the head. A skip is never evidence,
-// with or without required contexts; an executed same-path run of any event on the head replaces it (a push or dispatch
-// run too: marking a PR ready starts no new PR run), and the required gate alone may pass a replacement that skipped a non-required job.
+// with or without required contexts; a later executed same-path run of any event on the head replaces it,
+// and the required gate alone may pass a replacement that skipped a non-required job.
 test("landing: skip-only PR CI waits until an executed same-workflow run replaces it", { skip: SKIP, timeout: 300_000 }, async (t) => {
 	for (const required of [false, true]) await t.test(required ? "required contexts" : "no required contexts", async (t) => {
 		const s = await startStack(t);
@@ -97,7 +97,7 @@ test("landing: skip-only PR CI waits until an executed same-workflow run replace
 		const reasons: Record<string, RegExp | undefined> = {
 			"replacement-running": undefined,
 			"older-green-mixed": required ? /required check test not passed/ : /skipped a job; a skip is not evidence/,
-			"skip-beside-success": required ? /required check test not executed by a pull_request run/ : /skipped every job; a skip is not evidence/,
+			"skip-beside-success": required ? /required check test not run green by a later run/ : /skipped every job; a skip is not evidence/,
 			"deploy-skipped": /skipped a job; a skip is not evidence/,
 		};
 		for (const [scenario, runs, jobs] of scenarios) {
@@ -126,30 +126,46 @@ test("landing: skip-only PR CI waits until an executed same-workflow run replace
 	});
 });
 
-// A draft-time pull_request run skipped every job; readying the PR starts no new PR run, so a later dispatched or rerun
-// run of the same workflow on the head is the only executed CI. It supersedes the skip; a skip alone still waits.
-test("landing: a later executed run of the skipped workflow on the same head lets integration pass CI", { skip: SKIP, timeout: 300_000 }, async (t) => {
-	const s = await startStack(t);
-	const live = await s.held("skipped draft run superseded", 923);
-	writeWindowPass(s.home, live.jobId, live.head, "2026-01-01T00:00:00Z");
-	const base = { path: ".github/workflows/windows-node.yml", name: "Windows node" };
-	const draft = run(931, live.head, "completed", "success", { ...base, event: "pull_request" });
-	const job = (id: number, conclusion: string) => ({ id, name: "test", status: "completed", conclusion });
-	const scenarios: Array<[string, RunRow[], boolean]> = [
-		["skipped only", [draft], false],
-		["later dispatch success", [run(932, live.head, "completed", "success", { ...base, event: "workflow_dispatch" }), draft], true],
-		["rerun attempt 2 success", [run(932, live.head, "completed", "success", { ...base, event: "workflow_dispatch", run_attempt: 2 }), draft], true],
-		["later run still running", [run(932, live.head, "in_progress", null, { ...base, event: "workflow_dispatch" }), draft], false],
-	];
-	for (const [scenario, runs, proceeds] of scenarios) {
-		s.setGh({ integration: true, runs, jobs: { 931: [job(1, "skipped")], 932: [job(2, "success")] } });
-		const result = await s.integrate(live.jobId);
-		if (proceeds) assert.equal(mergedCalls(result.calls).length, 1, `${scenario}: ${result.text}`);
-		else {
-			assert.equal(result.record.next, "wait", `${scenario}: ${result.text}`);
-			assert.deepEqual(mergedCalls(result.calls), [], scenario);
+// A draft-time pull_request run skipped every job; a later executed run of the same workflow (dispatch, push or a rerun
+// attempt) supersedes it. An older green run never clears a newer skip, whatever order the list returns them in.
+test("landing: a later executed run of the skipped workflow on the same head lets integration pass CI", { skip: SKIP, timeout: 600_000 }, async (t) => {
+	for (const required of [false, true]) await t.test(required ? "required contexts" : "no required contexts", async (t) => {
+		const s = await startStack(t);
+		const live = await s.held(`skipped draft run superseded ${required}`, required ? 924 : 923);
+		writeWindowPass(s.home, live.jobId, live.head, "2026-01-01T00:00:00Z");
+		const base = { path: ".github/workflows/windows-node.yml", name: "Windows node" };
+		const row = (id: number, event: string, status = "completed", conclusion: string | null = "success", over: Partial<RunRow> = {}) => run(id, live.head, status, conclusion, { ...base, event, ...over });
+		const job = (id: number, conclusion: string, name = "test") => ({ id, name, status: "completed", conclusion });
+		const draft = row(931, "pull_request"), skipped = [job(1, "skipped")], green = [job(2, "success")];
+		type Scenario = [string, RunRow[], Record<string, Array<Record<string, unknown>>>, boolean];
+		const scenarios: Scenario[] = [
+			["skipped only", [draft], { 931: skipped }, false],
+			["later dispatch success", [draft, row(932, "workflow_dispatch")], { 931: skipped, 932: green }, true],
+			["later run still running", [draft, row(932, "workflow_dispatch", "in_progress", null)], { 931: skipped, 932: [] }, false],
+			// Run 932 is one run: attempt 1 skipped the test, attempt 2 ran it; only the attempt-2 jobs prove it.
+			["rerun attempt 2 success", [draft, row(932, "workflow_dispatch", "completed", "success", { run_attempt: 2 })], { 931: skipped, "932.1": [job(3, "skipped")], "932.2": green }, true],
+			["older green, newer skip", [row(931, "push"), row(932, "pull_request")], { 931: [job(1, "success")], 932: [job(2, "skipped")] }, false],
+			["older green, newer skip, lint-only replacement", [row(931, "push"), row(932, "pull_request"), row(933, "workflow_dispatch")], { 931: [job(1, "success")], 932: [job(2, "skipped")], 933: [job(3, "success", "lint")] }, false],
+		];
+		const rules = { data: { repository: { defaultBranchRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [{ type: "REQUIRED_STATUS_CHECKS", parameters: { requiredStatusChecks: [{ context: "test" }] } }] } } } } };
+		for (const [scenario, listed, jobs, proceeds] of scenarios) for (const order of ["as listed", "reversed"]) {
+			const runs = order === "as listed" ? listed : [...listed].reverse();
+			const checks = Object.entries(jobs).filter(([key]) => !key.endsWith(".1")).flatMap(([, list]) => list).filter((entry) => entry.name === "test").map((entry) => ({ ...entry, head_sha: live.head, app: { id: 15368 } }));
+			s.setGh({ integration: true, runs, jobs, routes: required ? [
+				{ match: "api graphql", replies: [json(rules)] },
+				{ match: `/commits/${live.head}/status?`, replies: [json([{ sha: live.head, total_count: 0, statuses: [] }])] },
+				{ match: `/commits/${live.head}/check-runs?`, replies: [json([{ total_count: checks.length, check_runs: checks }])] },
+			] : [] });
+			const result = await s.integrate(live.jobId);
+			const label = `${scenario} (${order}): ${result.text}`;
+			if (proceeds) assert.equal(mergedCalls(result.calls).length, 1, label);
+			else {
+				assert.equal(result.record.next, "wait", label);
+				assert.deepEqual(mergedCalls(result.calls), [], label);
+			}
+			if (scenario === "rerun attempt 2 success") assert.ok(result.calls.some((call) => call.includes("runs/932/attempts/2/jobs")), label);
 		}
-	}
+	});
 });
 
 test("landing: an Actions binding requires readable commit statuses but not readable check runs", { skip: SKIP, timeout: 180_000 }, async t => {
