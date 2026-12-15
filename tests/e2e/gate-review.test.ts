@@ -226,7 +226,10 @@ test("P11c-gate-run: isolation, the async wake-up, status, orphans, promotes, re
 	chmodSync(stuck, 0o755);
 	assert.deepEqual([kept.verdict.verdict, kept.next, b.decision("cp-gate-rmfail").verdict], ["pass", "proceed", "pass"]);
 	assert.ok(existsSync(join(stuck, "artifact.md")), "a failed removal leaves the copy");
-	assert.match(b.jobLog("cp-gate-rmfail"), /gate_scratch_removed.*"removed":false.*"reason":"failed".*EACCES/);
+	// Darwin's recursive remove can report a non-empty directory after it fails to delete the protected child.
+	assert.match(b.jobLog("cp-gate-rmfail"), process.platform === "darwin"
+		? /gate_scratch_removed.*"removed":false.*"reason":"failed".*(EACCES|ENOTEMPTY)/
+		: /gate_scratch_removed.*"removed":false.*"reason":"failed".*EACCES/);
 
 	// cp_gate returns wait at once with a pending attempt; a second start is refused; the verdict arrives as one wake-up.
 	await b.subject("cp-gate-async");
