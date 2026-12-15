@@ -316,16 +316,21 @@ function skipKind(run: CiRun): "draft" | "mixed" | undefined {
 	return GREEN_CONCLUSIONS.has(conclusion) && skipped ? "mixed" : undefined;
 }
 
+/** The newest run (highest id; the list carries each run's latest attempt) of `skip`'s workflow file on `head`. */
+export function newestRun<T extends CiRun>(runs: readonly T[], head: string, skip: T): T | undefined {
+	const same = runs.filter((run) => shaMatches(run.headSha, head) && !!skip.workflowPath && run.workflowPath === skip.workflowPath);
+	return same.reduce<T | undefined>((best, run) => ((run.databaseId ?? 0) > (best?.databaseId ?? 0) ? run : best), undefined);
+}
+
 /**
- * Skipping PR runs on `head`: never evidence. A `draft` skip is `superseded` by a later (higher run id) executed same-path
- * run of any event on the head (a job succeeded, none failed); while a job it listed has not run green in such a run, it is also `mixed`.
+ * Skipping PR runs on `head`: never evidence. A `draft` skip is `superseded` only when the newest same-path run
+ * (any event) executed (a job succeeded, none failed); a job the skip listed that it did not run green stays `mixed`.
  */
 export function prSkips<T extends CiRun>(runs: readonly T[], head: string): { superseded: T[]; outstanding: T[]; mixed: T[] } {
 	const onHead = runs.filter((run) => shaMatches(run.headSha, head)), drafts = onHead.filter((run) => skipKind(run) === "draft");
-	const executed = (run: CiRun) => run.headSha.toLowerCase() === head.toLowerCase() && run.status === "completed" && run.conclusion === "success" && !!run.jobs?.some((job) => job.conclusion === "success") && run.jobs.every((job) => job.conclusion === "success" || job.conclusion === "skipped");
-	const later = (skip: T) => onHead.filter((run) => run.workflowPath === skip.workflowPath && (run.databaseId ?? 0) > (skip.databaseId ?? 0) && executed(run));
-	const superseded = drafts.filter((skip) => !!skip.workflowPath && later(skip).length > 0);
-	const unresolved = superseded.filter((skip) => skip.jobs?.some((job) => !later(skip).some((run) => run.jobs!.some((ran) => ran.name === job.name && ran.conclusion === "success"))));
+	const executed = (run: CiRun | undefined) => !!run && run.headSha.toLowerCase() === head.toLowerCase() && run.status === "completed" && run.conclusion === "success" && !!run.jobs?.some((job) => job.conclusion === "success") && run.jobs.every((job) => job.conclusion === "success" || job.conclusion === "skipped");
+	const superseded = drafts.filter((skip) => { const latest = newestRun(runs, head, skip); return latest !== skip && executed(latest); });
+	const unresolved = superseded.filter((skip) => skip.jobs?.some((job) => !newestRun(runs, head, skip)!.jobs?.some((ran) => ran.name === job.name && ran.conclusion === "success")));
 	return { superseded, outstanding: drafts.filter((skip) => !superseded.includes(skip)), mixed: [...unresolved, ...onHead.filter((run) => skipKind(run) === "mixed")] };
 }
 /** The operator-facing wait line for an outstanding skipping PR run. */

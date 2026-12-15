@@ -90,14 +90,14 @@ test("landing: skip-only PR CI waits until an executed same-workflow run replace
 			// A later run that executed but skipped the test is kept: an older green test beside it is not enough.
 			["older-green-mixed", [pr(931, "completed", "success"), pr(932, "completed", "success")], { 931: [job(1, "success")], 932: [lint, job(3, "skipped")] }],
 			// W7: the ready run passed the test and skipped a PR-excluded deploy; only the required gate may call that green.
-			// The push namesake and a lint-only PR run stay beside it: the real PR test success resolves the skipped PR test.
-			["deploy-skipped", [skip, pr(932, "completed", "success"), pr(933, "completed", "success", { event: "push" }), pr(934, "completed", "success")], { 931: [job(1, "skipped")], 932: [job(2, "success"), { ...job(3, "skipped"), name: "deploy" }], 933: [job(4, "success")], 934: [{ ...job(5, "success"), name: "lint" }] }],
+			// Older lint-only and push runs stay beside it; the newest run, which passed the test, proves the skipped one.
+			["deploy-skipped", [skip, pr(932, "completed", "success"), pr(933, "completed", "success", { event: "push" }), pr(934, "completed", "success")], { 931: [job(1, "skipped")], 932: [{ ...job(5, "success"), name: "lint" }], 933: [job(4, "success")], 934: [job(2, "success"), { ...job(3, "skipped"), name: "deploy" }] }],
 			...(required ? [] : [["replaced", [skip, pr(932, "completed", "success"), pr(933, "completed", "success", { event: "push" }), pr(934, "completed", "success")], { 931: [job(1, "skipped")], 932: [lint], 933: [job(4, "success")], 934: [job(5, "success")] }] as Scenario]),
 		];
 		const reasons: Record<string, RegExp | undefined> = {
 			"replacement-running": undefined,
 			"older-green-mixed": required ? /required check test not passed/ : /skipped a job; a skip is not evidence/,
-			"skip-beside-success": required ? /required check test not run green by a later run/ : /skipped every job; a skip is not evidence/,
+			"skip-beside-success": required ? /required check test not run green by the newest run/ : /skipped every job; a skip is not evidence/,
 			"deploy-skipped": /skipped a job; a skip is not evidence/,
 		};
 		for (const [scenario, runs, jobs] of scenarios) {
@@ -145,6 +145,8 @@ test("landing: a later executed run of the skipped workflow on the same head let
 			// Run 932 is one run: attempt 1 skipped the test, attempt 2 ran it; only the attempt-2 jobs prove it.
 			["rerun attempt 2 success", [draft, row(932, "workflow_dispatch", "completed", "success", { run_attempt: 2 })], { 931: skipped, "932.1": [job(3, "skipped")], "932.2": green }, true],
 			["older green, newer skip", [row(931, "push"), row(932, "pull_request")], { 931: [job(1, "success")], 932: [job(2, "skipped")] }, false],
+			["skip, green push, newer all-skipped dispatch", [draft, row(932, "push"), row(933, "workflow_dispatch")], { 931: skipped, 932: green, 933: [job(3, "skipped")] }, false],
+			["skip, green test, newer lint-only run", [draft, row(932, "push"), row(933, "workflow_dispatch")], { 931: skipped, 932: green, 933: [job(3, "success", "lint")] }, false],
 			["older green, newer skip, lint-only replacement", [row(931, "push"), row(932, "pull_request"), row(933, "workflow_dispatch")], { 931: [job(1, "success")], 932: [job(2, "skipped")], 933: [job(3, "success", "lint")] }, false],
 		];
 		const rules = { data: { repository: { defaultBranchRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [{ type: "REQUIRED_STATUS_CHECKS", parameters: { requiredStatusChecks: [{ context: "test" }] } }] } } } } };
