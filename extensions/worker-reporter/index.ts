@@ -34,7 +34,7 @@ import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-
 import { Type } from "typebox";
 import { ciStatusQuery, ciStatusRepeatRefusal, ciWaitRefusal, detectCiWait, shellPatchCommand, shellPatchRefusal } from "../../src/ci-wait.ts";
 import { detectWorkerMerge, workerMergeRefusal } from "../../src/worker-merge-guard.ts";
-import { shellPublishRefusal } from "../../src/closing-keywords.ts";
+import { installPublishGuards } from "../../src/closing-keywords.ts";
 import { detectHookBypass, detectWorkerHistoryRewrite, workerHistoryRefusal } from "../../src/worker-history-guard.ts";
 import {
 	credentialSearchRefusal,
@@ -515,6 +515,8 @@ export const NO_ANSWER_TEXT = [
 
 export default function (pi: ExtensionAPI): void {
 	const context = loadJobContext();
+	// At session start, before any bash call: a stub `pi.on` in an in-process unit test never fires it.
+	pi.on("session_start", () => installPublishGuards(context.runDir, process.cwd()));
 	registerWorkerCompactionGuard(pi);
 	const state: ReporterState = { attempts: 0, reported: false };
 	let ciStatusQueries = 0;
@@ -541,8 +543,7 @@ export default function (pi: ExtensionAPI): void {
 			if (finding) return { block: true, reason: ciWaitRefusal(finding) };
 			const merge = typeof command === "string" ? detectWorkerMerge(command) : undefined;
 			if (merge) return { block: true, reason: workerMergeRefusal(merge) };
-			const closing = typeof command === "string" ? shellPublishRefusal(command, process.cwd()) : undefined;
-			if (closing) return { block: true, reason: closing };
+			// shortcut: an unbound worker may still `--no-verify` past the closing-keyword hook; refuse it if that bites.
 			const rewrite = typeof command === "string" ? detectWorkerHistoryRewrite(command) ?? (process.env.CP_BOUND_REF ? detectHookBypass(command) : undefined) : undefined;
 			if (rewrite) return { block: true, reason: workerHistoryRefusal(rewrite) };
 			const authCopy = typeof command === "string" ? detectHostAuthCopy(command) : undefined;

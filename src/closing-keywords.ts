@@ -2,9 +2,10 @@
  * Worker text never closes an issue or PR: GitHub closes the target of close/fix/resolve (any form, optional colon)
  * before #n, owner/repo#n or an issue/PR URL when the PR merges (snipeclub #304 closed PR #296 that way).
  */
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, delimiter, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const CLOSING_REF = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?::\s*|\s+)(?:(?:[\w.-]+\/[\w.-]+)?#|https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/)(\d+)\b/gi;
 
@@ -16,44 +17,47 @@ export function closingRefusal(tool: string, texts: ReadonlyArray<string | undef
 		`Reword it without close/fix/resolve before the reference, e.g. "see #${n}".`;
 }
 
-const OUTGOING = (revs: string[]) => ["log", "-z", "--format=%B", ...revs, "--not", "--remotes=origin"];
-const outgoing = (tool: string, log: { ok: boolean; out: string }) => {
+/** The refusal for a closing phrase in a commit of `revs` on no origin ref; `git` is the caller's protected runner. */
+export async function outgoingRefusal(tool: string, git: (args: string[]) => Promise<{ ok: boolean; out: string }>, revs: string[]): Promise<string | undefined> {
+	const log = await git(["log", "-z", "--format=%B", ...revs, "--not", "--remotes=origin"]);
 	if (!log.ok) return `${tool}: reading the outgoing commit messages failed:\n${log.out}`;
 	const refused = closingRefusal(`${tool} (an outgoing commit message)`, log.out.split("\0"));
 	return refused && `${refused} Amend or recommit it, then push again.`;
-};
-
-/** The refusal for a closing phrase in a commit of `revs` on no origin ref; `git` is the caller's protected runner. */
-export async function outgoingRefusal(tool: string, git: (args: string[]) => Promise<{ ok: boolean; out: string }>, revs: string[]): Promise<string | undefined> {
-	return outgoing(tool, await git(OUTGOING(revs)));
 }
 
-const CMD_POS = "(?:^|[;&|(\\n]|\\bdo\\b|\\bthen\\b|\\bwhile\\b|\\buntil\\b)[ \\t]*";
-const GIT_PUBLISH = new RegExp(`${CMD_POS}git(?:\\s+(?:-[cC]\\s+\\S+|--?[\\w-]+(?:=\\S+)?))*\\s+(commit|push)\\b`, "gi");
-const GH_PUBLISH = new RegExp(`${CMD_POS}gh(?:\\s+(?:-R|--repo|--hostname)(?:\\s+|=)\\S+)*\\s+pr\\s+(?:create|edit)\\b`, "i");
-// Heredoc bodies are blanked only to find commands: a commit message that mentions `git push` is prose.
-const HEREDOC_BODY_RE = /(?<!<)(<<-?\s*(['"]?)(\w+)\2[^\n]*\n)[\s\S]*?(?:\n[ \t]*\3[ \t]*(?=\n|$)|$)/g;
-const MESSAGE_FILE = /(?:^|\s)(?:--body-file|--file|-F)(?:=|\s+)(?:'([^']*)'|"([^"]*)"|([^\s;&|)]+))/g;
-const HOOKS_OFF = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
-
 /**
- * A pi worker's shell publication (`git commit|push`, `gh pr create|edit`): refused when the command text or a
- * message file it names holds a closing phrase, or when a push would send a commit whose message holds one.
+ * A pi worker's shells (pi copies process.env per bash call) get src/closing-guard.ts twice: as a `gh` shim first on
+ * PATH and as the pre-push hook (core.hooksPath via GIT_CONFIG_*), chaining the hooks in effect before, bound ones too.
  */
-export function shellPublishRefusal(command: string, cwd: string): string | undefined {
-	const commands = command.replace(HEREDOC_BODY_RE, "$1");
-	const git = [...commands.matchAll(GIT_PUBLISH)].map((match) => match[1]?.toLowerCase());
-	if (git.length === 0 && !GH_PUBLISH.test(commands)) return undefined;
-	const files = [...command.matchAll(MESSAGE_FILE)].map((m) => resolve(cwd, m[1] ?? m[2] ?? m[3] ?? ""))
-		.filter((file) => file !== resolve(cwd, "-") && existsSync(file) && statSync(file).isFile()).map((file) => readFileSync(file, "utf8"));
-	const text = closingRefusal("this command", [command, ...files]);
-	if (text || !git.includes("push")) return text && `Refused: ${text}`;
-	let log: { ok: boolean; out: string };
-	try {
-		log = { ok: true, out: execFileSync("git", [...HOOKS_OFF, ...OUTGOING(["HEAD"])], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }) };
-	} catch (error) {
-		log = { ok: false, out: (error as Error).message };
+export function installPublishGuards(runDir: string, cwd: string, env: NodeJS.ProcessEnv = process.env): void {
+	if (env.CP_CLOSING_ORIG_HOOKS !== undefined) return; // installed already; a second pass would chain the hook to itself
+	const git = (args: string[]) => spawnSync("git", args, { cwd, env, encoding: "utf8" });
+	const common = git(["rev-parse", "--git-common-dir"]);
+	if (common.status !== 0) return; // no repository here, so nothing to push
+	const configured = git(["config", "--get", "core.hooksPath"]).stdout.trim();
+	const orig = configured ? resolve(git(["rev-parse", "--show-toplevel"]).stdout.trim(), configured) : resolve(cwd, common.stdout.trim(), "hooks");
+	const root = join(runDir, "publish-guard"), hooks = join(root, "hooks"), bin = join(root, "bin");
+	rmSync(root, { recursive: true, force: true });
+	mkdirSync(hooks, { recursive: true });
+	mkdirSync(bin, { recursive: true });
+	for (const name of existsSync(orig) ? readdirSync(orig) : []) {
+		if (name === "pre-push" || name.endsWith(".sample")) continue;
+		const file = join(orig, name);
+		try {
+			if (!statSync(file).isFile()) continue;
+			accessSync(file, constants.X_OK);
+			symlinkSync(file, join(hooks, name));
+		} catch {} // git skips a missing or non-executable hook too
 	}
-	const refused = outgoing("git push", log);
-	return refused && `Refused: ${refused}`;
+	const node = basename(process.execPath).startsWith("node") ? process.execPath : "node";
+	const cli = fileURLToPath(new URL("./closing-guard.ts", import.meta.url));
+	const shim = (mode: string) => `#!/bin/sh\nexec '${node}' '${cli}' ${mode} "$@"\n`;
+	writeFileSync(join(hooks, "pre-push"), shim("pre-push"), { mode: 0o755 });
+	writeFileSync(join(bin, "gh"), shim("gh"), { mode: 0o755 });
+	const gh = spawnSync("sh", ["-c", "command -v gh"], { env, encoding: "utf8" }).stdout.trim();
+	const n = Number(env.GIT_CONFIG_COUNT ?? 0) || 0;
+	Object.assign(env, {
+		GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: "core.hooksPath", [`GIT_CONFIG_VALUE_${n}`]: hooks,
+		CP_CLOSING_ORIG_HOOKS: orig, CP_CLOSING_REAL_GH: gh, PATH: `${bin}${delimiter}${env.PATH ?? ""}`,
+	});
 }

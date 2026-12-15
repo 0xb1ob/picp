@@ -61,7 +61,7 @@ export function detectWorkerHistoryRewrite(command: string): WorkerHistoryFindin
 	return undefined;
 }
 
-const HOOK_ENV_RE = /^(?:GIT_CONFIG_(?:COUNT|KEY_\w+|VALUE_\w+|PARAMETERS)|CP_BOUND_\w+)(?:=|$)/;
+const HOOK_ENV_RE = /^(?:GIT_CONFIG_(?:COUNT|KEY_\w+|VALUE_\w+|PARAMETERS)|CP_BOUND_\w+|CP_CLOSING_\w+)(?:=|$)/;
 
 /** `env -i`/`env -u NAME` running `git push`: it drops the CP_BOUND_ and GIT_CONFIG_ env the push guard needs. */
 function envStrippedPush(argv: readonly string[]): boolean {
