@@ -512,6 +512,67 @@ test("landing: designated main fix — a selection moved to B while A's CI is re
 	assert.equal(store.fixFor("demo"), b.prUrl);
 });
 
+test("landing: designated main fix — a selection switched A→B→A during one attempt never admits B", { skip: SKIP, timeout: 600_000 }, async (t) => {
+	const s = await startStack(t, { github: true });
+	const a = await s.held("designated main fix snapshot: A", 290, { command: pushFile("a") });
+	const b = await s.held("designated main fix snapshot: B", 304, { command: pushFile("b") });
+	const tip = git(s.remote, "rev-parse", "main");
+	for (const job of [a, b]) writeWindowPass(s.home, job.jobId, job.head, "2026-01-01T00:00:00Z");
+	s.post.mandates.issue({ projects: ["demo"], objective: "designated main fix snapshot", expiry: "2099-01-01T00:00:00Z", spend_cap: { usd: 10, tokens: 1_000_000 }, job_cap: 10 });
+	const store = new MainCiStore({ home: s.home });
+	store.setRed("demo", tip, { failing: "gateway-receipts", login: "e2e" });
+	store.designateFix("demo", "e2e", a.prUrl);
+	const tipRead = join(s.home, "tip-read");
+	const headRead = join(s.home, "head-read");
+	const runs = [run(290, a.head, "completed", "success"), run(304, b.head, "completed", "success"), ownMainRun(tip)];
+	s.setGh({ integration: true, permission: "CLEAN", runs, routes: [LOGIN_ROUTE, { match: `actions/runs?head_sha=${tip}`, replies: [{ pass: true, untilFile: tipRead }] }, { match: `actions/runs?head_sha=${b.head}`, replies: [{ pass: true, untilFile: headRead }] }] });
+	let settled = false;
+	const advancing = s.integrate(b.jobId).finally(() => {
+		settled = true;
+	});
+	try {
+		await waitFor(() => s.ghCalls().some((call) => call.includes(`head_sha=${tip}`)), Boolean, { timeoutMs: 30_000, what: "main tip read reaches barrier" });
+		store.designateFix("demo", "e2e", b.prUrl);
+		writeFileSync(tipRead, "release");
+		// Admission uses the pre-await snapshot (A), so B holds before its CI read; a re-read would admit B here.
+		await waitFor(() => settled || s.ghCalls().some((call) => call.includes(`head_sha=${b.head}`)), Boolean, { timeoutMs: 30_000, what: "B's CI read or its hold" });
+		store.designateFix("demo", "e2e", a.prUrl);
+	} finally {
+		writeFileSync(tipRead, "release");
+		writeFileSync(headRead, "release");
+	}
+	const stopped = await advancing;
+	assert.equal(stopped.record.next, "wait", stopped.text);
+	assert.match(stopped.text, /only the designated fix #290 may merge/);
+	assert.deepEqual(mergedCalls(s.ghCalls()), []);
+});
+
+test("landing: designated main fix — main-ci.json unreadable only at the pre-merge check fails open and is recorded", { skip: SKIP, timeout: 600_000 }, async (t) => {
+	const s = await startStack(t, { github: true });
+	const fix = await s.held("designated main fix: corrupt latch at issuance", 304, { command: pushFile("fix") });
+	const tip = git(s.remote, "rev-parse", "main");
+	writeWindowPass(s.home, fix.jobId, fix.head, "2026-01-01T00:00:00Z");
+	s.post.mandates.issue({ projects: ["demo"], objective: "designated main fix corrupt latch", expiry: "2099-01-01T00:00:00Z", spend_cap: { usd: 10, tokens: 1_000_000 }, job_cap: 10 });
+	const store = new MainCiStore({ home: s.home });
+	store.setRed("demo", tip, { failing: "gateway-receipts", login: "e2e" });
+	store.designateFix("demo", "e2e", fix.prUrl);
+	const headRead = join(s.home, "head-read");
+	s.setGh({ integration: true, permission: "CLEAN", runs: [run(304, fix.head, "completed", "success"), ownMainRun(tip)], routes: [LOGIN_ROUTE, { match: `actions/runs?head_sha=${fix.head}`, replies: [{ pass: true, untilFile: headRead }] }] });
+	const advancing = s.integrate(fix.jobId);
+	try {
+		// The gate already admitted the fix from a readable latch; the file breaks before the pre-merge re-read.
+		await waitFor(() => s.ghCalls().some((call) => call.includes(`head_sha=${fix.head}`)), Boolean, { timeoutMs: 30_000, what: "fix's CI read reaches barrier" });
+		writeFileSync(store.file, "{broken");
+	} finally {
+		writeFileSync(headRead, "release");
+	}
+	const landed = await advancing;
+	assert.equal(landed.record.next, "advance", landed.text);
+	assert.deepEqual(mergedCalls(s.ghCalls()), [`pr merge ${fix.prUrl} --squash --match-head-commit ${fix.head}`]);
+	const persisted = s.post.integrator.get(fix.jobId)?.facts.join("\n") ?? "";
+	assert.match(persisted, /main-ci: state\/main-ci\.json unreadable .* at the pre-merge check — not blocking/);
+});
+
 test("landing: repository and fallback merges bind the approved head at the forge", { skip: SKIP, timeout: 600_000 }, async (t) => {
 	for (const fallback of [false, true]) await t.test(fallback ? "fallback" : "repository", async (t) => {
 		const s = await startStack(t);

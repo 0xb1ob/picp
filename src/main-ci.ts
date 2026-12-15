@@ -517,9 +517,8 @@ type MainRedOptions = {
 };
 
 /**
- * `cp_integrate`'s gate: `hold` → wait, `fact` → record. Red holds every PR but the designated fix, and that one
- * until it contains `origin/main` with green CI. Pre-merge `changed()`: `moved` if the row is new or differs, `fact`
- * if unreadable.
+ * `cp_integrate`'s gate (`hold` → wait, `fact` → record): red holds all but the designated fix with origin/main and
+ * green CI. Pre-merge `changed()`: `moved` if the row is new or differs, `fact` if main-ci.json is unreadable.
  */
 export async function mainRedHold(options: MainRedOptions): Promise<{ hold?: string; fact?: string; changed: () => { moved: boolean; fact?: string } }> {
 	const store = new MainCiStore({ home: options.home });
