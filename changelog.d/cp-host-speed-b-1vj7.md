@@ -1,0 +1,1 @@
+- Local timing: with `data/local-timing.json` opted in, each dispatch also writes one `setup` row (lease, checkout, dependency check, nested `npm ci` and total through spawn, plus the dependency state) to `state/local-timing/commands.jsonl`, and command rows carry that setup's id and state; no npm error text. Migration: none (off by default).

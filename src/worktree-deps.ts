@@ -8,6 +8,7 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { promisify } from "node:util";
 import { actionsCheckIdentity } from "./actions-ci.ts";
 import type { Project } from "./contracts.ts";
@@ -24,6 +25,9 @@ export interface DepsOutcome {
 	detail: string;
 	/** Present on a failed install: what the worker's brief must say. */
 	note?: string;
+	/** Set only when `npm ci` ran: why, and its own monotonic duration (nested in the caller's deps stage). */
+	reason?: "missing" | "stale";
+	install_ms?: number;
 }
 
 const run = promisify(execFile);
@@ -51,7 +55,8 @@ export const defaultDepsPorts: DepsPorts = {
 export type RequiredCommands = NonNullable<Project["required_commands"]> | null;
 
 /** `pushes`: the job's delivery may push its branch (only `pr`), the one way a mapped CI check can run on its work. */
-export async function prepareNodeDeps(worktree: string, ports: DepsPorts = defaultDepsPorts, commands: RequiredCommands = null, pushes = false): Promise<DepsOutcome> {
+export async function prepareNodeDeps(worktree: string, ports: DepsPorts = defaultDepsPorts, commands: RequiredCommands = null, pushes = false,
+	clock: () => number = () => performance.now()): Promise<DepsOutcome> {
 	const lock = ports.read(join(worktree, "package-lock.json"));
 	if (lock === undefined) return { outcome: "skipped", detail: "no package-lock.json" };
 	const installed = ports.read(join(worktree, "node_modules/.package-lock.json"));
@@ -59,8 +64,10 @@ export async function prepareNodeDeps(worktree: string, ports: DepsPorts = defau
 	const differs = lockDifference(lock, installed ?? "{}", present);
 	if (installed !== undefined && differs === undefined) return { outcome: "current", detail: "node_modules matches package-lock.json" };
 	const why = installed === undefined ? `node_modules missing${differs ? `: ${differs}` : ""}` : `node_modules differs from package-lock.json: ${differs}`;
+	const reason = installed === undefined ? "missing" : "stale", at = clock();
 	const result = await ports.npmCi(worktree);
-	if (result.ok) return { outcome: "installed", detail: `npm ci (${why})` };
+	const install_ms = Math.max(0, Math.round(clock() - at));
+	if (result.ok) return { outcome: "installed", detail: `npm ci (${why})`, reason, install_ms };
 	const detail = `npm ci failed (${why}): ${result.error ?? "unknown error"}`;
 	const blocked = `hand off at once, reporting status blocked with ${differs ?? "the package-lock.json install"} as the missing prerequisite.`;
 	const mapped = (commands ?? []).map(({ argv, cwd, check }) => `${JSON.stringify(argv)} in ${cwd}: ` + (check
@@ -74,7 +81,7 @@ export async function prepareNodeDeps(worktree: string, ports: DepsPorts = defau
 			: pushes ? "Push and report without waiting on those checks." : `This delivery does not push, so no CI check can stand in: ${blocked}`);
 	return {
 		outcome: "failed",
-		detail,
+		detail, reason, install_ms,
 		note: `Dependencies in this worktree may be stale: ${detail}. ${NO_WORKER_INSTALL} ${handoff} ${MERGE_GATING}`,
 	};
 }

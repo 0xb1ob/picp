@@ -62,7 +62,7 @@ import { assembleBrief, loadProfile, profileForRole, readBriefTemplate } from ".
 import type { ProjectRegistry } from "./projects.ts";
 import { formatRoutingDecision, type ModelProbe, type RouteRequest, rowDefault, RoutingError } from "./routing.ts";
 import type { RunRecorder } from "./run-artifacts.ts";
-import type { TimingScope } from "./local-timing.ts";
+import { setupTimer, type TimingScope } from "./local-timing.ts";
 import { RunRegistry } from "./runs.ts";
 import type { WorkerManager } from "./worker-manager.ts";
 import type { WorkerProcess } from "./worker-process.ts";
@@ -498,7 +498,8 @@ export class Dispatcher {
 
 		frozen.commit?.();
 		// --- 4. lease, then everything that can fail must clean up -----------
-		const lease = await options.leases.acquire(clone, { holder: issue.id, project: labels.project });
+		const setup = setupTimer(this.#runs.timing, issue.id, labels.project);
+		const lease = await setup.stage("lease", () => options.leases.acquire(clone, { holder: issue.id, project: labels.project }));
 		let recorder: RunRecorder | undefined;
 		let reservation: (() => void) | undefined;
 		// Only clean up a branch this dispatch created.
@@ -508,13 +509,13 @@ export class Dispatcher {
 			if (kind === "ship" && routing.driver === "codex") await recordBaseline(lease.path, join(options.home, paths.runDir(issue.id)), clone,
 				[...(request.attachments ?? []), ...(request.taskFile ? [request.taskFile] : [])]);
 			boundCheckedOut = bound !== undefined; // set first: a half-done checkout is detached too
-			const salvaged = bound ? (await checkoutBoundBranch({ git: options.git ?? defaultGit, worktree: lease.path, jobId: issue.id, head: bound.head, headSha: bound.headSha, now: now() })).salvaged : undefined;
+			const salvaged = bound ? (await setup.stage("checkout", () => checkoutBoundBranch({ git: options.git ?? defaultGit, worktree: lease.path, jobId: issue.id, head: bound.head, headSha: bound.headSha, now: now() }))).salvaged : undefined;
 			const runDir = join(options.home, paths.runDir(issue.id));
 			mkdirSync(runDir, { recursive: true });
 			// Native drivers guard their own pushes (verifyRepair); a pi worker's git gets the bound pre-push hook.
 			const boundEnv = bound && (!routing.driver || routing.driver === "pi") ? await prepareBoundHooks(options.git ?? defaultGit, lease.path, runDir, bound.head, bound.headSha, true) : {};
 			if (!bound) {
-				await this.#createJobBranch(lease.path, issue.id, base);
+				await setup.stage("checkout", () => this.#createJobBranch(lease.path, issue.id, base));
 				branchCreatedHere = true;
 			}
 
@@ -543,7 +544,7 @@ export class Dispatcher {
 			// A pooled worktree keeps node_modules from its last job: refresh it before the worker starts. Never throws; a failure rides in the brief.
 			// One registry read feeds both the deps note and the frozen snapshot, so they cannot disagree.
 			const required = kind === "ship" ? options.registry.require(labels.project).required_commands ?? null : null;
-			const deps = await prepareNodeDeps(lease.path, options.deps, required, delivery === "pr");
+			const deps = setup.deps(await setup.stage("deps", () => prepareNodeDeps(lease.path, options.deps, required, delivery === "pr", setup.clock)));
 
 			// --- 5. brief and shared reference snapshot ----------------------
 			const references = await referencedMaterial({ task: frozen.ask ? task.forInference : "", worktree: lease.path, home: options.home,
@@ -601,11 +602,8 @@ export class Dispatcher {
 				admit: () => void (operatorPick = admitOperatorPick(options.home, request, options.fleet.get(issue.id), now())),
 				...withEnv(nativeSpawn(routing, bound?.base ?? base), { ...siblings.env, ...boundEnv }),
 			}));
-			recorder.markSpawned({
-				pid: managed.worker.pid,
-				model: routing.model,
-				profile: profile.frontmatter.name,
-			});
+			recorder.markSpawned({ pid: managed.worker.pid, model: routing.model, profile: profile.frontmatter.name });
+			setup.end();
 			// cp-sr5: a raise to the profile's own budget that the fleet ceiling
 			// clamps must say so, on the job it actually happened to — not just be
 			// discoverable later from doctor or a refused send.
@@ -721,6 +719,7 @@ export class Dispatcher {
 				...(skills.length ? { skills: skillNames } : {}),
 			};
 		} catch (error) {
+			setup.end(true);
 			reservation?.();
 			// Nothing half-dispatched survives: kill the worker, drop the branch this
 			// call created (only when it provably holds no work), return the lease.

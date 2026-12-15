@@ -145,6 +145,18 @@ A CPU counter that goes backwards nulls the CPU shares and adds `cpu` to `missin
 (`backgroundTaskId`, `backgroundedByUser`, `timedOutAfterMs`), never from output text. At most 256 jobs keep workload
 history; an evicted job's next call starts a fresh epoch as `unknown`.
 
+Each dispatch of a listed project also appends one `kind: "setup"` row to the same file, at spawn (`outcome: "spawned"`)
+or on a failure after the lease starts (`outcome: "failed"`, `failed_stage` `lease`, `checkout`, `deps` or `other` for a
+step between them); the dispatch error and its cleanup are unchanged. Stage times are monotonic ms on the parent clock:
+`lease_ms`, `checkout_ms` (new or bound branch), `deps_ms` (the lockfile check plus any install) and `total_ms` (lease
+start through spawn or failure; it includes untimed steps such as preflight and the brief, so stages do not sum to it).
+`install_ms` is the `npm ci` alone, nested inside `deps_ms` — never add it to the total — and null when npm did not run.
+`deps_state` is `current`, `missing`, `stale` (an install ran for that reason), `skipped` (no lockfile) or `failed`;
+`deps_reason` names why a failed install ran. npm's error text never reaches the row. Command rows carry the job's
+`setup_id` and `deps_state` from this parent's last spawned dispatch, or null (a restarted parent, an older run).
+Pooled leases are reused: `current` means the lockfile check passed in a reused worktree, not that any npm, browser or
+OS cache was warm, and `missing` or `stale` is not a cold cache either.
+
 ### Dagger (local, optional)
 
 `dagger.toml` and `.dagger/modules/picp-dev/` run the `checks` job of `.github/workflows/ci.yml` (plus

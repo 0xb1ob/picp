@@ -264,7 +264,7 @@ test("A4: a revived worker neither completes the interrupted timed call nor inhe
 	await dispatchAndKill(b, [{ id: job.id, worker }]);
 	const ends = await b.run([revive(job.id), send(job.id), awaitEnvelope(b, job.id)], {}, undefined, 180_000);
 	for (const end of ends.filter((each) => each.toolName.startsWith("cp_"))) assert.notEqual(end.isError, true, JSON.stringify(end));
-	const rows = readFileSync(join(b.home, LAYOUT.state, "local-timing", "commands.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Payload);
+	const rows = readFileSync(join(b.home, LAYOUT.state, "local-timing", "commands.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Payload).filter((row) => row.kind === "command");
 	assert.deepEqual(rows.map((r) => [r.generation, r.family, r.outcome, r.elapsed_ms === null, r.workload, r.workers_start, r.commands_start]), [
 		[1, "test:one", "incomplete", true, "first", 1, 1], [2, "lint", "returned", false, "unknown", 1, 1],
 	]);

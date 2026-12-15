@@ -396,12 +396,16 @@ test("S29: explicitly named skills reach a real planner worker and script jobs r
 	}
 });
 
+// B2: with timing opted in, the same failed install also writes exactly one setup row: deps failed, its install timed,
+// and neither npm's error line nor the sentinel it carries reaches the timing file.
 test("S29: failed npm ci is journaled once and warns the accepted worker", { timeout: 120_000 }, async (t) => {
 	const b = await dispatchS29(t, { files: { "package-lock.json": "{\"packages\":{}}\n" } });
+	writeFileSync(join(b.home, LAYOUT.data, "local-timing.json"), JSON.stringify({ enabled: true, projects: { demo: "demo" } }));
+	const sentinel = `cp-npm-sentinel-${Math.random().toString(36).slice(2)}`;
 	const bin = join(b.home, "bin");
 	mkdirSync(bin);
 	const npm = join(bin, "npm");
-	writeFileSync(npm, "#!/bin/sh\necho EINTEGRITY >&2\nexit 1\n", { mode: 0o700 });
+	writeFileSync(npm, `#!/bin/sh\necho EINTEGRITY ${sentinel} >&2\nexit 1\n`, { mode: 0o700 });
 	const job = await b.ledger.create({ title: "deps", project: "demo", delivery: "local", kind: "ship" });
 	const model = b.provider.addScript("worker", [{ kind: "text", text: "received" }]);
 	const ends = await b.run([{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "Bump x.", model, thinking: "off" } }] }], { PATH: `${bin}:${process.env.PATH}` });
@@ -412,14 +416,21 @@ test("S29: failed npm ci is journaled once and warns the accepted worker", { tim
 	assert.match(JSON.stringify(events[0]?.payload), /failed.*EINTEGRITY/);
 	assert.match(readFileSync(join(b.home, paths.briefFile(job.id)), "utf8"), /Dependencies in this worktree may be stale/);
 	assert.equal(readFleet(b.home).jobs[0]?.routing?.thinking, "off");
+	const setups = timingRows(b.home, job.id, "setup");
+	assert.equal(setups.length, 1);
+	const row = setups[0]!;
+	assert.deepEqual([row.outcome, row.failed_stage, row.deps_state, row.deps_reason], ["spawned", null, "failed", "missing"]);
+	assert.ok(typeof row.install_ms === "number" && row.install_ms >= 0 && (row.install_ms as number) <= (row.deps_ms as number), "install is nested in deps");
+	const raw = readFileSync(join(b.home, LAYOUT.state, "local-timing", "commands.jsonl"), "utf8");
+	for (const leak of ["EINTEGRITY", sentinel, "npm ci", job.id]) assert.ok(!raw.includes(leak), `setup row leaks ${leak}`);
 });
 
 const TIMING_PACKAGE = JSON.stringify({ name: "demo", private: true,
 	scripts: { test: "node -e 0", "test:one": "node -e 0", "test:api": "node -e 0", "test:ui": "node -e 0", typecheck: "node -e 0", lint: "node -e \"process.exit(3)\"" } });
-const timingRows = (home: string, jobId: string) => {
+const timingRows = (home: string, jobId: string, kind = "command") => {
 	const file = join(home, LAYOUT.state, "local-timing", "commands.jsonl");
 	const key = createHash("sha256").update(jobId).digest("hex").slice(0, 16);
-	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>).filter((row) => row.job_key === key) : [];
+	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>).filter((row) => row.job_key === key && row.kind === kind) : [];
 };
 async function timedDispatch(b: Awaited<ReturnType<typeof dispatchS29>>, commands: string[]) {
 	const job = await b.ledger.create({ title: "timed", project: "demo", delivery: "local", kind: "ship" });
@@ -505,8 +516,9 @@ for (const sink of ["disabled", "fifo", "symlink", "hardlink", "permissive", "to
 		assert.deepEqual([statSync(dir).mode & 0o777, statSync(file).mode & 0o777], [0o700, 0o600]);
 	}
 	if (sink === "torn") {
-		const [torn, row, ...more] = readFileSync(file, "utf8").split("\n");
+		const [torn, setup, row, ...more] = readFileSync(file, "utf8").split("\n");
 		assert.deepEqual([torn, more], ["{\"partial", [""]]);
+		assert.equal((JSON.parse(setup as string) as { kind?: string }).kind, "setup");
 		assert.equal((JSON.parse(row as string) as { family?: string }).family, "test:one");
 	}
 });

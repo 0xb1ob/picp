@@ -52,7 +52,7 @@ test("A6: overlapping workers persist exact elapsed, host deltas and edge counts
 	const post = b.ownPost(new CommandPost({ home: b.home, packageRoot: REPO_ROOT, parentEnv: { ...process.env, ...b.agent.env },
 		localTiming: { readProc: (path) => fixture[path], monotonic: () => clock } }));
 	const rowsFile = join(b.home, LAYOUT.state, "local-timing", "commands.jsonl");
-	const rows = () => (existsSync(rowsFile) ? readFileSync(rowsFile, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>) : []);
+	const rows = () => (existsSync(rowsFile) ? readFileSync(rowsFile, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>).filter((row) => row.kind === "command") : []);
 	const keyOf = (id: string) => createHash("sha256").update(id).digest("hex").slice(0, 16);
 	const events = (id: string) => (existsSync(join(b.home, paths.eventsFile(id))) ? readRunEvents(b.home, id) : []);
 	const bash = (id: string, type: string) => waitFor(() => events(id), (seen) => seen.some((e) => e.type === type && (e.payload as { toolName?: string }).toolName === "bash"), { timeoutMs: 90_000, what: `${id} bash ${type}` });

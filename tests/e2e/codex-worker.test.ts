@@ -226,7 +226,7 @@ test("A3: Codex shell ends carry the exit code into timing rows, a denied call i
 	await h.run([job.dispatch(), h.awaitEnvelope(job.id), h.pause(2)]);
 	const file = join(h.b.home, LAYOUT.state, "local-timing", "commands.jsonl");
 	const raw = readFileSync(file, "utf8");
-	const rows = raw.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+	const rows = raw.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>).filter((row) => row.kind === "command");
 	assert.deepEqual(rows.map((r) => [r.family, r.workload_ordinal, r.workload, r.outcome, r.exit_code, r.driver, r.project_alias]), [
 		["test:one", 1, "first", "returned", 0, "codex", "demo-alias"], ["lint", 2, "first", "tool_error", 3, "codex", "demo-alias"],
 		["test:one", 1, "repeat", "tool_error", null, "codex", "demo-alias"],

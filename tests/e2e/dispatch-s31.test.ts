@@ -1,24 +1,33 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { CommandPost } from "../../src/command-post.ts";
-import { DEFAULT_ORIGIN, EMPTY_USAGE, isoTimestamp, paths } from "../../src/contracts.ts";
+import { DEFAULT_ORIGIN, EMPTY_USAGE, isoTimestamp, LAYOUT, paths } from "../../src/contracts.ts";
 import { dispatchS29 } from "../harness/dispatch-s29.ts";
 import { routeNamed, COMMAND_POST_EXTENSION, createScratchHome, createScratchLedger, createScratchRepo, enableTreehouse, git, leaseState, readFleet, readRunEvents, REPO_ROOT, type ScriptStep, startPiChild, waitFor } from "../harness/index.ts";
 
+const timingRows = (home: string, jobId: string, kind: string) => {
+	const file = join(home, LAYOUT.state, "local-timing", "commands.jsonl"), key = createHash("sha256").update(jobId).digest("hex").slice(0, 16);
+	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>).filter((r) => r.job_key === key && r.kind === kind) : [];
+};
+
+// B1: with timing opted in, each dependency state also writes one setup row with nonnegative stage timings, an install
+// duration only where npm ci ran, and the state carried to the worker's timed command; nothing claims a cache hit.
 for (const state of ["stale", "missing", "current", "no-lock", "failed"] as const) {
 	test(state === "stale" ? "S31 dependencies: stale reaches a worker with its persisted outcome" : `S31 dependencies: ${state} reaches a worker with its persisted outcome`, { timeout: 120_000 }, async (t) => {
 		const lock = JSON.stringify({ packages: { "": {}, "node_modules/x": { version: "2.0.0" } } });
 		const b = await dispatchS29(t, { files: { ".gitignore": "node_modules/\n", ...(state === "no-lock" ? {} : { "package-lock.json": lock }) } });
+		writeFileSync(join(b.home, LAYOUT.data, "local-timing.json"), JSON.stringify({ enabled: true, projects: { demo: "demo" } }));
 		const bin = join(b.home, "bin");
 		mkdirSync(bin);
 		const log = join(b.home, "npm-calls");
 		writeFileSync(join(bin, "npm"), `#!/bin/sh\nprintf '%s %s\\n' "$PWD" "$*" >> '${log}'\n${state === "failed" ? "echo EINTEGRITY >&2; exit 1" : "exit 0"}\n`, { mode: 0o700 });
 		writeFileSync(join(bin, "git"), `#!/bin/sh\n/usr/bin/git "$@" || exit $?\ncase "$*" in\n"switch --no-track -c "*) ${state === "stale" || state === "current" ? `mkdir -p node_modules; printf '%s' '${JSON.stringify({ packages: { "node_modules/x": { version: state === "stale" ? "1.0.0" : "2.0.0" } } })}' > node_modules/.package-lock.json; mkdir -p node_modules/x; echo '{}' > node_modules/x/package.json` : ":"};;\nesac\n`, { mode: 0o700 });
 		const job = await b.ledger.create({ title: state, project: "demo", delivery: "local", kind: "ship" });
-		const model = b.provider.addScript(`worker-${state}`, [{ kind: "text", text: "received" }]);
+		const model = b.provider.addScript(`worker-${state}`, [{ kind: "tool_calls", calls: [{ name: "bash", args: { command: "node --test" } }] }, { kind: "text", text: "received" }]);
 		const ends = await b.run([{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "Inspect dependencies.", model, queue: false, when_ready: false } }] }], { PATH: `${bin}:${process.env.PATH}` });
 		assert.notEqual(ends[0]?.isError, true, JSON.stringify(ends));
 		const result = ends[0]?.result.details;
@@ -39,6 +48,18 @@ for (const state of ["stale", "missing", "current", "no-lock", "failed"] as cons
 			assert.match(brief, /stale.*npm ci/);
 			assert.match(brief, /EINTEGRITY/);
 		} else assert.doesNotMatch(brief, /Dependencies in this worktree may be stale/);
+		const setups = timingRows(b.home, job.id, "setup");
+		assert.equal(setups.length, 1, "one setup row per dispatch");
+		const setup = setups[0]!;
+		const installed = ["stale", "missing", "failed"].includes(state);
+		assert.deepEqual([setup.outcome, setup.failed_stage, setup.deps_state, setup.deps_reason],
+			["spawned", null, state === "no-lock" ? "skipped" : state, installed ? (state === "stale" ? "stale" : "missing") : null]);
+		for (const stage of ["lease_ms", "checkout_ms", "deps_ms", "total_ms"]) assert.ok(typeof setup[stage] === "number" && (setup[stage] as number) >= 0, stage);
+		if (installed) assert.ok(typeof setup.install_ms === "number" && (setup.install_ms as number) <= (setup.deps_ms as number), "install nested in deps");
+		else assert.equal(setup.install_ms, null, "no install duration without an npm ci");
+		const [command] = await waitFor(() => timingRows(b.home, job.id, "command"), (rows) => rows.length > 0, { timeoutMs: 60_000, what: "timed command row" });
+		assert.deepEqual([command?.setup_id, command?.deps_state], [setup.setup_id, setup.deps_state]);
+		for (const row of [setup, command]) assert.ok(!Object.keys(row ?? {}).some((key) => /cache|hit/.test(key)), "no cache-hit claim");
 	});
 }
 
