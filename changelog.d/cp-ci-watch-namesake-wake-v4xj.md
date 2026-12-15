@@ -1,0 +1,1 @@
+- ci-watch: a skipped required PR check that lists no jobs is no longer taken as replaced by a same-name push job or a lint-only PR run; the head only wakes the continuation, and green is reported only when the required test ran.

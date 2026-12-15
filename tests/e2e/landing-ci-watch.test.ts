@@ -131,6 +131,37 @@ test("landing S02: aggregate CI and terminal PR facts preserve the current head"
 	assert.equal(closed[0]?.closed_at, mergedAt);
 });
 
+test("landing S02: a push job or a lint-only PR run never satisfies a skipped required PR check", { skip: SKIP, timeout: 600_000 }, async (t) => {
+	const s = await startStack(t);
+	const live = await s.held("watch a skipped required check", 202);
+	const ci = ".github/workflows/ci.yml";
+	const job = (id: number, name: string, conclusion: string) => ({ id, name, status: "completed", conclusion });
+	const observe = (rows: RunRow[], jobs: Record<string, Array<Record<string, unknown>>>) => {
+		s.setGh({ runs: rows, jobs, routes: [
+			{ match: "actions/runs?", replies: [runsBody(rows)] },
+			{ match: "repos/example/demo/pulls/202", replies: [json({ number: 202, html_url: live.prUrl, head: { sha: live.head, ref: live.jobId }, state: "open", merged: false })] },
+		] });
+		return s.tick(live.jobId);
+	};
+	const skipped = run(301, live.head, "completed", "skipped", { event: "pull_request", path: ci });
+	const push = run(302, live.head, "completed", "success", { event: "push", path: ci });
+	const lint = run(303, live.head, "completed", "success", { event: "pull_request", path: ci });
+	const jobs = { 301: [job(3010, "test", "skipped")], 302: [job(3020, "test", "success")], 303: [job(3030, "lint", "success")] };
+	// The skipped run lists its job, or (a skipped run may have zero jobs) lists none: either way the lint run proves nothing.
+	for (const [at, listed] of [[301, [job(3010, "test", "skipped")]], [311, []]] as const) {
+		const woke = (await observe([{ ...skipped, id: at }, push, lint], { ...jobs, [at]: listed })).observations;
+		assert.deepEqual(woke.map((fact) => [fact.event, fact.conclusion]), [["ci_green", "skipped"]], "a wake-up only, never a green fact");
+		assert.match(woke[0]!.reason, /continuation wake, not evidence/);
+		assert.equal(s.post.ciWatch.store.job(live.jobId)?.last_ci, "in_progress", "green is never published for the head");
+		s.post.confirmCi(woke.map((fact) => fact.key));
+	}
+	// Inverse: the required test itself ran green in a PR run on the head.
+	const ran = run(304, live.head, "completed", "success", { event: "pull_request", path: ci });
+	const green = (await observe([skipped, ran], { ...jobs, 304: [job(3040, "test", "success"), job(3041, "lint", "success")] })).observations;
+	assert.deepEqual(green.map((fact) => [fact.event, fact.conclusion]), [["ci_green", "success"]], "an executed required test is green");
+	assert.equal(s.post.ciWatch.store.job(live.jobId)?.last_ci, "green");
+});
+
 test("landing S02: Actions refuses historical runs without a database id", { skip: SKIP, timeout: 120_000 }, async (t) => {
 	const s = await startStack(t);
 	const live = await s.held("legacy Actions identity", 326);
