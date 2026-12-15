@@ -1,7 +1,5 @@
-// INACTIVE EXAMPLE. Nothing in picp loads this file, and it ships no endpoint or credential.
-// Copy it into an operator-run Alloy only after the prerequisites in docs/observability/local-worker-speed.md.
-// It tails only the parent's sanitized timing file: never events.jsonl, sessions, transcripts or a glob.
-// Read positions persist under Alloy's --storage.path, so a restart resumes instead of re-sending.
+// INACTIVE EXAMPLE: nothing in picp loads this file; it ships no endpoint or credential.
+// Prerequisites, timestamps and backfill: docs/observability/local-worker-speed.md.
 
 loki.source.file "picp_local_timing" {
   targets = [{
@@ -13,10 +11,19 @@ loki.source.file "picp_local_timing" {
 }
 
 loki.process "picp_local_timing" {
-  // The file path names the home directory; it never becomes a stream label.
   stage.label_drop {
     values = ["filename"]
   }
+
+  stage.json {
+    expressions = { start = "" }
+  }
+
+  stage.timestamp {
+    source = "start"
+    format = "RFC3339Nano"
+  }
+
   forward_to = [loki.write.picp_local_timing.receiver]
 }
 

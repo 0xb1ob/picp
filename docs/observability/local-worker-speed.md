@@ -23,14 +23,21 @@ row. A null reading is an unreadable counter (listed in `missing`), never zero. 
 
 ## Panels
 
-1. **Commands and setup (browse view).** Every row, including setup, `unresolved`, `batch`, `tool_error`,
-   `background` and `incomplete` rows. This view is not a comparison. Each row's link sets all four variables
-   `project_alias`, `job_key`, `observation_epoch` and `workload_ordinal` from that row in one step.
-2. **Matched workload.** Uses only exact equality on the four parsed fields together. It keeps returned command rows
-   only and sorts them by `start`, then `seq_start`. Each field must be non-empty: if any variable is blank (a
-   partial selection, or a row with a null ordinal), the table stays empty rather than widening. The query never
-   uses a wildcard, a regex or a join on the ordinal alone.
-3. **Descriptive only: mixed targets.** Shows n, p50 and p90 of `elapsed_ms` grouped by `project_alias`, `family` and
+1. **Commands and setup.** One table with two modes, shown per row in its `cp_view` column. It sorts by `start`,
+   then `seq_start`.
+   - **Browse** (`cp_view=browse`), while any of the variables `project_alias`, `job_key`, `observation_epoch` and
+     `workload_ordinal` is blank: every row, including setup, `unresolved`, `batch`, `tool_error`, `background` and
+     `incomplete` rows. This view is not a comparison. A partial selection, or a link from a row with a null ordinal,
+     stays in browse mode.
+   - **Matched** (`cp_view=matched`), once all four are set: only returned command rows whose four parsed fields
+     equal the four variables exactly. Each row's link sets all four from that row in one step, in this same table.
+     A `label_format` template decides the mode. It compares strings with `eq`, never a wildcard, a regex or a join
+     on the ordinal alone. The variables are passed with Grafana's `:json` format, so a quote in one cannot break
+     the template.
+
+   Loki returns at most 5,000 lines per query (its default `max_entries_limit_per_query`). In a busy range the
+   browse view can stop at that cap. Narrow the time range to see the rows past it.
+2. **Descriptive only: mixed targets.** Shows n, p50 and p90 of `elapsed_ms` grouped by `project_alias`, `family` and
    `pressure_band`, from returned command rows that have a pressure band. One group mixes different targets, jobs
    and cache states. It is **not** a matched comparison, a cache speedup or a causal estimate.
 
@@ -41,16 +48,24 @@ row. A null reading is an unreadable counter (listed in `missing`), never zero. 
 tuple `(project_alias, job_key, observation_epoch, workload_ordinal)` names a repeated workload. Even then the rows
 are a within-epoch check of the same target. They do not prove the same revision, cache state or a cold first call
 (`workload: first` means first observed, not physically cold). Compare quiet and busy windows only on matched rows,
-and keep failed, censored and setup rows out. The matched panel already excludes them.
+and keep failed, censored and setup rows out. Matched mode already excludes them.
 
 ## Synthetic validation
 
 `tests/e2e/local-speed-panel.test.ts` dispatches mock-provider workers through a real `CommandPost`. One job repeats
 a target, runs two targets of one family and has a failing call and an unresolved call. A second job reuses ordinal 1
 for another target. A restarted parent revives the first job into a new epoch with no CPU pressure reading. The test
-then evaluates the dashboard's own LogQL pipelines and row link over the emitted rows, plus one decoy per comparison
-field and an alias-collision row. It does not render Grafana or ingest into Loki. Live rendering needs
+then evaluates the dashboard's own LogQL pipelines, mode template and row link over the emitted rows. It adds one
+decoy per comparison field (one is an alias collision) and same-tuple `background` and `incomplete` rows. It does not render Grafana or ingest into Loki. Live rendering needs
 operator-authorized synthetic data on the real stack.
+
+## Timestamps and backfill
+
+The Alloy example stamps each line with the row's own `start` (`stage.timestamp`), so a Grafana time range selects
+calls by when they started, not when Alloy read them. On first activation, or after Alloy was down, it reads the file
+from its saved position, or from the start of the file the first time. That sends older rows with their original
+timestamps. Loki may reject rows older than the destination's `reject_old_samples_max_age`, or outside its
+out-of-order window. Those rows stay only in the local file. Lines already rotated to `.1` are never sent.
 
 ## Activation
 
@@ -59,8 +74,11 @@ These are prerequisites. picp performs none of them:
 1. The operator approves the ingestion path, the destination Loki tenant, the label set (`service_name`, `host_alias`)
    and a retention period for the stream. Choosing a project locally does not authorize shipping its rows anywhere.
 2. Timing is opted in on the parent (`data/local-timing.json`, development.md).
-3. Copy the Alloy example into an operator-run Alloy config. Replace the home path, the host alias and the push URL,
-   and add authentication from the operator's own secret store. The example has none.
+3. Copy the Alloy example into an operator-run Alloy config. It tails only the sanitized timing file, never
+   `events.jsonl`, sessions, transcripts or a glob, and drops the `filename` label because the path names the home
+   directory. Read positions persist under Alloy's `--storage.path`, so a restart resumes instead of re-sending. Replace the home
+   path, the host alias and the push URL, and add authentication from the operator's own secret store. The example
+   has none.
 4. Import the dashboard and choose the Loki datasource.
 
 ## Retention and disable

@@ -19,13 +19,14 @@ const COMPARISON = ["project_alias", "job_key", "observation_epoch", "workload_o
 type Labels = Record<string, string>;
 interface Entry { line: string; labels: Labels; value?: number }
 
-/** Top-level `|` stages of a LogQL pipeline; quoted text never splits. */
+/** Top-level `|` stages of a LogQL pipeline; "quoted" or `backticked` text never splits. */
 function stages(pipeline: string): string[] {
 	const out: string[] = [];
-	let current = "", quoted = false;
+	let current = "", quote = "";
 	for (const ch of pipeline) {
-		if (ch === "\"") quoted = !quoted;
-		if (ch !== "|" || quoted) current += ch;
+		if (ch === quote) quote = "";
+		else if (!quote && (ch === "\"" || ch === "`")) quote = ch;
+		if (ch !== "|" || quote) current += ch;
 		else {
 			out.push(current.trim());
 			current = "";
@@ -34,16 +35,77 @@ function stages(pipeline: string): string[] {
 	return [...out, current.trim()];
 }
 
+/** One Go text/template expression of the subset `label_format` uses here: `and`, `eq`, `ne`, "strings", `.label`. */
+function goExpr(src: string, labels: Labels): unknown {
+	const words = src.match(/"(?:[^"\\]|\\.)*"|\(|\)|[^\s()]+/g) ?? [];
+	let k = 0;
+	const operand = (): unknown => {
+		const word = words[k++] as string;
+		if (word === "(") {
+			const value = call();
+			assert.equal(words[k++], ")");
+			return value;
+		}
+		if (word.startsWith("\"")) return JSON.parse(word);
+		// A missing label is Go's invalid value: equal to nothing, so `ne` is true and `eq` false.
+		if (word.startsWith(".")) return labels[word.slice(1)];
+		return assert.fail(`unsupported template operand ${word}`);
+	};
+	const call = (): unknown => {
+		const fn = words[k] as string;
+		if (!["and", "eq", "ne"].includes(fn)) return operand();
+		k++;
+		const args: unknown[] = [];
+		while (k < words.length && words[k] !== ")") args.push(operand());
+		if (fn === "and") return args.every((arg) => arg === true);
+		const equal = args[0] !== undefined && args[0] === args[1];
+		return fn === "eq" ? equal : !equal;
+	};
+	const value = call();
+	assert.equal(k, words.length, `whole template expression consumed: ${src}`);
+	return value;
+}
+
+/** Renders a template of text and `{{ if }}`/`{{ else }}`/`{{ end }}` actions; any other action fails the test. */
+function render(template: string, labels: Labels): string {
+	const parts = template.split(/(\{\{.*?\}\})/).filter(Boolean);
+	let i = 0;
+	const action = (part: string | undefined) => /^\{\{\s*(.*?)\s*\}\}$/.exec(part ?? "")?.[1];
+	const block = (): string => {
+		let out = "";
+		for (let act = action(parts[i]); i < parts.length && act !== "else" && act !== "end"; act = action(parts[i])) {
+			const cond = act === undefined ? undefined : /^if (.+)$/.exec(act)?.[1];
+			if (act !== undefined && cond === undefined) assert.fail(`unsupported template action ${act}`);
+			if (cond === undefined) out += parts[i++];
+			else {
+				i++;
+				const yes = block();
+				let no = "";
+				if (action(parts[i]) === "else") {
+					i++;
+					no = block();
+				}
+				assert.equal(action(parts[i++]), "end");
+				out += goExpr(cond, labels) === true ? yes : no;
+			}
+		}
+		return out;
+	};
+	const out = block();
+	assert.equal(i, parts.length, "every template action is balanced");
+	return out;
+}
+
 /**
- * Runs the LogQL subset the dashboard uses (stream selector, `json` with explicit fields, `=`/`!=` label filters,
- * `unwrap`) over raw file lines: a JSON null is an absent label, as in Loki. Any other stage fails the test.
+ * Runs the LogQL subset the dashboard uses (selector, explicit `json`, `=`/`!=` filters, `label_format`, `unwrap`)
+ * over raw lines; a JSON null is an absent label, as in Loki. Any other stage fails the test.
  */
 function evaluate(pipeline: string, lines: readonly string[]): Entry[] {
 	const [selector, ...rest] = stages(pipeline);
 	assert.equal(selector, SELECTOR, "the dashboard reads only the timing stream");
 	let entries: Entry[] = lines.map((line) => ({ line, labels: {} }));
 	for (const stage of rest) {
-		const filter = /^(\w+)(!?=)"([^"]*)"$/.exec(stage), unwrap = /^unwrap (\w+)$/.exec(stage);
+		const filter = /^(\w+)(!?=)"([^"]*)"$/.exec(stage), unwrap = /^unwrap (\w+)$/.exec(stage), format = /^label_format (\w+)=`([^`]*)`$/.exec(stage);
 		if (stage.startsWith("json ")) {
 			const fields = [...stage.slice(5).matchAll(/(\w+)="(\w+)(?:\[(\d+)\])?"/g)];
 			assert.equal(fields.length, stage.split(",").length, `every json field is explicit: ${stage}`);
@@ -58,6 +120,8 @@ function evaluate(pipeline: string, lines: readonly string[]): Entry[] {
 		} else if (filter) {
 			const [, name, op, want] = filter as unknown as [string, string, string, string];
 			entries = entries.filter((entry) => ((entry.labels[name] ?? "") === want) === (op === "="));
+		} else if (format) {
+			for (const entry of entries) entry.labels[format[1] as string] = render(format[2] as string, entry.labels);
 		} else if (unwrap) {
 			for (const entry of entries) {
 				entry.value = Number(entry.labels[unwrap[1] as string] ?? Number.NaN);
@@ -68,7 +132,8 @@ function evaluate(pipeline: string, lines: readonly string[]): Entry[] {
 	return entries;
 }
 
-const interpolate = (expr: string, vars: Labels) => expr.replace(/\$\{(\w+)\}/g, (_, name: string) => vars[name] ?? "");
+/** Grafana's `${name:json}` interpolation of a single-value variable: a JSON string literal. */
+const interpolate = (expr: string, vars: Labels) => expr.replace(/\$\{(\w+):json\}/g, (_, name: string) => JSON.stringify(vars[name] ?? ""));
 const panel = (title: RegExp) => DASHBOARD.panels.find((p) => title.test(p.title)) as Panel;
 const sortFields = (p: Panel) => (p.transformations?.find((tr) => tr.id === "sortBy")?.options.sort ?? []).map((s) => s.field);
 
@@ -79,7 +144,7 @@ function table(p: Panel, lines: readonly string[], vars: Labels = {}): Labels[] 
 	return rows.sort((a, b) => sortFields(p).reduce((order, field) => order || cmp(a[field], b[field]), 0));
 }
 
-/** Grouped samples of one summary target: `sum by (...) (count_over_time(...))` or `quantile_over_time(q, ...) by (...)`. */
+/** Grouped samples of one summary target: a `sum by` count or a `quantile_over_time ... by`. */
 function summary(expr: string, lines: readonly string[]): { by: string[]; groups: Map<string, number[]> } {
 	const count = /^sum by \(([^)]*)\) \(count_over_time\((.*) \[\$__range\]\)\)$/.exec(expr);
 	const quantile = /^quantile_over_time\([\d.]+, (.*) \[\$__range\]\) by \(([^)]*)\)$/.exec(expr);
@@ -100,11 +165,11 @@ const CHECK = "if (process.env.FAIL) process.exit(1);\n";
 const psi = "some avg10=0.00 avg60=0.00 avg300=0.00 total=1000\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
 const steadyPressure = (path: string) => (path.startsWith("/proc/pressure/") ? psi : readProc(path));
 
-// Scenario (C1): Given real dispatched workers whose rows reuse ordinal 1 across targets, jobs and a revived epoch, plus
-// one decoy per comparison field and an alias collision, When the dashboard's own row link selects (demo, J, E, 1),
-// Then its matched query returns only target T's two returned rows in start order; any blank field, error, setup,
-// unresolved or censored row stays out, and the summary is labelled descriptive and groups different targets by family.
-test("C1: the speed dashboard's matched table needs the exact four-field tuple; the summary stays descriptive", { timeout: 300_000 }, async (t) => {
+// Scenario (C1): Given real rows reusing ordinal 1 across targets, jobs and a revived epoch, one decoy per comparison
+// field (an alias collision among them) and same-tuple censored rows, When the command table's row link selects
+// (demo, J, E, 1), Then that same table shows only T's two returned rows in start order; a blank field keeps it in
+// browse mode (every row), and the summary is labelled descriptive and groups different targets by family.
+test("C1: the speed dashboard's command table matches only the exact four-field tuple, else browses; the summary stays descriptive", { timeout: 300_000 }, async (t) => {
 	const b = await dispatchS29(t, { files: { "package.json": `${PACKAGE}\n`, "check.mjs": CHECK } });
 	writeFileSync(join(b.home, LAYOUT.budgetsFile), JSON.stringify({ ...DEFAULT_BUDGET_CONFIG, spawn_cap: 10 }));
 	writeFileSync(join(b.home, LAYOUT.data, "local-timing.json"), JSON.stringify({ enabled: true, projects: { demo: "demo" } }));
@@ -164,35 +229,45 @@ test("C1: the speed dashboard's matched table needs the exact four-field tuple; 
 	const decoys = { project_alias: "demo-collision", job_key: key(k), observation_epoch: epoch2, workload_ordinal: 2 };
 	const decoyLines = Object.entries(decoys).map(([field, value]) => JSON.stringify({ ...t1, [field]: value, seq_start: 9000 }));
 	const nullOrdinal = JSON.stringify({ ...t1, workload_ordinal: null, seq_start: 9001 });
-	const input = [...lines, ...decoyLines, nullOrdinal];
+	const censored = [JSON.stringify({ ...t1, outcome: "background", seq_start: 9002 }),
+		JSON.stringify({ ...t1, outcome: "incomplete", end: null, elapsed_ms: null, seq_end: null, seq_start: 9003 })];
+	const input = [...lines, ...decoyLines, nullOrdinal, ...censored];
 
-	const browse = panel(/browse/), matched = panel(/^Matched/);
-	assert.equal(DASHBOARD.panels.filter((p) => p.targets[0]?.expr.includes("${job_key}")).length, 1, "only the matched table filters on the tuple");
+	const commandsPanel = panel(/^Commands and setup/);
+	assert.equal(DASHBOARD.panels.filter((p) => p.targets.some((target) => target.expr.includes("job_key:json"))).length, 1, "one command table holds both modes");
 	assert.deepEqual(DASHBOARD.templating.list.map((v) => v.name).sort(), [...COMPARISON].sort());
-	const url = browse.fieldConfig.defaults.links?.[0]?.url as string;
+	const url = commandsPanel.fieldConfig.defaults.links?.[0]?.url as string;
+	assert.ok(url.startsWith("/d/picp-local-worker-speed/"), "the link reloads this dashboard, so the same table switches mode");
 	const linkVars = [...url.matchAll(/var-(\w+)=\$\{__data\.fields\.(\w+)\}/g)].map(([, name, field]) => [name, field]);
 	assert.deepEqual(linkVars, COMPARISON.map((name) => [name, name]), "the row link sets all four fields together, each from itself");
 	assert.equal((url.match(/var-/g) ?? []).length, 4);
-	const expr = matched.targets[0]?.expr as string;
+	const expr = commandsPanel.targets[0]?.expr as string;
 	assert.ok(!/=~|!~|\.\*/.test(expr), "no wildcard or regex matching");
-	for (const field of COMPARISON) assert.ok(expr.includes(`| ${field}="\${${field}}"`) && expr.includes(`| ${field}!=""`), `${field} is an exact, non-empty equality`);
-	assert.deepEqual(sortFields(matched), ["start", "seq_start"]);
+	for (const field of COMPARISON) assert.ok(expr.includes(`(ne \${${field}:json} "")`) && expr.includes(`(eq .${field} \${${field}:json})`), `${field} is guarded and exact`);
+	assert.deepEqual(sortFields(commandsPanel), ["start", "seq_start"]);
 
-	const browsed = table(browse, input);
+	const view = (vars: Labels = {}) => table(commandsPanel, input, vars);
+	const browsed = view();
 	assert.equal(browsed.length, input.length, "browse keeps every row");
-	assert.ok(browsed.some((row) => row.kind === "setup") && browsed.some((row) => row.outcome === "tool_error") && browsed.some((row) => row.family === "unresolved"));
+	assert.ok(browsed.every((row) => row.cp_view === "browse"));
+	for (const want of [{ kind: "setup" }, { outcome: "tool_error" }, { family: "unresolved" }, { outcome: "background" }, { outcome: "incomplete" }]) {
+		assert.ok(browsed.some((row) => Object.entries(want).every(([field, value]) => row[field] === value)), `browse shows ${JSON.stringify(want)}`);
+	}
 	const click = (row: Labels | undefined) => Object.fromEntries(linkVars.map(([name, field]) => [name, row?.[field as string] ?? ""]));
 	const selected = click(browsed.find((row) => row.job_key === key(j) && row.seq_start === String(t1.seq_start)));
 	assert.deepEqual(selected, { project_alias: "demo", job_key: key(j), observation_epoch: epochE, workload_ordinal: "1" });
-	const hit = table(matched, input, selected);
-	assert.deepEqual(hit.map((row) => [row.seq_start, row.start]), [jRows[0], jRows[2]].map((row) => [String(row?.seq_start), row?.start]), "only T's two returned rows, in order");
+	const hit = view(selected);
+	assert.deepEqual(hit.map((row) => [row.seq_start, row.start]), [jRows[0], jRows[2]].map((row) => [String(row?.seq_start), row?.start]),
+		"only T's two returned rows, in order: no error, censored, decoy, other job, epoch or alias row");
+	assert.ok(hit.every((row) => row.cp_view === "matched"));
 	for (const line of decoyLines) {
-		const own = table(matched, input, click(table(browse, [line])[0]));
-		assert.ok(own.some((row) => row.seq_start === "9000"), `a decoy is matchable on its own tuple: ${line.slice(0, 80)}`);
+		const own = view(click(table(commandsPanel, [line])[0]));
+		assert.ok(own.some((row) => row.seq_start === "9000") && own.every((row) => row.cp_view === "matched"), `a decoy is matchable on its own tuple: ${line.slice(0, 80)}`);
 	}
-	for (const field of COMPARISON) assert.deepEqual(table(matched, input, { ...selected, [field]: "" }), [], `a selection without ${field} is no matched view`);
-	assert.deepEqual(table(matched, input, click(table(browse, [nullOrdinal])[0])), [], "a null-ordinal row selects nothing");
-	assert.deepEqual(table(matched, input, click(browsed.find((row) => row.family === "unresolved"))), []);
+	const isBrowse = (shown: Labels[]) => shown.length === input.length && shown.every((row) => row.cp_view === "browse");
+	for (const field of COMPARISON) assert.ok(isBrowse(view({ ...selected, [field]: "" })), `a selection without ${field} stays in browse mode`);
+	assert.ok(isBrowse(view(click(table(commandsPanel, [nullOrdinal])[0]))), "a null-ordinal row's link stays in browse mode");
+	assert.ok(isBrowse(view(click(browsed.find((row) => row.family === "unresolved")))));
 
 	const summaryPanel = panel(/^Descriptive only: mixed targets/);
 	assert.match(summaryPanel.description, /^Descriptive only: mixed targets\./);
@@ -213,6 +288,7 @@ test("C1: the speed dashboard's matched table needs the exact four-field tuple; 
 	const alloy = readFileSync(join(DIR, "local-worker-speed.alloy"), "utf8");
 	assert.deepEqual([...alloy.matchAll(/__path__\s*=\s*"([^"]*)"/g)].map((m) => m[1]?.endsWith("/.pi-command-post/state/local-timing/commands.jsonl")), [true]);
 	assert.match(alloy, /service_name\s*=\s*"picp-local-timing"/);
+	assert.match(alloy, /stage\.json \{\s*expressions = \{ start = "" \}\s*\}\s*stage\.timestamp \{\s*source = "start"/, "rows keep their own start time");
 	for (const banned of [/\*/, /events\.jsonl/, /sessions/, /^\s*(job|job_key|seq\w*)\s*=/m, /password|token|bearer|basic_auth|api_key/i, /https?:\/\//]) {
 		assert.doesNotMatch(alloy.replace(/^\s*\/\/.*$/gm, ""), banned);
 	}
