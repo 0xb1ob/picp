@@ -1597,12 +1597,12 @@ test("P16-grant-policy: cp_mandate issue re-reads scope_policy and deny_projects
 });
 
 /** Dispatch one answer job per call in one parent turn and return each brief, in order. */
-async function briefs(b: Awaited<ReturnType<typeof dispatchS29>>, count: number): Promise<string[]> {
+async function briefs(b: Awaited<ReturnType<typeof dispatchS29>>, count: number, task = "Where is x defined?"): Promise<string[]> {
 	const jobs = [];
 	for (let i = 0; i < count; i++) jobs.push(await b.ledger.create({ title: `Where is x defined (${(scripts += 1)})?`, project: "demo", delivery: "answer", kind: "research" }));
 	const model = b.provider.addScript(`p16-map-${scripts}`, [{ kind: "text", text: "received" }], { onExhausted: "repeat" });
 	await b.closeParents(); // one parent per home: the previous turn's parent lets go of the lock
-	const ends = await b.run(jobs.map((job) => ({ kind: "tool_calls", calls: [{ id: job.id, name: "cp_dispatch", args: { job_id: job.id, task: "Where is x defined?", model } }] })));
+	const ends = await b.run(jobs.map((job) => ({ kind: "tool_calls", calls: [{ id: job.id, name: "cp_dispatch", args: { job_id: job.id, task, model } }] })));
 	for (const end of ends) assert.notEqual(end.isError, true, JSON.stringify(end.result));
 	return jobs.map((job) => readFileSync(join(b.home, paths.briefFile(job.id)), "utf8"));
 }
@@ -1687,6 +1687,30 @@ test("P16-repo-map: a dispatched brief carries the base commit's repo map, cache
 	assert.match(capped, /src\/tiny\/\u6587\u5b57-keep\.ts.*keep/);
 	assert.doesNotMatch(capped, /\uFFFD/);
 	assert.match(capped, /Typecheck viewer-app with the root `npm run typecheck`/);
+});
+
+test("A shared committed index selects task-specific code, imports and tests within the brief budget", {timeout: 120_000}, async t => {
+	const files: Record<string, string> = {
+		"src/frontend/picker.ts": 'import {render} from "../shared/draw";\nexport const CalendarPicker = render;\n',
+		"src/shared/draw.ts": "export function render() {}",
+		"tests/picker.test.ts": 'import "../src/frontend/picker";',
+		"src/server/jobs.ts": "export function ScheduleJobs() {}",
+		"package.json": JSON.stringify({scripts:{test:"echo secret-never-echo"}}),
+		"docs/architecture.md": "# Design",
+	};
+	for (let n = 0; n < 200; n++) files["src/a" + n + ".ts"] = "export const a = 1";
+	const b = await dispatchS29(t, {files});
+	const map = async (task: string) => (await briefs(b, 1, task))[0]!.split("## Repo map")[1]!;
+	const ui = await map("Investigate CalendarPicker");
+	const server = await map("Investigate ScheduleJobs");
+	assert.ok(ui.indexOf("picker.ts") >= 0 && ui.indexOf("picker.ts") < ui.indexOf("server/jobs.ts"));
+	assert.ok(server.indexOf("server/jobs.ts") >= 0 && server.indexOf("server/jobs.ts") < server.indexOf("picker.ts"));
+	assert.match(ui, /draw.ts/);
+	assert.match(ui, /picker.test.ts/);
+	assert.match(ui, /docs\/architecture.md/);
+	assert.match(ui, /npm run test/);
+	assert.doesNotMatch(ui, /secret-never-echo/);
+	assert.ok(Buffer.byteLength(ui) < 6144);
 });
 
 const SENTINEL = "BODY-SENTINEL-7f3c do not leak";
