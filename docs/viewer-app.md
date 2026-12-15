@@ -667,8 +667,9 @@ last data visibly stale. Listeners, aborts and timers are cleaned up on unmount.
 A page holds one EventSource (`viewer-app/live-stream.ts`) on the sorted union of its resources' views; a resource
 gets `refresh` only for its own views (unparsable data refreshes all). Only a new view reopens it, once, after 100 ms:
 views a route left stay in the set while the page has readers, so moving between routes keeps the same stream. The
-source closes 1 s after its last resource leaves (every one hidden), long enough for a route that renders a big list
-to mount its readers. A resource joining an already open stream gets an `open` marked `joined` and queues no second
+source closes at least 1,150 ms after its last resource leaves (every one hidden): a 1 s grace, long enough for a route
+that renders a big list to mount its readers, then one 150 ms settle turn for mounts a blocked page queued (both timers
+run late on a busy page). A resource joining an already open stream gets an `open` marked `joined` and queues no second
 read behind its mount read. The server's opening frame is skipped: each `open` already re-reads. A stream the browser
 closed for good (a proxy's non-200 during a restart) reopens after 1, 2, 4, 8, 16, then 30 s, reset on `open`; a
 backoff still pending when the source closes is dropped, so readers that return connect at once. A resource holding data

@@ -87,8 +87,8 @@ function connect(): void {
 }
 
 /**
- * Reopens once a new view is subscribed; closes the source CLOSE_MS after its last reader leaves (a route change
- * remounts its readers in that gap). Views a route left stay subscribed, so moving between routes never reconnects.
+ * Reopens once a new view is subscribed; closes the source CLOSE_MS + SETTLE_MS (≥ 1,150 ms, later on a busy page) after
+ * its last reader leaves (a route change remounts its readers in that gap). Views a route left stay subscribed.
  */
 function sync(): void {
 	if (subscribers.size === 0) {

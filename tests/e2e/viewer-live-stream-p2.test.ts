@@ -167,16 +167,24 @@ test("P2a-stream-opens: the bench's route loop on a real stream opens it at most
 	const at = new Date(Math.floor(Date.now() / 30_000) * 30_000).toISOString();
 	const d = await dashboard(t, { at, seed: (stateDir, home) => seedBench(stateDir, home) });
 	d.pin(at); // a fresh 30 s clock bucket: no clock frame while the counts below are taken
-	// A proxy holds the stream until both mount reads are done, so the open's re-reads cannot overlap them.
-	let release = () => {};
-	const gate = new Promise<void>((done) => { release = done; });
+	// A proxy holds the stream until both mount reads are done, so the open's re-reads cannot overlap them. It then sends
+	// the headers at once and holds the body (the opening frame) until `deliver`: past 1 s after the open, by position.
+	let release = () => {}, deliver = () => {};
+	const gate = new Promise<void>((done) => { release = done; }), held = new Promise<void>((done) => { deliver = done; });
 	const proxy = createServer((req, res) => {
+		const stream = req.url?.startsWith("/api/stream");
 		const forward = () => {
-			const upstream = request({ host: "127.0.0.1", port: d.port, path: req.url, method: req.method, headers: { ...req.headers, host: `127.0.0.1:${d.port}` } }, (reply) => { res.writeHead(reply.statusCode ?? 502, reply.headers); reply.pipe(res); });
+			const upstream = request({ host: "127.0.0.1", port: d.port, path: req.url, method: req.method, headers: { ...req.headers, host: `127.0.0.1:${d.port}` } }, (reply) => {
+				res.writeHead(reply.statusCode ?? 502, reply.headers);
+				res.flushHeaders();
+				if (stream) void held.then(() => reply.pipe(res)); else reply.pipe(res);
+			});
 			upstream.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+			// A replaced EventSource closes only its leg: end the dashboard's stream too, or it serves obsolete views.
+			res.on("close", () => { if (!res.writableFinished) upstream.destroy(); });
 			req.pipe(upstream);
 		};
-		if (req.url?.startsWith("/api/stream")) void gate.then(() => { if (!req.socket.destroyed) forward(); }); else forward();
+		if (stream) void gate.then(() => { if (!req.socket.destroyed) forward(); }); else forward();
 	});
 	await new Promise<void>((done) => proxy.listen(0, "127.0.0.1", done));
 	t.after(() => { proxy.closeAllConnections(); proxy.close(); });
@@ -191,9 +199,15 @@ test("P2a-stream-opens: the bench's route loop on a real stream opens it at most
 	await until(() => tab.streams.at(-1)?.path, (path) => path?.includes("views=jobs,overview,sessions") ?? false, "the page's full view set", 30_000);
 	assert.deepEqual(screens.map(reads), [1, 1], "no stream has opened: each screen has only its mount read");
 	release();
+	await until(() => tab.openStreams(), (n) => n === 1, "the open", 30_000);
+	const openedAt = performance.now();
 	// The one open re-reads each mounted screen once; the server's opening frame naming every view adds none.
-	await until(() => screens.map(reads), (n) => n.every((c) => c >= 2), "each screen's re-read after the open", 30_000);
-	await sleep(1_500);
+	const settled = (path: string) => tab.requests.filter((r) => r.method === "GET" && r.path.split("?")[0] === path && (r.read || r.status === 304)).length;
+	await until(() => screens.map(settled), (n) => n.every((c) => c >= 2), "each screen's re-read after the open, answered", 30_000);
+	// Past 1 s after the open: a skip by time, not by position, would take the frame for a change and re-read.
+	await sleep(Math.max(0, 1_100 - (performance.now() - openedAt)));
+	deliver();
+	await until(frames, (n) => n === 1, "the held opening frame", 30_000);
 	assert.deepEqual([frames(), ...screens.map(reads)], [1, 2, 2], "the opening frame, and exactly mount + open reads per screen");
 	// Why a read or stream failed: the page's requests and streams at that moment.
 	const shown = (pattern: RegExp) => tab.waitText(pattern).catch((e: Error) => { throw new Error(`${e.message}\n${JSON.stringify({ failed: tab.requests.filter((r) => r.status >= 400).map((r) => [r.path, r.status]), unanswered: tab.started.length - tab.requests.length, streams: tab.streams.map((s) => s.path) })}`); });
