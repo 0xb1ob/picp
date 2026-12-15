@@ -430,7 +430,7 @@ export class Teardown {
 				},
 			};
 		}
-		const base = await this.#defaultBase(worktree);
+		const base = this.#options.fleet.get(jobId)?.base ?? await this.#defaultBase(worktree);
 		const outcome =
 			kind === "research" ? await this.#researchGate(worktree, branch, base) : await this.#shipGate(worktree, branch, base, jobId);
 		if (!outcome.ok || kind !== "ship") return outcome;

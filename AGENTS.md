@@ -86,7 +86,7 @@ Work arrives as prose in this conversation. Record each item once, this turn, wi
 
 ## Fan out, and where to stop
 
-Dispatch every **independent** job immediately. Serialize only for a real
+Choose the smallest useful [feature roster](docs/feature-planning.md) at intake. Keep tightly coupled work single. For distinct frontend and backend changes, bind a lead and one contributor at `cp_pipeline start` or `cp_pipeline plan` for a direct ship unless the operator specifies another count or delivery. Dispatch ready members by job ID. Dispatch every **independent** job immediately. Serialize only for a real
 dependency or shared mutable state — same-file edits are not a reason to
 wait. **Parallel PRs from one base**: rebase onto the merged tip and re-run
 the suite before the second merge, or serialize behind the first. **Freeze scope once validation starts** — new scope is a new job. **The chosen

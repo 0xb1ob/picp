@@ -247,10 +247,15 @@ Failure	type	ad6f52ac28ea11d7	-
 FailureClass	type	56ae13662dfb3b19	-
 FailureClassSchema	value	1b2489a58baf391f	59c14d42c880879f
 FailureSchema	value	e4525f3a26734172	141ccb1c4ab8a1ce
+FeatureManifest	type	d25355d8a8724ca8	-
+FeatureManifestSchema	value	6e9772c2fda7ae93	07f320f7e451a3d8
+FeatureMember	type	6194e9a443ed7278	-
+FeatureRequest	type	44b03923c82a1d72	-
+FeatureRequestSchema	value	dc3c95a6a551257c	6f14f6a9ae807182
 FleetFile	type	296e2f8058552d67	-
-FleetFileSchema	value	392f27c9bf875f52	1d48f2e50e47a3bf
+FleetFileSchema	value	392f27c9bf875f52	43c0972fe3c5b5fd
 FleetRecord	type	9a5f1e5080407648	-
-FleetRecordSchema	value	d10df7ecb861d836	e672078a21b361ef
+FleetRecordSchema	value	a92ea94785f2e402	c04c49d3510b894e
 ForeignCiEvent	type	8d1b00c8be47fc57	-
 ForeignCiWatchFile	type	565f7401ba125830	-
 ForeignCiWatchFileSchema	value	826ca6f687cfcec6	618ebc9ab0a49b46
@@ -326,7 +331,7 @@ JobSchema	value	5d1fe3aa286f98cf	c0dcc3b8d9166d91
 JobStatus	type	221dc0ca1696f40f	-
 JobStatusSchema	value	50748456edcad95b	bd62caaeedebc279
 JobsDocument	type	34b6a954ff5d593a	-
-JobsDocumentSchema	value	d617b60b841d313e	0054b5f6f375b7a6
+JobsDocumentSchema	value	e5b735b7e516e349	5a6ee830d072006b
 LAYOUT	value	12b83b5c283bd385	ccf67c94c08d288e
 LEDGER_PREFIX_PATTERN	value	be414b07abc002a0	8b9f60e471e86a5c
 LEGACY_JOB_FIELDS	value	6e6683803c4a2a3a	4f36ea757ebce99a
@@ -454,7 +459,7 @@ ParkedPrWatchSchema	value	c2224cc4553aaf0d	6425dc89972233a6
 PendingReview	type	1d2b70901354f318	-
 PendingReviewSchema	value	df67b2e223b15182	e5a6c18bf4aa0986
 PipelineRecord	type	7aa9b3723668ecd5	-
-PipelineRecordSchema	value	a123bb0e0300336b	86bd5131bcc127bc
+PipelineRecordSchema	value	8ec704e693b713b2	47a331c50ff6ba57
 PipelineState	type	65f9560fd757dad3	-
 PipelineStateSchema	value	802041ac1043c7e8	62d38d82ad9f7d17
 PlanSummary	type	b350845c8f18fb63	-
@@ -666,6 +671,8 @@ StatusTimeSource	type	b55fadace30c371c	-
 StatusTimeSourceSchema	value	30a71518df7ca5fe	5eb4636820771d9d
 StatusUnclaimed	type	521ceb0baaa24de9	-
 StatusUnclaimedSchema	value	66d39d36c1b550ef	4d5c269be2ff6998
+Strategy	type	30a4ea7f648f66af	-
+StrategySchema	value	b216ff075a397d07	f64450138b1eef11
 SuggestConfig	type	f322712b5263ea39	-
 SuggestConfigSchema	value	4fab77f56bfe9270	d3ab719b4f265727
 TASK_IMPACT_SOURCES	value	68e87258dac7926c	89fd3939930a509d
@@ -714,6 +721,7 @@ describeUnreportedWork	value	ca1ca480c6e40755	45898e3509542a9a
 emptyJobsDocument	value	e957d00d2c4bd77f	b7e3203ff2163248
 encodeReviewAnswer	value	5e0bde6020c58cec	7297691e8199e923
 expectsPlannerBlockers	value	9f838c25ff23f1c6	4f0a765ce8c1f386
+featureDigest	value	3189e1219f4532cd	5a0e08ba32c5b683
 findDependencyCycle	value	6b88cf5dfa606908	49abfa5e0de4e28c
 ipAddressError	value	57d4efaa05c9d344	e24a8f93b1bf0465
 isInside	value	fe39d5e94b6d7e2a	a52046764a5a5833
@@ -729,7 +737,7 @@ isSafeScriptPath	value	2d1bb4f70dcc5fcf	844cbc3057d8f467
 isScriptFleetRecord	value	95cbe4d9d4856a64	523b3872abd75820
 isoTimestamp	value	d5fa064e9682f2b7	8fffe8a7895366ce
 jobLabelErrors	value	9d30d4c561e439c6	f1649293814e8928
-jobsInvariantErrors	value	5be789582528685b	76c67dd2470a9390
+jobsInvariantErrors	value	5f03666c7ce772f9	76c67dd2470a9390
 layoutFor	value	ec2b7f896e127279	ba0ec8ea54419432
 layoutForHome	value	3f3cc27b052470ae	1f4c4199de549bc9
 looksLikeAuthorization	value	0bbe1d31228aefc6	2ded89cfee1063a6

@@ -1,3 +1,4 @@
+import { featureForPlanner } from "./feature-plan.ts";
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
 import { paths } from "./contracts.ts";
@@ -15,6 +16,8 @@ export function gateInputs(home: string, jobId: string, artifacts: ArtifactStore
 	const entries = files.map(file => [file, boundedText(file)] as const);
 	const run = join(home, paths.runDir(jobId)), ref = binding(run);
 	const attachments = ref ? verifyGeneration(run, ref.digest).filter(file => file.name.startsWith("attachment-")) : [];
+	const manifest = featureForPlanner(home, jobId);
+	if (manifest) attachments.push({ name: "feature.json", text: JSON.stringify(manifest) });
 	const inputs = [...entries.map(([file, text], index) => ({
 		name: file === artifacts.file(jobId) ? "plan.md" : `gate-${index}-${basename(file).replace(/[^\w.-]/g, "_")}`, text,
 	})), ...attachments];
