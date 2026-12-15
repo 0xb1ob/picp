@@ -1,0 +1,1 @@
+- Local timing: an opt-in parent (`data/local-timing.json`) writes one bounded row per worker test/build/typecheck/lint call to `state/local-timing/commands.jsonl`, with a host snapshot (CPU, pressure, load, memory, swap, disk) and live worker counts; no command text or environment values. Migration: none (off by default).

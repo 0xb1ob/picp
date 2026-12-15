@@ -108,6 +108,43 @@ reply), `nextInputUnavailable` `no_next_usage` (shutdown, session replacement or
 outcome as unknown, never as zero. Read a worker's records without touching it: `get_entries` over RPC, or the
 `"customType":"worker-compaction-observation"` lines of its session JSONL.
 
+### Local command timing
+
+Off by default. The parent reads `data/local-timing.json` once at start:
+`{"enabled": true, "projects": {"<project>": "<alias>"}, "device": "sda", "max_bytes": 5242880}`. Only listed projects
+write rows, under their alias; `device` (a whole-disk name from `/proc/diskstats`) and `max_bytes` are optional. An
+invalid file is one stderr line and timing stays off. Workers never read it, and their environment is unchanged.
+
+The parent watches live worker, gate, review and quality events (never replay) and pairs each Bash
+`tool_execution_start`/`end` whose command classifies as a known test, build, typecheck or lint call (`npm run
+test:one`, `npx tsc`, `npm ci`, …; leading env assignments, `time`, `timeout N` and display-only pipes like `| tail` are
+allowed). A compound line of several known calls is one `batch` row; `cd`, loops and unknown commands are
+`unresolved` or not timed. Each end appends one JSON line to `state/local-timing/commands.jsonl` (dir 0700, file 0600,
+rotated to `.1` past `max_bytes`, a symlink refused). A row holds the family, never the command, its arguments, targets,
+output, job id (only a 16-hex `job_key` hash) or any environment value.
+
+`elapsed_ms` is a monotonic delta. `outcome` is `returned`, `tool_error` (the tool's own error flag), `background` (an
+explicit or reported background/timeout handoff: censored, not a duration) or `incomplete` (the worker exited or was
+detached first; `end` and `elapsed_ms` null). `exit_code` is set only when the driver reports one (Codex shell).
+`workers_*`/`commands_*` count live workers and open timed calls in this parent at start (after registering) and end
+(before removing). `workload_ordinal` numbers distinct workloads from 1 per job and `observation_epoch` (a fresh random id
+per parent map); `workload` is `first`, `repeat`, or `unknown` when the map started after an earlier worker generation.
+
+Host counters are machine-wide (`sample_scope: "host"`), deltas between the start and end samples: `cpu_*_pct` from
+`/proc/stat`, `cpu|mem|io_psi_pct` (share of the interval with some task stalled), `pressure_band` (`<10`, `10-<30`,
+`>=30`) of that interval `cpu_psi_pct`, `cpu_psi_avg10_start` (the kernel's 10 s average at start), `load_start|end`,
+`mem_available_gib_*`, `swap_used_gib_*`, `swap_in_per_s`, `swap_out_per_s` and `swap_pages_per_s` (pages/s),
+`disk_read|write_mib_s`, `disk_mib_s` and `disk_busy_pct` for `device`. A counter that cannot be read is null and its
+group is named in `missing`, never zero. A write failure never touches the run log, intake or usage; it is one stderr
+line at most every 10 minutes.
+
+The config is read without following links or waiting on a FIFO, as a bounded regular file. Only own keys of
+`projects` select a project. An existing sink must be a directory and singly linked regular files owned by the parent's
+user; they are made private (0700/0600) before a write, and a torn last line is closed off so it stays one bad line.
+A CPU counter that goes backwards nulls the CPU shares and adds `cpu` to `missing`. Background handoff on Claude comes from the CLI's Bash result metadata
+(`backgroundTaskId`, `backgroundedByUser`, `timedOutAfterMs`), never from output text. At most 256 jobs keep workload
+history; an evicted job's next call starts a fresh epoch as `unknown`.
+
 ### Dagger (local, optional)
 
 `dagger.toml` and `.dagger/modules/picp-dev/` run the `checks` job of `.github/workflows/ci.yml` (plus

@@ -28,6 +28,7 @@ import {
 	type Usage,
 	validateRunStatus,
 } from "./contracts.ts";
+import type { LocalTiming, TimingScope } from "./local-timing.ts";
 import { validatedOnce } from "./validated-text.ts";
 import type { WorkerEvent, WorkerProcess } from "./worker-process.ts";
 
@@ -59,6 +60,8 @@ export interface RunRecorderOptions {
 	/** Debounce for projection writes triggered by non-persisted events. */
 	flushIntervalMs?: number;
 	now?: () => Date;
+	/** The parent's opt-in local command timing (src/local-timing.ts); live attachments only, never replay. */
+	timing?: LocalTiming | undefined;
 }
 
 interface RawUsage {
@@ -179,6 +182,8 @@ function hasExited(status: RunStatus): boolean {
  * The marker is still logged and still advances `event_count` — the log is the
  * history — it just does not count as activity.
  */
+const isWorkerStart = (event: RunEvent): boolean => event.source === "cp" && (event.type === "spawned" || event.type === "worker_revived");
+
 function isParentBookkeeping(event: RunEvent): boolean {
 	return event.source === "cp" && event.type === "wakeup_suppressed";
 }
@@ -468,6 +473,8 @@ export class RunRecorder {
 	#usageListener: ((previous: Usage, current: Usage) => void) | undefined;
 	#usageSeen: Usage = EMPTY_USAGE;
 	#detach: Array<() => void> = [];
+	/** Worker ordinal: `cp:spawned` / `cp:worker_revived` markers seen in this log. */
+	#generation = 0;
 
 	private constructor(options: RunRecorderOptions) {
 		this.#options = options;
@@ -492,6 +499,7 @@ export class RunRecorder {
 			let state = initialProjection(options.jobId, options.meta ?? {}, events[0]?.ts);
 			for (const event of events) state = applyEvent(state, event);
 			recorder.#state = state;
+			recorder.#generation = events.filter(isWorkerStart).length;
 		}
 		recorder.#writeStatus();
 		return recorder;
@@ -552,6 +560,7 @@ export class RunRecorder {
 		if (this.#closed) throw new Error(`run recorder for ${this.jobId} is closed`);
 		const event = this.#makeEvent(source, type, payload, true);
 		appendFileSync(this.eventsFile, `${JSON.stringify(event)}\n`);
+		if (isWorkerStart(event)) this.#generation++;
 		this.#project(event);
 		this.#writeStatus();
 		return event;
@@ -559,20 +568,24 @@ export class RunRecorder {
 
 	/**
 	 * Tee a worker: every event is recorded, and the OBSERVED close is written
-	 * as `cp:process_exit`. Returns a detach function.
+	 * as `cp:process_exit`. Returns a detach function. `timing` scopes the parent's opt-in command timing.
 	 */
-	attach(worker: WorkerProcess): () => void {
+	attach(worker: WorkerProcess, timing?: TimingScope): () => void {
+		const timed = timing ? this.#options.timing?.observe(this.jobId, timing, this.#generation) : undefined;
 		const off = worker.onEvent((event) => {
+			let recorded: RunEvent | undefined;
 			try {
-				this.pi(event);
+				recorded = this.pi(event);
 			} catch {
 				// Recording must never break the transport.
 			}
 			if (event.type === "message_end") this.#notifyUsage();
+			timed?.event(event, recorded?.seq);
 		});
 		let exited = false;
 		void worker.closed.then((exit) => {
 			exited = true;
+			timed?.close();
 			if (this.#closed) return;
 			try {
 				this.cp("process_exit", { code: exit.code, signal: exit.signal });
@@ -583,6 +596,7 @@ export class RunRecorder {
 		});
 		const detach = () => {
 			off();
+			timed?.close();
 			if (!exited) {
 				// Nothing to do: the closed handler is idempotent by construction.
 			}

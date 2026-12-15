@@ -191,7 +191,8 @@ function onTool(event: CodexToolEvent): void {
 	if (event.phase === "start") write({ type: "tool_execution_start", toolCallId: event.id, toolName: event.name, args: event.args ?? {} });
 	else {
 		if (event.name === "report_result" && event.isError !== true) reportedNow = true;
-		write({ type: "tool_execution_end", toolCallId: event.id, toolName: event.name, isError: event.isError === true });
+		write({ type: "tool_execution_end", toolCallId: event.id, toolName: event.name, isError: event.isError === true,
+			...(event.name === "bash" && typeof event.exitCode === "number" ? { exitCode: event.exitCode } : {}) });
 	}
 }
 

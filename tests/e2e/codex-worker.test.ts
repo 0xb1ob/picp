@@ -212,6 +212,29 @@ test("CX-1c: hook-denied calls never run and each is a tool pair in the run log"
 	assertClean(h);
 });
 
+test("A3: Codex shell ends carry the exit code into timing rows, a denied call is a tool error with no command text", { skip, timeout: 300_000 }, async (t) => {
+	const sentinel = `cp-sentinel-${Math.random().toString(36).slice(2)}`;
+	const scripts = { "test:one": "node -e 0", lint: "node -e \"process.exit(3)\"" };
+	const h = await codexWorkerHome(t, { files: { "package.json": `${JSON.stringify({ name: "demo", private: true, scripts })}\n` } });
+	writeFileSync(join(h.b.home, LAYOUT.data, "local-timing.json"), JSON.stringify({ enabled: true, projects: { demo: "demo-alias" } }));
+	const job = await h.job();
+	h.setScript({ turns: [h.reporting(job.id, [
+		{ kind: "shell", command: `npm run test:one -- ${sentinel}` },
+		{ kind: "shell", command: "npm run lint" },
+		{ kind: "shell", command: `npm run test:one -- ${sentinel}`, workdir: h.outside },
+	])] });
+	await h.run([job.dispatch(), h.awaitEnvelope(job.id), h.pause(2)]);
+	const file = join(h.b.home, LAYOUT.state, "local-timing", "commands.jsonl");
+	const raw = readFileSync(file, "utf8");
+	const rows = raw.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+	assert.deepEqual(rows.map((r) => [r.family, r.workload_ordinal, r.workload, r.outcome, r.exit_code, r.driver, r.project_alias]), [
+		["test:one", 1, "first", "returned", 0, "codex", "demo-alias"], ["lint", 2, "first", "tool_error", 3, "codex", "demo-alias"],
+		["test:one", 1, "repeat", "tool_error", null, "codex", "demo-alias"],
+	]);
+	for (const leak of [sentinel, AUTH_SENTINEL, job.id, h.outside]) assert.ok(!raw.includes(leak), `row leaks ${leak}`);
+	assertClean(h);
+});
+
 test("CX-1e: codex slots are counted per driver: a second codex job is occupied, a row-routed one never previews pi, a Claude slot is not taken", { skip, timeout: 300_000 }, async (t) => {
 	const h = await codexWorkerHome(t, { native: { codex_research: true, claude_research: true } });
 	const [first, second, rowed, claude] = await Promise.all([h.job(), h.job(), h.job(), h.job()]);

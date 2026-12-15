@@ -642,7 +642,7 @@ export class DiffReview {
 		if (acceptanceDigest(home, jobId) !== digest || (filed.reported_at !== undefined && !current)) throw new DiffReviewError(`${jobId}: the task, its addenda, approved inputs or filed report changed while the review packet was built; nothing was spent, review again.`);
 		const acceptance = current ? { digest, generation: filed.generation } : undefined;
 
-		const recorder = RunRecorder.open({ home, jobId, dir: runDir });
+		const recorder = RunRecorder.open({ home, jobId, dir: runDir, timing: this.#options.runs?.timing });
 		// The decision this attempt is about to spawn, recorded once (cp-reviewer-routing).
 		recorder.cp("routing_resolved", reviewerRoutingEvent({ surface: "review", attempt, ...route }));
 		if (selection) recorder.cp("reviewer_model_selected", { surface: "review", attempt, ...selection });
@@ -699,7 +699,7 @@ export class DiffReview {
 			).result;
 		}
 		recorder.markSpawned({ pid: managed.worker.pid, model, profile: profile.frontmatter.name });
-		recorder.attach(managed.worker);
+		recorder.attach(managed.worker, { surface: "review", project: record.project, role: profile.frontmatter.role, driver: route.decision.driver ?? "pi" });
 		const worker = managed.worker;
 
 		const wait = async (): Promise<{ review?: GateReview; operational?: string }> => {

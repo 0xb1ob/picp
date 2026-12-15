@@ -886,7 +886,7 @@ export class Gate {
 		publishRecoveryFile(join(gateRunDir, "input-generation"), Buffer.from(generation));
 		writeFileSync(join(gateRunDir, "brief.md"), brief);
 
-		const recorder = RunRecorder.open({ home, jobId, dir: gateRunDir });
+		const recorder = RunRecorder.open({ home, jobId, dir: gateRunDir, timing: this.#options.runs?.timing });
 		// The decision this attempt is about to spawn, recorded once, before the
 		// spawn that could fail (cp-reviewer-routing): inputs, provenance and the
 		// effort, not just the model.
@@ -943,7 +943,7 @@ export class Gate {
 			return result;
 		}
 		recorder.markSpawned({ pid: managed.worker.pid, model, profile: profile.frontmatter.name });
-		recorder.attach(managed.worker);
+		recorder.attach(managed.worker, { surface: "gate", ...(record ? { project: record.project } : {}), role: profile.frontmatter.role, driver: route.decision.driver ?? "pi" });
 
 		const worker = managed.worker;
 		const wait = async (): Promise<{ review?: GateReview; operational?: string }> => {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, linkSync, mkdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
@@ -411,6 +412,103 @@ test("S29: failed npm ci is journaled once and warns the accepted worker", { tim
 	assert.match(JSON.stringify(events[0]?.payload), /failed.*EINTEGRITY/);
 	assert.match(readFileSync(join(b.home, paths.briefFile(job.id)), "utf8"), /Dependencies in this worktree may be stale/);
 	assert.equal(readFleet(b.home).jobs[0]?.routing?.thinking, "off");
+});
+
+const TIMING_PACKAGE = JSON.stringify({ name: "demo", private: true,
+	scripts: { test: "node -e 0", "test:one": "node -e 0", "test:api": "node -e 0", "test:ui": "node -e 0", typecheck: "node -e 0", lint: "node -e \"process.exit(3)\"" } });
+const timingRows = (home: string, jobId: string) => {
+	const file = join(home, LAYOUT.state, "local-timing", "commands.jsonl");
+	const key = createHash("sha256").update(jobId).digest("hex").slice(0, 16);
+	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>).filter((row) => row.job_key === key) : [];
+};
+async function timedDispatch(b: Awaited<ReturnType<typeof dispatchS29>>, commands: string[]) {
+	const job = await b.ledger.create({ title: "timed", project: "demo", delivery: "local", kind: "ship" });
+	const model = b.provider.addScript(`timed-worker-${job.id}`, [
+		...commands.map((command) => ({ kind: "tool_calls" as const, calls: [{ name: "bash", args: { command } }] })),
+		{ kind: "tool_calls", calls: [{ name: "report_result", args: { job_id: job.id, kind: "ship", status: "blocked", summary: "Timing fixture.", blockers: ["the e2e case ends here"] } }] },
+		{ kind: "text", text: "reported" },
+	]);
+	const ends = await b.run([{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: { job_id: job.id, task: "Run the fixture checks.", model } }] }]);
+	assert.equal(ends[0]?.result.details?.receipt, "accepted", JSON.stringify(ends));
+	await waitFor(() => readRunStatus(b.home, job.id), (s) => s.reported && s.phase === "idle", { timeoutMs: 90_000, what: "timed worker settled after its report" });
+	const bashEnds = readRunEvents(b.home, job.id).filter((e) => e.type === "tool_execution_end" && (e.payload as { toolName?: string }).toolName === "bash");
+	assert.equal(bashEnds.length, commands.length);
+	return { id: job.id, bashEnds: bashEnds.map((e) => e.payload as { isError?: boolean }) };
+}
+
+// Scenario (A1): Given a parent opted in for project demo, When a dispatched pi worker runs timed npm scripts through
+// Bash, Then each recognised call is one bounded row: distinct targets get distinct ordinals, a repeat reuses its
+// ordinal, a mention writes nothing, a mixed call is one batch row, a failing script's row follows the tool status, and
+// two scripts of one generic family (test:api, test:ui) are distinct workloads whose names never reach disk.
+test("A1: an opted-in parent writes one bounded row per timed pi Bash call", { timeout: 180_000 }, async (t) => {
+	const b = await dispatchS29(t, { files: { "package.json": `${TIMING_PACKAGE}\n` } });
+	writeFileSync(join(b.home, LAYOUT.data, "local-timing.json"), JSON.stringify({ enabled: true, projects: { demo: "demo-alias" } }));
+	const { id, bashEnds } = await timedDispatch(b, [
+		"npm run test:one -- a.test.ts", "npm run test:one -- b.test.ts", "CI=1 npm run test:one -- a.test.ts 2>&1 | tail -5",
+		"echo npm run test:one", "npm run typecheck && npm run test:one -- a.test.ts", "npm run lint",
+		"npm run test:api", "npm run test:ui", "npm run test:api",
+	]);
+	const rows = timingRows(b.home, id);
+	assert.deepEqual(rows.map((r) => [r.family, r.workload_ordinal, r.workload]), [
+		["test:one", 1, "first"], ["test:one", 2, "first"], ["test:one", 1, "repeat"], ["batch", null, "unknown"], ["lint", 3, "first"],
+		["test:other", 4, "first"], ["test:other", 5, "first"], ["test:other", 4, "repeat"],
+	]);
+	assert.equal(new Set(rows.map((r) => r.observation_epoch)).size, 1);
+	assert.equal(rows[4]?.outcome, bashEnds[5]?.isError === true ? "tool_error" : "returned", "the failing script's row follows the tool status");
+	for (const row of [...rows.slice(0, 4), ...rows.slice(5)]) assert.equal(row.outcome, "returned");
+	for (const row of rows) {
+		assert.equal(row.project_alias, "demo-alias");
+		assert.ok(typeof row.elapsed_ms === "number" && row.elapsed_ms >= 0);
+		assert.deepEqual([row.sample_scope, row.surface, row.driver, row.role, row.generation, row.device], ["host", "worker", "pi", "implementer", 1, null]);
+		assert.ok((row.missing as string[]).includes("disk"), "no device selected: disk is missing, never zero");
+	}
+	const text = JSON.stringify(rows);
+	for (const leak of ["a.test.ts", "b.test.ts", "CI=1", "tail", "npm run", "test:api", "test:ui", id, b.home]) assert.ok(!text.includes(leak), `row leaks ${leak}`);
+	// One script however npm is asked to run it; an argument naming it again is a different workload.
+	await b.closeParents();
+	const fresh = await timedDispatch(b, ["npm run test", "npm test test", "npm test"]);
+	assert.deepEqual(timingRows(b.home, fresh.id).map((r) => [r.family, r.workload_ordinal, r.workload]), [["test", 1, "first"], ["test", 2, "first"], ["test", 1, "repeat"]]);
+});
+
+// Scenario (A1 opt-out): Given timing disabled, a writerless FIFO config, a symlinked sink dir, a sink file hard-linked
+// to another file, a world-readable sink or one ending in a torn line, When a pi worker runs a timed Bash call, Then
+// dispatch and the call are unchanged; nothing reaches the link target, an existing sink is made private, and a torn
+// tail stays one bad line before the new row.
+for (const sink of ["disabled", "fifo", "symlink", "hardlink", "permissive", "torn"] as const) test(`A1: a ${sink} timing sink leaves dispatch and the call unchanged`, { timeout: 180_000 }, async (t) => {
+	const b = await dispatchS29(t, { files: { "package.json": `${TIMING_PACKAGE}\n` } });
+	const config = join(b.home, LAYOUT.data, "local-timing.json");
+	if (sink === "fifo") execFileSync("mkfifo", [config]);
+	else writeFileSync(config, JSON.stringify({ enabled: sink !== "disabled", projects: { demo: "demo" } }));
+	const elsewhere = join(b.home, "elsewhere"), dir = join(b.home, LAYOUT.state, "local-timing"), file = join(dir, "commands.jsonl");
+	mkdirSync(elsewhere);
+	mkdirSync(join(b.home, LAYOUT.state), { recursive: true });
+	if (sink === "symlink") symlinkSync(elsewhere, dir);
+	const victim = join(elsewhere, "run.log");
+	if (sink === "hardlink" || sink === "permissive" || sink === "torn") mkdirSync(dir, { mode: 0o700 });
+	if (sink === "hardlink") {
+		writeFileSync(victim, "keep\n", { mode: 0o644 });
+		linkSync(victim, file);
+	}
+	if (sink === "permissive") {
+		writeFileSync(file, "");
+		chmodSync(dir, 0o755);
+		chmodSync(file, 0o644);
+	}
+	if (sink === "torn") writeFileSync(file, "{\"partial", { mode: 0o600 });
+	const { id, bashEnds } = await timedDispatch(b, ["npm run test:one -- a.test.ts"]);
+	assert.notEqual(bashEnds[0]?.isError, true);
+	assert.equal(existsSync(join(elsewhere, "commands.jsonl")), false);
+	if (sink === "disabled" || sink === "fifo") assert.equal(existsSync(dir), false);
+	if (sink === "hardlink") assert.deepEqual([readFileSync(victim, "utf8"), statSync(victim).mode & 0o777], ["keep\n", 0o644]);
+	if (sink === "permissive") {
+		assert.equal(timingRows(b.home, id).length, 1);
+		assert.deepEqual([statSync(dir).mode & 0o777, statSync(file).mode & 0o777], [0o700, 0o600]);
+	}
+	if (sink === "torn") {
+		const [torn, row, ...more] = readFileSync(file, "utf8").split("\n");
+		assert.deepEqual([torn, more], ["{\"partial", [""]]);
+		assert.equal((JSON.parse(row as string) as { family?: string }).family, "test:one");
+	}
 });
 
 test("S29: a model with no serviceable thinking keeps profile effort inert", { timeout: 120_000 }, async (t) => {
