@@ -2105,6 +2105,67 @@ Invariants:
   `BRIEF_PLACEHOLDERS`, and the mechanism it described (reviewer reports a path
   in its envelope) was superseded — a reviewer has no envelope.
 
+### Project workspace preparation
+
+The operator can add a `workspace` field to a project's entry in the host's
+`data/projects.json`. Only this trusted registry supplies executable policy.
+`cp_project show` lists the command counts. A repository file, a task or a
+worker message cannot add a host command. Projects with no `workspace` keep
+the existing npm lockfile check and installation warning.
+
+```json
+{
+  "workspace": {
+    "inputs": ["pnpm-workspace.yaml"],
+    "setup": [
+      ["pnpm", "install", "--frozen-lockfile"],
+      { "argv": ["pnpm", "generate"], "cwd": "apps/web", "timeout_seconds": 120 },
+      { "argv": ["pnpm", "warm-cache"], "mode": "background", "independent": true }
+    ],
+    "validate": [["pnpm", "typecheck"], ["pnpm", "test"]]
+  }
+}
+```
+
+A configured ship job runs setup in its linked checkout before spawning an
+implementation worker. This applies to a new lease, a pooled checkout, revive,
+parked resume and recovery. Setup must be idempotent. Configured research
+jobs skip ship setup. Explicit script jobs retain their own execution contract.
+
+A command is an argv array or an object with `argv`, repository-relative
+`cwd` (default `.`) and `timeout_seconds` (default 600, range 1–7200).
+Setup runs in order. The default `required` mode stops on failure, records the
+failed step and leaves later serial steps skipped. Initial dispatch cleans up
+its branch and lease before returning an environment failure. A failed
+`optional` step produces a warning. A `background` step must declare
+`independent: true` and may overlap setup only when it has no dependencies on
+the readiness chain and the worker needs none of its results. All processes
+finish before handoff. Validation steps are required and serial.
+
+Use a host executable name or an absolute path, including an installed Unity
+editor for a Unity project. The executable search path contains the running
+Node directory, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and `/bin`.
+No shell interprets arguments. Commands receive a disposable home and temp
+directory, a fixed locale and CI and noninteractive Git settings. Parent
+credentials and shell startup settings stay out. Commands run with the host user’s filesystem permissions.
+Only enable commands for trusted project code, including
+package scripts those commands invoke. Keep secrets out of configuration.
+
+`state/runs/<job>/workspace.json` records the latest setup attempt, and
+`workspace-validation.json` records the latest explicit host validation.
+Receipts include lease identity, commit, configuration digest, file hashes,
+step durations and outcomes. They omit command output and argv. Required
+`inputs` are regular files under the checkout. The host also fingerprints
+common lockfiles and Unity manifests when present. A moved HEAD, changed
+configuration or changed dependency input invalidates an in-flight attempt.
+A prior receipt never skips setup. Per-step failures use a one-based step
+number in the brief and a zero-based index in the receipt.
+
+Validation commands are listed in the worker brief. Host callers can run
+`validateWorkspace` from `src/workspace.ts` against a clean checkout and a
+specified commit. Missing checks yield no validation receipt. Validation
+evidence grants no merge authority and never replaces review or CI.
+
 ### Dispatch repo map
 
 Every fresh model dispatch builds the same bounded navigation section across worker drivers.

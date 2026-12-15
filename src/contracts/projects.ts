@@ -1,5 +1,6 @@
 /** The project registry — data/projects.json. Import via src/contracts.ts. */
 
+import { WorkspaceSchema, workspaceErrors } from "../workspace-config.ts";
 import { StringEnum } from "./string-enum.ts";
 import { type Static, Type } from "typebox";
 import { type Delivery, DeliverySchema, IsoTimestampSchema, PROJECT_NAME_PATTERN, validate, type ValidationResult } from "./core.ts";
@@ -92,6 +93,7 @@ export const ProjectSchema = Type.Object(
 				{ additionalProperties: false },
 			),
 		),
+		workspace: Type.Optional(WorkspaceSchema),
 		/** C1: commands a ship job must pass, by exact argv and repo-relative cwd; `check` is their only CI stand-in. */
 		required_commands: Type.Optional(Type.Array(RequiredCommandSchema, { minItems: 1, maxItems: 32 })),
 	},
@@ -149,6 +151,7 @@ export function validateProjectRegistry(value: unknown): ValidationResult<Projec
 		}
 		urls.set(project.clone_url, project.name);
 		if (project.forge) errors.push(...forgeConfigErrors(project.forge).map((error) => `/projects/${project.name}: ${error}`));
+		if (project.workspace) errors.push(...workspaceErrors(project.workspace).map((error) => `/projects/${project.name}/workspace/${error}`));
 		const commands = new Map<string, string>();
 		for (const [index, { argv, cwd }] of (project.required_commands ?? []).entries()) {
 			const at = `/projects/${project.name}/required_commands/${index}`;
