@@ -50,6 +50,7 @@ export const CP_EVENT_KINDS = [
 	"steer_sent",
 	"follow_up_sent",
 	"envelope_received",
+	"learning_proposal",
 	"envelope_rejected",
 	/**
 	 * A promote reopened a reported job's envelope slot: the filed envelope was

@@ -54,7 +54,6 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { LAYOUT } from "./contracts.ts";
 import { durableAppend } from "./json-store.ts";
 import {
@@ -63,6 +62,8 @@ import {
 	type LearningEntry,
 	LEARNINGS_MAX_LINES,
 	type MemoryStatus,
+	type MemoryScope,
+	memoryPath,
 	memoryStatus,
 	type MemoryTier,
 	parseLearnings,
@@ -174,8 +175,8 @@ export interface CurationRecord {
 	now?: string;
 }
 
-function curationLogPath(home: string): string {
-	return join(home, LAYOUT.curationLog);
+function curationLogPath(home: MemoryScope): string {
+	return memoryPath(home, LAYOUT.curationLog);
 }
 
 /**
@@ -184,7 +185,7 @@ function curationLogPath(home: string): string {
  * line must not make the whole history unreadable (and therefore unenforceable
  * — the bounds below are computed from it).
  */
-export function readCurationLog(home: string): CurationRecord[] {
+export function readCurationLog(home: MemoryScope): CurationRecord[] {
 	const path = curationLogPath(home);
 	if (!existsSync(path)) return [];
 	const records: CurationRecord[] = [];
@@ -201,7 +202,7 @@ export function readCurationLog(home: string): CurationRecord[] {
 	return records;
 }
 
-function appendCurationRecord(home: string, record: CurationRecord): CurationRecord {
+function appendCurationRecord(home: MemoryScope, record: CurationRecord): CurationRecord {
 	const path = curationLogPath(home);
 	// Appended *and flushed* before the file it describes: journal-before-file is
 	// only a real ordering if the journal is on disk when the second write starts.
@@ -293,7 +294,7 @@ function resolveCandidateToLine(
 }
 
 /** Contract-shaped candidate lines that nothing has decided about yet. */
-export function pendingCandidates(home: string): string[] {
+export function pendingCandidates(home: MemoryScope): string[] {
 	const text = readMemoryFile(home, "candidates");
 	if (text === undefined) return [];
 	const records = readCurationLog(home);
@@ -301,7 +302,7 @@ export function pendingCandidates(home: string): string[] {
 }
 
 /** One line for the session-start digest when candidates await a decision; undefined at zero. */
-export function pendingNotice(home: string): string | undefined {
+export function pendingNotice(home: MemoryScope): string | undefined {
 	const n = pendingCandidates(home).length;
 	return n > 0 ? `(${n} pending candidate(s) — cp_memory curate)` : undefined;
 }
@@ -372,7 +373,7 @@ export interface PromoteResult {
  * the candidate exist, has it already been decided, is the request well formed,
  * is there room, and is it new.
  */
-export function promoteCandidate(home: string, options: PromoteOptions): PromoteResult {
+export function promoteCandidate(home: MemoryScope, options: PromoteOptions): PromoteResult {
 	ensureMemoryScaffold(home);
 	const at = options.at ?? new Date();
 	const date = today(at);
@@ -466,7 +467,7 @@ export function promoteCandidate(home: string, options: PromoteOptions): Promote
 		evidence,
 	});
 
-	const path = join(home, LAYOUT.learningsFile);
+	const path = memoryPath(home, LAYOUT.learningsFile);
 	const before = readFileSync(path, "utf8");
 	const after = `${before}${before.endsWith("\n") ? "" : "\n"}${line}\n`;
 	assertAppendOnly(before, after);
@@ -515,7 +516,7 @@ export interface RejectResult {
  * `superseded` and `disproven` must name their evidence, because those two are
  * exactly the claims a future pass would otherwise have to re-derive.
  */
-export function rejectCandidate(home: string, options: RejectOptions): RejectResult {
+export function rejectCandidate(home: MemoryScope, options: RejectOptions): RejectResult {
 	ensureMemoryScaffold(home);
 	const at = options.at ?? new Date();
 	const date = today(at);
@@ -592,7 +593,7 @@ export interface RetireResult {
  * Deletion is not offered at any level: `archiveEntry` writes the archive line
  * before removing the original, so the worst case is a duplicate.
  */
-export function retireLearning(home: string, options: RetireOptions): RetireResult {
+export function retireLearning(home: MemoryScope, options: RetireOptions): RetireResult {
 	ensureMemoryScaffold(home);
 	const at = options.at ?? new Date();
 	const date = today(at);
@@ -648,7 +649,7 @@ export function retireLearning(home: string, options: RetireOptions): RetireResu
  * regrettable: a line in the digest that reads wrong is one lookup away from
  * the candidate, the evidence, the date and the id it came from.
  */
-export function traceLearning(home: string, line: string): CurationRecord[] {
+export function traceLearning(home: MemoryScope, line: string): CurationRecord[] {
 	const target = line.trim();
 	return readCurationLog(home).filter(
 		(record) => record.line?.trim() === target || record.candidate?.trim() === target,
@@ -680,7 +681,7 @@ export const CURATION_RECENT_MAX = 10;
  * pending candidates in full (the parent has to read them to judge them), the
  * stale learnings, and what today's bounds still allow.
  */
-export function curationPlan(home: string, at: Date = new Date()): CurationPlan {
+export function curationPlan(home: MemoryScope, at: Date = new Date()): CurationPlan {
 	const date = today(at);
 	const status = memoryStatus(home, at);
 	const records = readCurationLog(home);
