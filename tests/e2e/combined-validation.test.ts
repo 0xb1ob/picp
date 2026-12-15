@@ -55,14 +55,14 @@ async function group(t: TestContext, configured = true) {
 	const state = () => readCombinedValidation(join(home, LAYOUT.state), owner.id)!;
 	const green = (id: string, head: string) => {
 		heads.set(id, head);
-		writeWindowPass(home, id, head, "2026-01-01T00:00:00Z");
+		writeWindowPass(home, id, head, "2026-01-01T00:00:00Z", { target_branch: members.find(m => m.job_id === id)!.target });
 		s.setGh({ integration: true, runs: [...heads.values()].map((sha, i) => run(441 + i, sha, "completed", "success")) });
 	};
 	const dispatch = async (id: string, content: string) => {
 		const member = members.find(m => m.job_id === id)!;
 		const number = id === api ? 441 : 442;
 		const url = `https://github.com/example/${member.project}/pull/${number}`;
-		s.gh.prs[id] = { number, url };
+		s.gh.prs[id] = { number, url, baseRefName: member.target };
 		s.setGh({});
 		const head = () => git(post.fleet.get(id)!.worktree, "rev-parse", "HEAD");
 		const model = s.provider.addScript(member.project, [
