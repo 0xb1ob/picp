@@ -228,6 +228,7 @@ export interface CommandPostOptions {
 	mergeAsk?: MergeAskProbe;
 	/** P3 composition port for the quota-reset decoder. Only e2e composition passes one; absent decodes nothing. */
 	quotaResetAdapter?: QuotaContinuationOptions["adapter"];
+	localTiming?: import("./local-timing.ts").TimingPorts; // test-only /proc reader and clocks; enablement is data/local-timing.json
 }
 
 export class CommandPost {
@@ -346,7 +347,7 @@ export class CommandPost {
 			...resolvePoolRoot(options.parentEnv ?? process.env),
 		});
 		this.preflight = new Preflight({ registry: this.registry, fleet: this.fleet });
-		this.runs = new RunRegistry(options.home);
+		this.runs = RunRegistry.forParent(options.home, options.localTiming);
 		this.reviewRuns = new ReviewRuns({
 			home: options.home,
 			runs: this.runs, recover: (pending) => recoveredWakeup(options.home, pending),
@@ -1316,7 +1317,7 @@ export class CommandPost {
 			manager: this.manager,
 			routing: loadRoutingConfig(this.home),
 			probe: this.probe(),
-			fleet: this.fleet,
+			fleet: this.fleet, runs: this.runs,
 			reviews: this.reviewRuns, wait: (request, error) => queueQuality(this.nativeWait, this.runs.open(request.jobId).runDir, request, error),
 		});
 	}

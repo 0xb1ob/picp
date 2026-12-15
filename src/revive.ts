@@ -698,6 +698,7 @@ export class Reviver {
 				recorder,
 				worker: managed.worker,
 				jobId,
+				timingScope: { surface: "worker", project: record.project, role: record.worker.role, driver: record.worker.driver ?? "pi" },
 				...(this.#options.intake ? { intake: this.#options.intake } : {}),
 				...(this.#options.settle ? { settle: this.#options.settle } : {}),
 				...(this.#options.failures ? { failures: this.#options.failures } : {}),
