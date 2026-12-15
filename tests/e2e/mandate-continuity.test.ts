@@ -757,3 +757,146 @@ for (const boundary of ["before preparation", "after prepared publication", "bef
 		assert.equal((await post.mandates.continue(source.id)).receipt_id, receipts[0]!.receipt_id);
 	});
 }
+
+test("an expired grant's post-expiry addendum is refused with its remedy until an operator-quote scope_expansion approval", { timeout: 90_000 }, async (t) => {
+	const home = createScratchHome();
+	const provider = await MockProvider.start();
+	const agent = createAgentDir({ provider });
+	initJobsDocument(home.path, "cp");
+	const post = new CommandPost({ home: home.path, packageRoot: REPO_ROOT });
+	t.after(async () => { await post.shutdown(); await provider.stop(); agent.cleanup(); home.cleanup(); });
+	await post.registry.register({ name: "demo", clone_url: "https://github.com/example/demo.git", delivery: "local" });
+	const job = await post.ledger().create({ title: "Admitted research", description: "Original acceptance.", project: "demo", kind: "research", delivery: "local" });
+	const expiry = new Date(Date.now() + 3000).toISOString().replace(/\.\d{3}Z$/, "Z");
+	const grant = post.mandates.issue({ projects: ["demo"], objective: "Finish the admitted research", job_ids: [job.id],
+		expiry, provenance: { expiry_hours: "home" }, spend_cap: { usd: 100, tokens: 10_000_000 }, job_cap: 1, ask_on: [] });
+	await new Promise((resolve) => setTimeout(resolve, Math.max(0, Date.parse(expiry) - Date.now() + 20)));
+	const parent = parentCommands(home.path, provider, agent);
+	const args = { action: "continue", source_id: grant.id };
+	const amend = "Operator-added acceptance after the grant expired.";
+	const before = await parent(`Authorize this scope addition: ${amend}`, [
+		{ kind: "tool_calls", calls: [{ name: "cp_mandate", args }] },
+		{ kind: "tool_calls", calls: [{ name: "cp_job", args: { action: "amend", job_id: job.id, text: amend, quote: "Authorize this scope addition", reason: "Operator addendum" } }] },
+		{ kind: "tool_calls", calls: [{ name: "cp_mandate", args }] },
+	]);
+	assert.match(JSON.stringify(before[0]!.result), /committed/);
+	const frozenDigest = post.mandates.get(grant.id)!.continuity!.governing_input_digest;
+	assert.notEqual(before[1]!.isError, true, JSON.stringify(before[1]!.result));
+	assert.match(JSON.stringify(before[2]!.result), /independent authority: approve a scope_expansion escalation naming the job with cp_decide/);
+	assert.equal(post.mandates.get(grant.id)!.continuity!.governing_input_digest, frozenDigest);
+	const item = await post.escalations.raise({ kind: "scope_expansion", mandate_id: grant.id, job_ids: [job.id],
+		mandate_clause: "Post-expiry addendum expands the admitted scope", question: `Approve the addendum on ${job.id}?`,
+		options: [{ id: "approve", label: "approve", consequence: "continue with the addendum", cost: "none" }, { id: "deny", label: "deny", consequence: "stop", cost: "none" }], recommended: "approve" });
+	const quote = `${item.id}: approve the post-expiry addendum`;
+	const after = await parent(quote, [
+		{ kind: "tool_calls", calls: [{ name: "cp_decide", args: { target: item.id, decision: "approve", basis: { operator_quote: quote } } }] },
+		{ kind: "tool_calls", calls: [{ name: "cp_mandate", args }] },
+	]);
+	assert.ok(after.every((event) => !event.isError), JSON.stringify(after));
+	assert.match(JSON.stringify(after[1]!.result), /committed/);
+	const saved = post.mandates.get(grant.id)!;
+	assert.equal(saved.continuity?.phase, "committed");
+	assert.equal(saved.continuity?.accounting_root_id, grant.id);
+	assert.notEqual(saved.continuity!.governing_input_digest, frozenDigest);
+	assert.ok(readFileSync(saved.continuity!.governing_input_refs[0]!, "utf8").includes(amend));
+	assert.equal(post.mandates.assertPermitted("review", { jobId: job.id, project: "demo", kind: "research" }, post.fleet.read().jobs).selected?.id, grant.id);
+});
+
+test("a second active grant naming the job is independent authority for a post-expiry addendum; an unrelated one is not", { timeout: 90_000 }, async (t) => {
+	const home = createScratchHome();
+	const provider = await MockProvider.start();
+	const agent = createAgentDir({ provider });
+	initJobsDocument(home.path, "cp");
+	const post = new CommandPost({ home: home.path, packageRoot: REPO_ROOT });
+	t.after(async () => { await post.shutdown(); await provider.stop(); agent.cleanup(); home.cleanup(); });
+	await post.registry.register({ name: "demo", clone_url: "https://github.com/example/demo.git", delivery: "local" });
+	const job = await post.ledger().create({ title: "Admitted research", description: "Original acceptance.", project: "demo", kind: "research", delivery: "local" });
+	const expiry = new Date(Date.now() + 3000).toISOString().replace(/\.\d{3}Z$/, "Z");
+	const grant = post.mandates.issue({ projects: ["demo"], objective: "Finish the admitted research", job_ids: [job.id],
+		expiry, provenance: { expiry_hours: "home" }, spend_cap: { usd: 100, tokens: 10_000_000 }, job_cap: 1, ask_on: [] });
+	await new Promise((resolve) => setTimeout(resolve, Math.max(0, Date.parse(expiry) - Date.now() + 20)));
+	const amended = await parentCommands(home.path, provider, agent)("Authorize this scope addition: extra acceptance", [
+		{ kind: "tool_calls", calls: [{ name: "cp_job", args: { action: "amend", job_id: job.id, text: "extra acceptance", quote: "Authorize this scope addition", reason: "Operator addendum" } }] }]);
+	assert.notEqual(amended[0]!.isError, true, JSON.stringify(amended[0]!.result));
+	post.mandates.issue({ projects: ["demo"], objective: "Unrelated project work", expiry: "2099-01-01T00:00:00Z",
+		spend_cap: { usd: 100, tokens: 10_000_000 }, job_cap: 2, ask_on: [] });
+	assert.match((await post.mandates.continue(grant.id)).reason ?? "", /independent authority/);
+	post.mandates.issue({ projects: ["demo"], objective: "Named new grant", job_ids: [job.id], expiry: "2099-01-01T00:00:00Z",
+		spend_cap: { usd: 100, tokens: 10_000_000 }, job_cap: 1, ask_on: [] });
+	assert.equal((await post.mandates.continue(grant.id)).state, "committed");
+});
+
+test("an interrupted extension of a committed receipt recovers after restart on the same accounting root", { timeout: 90_000 }, async (t) => {
+	const home = createScratchHome();
+	const provider = await MockProvider.start();
+	const agent = createAgentDir({ provider });
+	initJobsDocument(home.path, "cp");
+	const options = { home: home.path, packageRoot: REPO_ROOT };
+	let post = new CommandPost(options);
+	const nativeRename = fs.renameSync;
+	const restore = () => { fs.renameSync = nativeRename; syncBuiltinESMExports(); };
+	t.after(async () => { restore(); await post.shutdown(); await provider.stop(); agent.cleanup(); home.cleanup(); });
+	await post.registry.register({ name: "demo", clone_url: "https://github.com/example/demo.git", delivery: "local" });
+	const job = await post.ledger().create({ title: "Admitted research", description: "Original acceptance.", project: "demo", kind: "research", delivery: "local" });
+	const expiry = new Date(Date.now() + 3000).toISOString().replace(/\.\d{3}Z$/, "Z");
+	const grant = post.mandates.issue({ projects: ["demo"], objective: "Finish the admitted research", job_ids: [job.id],
+		expiry, provenance: { expiry_hours: "home" }, spend_cap: { usd: 100, tokens: 10_000_000 }, job_cap: 1, ask_on: [] });
+	await new Promise((resolve) => setTimeout(resolve, Math.max(0, Date.parse(expiry) - Date.now() + 20)));
+	const parent = parentCommands(home.path, provider, agent);
+	const args = { action: "continue", source_id: grant.id };
+	const amend = "Operator-added acceptance after the grant expired.";
+	const first = await parent(`Authorize this scope addition: ${amend}`, [
+		{ kind: "tool_calls", calls: [{ name: "cp_mandate", args }] },
+		{ kind: "tool_calls", calls: [{ name: "cp_job", args: { action: "amend", job_id: job.id, text: amend, quote: "Authorize this scope addition", reason: "Operator addendum" } }] },
+	]);
+	assert.ok(first.every((event) => !event.isError), JSON.stringify(first));
+	const item = await post.escalations.raise({ kind: "scope_expansion", mandate_id: grant.id, job_ids: [job.id],
+		mandate_clause: "Post-expiry addendum expands the admitted scope", question: `Approve the addendum on ${job.id}?`,
+		options: [{ id: "approve", label: "approve", consequence: "continue with the addendum", cost: "none" }, { id: "deny", label: "deny", consequence: "stop", cost: "none" }], recommended: "approve" });
+	const quote = `${item.id}: approve the post-expiry addendum`;
+	const decided = await parent(quote, [
+		{ kind: "tool_calls", calls: [{ name: "cp_decide", args: { target: item.id, decision: "approve", basis: { operator_quote: quote } } }] },
+	]);
+	assert.ok(decided.every((event) => !event.isError), JSON.stringify(decided));
+	const snapshot = `${post.mandates.file(grant.id)}.governing-inputs`;
+	const frozen = readFileSync(snapshot, "utf8");
+	fs.renameSync = (from, to) => {
+		if (String(to) === snapshot) throw new Error("snapshot swap unavailable");
+		return nativeRename(from, to);
+	};
+	syncBuiltinESMExports();
+	try { await assert.rejects(post.mandates.continue(grant.id), /snapshot swap unavailable/); } finally { restore(); }
+	assert.equal(readFileSync(snapshot, "utf8"), frozen);
+	assert.throws(() => post.mandates.assertPermitted("review", { jobId: job.id, project: "demo", kind: "research" }));
+	await post.shutdown();
+	post = new CommandPost(options);
+	assert.equal((await post.mandates.continue(grant.id)).state, "committed");
+	const saved = post.mandates.require(grant.id);
+	assert.equal(saved.continuity?.accounting_root_id, grant.id);
+	assert.ok(readFileSync(snapshot, "utf8").includes(amend));
+	assert.equal(post.mandates.assertPermitted("review", { jobId: job.id, project: "demo", kind: "research" }).selected?.id, grant.id);
+});
+
+test("a named active grant does not authorize a post-expiry addendum that hits the original exclusions", { timeout: 90_000 }, async (t) => {
+	const home = createScratchHome();
+	const provider = await MockProvider.start();
+	const agent = createAgentDir({ provider });
+	initJobsDocument(home.path, "cp");
+	const post = new CommandPost({ home: home.path, packageRoot: REPO_ROOT });
+	t.after(async () => { await post.shutdown(); await provider.stop(); agent.cleanup(); home.cleanup(); });
+	await post.registry.register({ name: "demo", clone_url: "https://github.com/example/demo.git", delivery: "local" });
+	const job = await post.ledger().create({ title: "Admitted research", description: "Original acceptance.", project: "demo", kind: "research", delivery: "local" });
+	const expiry = new Date(Date.now() + 3000).toISOString().replace(/\.\d{3}Z$/, "Z");
+	const grant = post.mandates.issue({ projects: ["demo"], objective: "Finish the admitted research", job_ids: [job.id], exclusions: { paths: ["secrets/"] },
+		expiry, provenance: { expiry_hours: "home" }, spend_cap: { usd: 100, tokens: 10_000_000 }, job_cap: 1, ask_on: [] });
+	await new Promise((resolve) => setTimeout(resolve, Math.max(0, Date.parse(expiry) - Date.now() + 20)));
+	const amended = await parentCommands(home.path, provider, agent)("Authorize this scope addition: read secrets/keys", [
+		{ kind: "tool_calls", calls: [{ name: "cp_job", args: { action: "amend", job_id: job.id, text: "read secrets/keys", quote: "Authorize this scope addition", reason: "Operator addendum" } }] }]);
+	assert.notEqual(amended[0]!.isError, true, JSON.stringify(amended[0]!.result));
+	post.mandates.issue({ projects: ["demo"], objective: "Named new grant", job_ids: [job.id], expiry: "2099-01-01T00:00:00Z",
+		spend_cap: { usd: 100, tokens: 10_000_000 }, job_cap: 1, ask_on: [] });
+	const refused = await post.mandates.continue(grant.id);
+	assert.equal(refused.state, "ineligible");
+	assert.match(refused.reason ?? "", /exclusions remain binding/);
+	assert.equal(post.mandates.get(grant.id)!.continuity, undefined);
+});

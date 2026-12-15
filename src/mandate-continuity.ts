@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { type Job, type Mandate, isoTimestamp, paths, REVIEW_ORIGINAL_TASK_MAX_BYTES } from "./contracts.ts";
 import { ledgerJobsView, parseJobLabels } from "./ledger.ts";
@@ -13,8 +13,9 @@ import { normalPassDigest } from "./gate-pass.ts";
 import { admissionEvidence, confirmedAdmission, confirmedDefaultExpiry } from "./mandate-continuity-confirmation.ts";
 import type { GrantUse } from "./mandate-permission.ts";
 import { readPriorAttempts } from "./gate.ts";
+import { EscalationStore } from "./escalation.ts";
 import { pendingHandoffs } from "./gate-handoff-store.ts";
-import { afterAdmissionCutoff, confirmCoverage, validCoverage } from "./mandate-coverage.ts";
+import { afterAdmissionCutoff, authenticated, confirmCoverage, validCoverage } from "./mandate-coverage.ts";
 
 export function workUnfinished(home: string, job: Job, grant?: Mandate): boolean {
 	const admission = grant?.admissions?.find((entry) => entry.job_id === job.id);
@@ -103,6 +104,14 @@ export function governingInputs(home: string, jobs: readonly Job[]) {
 		return { job, task, task_file: existsSync(file) ? file : undefined, addenda: readTaskAddenda(home, job.id) };
 	});
 }
+/** An operator-quote approved scope_expansion escalation naming the job since `at`, or another active grant naming it. */
+function independentAuthority(store: MandateStore, source: Mandate, jobId: string, at: string): boolean {
+	const now = store.authorityNow();
+	return store.list().some((grant) => grant.id !== source.id && grant.status === "active" && grant.expiry > now && grant.job_ids?.includes(jobId)) ||
+		new EscalationStore({ home: store.home }).list().some((item) => item.kind === "scope_expansion" && authenticated(item) &&
+			item.job_ids.includes(jobId) && item.answered_at !== undefined && item.answered_at >= at);
+}
+
 export async function continueAdmittedWork(
 	store: MandateStore, sourceId: string, usage: readonly MandateUsageJob[], write: (grant: Mandate) => Mandate,
 	options: { confirmation_escalation_id?: string; replacement_id?: string } = {},
@@ -136,8 +145,12 @@ export async function continueAdmittedWork(
 			return afterAdmissionCutoff(initialSource, job.created_at) || job.created_at > store.authorityNow() || (proof !== undefined && proof.scope_digest !== originalScopeDigest(job)) ||
 				(at !== undefined && (at < initialSource.issued_at || afterAdmissionCutoff(initialSource, at) || at > store.authorityNow() || job.created_at > at));
 		})) return result("ineligible", "original scope changed or admission was outside the original window");
-		if (jobs.some((job) => readTaskAddenda(store.home, job.id).some((entry) => afterAdmissionCutoff(initialSource, entry.added_at) || entry.added_at > store.authorityNow()))) return result("ineligible", "scope additions after admission closed require independent authority");
-		const scopeText = governingInputs(store.home, jobs).map(({ task, job, addenda }) => [task, job.description ?? "", job.notes ?? "", ...addenda.map((entry) => entry.text)].join("\n")).join("\n");
+		const inputs = governingInputs(store.home, jobs);
+		if (inputs.some(({ job, addenda }) => addenda.some((entry) => entry.added_at > store.authorityNow() ||
+			(afterAdmissionCutoff(initialSource, entry.added_at) && !independentAuthority(store, initialSource, job.id, entry.added_at))))) {
+			return result("ineligible", "scope additions after admission closed require independent authority: approve a scope_expansion escalation naming the job with cp_decide and an operator quote, or issue an active grant naming the job");
+		}
+		const scopeText = inputs.map(({ task, job, addenda }) => [task, job.description ?? "", job.notes ?? "", ...addenda.map((entry) => entry.text)].join("\n")).join("\n");
 		if (pathExcluded(source, undefined, scopeText) || subsystemExcluded(source, undefined, scopeText)) return result("ineligible", "original exclusions remain binding");
 		let coverageConfirmation: string | undefined;
 		if (options.replacement_id && !source.coverage_superseded) {
@@ -159,28 +172,46 @@ export async function continueAdmittedWork(
 		if (!source.admissions!.some((entry) => entry.continuation_work !== false)) return result("ineligible", "no unfinished original work owned by this accounting root");
 		const { continuity: previous, ...authority } = source;
 		const fingerprint = sourceFingerprint(source);
-		const inputs = governingInputs(store.home, jobs);
 		const snapshot = `${store.file(sourceId)}.governing-inputs`;
-		const text = previous ? readFileSync(snapshot, "utf8") : JSON.stringify({ authority, inputs });
+		let text = previous ? readFileSync(snapshot, "utf8") : JSON.stringify({ authority, inputs });
+		// A crash after the receipt took the new digest but before the swap leaves the matching bytes in `.next`.
+		if (previous && digest(text) !== previous.governing_input_digest && existsSync(`${snapshot}.next`) &&
+			digest(readFileSync(`${snapshot}.next`, "utf8")) === previous.governing_input_digest) {
+			renameSync(`${snapshot}.next`, snapshot);
+			text = readFileSync(snapshot, "utf8");
+		}
+		let extended = false;
 		if (previous && (Buffer.byteLength(text) > REVIEW_ORIGINAL_TASK_MAX_BYTES || digest(text) !== previous.governing_input_digest)) {
 			return result("ineligible", "frozen governing snapshot is missing or changed", source.job_ids);
 		}
 		if (previous) {
-			const frozen = JSON.parse(text) as { inputs: typeof inputs };
+			const frozen = JSON.parse(text) as { authority: unknown; inputs: typeof inputs };
+			// Independently authorized append-only addenda extend the snapshot; the frozen prefix must stay identical.
+			const appended = (entry: (typeof inputs)[number], index: number) => inputs[index]!.addenda.slice(entry.addenda.length);
 			if (frozen.inputs.length !== inputs.length || frozen.inputs.some((entry, index) => {
 				const original = join(store.home, paths.originalTaskFile(entry.job.id));
 				if (entry.task_file !== undefined && entry.task_file !== original) return true;
 				const task = entry.task_file ? readFileSync(original, "utf8") : inputs[index]!.job.description;
 				return entry.job.id !== inputs[index]!.job.id || entry.task !== task ||
-					JSON.stringify(entry.addenda) !== JSON.stringify(inputs[index]!.addenda);
+					JSON.stringify(entry.addenda) !== JSON.stringify(inputs[index]!.addenda.slice(0, entry.addenda.length)) ||
+					appended(entry, index).some((added) => !independentAuthority(store, initialSource, entry.job.id, added.added_at));
 			})) {
 				return result("ineligible", "governing inputs changed since preparation", source.job_ids);
 			}
+			extended = frozen.inputs.some((entry, index) => appended(entry, index).length > 0);
+			if (extended) text = JSON.stringify({ authority: frozen.authority, inputs: frozen.inputs.map((entry, index) => ({ ...entry, addenda: inputs[index]!.addenda })) });
 		}
 		if (Buffer.byteLength(text) > REVIEW_ORIGINAL_TASK_MAX_BYTES) throw new MandateError("continuity governing inputs exceed the byte cap; nothing truncated");
 		const inputDigest = digest(text);
-		if (previous && (previous.source_fingerprint !== fingerprint || previous.governing_input_digest !== inputDigest)) {
+		if (previous && (previous.source_fingerprint !== fingerprint || (previous.governing_input_digest !== inputDigest && !extended))) {
 			return result("ineligible", "governing source changed since preparation", source.job_ids);
+		}
+		if (previous && extended) {
+			// Receipt first, snapshot swap last: the old snapshot stays valid until the new digest is durable.
+			atomicWriteText(`${snapshot}.next`, text, { mode: 0o600, syncDir: true });
+			write({ ...source, continuity: { ...previous, governing_input_digest: inputDigest } });
+			renameSync(`${snapshot}.next`, snapshot);
+			if (previous.phase === "committed") return result("committed", "original admission and accounting root retained", source.job_ids);
 		}
 		if (previous?.phase === "committed") {
 			if (!existsSync(snapshot) || digest(readFileSync(snapshot, "utf8")) !== inputDigest) throw new MandateError("committed governing snapshot is missing or changed");
