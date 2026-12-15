@@ -212,7 +212,8 @@ export function jobsInvariantErrors(doc: JobsDocument, options: { tolerateLegacy
 	const byId = new Map(doc.jobs.map(job => [job.id, job]));
 	for (const { digest, ...feature } of doc.features ?? []) {
 		if (featureDigest(feature) !== digest) ids.push(`${feature.owner_id}: feature manifest digest changed`);
-		if (!feature.members.some(member => member.job_id === feature.owner_id)) ids.push(`${feature.owner_id}: missing feature owner`);
+		const members = new Set(feature.members.map(member => member.job_id));
+		if (!members.has(feature.owner_id)) ids.push(`${feature.owner_id}: missing feature owner`);
 		if (feature.research_id && !seen.has(feature.research_id)) ids.push(`${feature.research_id}: missing feature planner`);
 		for (const member of feature.members) {
 			const job = byId.get(member.job_id);
@@ -225,6 +226,15 @@ export function jobsInvariantErrors(doc: JobsDocument, options: { tolerateLegacy
 			}
 			for (const edge of member.depends_on) {
 				if (!job.blocked_by.includes(edge)) deps.push(`${job.id}: required feature dependency ${edge} cannot be removed`);
+			}
+			// An external job can hide an edge that deadlocks delivery. Each sibling checks its own prerequisites.
+			const blockers = new Set(job.blocked_by);
+			for (const id of blockers) {
+				if (members.has(id)) {
+					if (!member.depends_on.includes(id)) deps.push(`${job.id}: unplanned feature dependency on ${id}. Replan to change member ordering.`);
+					continue;
+				}
+				for (const next of byId.get(id)?.blocked_by ?? []) blockers.add(next);
 			}
 		}
 	}

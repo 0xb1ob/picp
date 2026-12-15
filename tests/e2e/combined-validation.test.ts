@@ -89,6 +89,16 @@ async function group(t: TestContext, configured = true, parallel = 2) {
 	return { s, api, ui, dispatch, move, configure, log, state, heads };
 }
 
+test("combined: ledger edits cannot make a member wait for another member to merge", options, async t => {
+	const { s, api, ui } = await group(t);
+	const ledger = s.post.ledger();
+	const other = await ledger.create({ title: "Later work", project: "demo", kind: "research", delivery: "local" });
+	await ledger.addDep(other.id, api);
+	await assert.rejects(ledger.addDep(ui, api), /unplanned feature dependency/);
+	await assert.rejects(ledger.addDep(ui, other.id), /unplanned feature dependency/);
+	assert.deepEqual((await ledger.ready()).map(job => job.id).sort(), [api, ui].sort());
+});
+
 test("combined: green PRs with incompatible contracts stop, changed inputs invalidate, partial landing is rechecked", options, async t => {
 	const { s, api, ui, dispatch, move, configure, log, state, heads } = await group(t, true, 1);
 	await dispatch(api, "v1");

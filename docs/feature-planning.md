@@ -38,6 +38,9 @@ Use `cp_next` and dispatch ready members by job ID without restating the task. A
 Declare outputs on the producer and select them by slice ID on the consumer.
 An input automatically adds a dependency. An ordinary dependency orders jobs
 without sharing content. Peers can coordinate during concurrent work.
+The ledger refuses changes that would make a member wait for another member
+outside the recorded plan, even through an unrelated job. Replan to change
+member ordering. You can still add unrelated prerequisites.
 
 ```json
 {
