@@ -149,6 +149,7 @@ test("landing: a later executed run of the skipped workflow on the same head let
 			["skip, green test, newer lint-only run", [draft, row(932, "push"), row(933, "workflow_dispatch")], { 931: skipped, 932: green, 933: [job(3, "success", "lint")] }, false],
 			["skip, dispatch skip, dispatch success", [draft, row(932, "workflow_dispatch"), row(933, "workflow_dispatch")], { 931: skipped, 932: [job(3, "skipped")], 933: [job(4, "success")] }, true],
 			["green push, newer all-skipped dispatch", [row(931, "push"), row(932, "workflow_dispatch")], { 931: green, 932: [job(3, "skipped")] }, false],
+			["two workflows, each green push then all-skipped dispatch", [row(931, "push"), row(932, "workflow_dispatch"), row(933, "push", "completed", "success", { path: ".github/workflows/other.yml", name: "Other" }), row(934, "workflow_dispatch", "completed", "success", { path: ".github/workflows/other.yml", name: "Other" })], { 931: green, 932: [job(3, "skipped")], 933: [job(4, "success", "other")], 934: [job(5, "skipped", "other")] }, false],
 			["dispatch-only skipped head", [row(931, "workflow_dispatch")], { 931: skipped }, false],
 			["skip, dispatch success that skipped deploy", [draft, row(932, "workflow_dispatch")], { 931: skipped, 932: [job(3, "success"), job(5, "skipped", "deploy")] }, required],
 			["older green, newer skip, lint-only replacement", [row(931, "push"), row(932, "pull_request"), row(933, "workflow_dispatch")], { 931: [job(1, "success")], 932: [job(2, "skipped")], 933: [job(3, "success", "lint")] }, false],
