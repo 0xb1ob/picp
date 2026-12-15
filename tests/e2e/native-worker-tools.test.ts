@@ -480,7 +480,7 @@ test("A2: Claude CLI Bash calls pair into timing rows with background handoff ce
 	const ends = await h.run([job.dispatch("Run the fixture checks."), h.awaitEnvelope(id)]);
 	assert.notEqual(ends[0]?.isError, true, text(ends[0]));
 	const file = join(h.b.home, LAYOUT.state, "local-timing", "commands.jsonl");
-	const rows = readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+	const rows = readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>).filter((row) => row.kind === "command");
 	assert.deepEqual(rows.map((r) => [r.family, r.workload_ordinal, r.outcome, r.driver]),
 		[["test:one", 1, "returned", "claude"], ["test:one", 2, "background", "claude"], ["test:e2e", 3, "returned", "claude"], ["test:unit", 4, "tool_error", "claude"], ["build", 5, "background", "claude"]]);
 	for (const row of rows) {

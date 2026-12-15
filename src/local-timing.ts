@@ -1,6 +1,6 @@
-/** Local command timing (slice A), opt-in and parent-only: pairs live shell start/end per attachment, classifies the
- * command into a constant family and appends one row with host snapshots to `state/local-timing/commands.jsonl`.
- * No argv, target, path, output or environment value ever reaches disk. */
+/** Local command timing (slices A and B), opt-in and parent-only: pairs live shell start/end per attachment, classifies
+ * the command into a constant family and appends one row with host snapshots to `state/local-timing/commands.jsonl`,
+ * plus one `setup` row per dispatch. No argv, target, path, output or environment value ever reaches disk. */
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, writeSync } from "node:fs";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import { extract, lexCommands } from "./drivers/claude-bash-lex.ts";
 import { type HostSnapshot, hostFields, type ProcReader, readProc, sampleHost } from "./local-host-sample.ts";
 import { rotateLog } from "./service/daemon-files.ts";
 import type { WorkerEvent } from "./worker-process.ts";
+import type { DepsOutcome } from "./worktree-deps.ts";
 
 export const LOCAL_TIMING_CONFIG = "local-timing.json";
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
@@ -47,6 +48,26 @@ export interface TimingObserver {
 	event(event: WorkerEvent, seq: number | undefined): void;
 	close(): void;
 }
+
+export type SetupStage = "lease" | "checkout" | "deps";
+
+/** One dispatch's setup (slice B): timed stages, then one `setup` row at spawn (`end()`) or failure (`end(true)`). */
+export interface SetupTimer {
+	readonly clock: () => number;
+	/** Times `run`; a throw writes the failed row naming this stage and is rethrown unchanged. */
+	stage<T>(name: SetupStage, run: () => Promise<T>): Promise<T>;
+	deps(outcome: DepsOutcome): DepsOutcome;
+	end(failed?: boolean): void;
+}
+
+const NO_SETUP: SetupTimer = { clock: () => performance.now(), stage: (_name, run) => run(), deps: (outcome) => outcome, end: () => {} };
+
+/** The dispatch's setup timer; a no-op without opted-in timing or for an unlisted project. */
+export const setupTimer = (timing: LocalTiming | undefined, jobId: string, project: string): SetupTimer => timing?.setup(jobId, project) ?? NO_SETUP;
+
+/** `current`, `skipped`, `failed`, or why an install ran (`missing`/`stale`); reuse of a lease is never a cache hit. */
+const depsState = (deps: DepsOutcome | undefined): string | null => (!deps ? null : deps.outcome === "installed" ? deps.reason ?? null : deps.outcome);
+const jobKey = (jobId: string): string => createHash("sha256").update(jobId).digest("hex").slice(0, 16);
 
 function parseConfig(raw: unknown): (TimingConfig & { enabled: boolean }) {
 	const value = raw as { enabled?: unknown; projects?: unknown; device?: unknown; max_bytes?: unknown } | null;
@@ -165,7 +186,11 @@ interface Inflight {
 	snapshot: HostSnapshot;
 	workers: number;
 	commands: number;
+	setup: Setup | undefined;
 }
+
+/** The job's last spawned setup in this parent; absent after a restart or for a revived-only run. */
+interface Setup { id: string; state: string | null }
 
 const bounded = (value: unknown): string | null => (typeof value === "string" && TOKEN.test(value) ? value : null);
 
@@ -180,6 +205,7 @@ export class LocalTiming {
 	readonly #inflight = new Map<string, Inflight>();
 	readonly #jobs = new Map<string, Identity>();
 	readonly #evicted = new Set<string>();
+	readonly #setups = new Map<string, Setup>();
 	#attachments = 0;
 	#warnedAt = Number.NEGATIVE_INFINITY;
 
@@ -212,6 +238,55 @@ export class LocalTiming {
 		};
 	}
 
+	/** Stages are timed on this parent's monotonic clock from lease start; only `npm ci` has its own nested timer. */
+	setup(jobId: string, project: string): SetupTimer {
+		const alias = this.#config.projects.get(project);
+		if (alias === undefined) return NO_SETUP;
+		const id = randomBytes(8).toString("hex"), startMs = this.#now(), mono = this.#monotonic();
+		const ms: Partial<Record<SetupStage, number>> = {};
+		let current: SetupStage | undefined, deps: DepsOutcome | undefined, done = false;
+		const timer: SetupTimer = {
+			clock: this.#monotonic,
+			stage: async (name, run) => {
+				let at = 0;
+				this.#guard(() => void (at = this.#monotonic(), current = name));
+				const settle = () => this.#guard(() => void (ms[name] = Math.max(0, Math.round(this.#monotonic() - at))));
+				try {
+					const value = await run();
+					settle();
+					current = undefined;
+					return value;
+				} catch (error) {
+					settle();
+					timer.end(true);
+					throw error;
+				}
+			},
+			deps: (outcome) => (deps = outcome),
+			end: (failed = false) => {
+				if (done) return;
+				done = true;
+				this.#guard(() => {
+					const state = depsState(deps);
+					if (!failed) {
+						this.#setups.delete(jobId);
+						this.#setups.set(jobId, { id, state });
+						const [oldest] = this.#setups.keys();
+						if (this.#setups.size > MAX_JOB_HISTORIES && oldest !== undefined) this.#setups.delete(oldest);
+					}
+					// A failure inside a stage names it; one between stages (preflight, brief, spawn) is `other`.
+					this.#append(`${JSON.stringify({
+						v: 1, kind: "setup", start: new Date(startMs).toISOString(), end: new Date(this.#now()).toISOString(),
+						project_alias: alias, job_key: jobKey(jobId), setup_id: id, outcome: failed ? "failed" : "spawned", failed_stage: failed ? (current ?? "other") : null,
+						lease_ms: ms.lease ?? null, checkout_ms: ms.checkout ?? null, deps_ms: ms.deps ?? null, install_ms: deps?.install_ms ?? null,
+						total_ms: Math.max(0, Math.round(this.#monotonic() - mono)), deps_state: state, deps_reason: deps?.reason ?? null,
+					})}\n`);
+				});
+			},
+		};
+		return timer;
+	}
+
 	#event(id: number, jobId: string, scope: TimingScope, generation: number, event: WorkerEvent, seq: number | undefined): void {
 		if (event.type === "agent_start") this.#active.add(id);
 		else if (event.type === "agent_end" || event.type === "agent_settled") this.#active.delete(id);
@@ -231,7 +306,7 @@ export class LocalTiming {
 			}
 			const workload = known !== undefined ? "repeat" : ordinal !== null && identity?.resumed === false ? "first" : "unknown";
 			const entry: Inflight = { attach: id, jobId, scope, generation, family: classified.family, ordinal, workload, epoch: identity?.epoch ?? "",
-				background: args.run_in_background === true, seq: seq ?? null, startMs: 0, mono: 0, snapshot: { psi: {} }, workers: 0, commands: 0 };
+				background: args.run_in_background === true, seq: seq ?? null, startMs: 0, mono: 0, snapshot: { psi: {} }, workers: 0, commands: 0, setup: this.#setups.get(jobId) };
 			this.#inflight.set(key, entry);
 			entry.workers = this.#active.size;
 			entry.commands = this.#inflight.size;
@@ -289,7 +364,7 @@ export class LocalTiming {
 			start: new Date(entry.startMs).toISOString(), end: end.endMs === null ? null : new Date(end.endMs).toISOString(),
 			elapsed_ms: end.elapsedMs,
 			project_alias: alias,
-			job_key: createHash("sha256").update(entry.jobId).digest("hex").slice(0, 16),
+			job_key: jobKey(entry.jobId), setup_id: entry.setup?.id ?? null, deps_state: entry.setup?.state ?? null,
 			observation_epoch: entry.epoch, workload_ordinal: entry.ordinal, workload: entry.workload,
 			generation: entry.generation, surface: entry.scope.surface, role: bounded(entry.scope.role), driver: bounded(entry.scope.driver),
 			seq_start: entry.seq, seq_end: end.seq,
