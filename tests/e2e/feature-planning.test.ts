@@ -13,6 +13,7 @@ import { nativeWorkerHome, NATIVE } from "../harness/native-worker.ts";
 import { toolResults, FAKE_NATIVE_MODEL } from "../harness/claude-mock-provider.ts";
 import { fakePrompts } from "../harness/codex-mock.ts";
 import { renderEvents } from "../../src/watch.ts";
+import { readWorkerTranscript } from "../../src/viewer/sessions-view.ts";
 import { featureForJob } from "../../src/feature-plan.ts";
 import {
 	COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, createScratchRepo, enableTreehouse,
@@ -359,6 +360,23 @@ async function planPeers(post: CommandPost) {
 	return { owner, grant, contributor };
 }
 
+function assertPrivatePeerCall(home: string, id: string, native = true) {
+	const events = readRunEvents(home, id);
+	for (const mode of ["compact", "detailed"] as const) {
+		const log = renderEvents(events, { mode }).join("\n");
+		assert.match(log, /cp_message/);
+		assert.ok(!log.includes("fixture-secret"), mode + " watch exposed a refused message");
+	}
+	assert.ok(!JSON.stringify(events).includes("fixture-secret"), "run events exposed a refused message");
+	const transcript = readWorkerTranscript({ home, stateDir: join(home, LAYOUT.state) }, id);
+	assert.ok(transcript.entries.some(e => e.name?.endsWith("cp_message")), transcript.warning ?? "missing peer tool in Log");
+	assert.ok(!JSON.stringify(transcript).includes("fixture-secret"), "dashboard exposed a refused message");
+	if (native) {
+		const file = readRunStatus(home, id).transcript_file!;
+		assert.ok(!readFileSync(file, "utf8").includes("fixture-secret"), "native log exposed a refused message");
+	}
+}
+
 test("feature peers exchange advisory messages across Codex and Pi without new turns or delegated authority", { skip, timeout: 150_000 }, async t => {
 	const h = await codexWorkerHome(t, { native: { codex_ship: true }, ship: true });
 	const { home, provider, agent } = h.b;
@@ -375,7 +393,7 @@ test("feature peers exchange advisory messages across Codex and Pi without new t
 	const until = (file: string) => tool("bash", { command: `for i in $(seq 1 600); do test -f ${file} && break; sleep .1; done` });
 	const model = provider.addScript("pi-lead", [
 		until("ready"), tool("cp_peers"), tool("cp_message", answer), until("revoked"),
-		tool("cp_message", { to: "parent", type: "warning", message: "After revocation." }), { kind: "hang" },
+		tool("cp_message", { to: "parent", type: "warning", message: "After revocation. token=fixture-secret" }), { kind: "hang" },
 	]);
 	agent.writeModels(provider);
 	writeFileSync(join(home, LAYOUT.routingFile), JSON.stringify({
@@ -401,6 +419,7 @@ test("feature peers exchange advisory messages across Codex and Pi without new t
 		.map(line => ({ ok: line.result.success, text: line.result.contentItems[0]!.text }));
 	const results = replies();
 	assert.deepEqual(results.map(r => r.ok), [true, false, false, false, false, false, true, true, false], JSON.stringify(results));
+	assertPrivatePeerCall(home, contributor);
 	assert.equal(JSON.parse(results[0]!.text).peers[0].job_id, owner.id);
 	const receipt = (index: number) => JSON.parse(results[index]!.text).receipt;
 	answer.correlation_id = receipt(6).message_id;
@@ -426,12 +445,14 @@ test("feature peers exchange advisory messages across Codex and Pi without new t
 	await waitFor(() => provider.requests("pi-lead").length, n => n >= 6, { timeoutMs: 15_000, what: "revocation reply" });
 	assert.match(JSON.stringify(provider.requests("pi-lead").at(-1)?.body.messages), /authority inactive/);
 	assert.equal(messages().some(m => m.to === "parent"), false);
+	assertPrivatePeerCall(home, owner.id, false);
 });
 
 test("Claude's feature tools show planned peers, file parent advice and close questions on report", { skip: NATIVE, timeout: 120_000 }, async t => {
 	let id = "";
 	const h = await nativeWorkerHome(t, [
 		{ kind: "tool_use", calls: [{ name: "mcp__picp__cp_peers", input: {} }] },
+		{ kind: "tool_use", calls: [{ name: "mcp__picp__cp_message", input: { to: "parent", type: "warning", message: "token=fixture-secret" } }] },
 		{ kind: "tool_use", calls: [{ name: "mcp__picp__cp_message", input: { to: "parent", type: "question", message: "Is the endpoint stable?" } }] },
 		{ kind: "tool_use", calls: [{ name: "mcp__picp__report_result", input: () => ({
 			job_id: id, kind: "ship", status: "blocked", summary: "Waiting on the endpoint.", blockers: ["Endpoint stability."],
@@ -445,7 +466,9 @@ test("Claude's feature tools show planned peers, file parent advice and close qu
 		job_id: id, model: FAKE_NATIVE_MODEL, driver: "claude", queue: false, when_ready: false,
 	} }] }, h.awaitEnvelope(id)]);
 	assert.notEqual(dispatch?.isError, true, JSON.stringify(dispatch?.result.content));
-	const [peers, receipt] = toolResults(h.claude.requests);
+	const [peers, refusal, receipt] = toolResults(h.claude.requests);
+	assert.match(refusal ?? "", /without secrets/);
+	assertPrivatePeerCall(h.b.home, id);
 	assert.match(peers ?? "", new RegExp(contributor));
 	assert.match(peers ?? "", /"can_message":false/);
 	assert.match(receipt ?? "", /"state":"filed"/);
