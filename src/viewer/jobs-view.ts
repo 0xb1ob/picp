@@ -137,7 +137,7 @@ export function boardView(state:ViewerState,now=Date.now()):BoardResponse {
   {key:"done",name:"Landed today",hint:"merged or closed"},{key:"failed",name:"Failed",hint:"stopped; may continue on its lease"}],
   revoked_hidden:hidden.length,hidden_mandates:hidden,stranded_count:base.blocked.stranded_count};
 }
-const eventLabels:Record<string,string>={worker_message:"Message",spawned:"Spawned",envelope_received:"Report filed",review_decided:"Review",failure:"Failed",worker_revived:"Worker revived",question_asked:"Question asked",question_closed:"Question closed",ci_observed:"CI observed",merge_recorded:"Merge recorded",after_merge_deploy:"Deploy job created"};
+const eventLabels:Record<string,string>={peer_message:"Advisory",worker_message:"Message",spawned:"Spawned",envelope_received:"Report filed",review_decided:"Review",failure:"Failed",worker_revived:"Worker revived",question_asked:"Question asked",question_closed:"Question closed",ci_observed:"CI observed",merge_recorded:"Merge recorded",after_merge_deploy:"Deploy job created"};
 export function jobEventsFile(state:ViewerState,id:string):string | undefined {
  if(!isSafeId(id)) return undefined;
  try {
@@ -181,11 +181,14 @@ export function jobView(state:ViewerState,id:string,now=Date.now()):JobResponse 
   const verdict=str(payload?.verdict); const observation=str(payload?.event);
   if(event.type==="review_decided") label=`Review ${nonnegative(payload?.attempt) ?? "-"} · ${verdict==="revise" ? "changes requested" : verdict ?? "unknown"}`;
   if(event.type==="ci_observed") label=({ci_green:"CI green",ci_failed:"CI red",pr_merged:"PR merged",pr_closed:"PR closed unmerged"} as Record<string,string>)[observation ?? ""] ?? "CI observed";
+  if(event.type==="peer_message") {
+   label=`${str(payload?.type)} · ${str(payload?.sender)} → ${str(payload?.to)} · ${str(payload?.state)}${payload?.unanswered ? " · unanswered" : ""}`;
+  }
   if(event.type==="worker_message") {
    if(payload?.state==="submitted" || payload?.state==="accepted") continue;
    label=`${str(payload?.mode) ?? str(payload?.intent) ?? "Message"} · ${str(payload?.state) ?? "unknown"}${payload?.late ? " (late)" : ""}`;
   }
-  const meta=[str(payload?.message_id),str(payload?.evidence),str(payload?.correlation_id),str(payload?.model),str(payload?.reason),str(payload?.deploy_job_id),str(payload?.head_sha)].filter(Boolean).join(" · ");
+  const meta=[event.type==="peer_message" ? str(payload?.message)?.slice(0,800) : undefined,str(payload?.message_id),str(payload?.evidence),str(payload?.correlation_id),str(payload?.model),str(payload?.reason),str(payload?.deploy_job_id),str(payload?.head_sha)].filter(Boolean).join(" · ");
   const reference=rowReference(ask,event.type,payload);
   const {findings,elided}=reference?.kind==="review" ? reviewFindings(state,reference) : {findings:[],elided:0};
   timeline.push({at:event.ts,label,meta,tone:observation==="ci_failed" || payload?.state==="unconfirmed" || payload?.state==="rejected" ? "red" : observation==="ci_green" ? "green" : "neutral",...(reference ? {reference} : {}),...(findings.length ? {findings} : {}),...(elided ? {findings_elided:elided} : {})});
@@ -196,6 +199,12 @@ export function jobView(state:ViewerState,id:string,now=Date.now()):JobResponse 
  job.reviewer_driver=reviewerDriver(state,id);
  const status=readStatus(state,id);
  const todos=jobTodos(status); if(todos.length) job.todos=todos;
+ if(Array.isArray(status?.peer_questions)) {
+  job.peer_questions=status.peer_questions.slice(-16).flatMap(raw=>{
+   const item=obj(raw), key=str(item?.id), sender=str(item?.sender), to=str(item?.to), question=str(item?.question);
+   return key && isSafeId(key) && sender && isSafeId(sender) && to && isSafeId(to) && question ? [{id:key,sender,to,question:question.slice(0,800)}] : [];
+  });
+ }
  if(Array.isArray(status?.pending_messages)) {
   job.pending_messages=status.pending_messages.slice(-16).flatMap(raw=>{
    const item=obj(raw), key=str(item?.id), stage=str(item?.state);

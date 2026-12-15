@@ -2,6 +2,7 @@
  * Codex run core: one planner run on `codex app-server`, unwired. Gates: picp's hook, its ticket, `untrusted` approvals
  * and the kernel profile; a lockdown; a tripwire that kills on any unasked tool; usage from totals; a full stop.
  */
+import { peerContext } from "../peer-tools.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir, userInfo } from "node:os";
@@ -452,6 +453,7 @@ class CodexRun {
 			?? this.guard({ name: params.tool, input: (params.arguments ?? {}) as Record<string, unknown> })
 			?? (this.take(params.callId, ticketKey(params.tool, params.arguments)) !== undefined ? undefined : "Refused: no hook verdict for this call; a call picp's hook did not allow does not run.");
 		const reply = why === undefined && tool !== undefined ? await tool.run(params.arguments) : { text: this.deny(params.tool, why ?? "", "tool_call"), success: false };
+		if (reply.success && params.tool !== "report_result" && !params.tool.startsWith("cp_")) reply.text += await peerContext();
 		this.answers.set(params.callId, reply.text);
 		return text(reply.text, reply.success);
 	}
@@ -721,7 +723,7 @@ class CodexRun {
 		try {
 			const effort = this.options.effort === undefined ? {} : { effort: this.options.effort };
 			this.options.onSubmitting?.();
-			const started = await rpc.request<TurnStartResponse>(M.turnStart, { threadId: this.threadId, input: [{ type: "text", text: this.options.prompt }], ...effort });
+			const started = await rpc.request<TurnStartResponse>(M.turnStart, { threadId: this.threadId, input: [{ type: "text", text: this.options.prompt + await peerContext() }], ...effort });
 			this.turnId = started.turn.id;
 			this.options.onRecorded?.();
 			if (control !== undefined) control.steer = (text) => this.steer(rpc, text);

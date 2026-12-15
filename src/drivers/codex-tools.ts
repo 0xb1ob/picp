@@ -2,6 +2,7 @@
  * The Codex planner's, (C6) reviewer's and (C7a) implementer's tools: picp's dynamic tools, the hook's tool vocabulary,
  * the Codex secret and git guards, and the MCP route and approval rules for the operator's servers. SDK-free.
  */
+import { PEER_TOOLS, peerDefinitions, peerEnabled, peerRequest } from "../peer-tools.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ENVELOPE_FILE, formatRejection, type JobContext, LenientGateReviewSchema, localChecks } from "../../extensions/worker-reporter/index.ts";
@@ -107,7 +108,7 @@ export function codexToolCall(toolName: string, toolInput: unknown): NormalizedC
 	const args = (toolInput !== null && typeof toolInput === "object" ? toolInput : {}) as Record<string, unknown>;
 	if (toolName === "Bash") return { name: "bash", input: { command: args.command } };
 	if (toolName === REPORT_TOOL) return { name: "report_result", input: args };
-	if (toolName === "read_input") return { name: toolName, input: args };
+	if (toolName === "read_input" || PEER_TOOLS.some(name => name === toolName)) return { name: toolName, input: args };
 	if ((FORGE_TOOL_NAMES as readonly string[]).includes(toolName) || (CODEX_GIT_TOOLS as readonly string[]).includes(toolName)) return { name: toolName, input: args };
 	// C6: the guard vocabulary's own keys (`path`, `pattern`), so reviewerReadGuard checks the raw arguments.
 	if (toolName === VERDICT_TOOL_NAME || (PACKET_TOOL_NAMES as readonly string[]).includes(toolName)) return { name: toolName, input: args };
@@ -288,7 +289,10 @@ function approvedReader(job: SpikeJob): CodexDynamicTool[] {
 export function codexRoleTools(job: SpikeJob, hostEnv: NodeJS.ProcessEnv, report: CodexReportState, forge: ForgeState = processState): CodexDynamicTool[] {
 	if (job.role === "gate-reviewer") return [verdictTool(job, report), ...packetDynamicTools(job.worktree)];
 	const reads = approvedReader(job);
-	if (job.role === "implementer") return [reportTool(job, report), ...reads, ghReadTool(job, hostEnv, forge), ...implementerForgeTools(job, hostEnv)];
+	const peers: CodexDynamicTool[] = peerEnabled(job.role) ? peerDefinitions.map(({ name, description, parameters }) => ({
+		spec: { type: "function", name, description, inputSchema: parameters }, run: args => peerRequest(name, args),
+	})) : [];
+	if (job.role === "implementer") return [reportTool(job, report), ...peers, ...reads, ghReadTool(job, hostEnv, forge), ...implementerForgeTools(job, hostEnv)];
 	return [reportTool(job, report), ...reads, ghReadTool(job, hostEnv, forge), ...plannerForgeTools(job, hostEnv)];
 }
 

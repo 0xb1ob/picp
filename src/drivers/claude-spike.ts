@@ -2,6 +2,7 @@
  * Native worker run core (N2 spike, production since N3b): one isolated Claude research-role run through the official
  * Agent SDK `query()` on the user's installed `claude`. src/drivers/claude-worker.ts wraps it for dispatch.
  */
+import { peerContext, peerDefinitions, peerEnabled, peerRequest } from "../peer-tools.ts";
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -125,6 +126,8 @@ export function normalizeToolCall(toolName: string, input: unknown): NormalizedC
 	if (toolName === TODO_TOOL) return { name: "todo_write", input: {} };
 	if (toolName === REPORT_TOOL) return { name: "report_result", input: args };
 	if (toolName === VERDICT_TOOL) return { name: "report_verdict", input: args };
+	const peer = peerDefinitions.find(spec => toolName === `mcp__picp__${spec.name}`);
+	if (peer && Object.keys(args).every(key => key in peer.parameters.properties)) return { name: peer.name, input: args };
 	const forge = FORGE_TOOL_NAMES.find((name) => toolName === `mcp__picp__${name}`);
 	if (forge !== undefined) return { name: forge, input: args };
 	return undefined;
@@ -255,7 +258,16 @@ function reportServer(job: SpikeJob, state: ReportState, extra: ReturnType<typeo
 			return text(`Reported ${job.job_id}. Stop now.`, false);
 		},
 	);
-	return createSdkMcpServer({ name: "picp", version: "0.0.0", tools: [report, ...extra] });
+	const peers = peerEnabled(job.role) ? peerDefinitions.map(({ name, description }) => tool(name, description,
+		name === "cp_peers" ? {} : {
+			to: z.string(), type: z.enum(["question", "answer", "finding", "warning", "proposal"]),
+			message: z.string().min(1).max(800), correlation_id: z.string().optional(), retry_id: z.string().optional(),
+			to_generation: z.number().int().positive().optional(),
+		}, async args => {
+			const reply = await peerRequest(name, args);
+			return text(reply.text, !reply.success);
+		})) : [];
+	return createSdkMcpServer({ name: "picp", version: "0.0.0", tools: [report, ...extra, ...peers] });
 }
 
 export interface SpikeRunOptions {
@@ -390,6 +402,8 @@ async function runInScratch(
 	const tools = options.tools ?? [...roleTools(options.job.role, { web }), ...mcpHelpers];
 	// The lockdown expects the role's MCP surface: a reviewer's server holds report_verdict alone.
 	const mcpTools = native === "reviewer" ? [VERDICT_TOOL] : [REPORT_TOOL, ...roleMcpTools(options.job.role)];
+	const peers = peerEnabled(options.job.role);
+	if (peers) mcpTools.push(...peerDefinitions.map(spec => `mcp__picp__${spec.name}`));
 	const forge = native === "reviewer" ? [] : forgeTools(options.job, hostEnv).filter((t) => roleForgeTools(options.job.role).includes(t.name));
 	const denials: SpikeResult["denials"] = [];
 	const models = new Set<string>();
@@ -442,7 +456,7 @@ async function runInScratch(
 	abort.signal.addEventListener("abort", close, { once: true });
 	async function* input(): AsyncGenerator<SDKUserMessage> {
 		options.onSubmitting?.();
-		yield { type: "user", message: { role: "user", content: options.prompt }, parent_tool_use_id: null, ...(live ? { uuid: firstUuid } : {}) };
+		yield { type: "user", message: { role: "user", content: options.prompt + await peerContext() }, parent_tool_use_id: null, ...(live ? { uuid: firstUuid } : {}) };
 		while (live) {
 			while (inbox.length > 0) yield inbox.shift()!;
 			// The SDK asks for the next message only after writing the last: the CLI holds every handed text.
@@ -518,6 +532,11 @@ async function runInScratch(
 		permissionMode: "default",
 		canUseTool,
 		hooks: {
+			...(peers ? { PostToolUse: [{ hooks: [async input => {
+				if (input.hook_event_name !== "PostToolUse" || input.tool_name.startsWith("mcp__picp__cp_") || input.tool_name === REPORT_TOOL) return {};
+				const additionalContext = await peerContext();
+				return additionalContext ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } } : {};
+			}] }] } : {}),
 			PreToolUse: [
 				{ hooks: [preToolUse], onFailure: "block" },
 			],
