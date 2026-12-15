@@ -1,0 +1,1 @@
+- Transfer declared, verified files, bounded JSON and commit references between feature jobs with generation-bound receipts.

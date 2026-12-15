@@ -1,34 +1,4 @@
-/**
- * The job ledger (spec 2026-09-04): the parent's memory of *work* — what is
- * in flight, what is blocked on what, and, once closed, what happened.
- *
- * One JSON document per home at `<home>/.pi-command-post/jobs.json`, written
- * with the same discipline as `state/fleet.json`: every mutation runs inside
- * pi's per-path mutation queue, reads the file, validates, mutates, validates
- * again and lands with tmp → fsync → rename. Every read re-reads the file; the
- * only memory is the last validated document per exact text (`LEDGER_READS`),
- * so an unchanged ledger is not parsed and schema-checked again. The parent
- * lock already guarantees one writer process per home.
- *
- * The contract it enforces is the one ported from command-post AGENTS.md §Jobs:
- *
- *  - Every job carries `project:<name>` and `delivery:<mode>` labels, plus
- *    `kind:<ship|research>` when it helps. A job without them is not
- *    dispatchable, and that is checked here rather than hoped for.
- *  - Real dependencies only: A is blocked by B when A *cannot start* until B
- *    closes. `ready` and `blocked` are computed from `blocked_by`, never
- *    stored, and never paged — the fail-open page that cp-i2s found cannot
- *    recur because there is no page.
- *  - Closed is a transition, not an edit: `update()` refuses `closed`,
- *    `close()` always carries a reason, and a second close with a different
- *    reason is refused (a close is a fact). Dropped work is closed, never
- *    deleted.
- *
- * A live worker does not stop the class from closing a job (the pipeline
- * closes a research job after a gate pass while its planner is still up); the
- * `cp_job` tool is where that refusal lives, because the model is the only
- * caller that could do it by accident.
- */
+/** Validated, serialized job ledger. Each mutation commits one complete document. */
 
 import { randomInt } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -247,6 +217,10 @@ export function ledgerJobsView(home: string): readonly Job[] {
 	return validatedJobsDocumentAt(jobsFile(home)).jobs;
 }
 
+export function ledgerFeaturesView(home: string) {
+	return validatedJobsDocumentAt(jobsFile(home)).features ?? [];
+}
+
 /** Where the retired `type`/`priority` values are kept once a mutation drops them. */
 export function legacyArchiveFile(home: string): string {
 	return join(canonicalDir(home), LAYOUT.jobsLegacyArchive);
@@ -462,6 +436,11 @@ export class Ledger {
 			}
 			return this.#build(doc, prepared, input);
 		});
+	}
+
+	/** Publish the jobs, immutable roster and dependency edges together, or publish none of them. */
+	stageFeature<T>(build: (doc: JobsDocument, create: (input: IntakeInput) => Job) => T): Promise<T> {
+		return this.#mutate(doc => build(doc, input => this.#build(doc, this.#prepare(input), input)));
 	}
 
 	/** Intake validation shared by every create path. */
