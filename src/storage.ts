@@ -10,6 +10,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { collaborationRuntimeEntries } from "./collaboration-runtime.ts";
 import { type DoctorFinding, isInside, LAYOUT } from "./contracts.ts";
 import type { CommandRunner } from "./doctor.ts";
 import { enclosingHome } from "./home.ts";
@@ -22,7 +23,8 @@ const KNOWN_TOP_LEVEL = (): string[] =>
 	LAYOUT.runtimeDir
 		? [LAYOUT.runtimeDir, ".gitignore", "operator-targets"]
 		: // A flat home is its runtime root: the layout's own top-level entries, the mode settings, the code checkout.
-			[...new Set(Object.values(LAYOUT).filter(Boolean).map((path) => path.split("/")[0] as string)), "settings.json", "app", "operator-targets"];
+			[...new Set(Object.values(LAYOUT).filter(Boolean).map((path) => path.split("/")[0] as string)),
+				...collaborationRuntimeEntries, "settings.json", "app", "operator-targets"];
 /** The runtime root, as doctor names it: `.pi-command-post/`, or the home itself for a flat home. */
 const rootName = (): string => (LAYOUT.runtimeDir ? `${LAYOUT.runtimeDir}/` : "the home itself");
 const LISTED = 10;

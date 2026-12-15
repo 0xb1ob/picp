@@ -1,3 +1,4 @@
+import { combinedProjects } from "./combined-plan.ts";
 import { execFileSync } from "node:child_process";
 import { type Job, type Mandate, type Scope } from "./contracts.ts";
 import { featureDigest, type FeatureManifest, type FeatureRequest } from "./contracts/feature.ts";
@@ -108,7 +109,10 @@ function publish(ports: Ports, owner: Job, request: PlanRequest, feature: Featur
 	const { project, risk } = requireJobLabels(owner);
 	const registry = new ProjectRegistry({ home: ports.home });
 	const root = pinnedBase(registry, project, request.base ?? feature.members.find(m => m.slice_id === feature.owner)?.target);
-	const order = featureOrder(feature, (grant.dispatch_parallelism ?? 1) === 1);
+	// A held independent PR frees the slot. Requiring its closure would deadlock a combined gate.
+	const serial = feature.delivery === "single_pr" && (grant.dispatch_parallelism ?? 1) === 1;
+	const order = featureOrder(feature, serial);
+	combinedProjects(ports.home, feature.members.map(m => m.project ?? project), [...order.values()].some(deps => deps.length > 0));
 	const pins = new Map(feature.members.map(m => {
 		if ((m.project ?? project) === project && (!m.target || m.target === root.target)) return [m.slice_id, root];
 		if (feature.delivery === "single_pr" || m.slice_id === feature.owner) throw new Error("feature target mismatch");

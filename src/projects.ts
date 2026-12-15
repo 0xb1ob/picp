@@ -553,7 +553,7 @@ export function formatProjects(
 			`    ${project.clone_url}${project.base_branch ? `  base=${project.base_branch}` : ""}`,
 			...(project.reviewer_model ? [`    reviewer model: ${project.reviewer_model}${options.outranks?.(project) ? ` (overrides the reviews rule's ${options.outranks(project)})` : ""}`] : []),
 			...(project.forge ? [`    forge: ${formatForge(project.forge)}`] : []),
-			...(project.workspace ? [`    workspace: ${project.workspace.setup?.length ?? 0} setup, ${project.workspace.validate?.length ?? 0} validation commands (host registry)`] : []),
+			...(project.workspace ? [`    workspace: ${project.workspace.setup?.length ?? 0} setup, ${project.workspace.validate?.length ?? 0} validation commands${project.workspace.combined_validate ? `, ${project.workspace.combined_validate.length} combined checks` : ""} (host registry)`] : []),
 			...(project.after_merge_deploy ? [`    after-merge deploy: ${formatAfterMergeDeploy(project.after_merge_deploy)}`] : []),
 		);
 	}

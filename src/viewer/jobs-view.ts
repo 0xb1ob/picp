@@ -1,3 +1,4 @@
+import { collaborationStatus } from "./feature-status.ts";
 import { realpathSync, statSync } from "node:fs";
 import { scopedRealpath } from "./file-cache.ts";
 import { join, relative, basename } from "node:path";
@@ -146,6 +147,7 @@ export function jobEventsFile(state:ViewerState,id:string):string | undefined {
  } catch { return undefined; }
 }
 export function jobEvents(state:ViewerState,id:string):string | undefined {
+
  const file=jobEventsFile(state,id);
  return file ? source(()=>readBounded(file),undefined).value : undefined;
 }
@@ -165,6 +167,8 @@ function jobTodos(status:Json | undefined):JobTodo[] {
 export function jobView(state:ViewerState,id:string,now=Date.now()):JobResponse | undefined {
  if(!isSafeId(id)) return undefined;
  const data=jobsView(state,now); const job=data.jobs.find(j=>j.id===id); if(!job) return undefined;
+ const collaboration=collaborationStatus(state,id,now);
+ if(collaboration.length) job.collaboration=collaboration;
  const file=jobEventsFile(state,id);
  const events=source(()=>{if(!file) return null;const start=startOffset(file,undefined);return {start:start.offset,chunk:readLines(file,start.offset)};},null);
  const timeline:JobResponse["timeline"]=[];

@@ -39,7 +39,6 @@ import {
 	REPORT_SLOT_WAIT_MS,
 	reportSlotHandshake,
 	returnClaim,
-	settleClaim,
 	slotForQueuedTurn,
 	STEER_AFTER_REPORT,
 	writeNativeSession,
@@ -212,7 +211,7 @@ interface Turn {
 }
 
 /** One claude process: fresh on a dispatch, else a resume of the recorded session over its recorded baseline. */
-async function turn(prompt: string, firstId?: string): Promise<Turn> {
+async function turn(prompt: string, input: ReturnType<typeof nativeInput>): Promise<Turn> {
 	const [kind, role] = [env.CP_KIND, env.CP_ROLE] as ["research" | "ship", "planner" | "gate-reviewer" | "implementer"];
 	if (!["research/planner", "research/gate-reviewer", "ship/implementer"].includes(`${kind}/${role}`)) {
 		throw new Error(`the Claude CLI runs research/planner, research/gate-reviewer and ship/implementer jobs only, not ${kind}/${role}`);
@@ -253,7 +252,7 @@ async function turn(prompt: string, firstId?: string): Promise<Turn> {
 	// Per turn, so a checkpoint aborts only this run; a stop or freeze already under way keeps its aborted controller.
 	if (!stopping && !freezing) abort = new AbortController();
 	const result = await runClaudeSpike({
-		...nativeInput(runDir, firstId, write),
+		onSubmitting: input.onSubmitting, onRecorded: input.onRecorded,
 		job: {
 			job_id: jobId, kind, role, delivery: env.CP_DELIVERY as Delivery, runDir, worktree, ...(artifactPath ? { artifactPath } : {}),
 			...(implementer ? { excludePaths: implementerExclusions(env.CP_HOME ?? "", jobId) } : {}),
@@ -352,16 +351,16 @@ async function serve(first: string | undefined, firstId?: string): Promise<numbe
 		const envelopeFile = join(runDir, ENVELOPE_FILE);
 		while (prompt !== undefined) {
 			// A refusal before submission returns the claim. An uncertain provider write must not be replayed.
-			const ran = await turn(prompt, firstId).catch((error: unknown) => {
+			const input = nativeInput(runDir, firstId, write);
+			const ran = await turn(prompt, input).catch((error: unknown) => {
 				returnClaim(runDir);
 				throw error;
 			});
 			firstId = undefined;
-			settleClaim(runDir);
-			if (claimed.length > 0) write({ type: "native_followup_delivered", count: claimed.length });
 			reported ||= ran.reported;
 			code = ran.code;
 			end = ran.end;
+			if (!input.finishClaim()) break;
 			// A named stop takes no queued follow-up: another turn would be the nudge the stop forbids.
 			claimed = (end.kind === "stop" && end.stop !== "other") || end.kind === "frozen" ? [] : await dueFollowUps(ran);
 			// A queued turn owes its own report: the parent intakes the filed one and reopens the slot first.

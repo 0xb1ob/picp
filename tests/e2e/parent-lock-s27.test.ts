@@ -54,6 +54,8 @@ for (const live of [true, false]) {
 		const notice = await rpc.waitFor((r) => r.type === "extension_ui_request" && String(r.message).includes(live ? "parent lock" : "reclaimed from pid"), 30_000);
 		if (live) {
 			assert.match(String(notice.message), new RegExp(`pid ${process.pid}`));
+			assert.equal(existsSync(join(home.path, LAYOUT.routingFile)), false, "refused startup cannot scaffold routing");
+			assert.equal(existsSync(join(home.path, LAYOUT.runtimeDir, "before-collaboration-v1")), false);
 			rpc.send({ type: "prompt", id: "mutate", message: "Attempt dispatch and then inspect." });
 			await rpc.waitFor((r) => r.type === "agent_settled", 30_000);
 			const results = rpc.records().filter((r) => r.type === "tool_execution_end");
@@ -135,4 +137,20 @@ test("S27 lock: an unwritable home refuses acquisition visibly", { timeout: 60_0
 	const notice = await rpc.waitFor((r) => r.type === "extension_ui_request" && String(r.message).includes("parent lock"), 30_000);
 	assert.match(String(notice.message), /refused.*cannot take the parent lock/);
 	assert.equal(existsSync(join(state, "parent.lock")), false);
+});
+
+test("a partial collaboration snapshot refuses startup before scaffolding and releases the parent lock", async t => {
+	const home = createScratchHome();
+	const agent = createAgentDir();
+	const backup = join(home.path, LAYOUT.runtimeDir, "before-collaboration-v1");
+	mkdirSync(backup, { recursive: true });
+	writeFileSync(join(backup, "snapshot.json"), '{"format":1}');
+	const rpc = startRpc({ cwd: home.path, env: { ...agent.env, CP_HOME: home.path }, args: ["--no-extensions", "-e", COMMAND_POST_EXTENSION, "--no-session"] });
+	t.after(async () => { await rpc.close(); agent.cleanup(); home.cleanup(); });
+	const notice = await rpc.waitFor(r => r.type === "extension_ui_request" && String(r.message).includes("Runtime upgrade refused"), 30_000);
+	assert.match(String(notice.message), /pre-upgrade runtime snapshot/);
+	assert.equal(existsSync(join(home.path, LAYOUT.parentLock)), false);
+	assert.equal(existsSync(join(home.path, LAYOUT.routingFile)), false);
+	assert.equal(existsSync(join(home.path, LAYOUT.jobsFile)), false);
+	assert.equal(existsSync(join(home.path, LAYOUT.runtimeDir, "collaboration-version.json")), false);
 });

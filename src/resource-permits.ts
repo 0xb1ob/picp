@@ -1,13 +1,13 @@
 /** One parent owns the home. Each queue transition is synchronous through its durable rename. */
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { LAYOUT, type Job } from "./contracts.ts";
 import { DispatchError } from "./dispatch-error.ts";
-import { FleetStore } from "./fleet.ts";
+import { FleetStore, isLockHolderAlive } from "./fleet.ts";
 import { atomicWriteJson } from "./json-store.ts";
 import { readJobsDocument } from "./ledger.ts";
 import { readParentLock } from "./parent-lock.ts";
@@ -42,9 +42,28 @@ function read(file: string, fallback: unknown): unknown {
 const ledger = (home: string) => join(home, LAYOUT.state, "resource-permits.json");
 const save = (home: string, state: Queue) => atomicWriteJson(ledger(home), state, { syncDir: true });
 
-function gone(pid: number): boolean {
-	try { process.kill(pid, 0); return false; }
+function groupExited(group: number): boolean {
+	try { process.kill(-group, 0); }
 	catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+	// A container's PID 1 can leave an exited group visible to kill(0) forever.
+	if (process.platform !== "linux") return false;
+	let zombies = false;
+	try {
+		for (const pid of readdirSync("/proc")) {
+			if (!/^\d+$/.test(pid)) continue;
+			let stat: string;
+			try { stat = readFileSync("/proc/" + pid + "/stat", "utf8"); }
+			catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+				return false;
+			}
+			const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+			if (Number(fields[2]) !== group) continue;
+			if (fields[0] !== "Z" || fields[17] !== "1") return false;
+			zombies = true;
+		}
+	} catch { return false; } // An unreadable process table proves no exit.
+	return zombies;
 }
 
 const now = () => new Date().toISOString();
@@ -54,7 +73,7 @@ function load(home: string): Queue {
 	if (!Value.Check(State, state)) throw new PermitError("invalid resource-permits.json");
 	const before = state.queue.length;
 	state.queue = state.queue.filter((row) => {
-		if (!gone(row.parent) || (row.group && !gone(-row.group))) return true;
+		if (isLockHolderAlive(row.parent, row.queued_at) || (row.group && !groupExited(row.group))) return true;
 		state.interrupted.push({ ...row, observed_at: now() });
 		return false;
 	});
@@ -67,7 +86,7 @@ function load(home: string): Queue {
 
 export function recoverPermits(home: string): void {
 	const state = load(home);
-	if (state.queue.some((row) => gone(row.parent))) {
+	if (state.queue.some((row) => !isLockHolderAlive(row.parent, row.queued_at))) {
 		setTimeout(() => {
 			try {
 				const lock = readParentLock(home);
@@ -188,7 +207,7 @@ export async function withPermit<T>(dir: string, job: string, names: string[], r
 		} });
 	} finally {
 		// A supervisor can exit before its descendants. Neither elapsed time nor a kill request proves exit.
-		while (group && !gone(-group)) await delay(100);
+		while (group && !groupExited(group)) await delay(100);
 		update(home, id, (row, state) => {
 			state.queue.splice(state.queue.indexOf(row), 1);
 			return true;

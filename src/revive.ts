@@ -1,4 +1,5 @@
 /** Resume on the original worker session and lease only after checking the recorded exit and Git state. */
+import { sliceReviveInstruction } from "./feature-slice.ts";
 import { resolveFeatureInputs } from "./feature-outputs.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -605,6 +606,8 @@ export class Reviver {
 		const continuing = record.phase === "failed";
 		const now = this.#options.now ?? (() => new Date());
 		const profile = loadProfile(this.#options.profilesDir, plan.profile);
+		const resumePrompt = options?.featureResume ? "Continue the feature on the current branch. Follow the host integration result."
+			: record.worker.driver && record.kind === "ship" ? sliceReviveInstruction(this.#options.home, jobId) : undefined;
 
 		// cp-mub7: two processes on one session file fork it — the stale worker goes first.
 		if (plan.closesWorker) await this.#options.manager.shutdown(jobId);
@@ -627,7 +630,7 @@ export class Reviver {
 			const piEnv = { ...siblings.env, ...bound };
 			await resolveFeatureInputs(this.#options.home, this.#options.fleet, jobId);
 			await this.#options.manager.ready();
-			await prepareRelaunchWorkspace(this.#options.home, record);
+			await prepareRelaunchWorkspace(this.#options.home, record, this.#options.mandates);
 			managed = observeNative(this.#options.home, this.#options.manager.spawn({
 				identity: {
 					jobId,
@@ -717,8 +720,7 @@ export class Reviver {
 			throw new ReviveError(`revive ${jobId}: spawned but failed to record it (${(error as Error).message}); worker shut down`);
 		}
 		const note = [options?.featureResume?.note, plan.unreviewedChanges ? unreviewedChangesNote(plan.unreviewedChanges) : undefined, record.worker.driver ? siblings.note : undefined].filter(Boolean).join("\n\n") || undefined;
-		const refusedPrompt = record.worker.driver ? await sendNativeRevive(managed.worker, (payload) => this.#options.runs.open(jobId).cp("prompt_sent", payload), record.kind, note,
-			options?.featureResume && "Continue the feature on the current branch. Follow the host integration result.") : undefined;
+		const refusedPrompt = record.worker.driver ? await sendNativeRevive(managed.worker, (payload) => this.#options.runs.open(jobId).cp("prompt_sent", payload), record.kind, note, resumePrompt) : undefined;
 		if (refusedPrompt) throw new ReviveError(`revive ${jobId}: ${refusedPrompt}`);
 
 		return {

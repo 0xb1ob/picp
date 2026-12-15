@@ -257,6 +257,7 @@ export interface ViewerJob extends FlightJob {
  /** Job detail only: the Claude CLI worker's last task list; absent when it kept none. */
  todos?: JobTodo[];
  peer_questions?: Array<{id:string;sender:string;to:string;question:string}>;
+ collaboration?: string[];
  pending_messages?: Array<{id:string;state:string}>;
 }
 export interface JobTodo { content: string; status: "pending" | "in_progress" | "completed"; active_form: string }

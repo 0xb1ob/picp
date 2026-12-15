@@ -272,3 +272,49 @@ test("P18-parked-edges: review first, a garbage registry, an unreadable merge st
 	await sweep();
 	assert.deepEqual(retargets(), [[child.jobId, live.jobId, "main"]], "a second sweep applies nothing again");
 });
+
+for (const pinned of [true, false]) {
+	const label = pinned ? "an explicit target holds after a retarget" : "a legacy stack can land on its new base";
+	test("P18-parked-edges: " + label, { skip: SKIP, timeout: 120_000 }, async t => {
+		const s = await startStack(t);
+		const { post } = s;
+		await post.registry.setMergePolicy("demo", "human_handoff");
+		const { jobId, head, prUrl } = await s.held(label, 197, pinned ? { base: "main" } : {});
+		const observed = pinned ? "main" : "cp-parent";
+		const landed = pinned ? "release" : "main";
+		const pr = { number: 197, url: prUrl, headRefName: jobId, headRefOid: head };
+		const route = (fields: object) => ({ match: "pr view", replies: [json({ ...pr, ...fields })] });
+		writeWindowPass(s.home, jobId, head, isoTimestamp(), pinned ? { target_branch: "main" } : {});
+		s.setGh({ integration: true, runs: [ciRun(197, head, "completed", "success")], routes: [
+			route({ state: "OPEN", baseRefName: observed, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", isDraft: false }),
+		] });
+		await s.tick(jobId);
+		const park = await s.integrate(jobId);
+		assert.equal(post.fleet.require(jobId).awaiting_merge?.base, observed, park.text);
+
+		const merge = { state: "MERGED", baseRefName: landed, mergedAt: isoTimestamp(), mergeCommit: { oid: "e".repeat(40) } };
+		const page = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+		const pullRequest = { ...pr, ...merge, comments: page, reviews: page, latestOpinionatedReviews: { nodes: [] } };
+		s.setGh({ routes: [route(merge), { match: "api graphql", replies: [
+			json({ data: { rateLimit: { remaining: 5000 }, p0: { pullRequest, stacked: { nodes: [] } } } }),
+		] }] });
+		const sweep = await post.awaitingMerge.sweep();
+		assert.deepEqual(sweep.outcomes.map(o => o.applied), [pinned ? "base_changed" : "merged"], JSON.stringify(sweep));
+		const job = post.fleet.require(jobId);
+		if (!pinned) {
+			assert.equal(job.phase, "done");
+			assert.equal(post.merges.get(jobId)?.base_branch, landed);
+			return;
+		}
+		assert.equal(job.phase, "awaiting_merge");
+		assert.equal(job.awaiting_merge?.pending?.base, landed);
+		assert.notEqual((await post.ledger().show(jobId)).status, "closed");
+		assert.deepEqual((await post.awaitingMerge.sweep()).outcomes.map(o => o.applied), ["none"]);
+		const wakes = post.durableWakeups.read().pending.filter(w => w.job_id === jobId && w.content.includes("authorized target main"));
+		assert.equal(wakes.length, 1);
+		assert.match(wakes[0]!.content, /release/);
+		await assert.rejects(post.recordMerge({ jobId }), /release.*authorized target main/);
+		assert.equal(post.merges.get(jobId), undefined);
+		assert.equal(post.fleet.require(jobId).receipts?.find(r => r.kind === "pr")?.status, "open");
+	});
+}

@@ -11,6 +11,11 @@ import { atomicWriteJson } from "./json-store.ts";
 import { DispatchError } from "./dispatch-error.ts";
 import type { DepsOutcome } from "./worktree-deps.ts";
 import { PermitError, withPermit, type PermitHandle } from "./resource-permits.ts";
+import { featureForJob } from "./feature-plan.ts";
+import { FleetStore } from "./fleet.ts";
+import { ledgerJobsView } from "./ledger.ts";
+import { assertNoAuthorityHold } from "./authority-hold.ts";
+import { MandateStore } from "./mandate.ts";
 import { ProjectRegistry } from "./projects.ts";
 import { workspaceCommands, workspaceDigest, type WorkspaceCommand, type WorkspacePhase } from "./workspace-config.ts";
 
@@ -24,6 +29,7 @@ export interface WorkspaceInput {
 	worktree: string;
 	leaseId?: string;
 	expectedHead?: string;
+	combined?: boolean;
 }
 
 interface Step {
@@ -59,6 +65,10 @@ const HOST_PATH = [dirname(process.execPath), "/opt/homebrew/bin", "/usr/local/b
 const COMMON_INPUTS = ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "Packages/manifest.json", "ProjectSettings/ProjectVersion.txt"];
 
 class WorkspaceFailure extends Error {}
+
+export function workspaceScratch(purpose: "environment" | "combined") {
+	return mkdtempSync(join(realpathSync(tmpdir()), `picp-${purpose}-`));
+}
 
 function localPath(root: string, path: string, directory: boolean, optional = false): string | undefined {
 	if (path === "." && directory) return root;
@@ -166,7 +176,7 @@ async function checkHead(root: string, clone: string, env: NodeJS.ProcessEnv, ph
 	if (!dir || realpathSync(dir) !== root || !head || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head)) {
 		throw new WorkspaceFailure("invalid checkout or HEAD");
 	}
-	if (phase === "validate") {
+	if (phase !== "setup") {
 		const status = await exec("git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal"],
 			{ cwd: root, env, timeout: 30_000 });
 		if (status.stdout) throw new WorkspaceFailure("validation requires a clean checkout of the selected commit");
@@ -174,14 +184,16 @@ async function checkHead(root: string, clone: string, env: NodeJS.ProcessEnv, ph
 	return head;
 }
 
-export function workspaceReceiptPath(input: Pick<WorkspaceInput, "home" | "jobId">, phase: WorkspacePhase): string {
-	return join(input.home, paths.runDir(input.jobId), phase === "setup" ? "workspace.json" : "workspace-validation.json");
+export function workspaceReceiptPath(input: Pick<WorkspaceInput, "home" | "jobId" | "combined">, phase: WorkspacePhase): string {
+	const file = phase === "setup" ? (input.combined ? "combined-setup.json" : "workspace.json")
+		: phase === "combined_validate" ? "combined-checks.json" : "workspace-validation.json";
+	return join(input.home, paths.runDir(input.jobId), file);
 }
 
 async function runWorkspace(input: WorkspaceInput, phase: WorkspacePhase): Promise<WorkspaceReceipt | undefined> {
 	const { leaseId, jobId, home } = input;
 	const project = structuredClone(input.project);
-	if (!project.workspace || (phase === "validate" && !project.workspace.validate?.length)) return undefined;
+	if (!project.workspace || (phase !== "setup" && !project.workspace[phase]?.length)) return undefined;
 	const file = workspaceReceiptPath(input, phase);
 	const registry = new ProjectRegistry({ home });
 	const digest = workspaceDigest(project);
@@ -205,10 +217,10 @@ async function runWorkspace(input: WorkspaceInput, phase: WorkspacePhase): Promi
 		check();
 		const root = realpathSync(input.worktree);
 		const clone = registry.assertCanonicalClone(project.name);
-		scratch = mkdtempSync(join(tmpdir(), "picp-environment-"));
+		scratch = workspaceScratch("environment");
 		const env = {
 			HOME: scratch, TMPDIR: scratch, PATH: HOST_PATH.join(":"), LANG: "en_US.UTF-8", CI: "true",
-			GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat",
+			GIT_CONFIG_GLOBAL: "/dev/null", GIT_NO_REPLACE_OBJECTS: "1", GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat",
 		};
 		receipt.head = await checkHead(root, clone, env, phase);
 		if (input.expectedHead && receipt.head !== input.expectedHead) throw new WorkspaceFailure("HEAD differs from requested commit");
@@ -262,6 +274,8 @@ async function runWorkspace(input: WorkspaceInput, phase: WorkspacePhase): Promi
 }
 
 export const prepareWorkspace = (input: WorkspaceInput) => runWorkspace(input, "setup");
+export const validateContribution = (input: WorkspaceInput) => runWorkspace(input, "contribution_validate");
+export const validateCombinedWorkspace = (input: WorkspaceInput) => runWorkspace(input, "combined_validate");
 export const validateWorkspace = (input: WorkspaceInput) => runWorkspace(input, "validate");
 
 export async function requireWorkspace(input: WorkspaceInput): Promise<DepsOutcome> {
@@ -271,14 +285,36 @@ export async function requireWorkspace(input: WorkspaceInput): Promise<DepsOutco
 	}
 	const warnings = receipt.steps.filter((step) => step.outcome === "failed").map((step) => `step ${step.index + 1}: ${step.detail}`);
 	const detail = `Host workspace setup ${receipt.outcome} (${receipt.steps.length} steps; ${receipt.digest.slice(0, 12)})`;
-	const validate = workspaceCommands(input.project, "validate").map(({ argv, cwd }) => `${JSON.stringify(argv)} in ${cwd}`);
+	const contributor = input.project.workspace?.contribution_validate && featureForJob(input.home, input.jobId)?.member.role === "contributor";
+	const validate = workspaceCommands(input.project, contributor ? "contribution_validate" : "validate").map(({ argv, cwd }) => `${JSON.stringify(argv)} in ${cwd}`);
 	const note = [detail, ...warnings, ...(validate.length ? [`Project validation: ${validate.join(", ")}`] : [])].join(". ");
 	return { outcome: receipt.steps.length ? "current" : "skipped", detail, note };
 }
 
-export async function prepareRelaunchWorkspace(home: string, record: FleetRecord): Promise<void> {
+export async function prepareRelaunchWorkspace(home: string, record: FleetRecord, store?: MandateStore): Promise<void> {
 	if (record.kind !== "ship") return;
 	const project = new ProjectRegistry({ home }).get(record.project);
 	if (!project?.workspace) return;
-	await requireWorkspace({ home, jobId: record.job_id, project, worktree: record.worktree, leaseId: record.lease_id });
+	const fleet = new FleetStore({ home });
+	const mandates = store ?? new MandateStore(home);
+	const jobId = record.job_id;
+	const subject = { jobId, project: record.project, kind: record.kind };
+	const before = mandates.selection("promote", subject, fleet.read().jobs)?.grant.id;
+	await requireWorkspace({ home, jobId, project, worktree: record.worktree, leaseId: record.lease_id });
+	const jobs = fleet.read().jobs;
+	const active = fleet.require(jobId);
+	const issue = ledgerJobsView(home).find(job => job.id === jobId);
+	if (!issue || ["closed", "deferred"].includes(issue.status) || active.phase !== record.phase ||
+		active.lease_id !== record.lease_id || active.worktree !== record.worktree || active.worker.pid !== record.worker.pid) {
+		throw new DispatchError(`${jobId}: job or lease changed during workspace setup`);
+	}
+	assertNoAuthorityHold(mandates, subject);
+	if (record.phase === "awaiting_contributions") {
+		const { bindFeatureDispatch, verifyFeatureAdmission } = await import("./feature-dispatch.ts");
+		const bound = bindFeatureDispatch(home, { jobId });
+		const access = await mandates.assertDispatchAllowed({ ...subject, risk: bound.risk ?? record.routing?.risk }, jobs);
+		verifyFeatureAdmission(home, issue, mandates, access.selected?.id, fleet);
+	} else if (mandates.assertPermitted("promote", subject, jobs).selected?.id !== before) {
+		throw new DispatchError(`${jobId}: authority changed during workspace setup`);
+	}
 }

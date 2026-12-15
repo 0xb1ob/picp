@@ -38,6 +38,9 @@ Use `cp_next` and dispatch ready members by job ID without restating the task. A
 Declare outputs on the producer and select them by slice ID on the consumer.
 An input automatically adds a dependency. An ordinary dependency orders jobs
 without sharing content. Peers can coordinate during concurrent work.
+The ledger refuses changes that would make a member wait for another member
+outside the recorded plan, even through an unrelated job. Replan to change
+member ordering. You can still add unrelated prerequisites.
 
 ```json
 {
@@ -72,7 +75,7 @@ Every member has a separate worktree. Only implementers on a shared PR have
 `cp_finish_slice`. It takes no arguments. The parent selects the repository,
 branch, permitted paths and base from the job and the approved roster.
 
-A contributor commits its changes, calls `cp_finish_slice` to publish the exact
+A contributor runs the checks for its slice, commits its changes, calls `cp_finish_slice` to publish the exact
 commit to its own branch and files `report_result` with that `head_sha`. The
 parent accepts and tears down that local delivery as usual. Keep the remote
 branch available through integration. A failed or missing contribution, a
@@ -97,6 +100,7 @@ Preserve the exact merged commits when updating the base. A rewritten or
 squashed contribution cannot pass the ancestry check. The owner runs the
 required suite, opens one draft PR and files its final report. The normal
 review, CI and merge rules apply to that combined PR.
+
 ## Peer advice
 
 Feature implementers on Pi, Codex and Claude can use `cp_peers()` to refresh their roster, see unanswered questions and read the last three exchanged answers. These are temporary working assumptions for this feature alone. Check `can_message` before writing. A worker in another project appears only through explicit membership in the same approved roster. Reviewers and unrelated workers have no peer channel.

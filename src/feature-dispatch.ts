@@ -1,3 +1,4 @@
+import { configuredGroup } from "./combined-plan.ts";
 import { sliceInstruction } from "./feature-slice.ts";
 import { lastFiledEnvelopeFile } from "./supersede.ts";
 import { readFileSync } from "node:fs";
@@ -74,6 +75,7 @@ export function verifyFeatureAdmission(home: string, issue: Job, store: MandateS
 	const binding = featureForJob(home, issue.id);
 	const manifest = binding?.manifest ?? featureForPlanner(home, issue.id);
 	if (!manifest) return;
+	configuredGroup(home, manifest);
 	if (!store || manifest.mandate_id !== mandateId) throw new Error(`${issue.id}: feature requires its original mandate ${manifest.mandate_id}`);
 	const grant = store.require(mandateId);
 	for (const member of manifest.members) {

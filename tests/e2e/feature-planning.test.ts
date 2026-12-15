@@ -11,8 +11,9 @@ import { type ScriptStep } from "../harness/index.ts";
 import { codexWorkerHome, FAKE_CODEX_REF } from "../harness/codex-worker.ts";
 import { nativeWorkerHome, NATIVE } from "../harness/native-worker.ts";
 import { toolResults, FAKE_NATIVE_MODEL } from "../harness/claude-mock-provider.ts";
-import { fakePrompts } from "../harness/codex-mock.ts";
+import { fakePrompts, fakeThreads } from "../harness/codex-mock.ts";
 import { renderEvents } from "../../src/watch.ts";
+import { readContribution } from "../../src/feature-outputs.ts";
 import { readWorkerTranscript } from "../../src/viewer/sessions-view.ts";
 import { featureForJob } from "../../src/feature-plan.ts";
 import {
@@ -35,7 +36,7 @@ async function setup(t: TestContext, options: { cap?: number; parallel?: number;
 		schema_version: SCHEMA_VERSION, allow: ["mock/*"],
 		rubric: ["planner", "implementer"].map(role => ({ id: role, role, model: worker })),
 	}));
-	const post = new CommandPost({ home: home.path, packageRoot: REPO_ROOT, parentEnv: { ...process.env, ...agent.env } });
+	const post = new CommandPost({ home: home.path, packageRoot: REPO_ROOT, holdsParentLock: () => true, parentEnv: { ...process.env, ...agent.env } });
 	await post.registry.register({ name: "demo", clone_url: repo.remote!, delivery: "pr" });
 	const clone = post.registry.pathOf("demo");
 	execFileSync("git", ["clone", "--quiet", repo.remote!, clone]);
@@ -78,6 +79,10 @@ test("a parent can classify a small request and record a two-job plan once witho
 		assert.match(JSON.stringify(calls[0]!.result), /"strategy":"single"/);
 		assert.match(JSON.stringify(calls[2]!.result), /"replay":true/);
 	} finally { await child.close(); }
+	const root = join(post.home, LAYOUT.state, "..");
+	const backup = join(root, "before-collaboration-v1", "runtime", "jobs.json");
+	assert.equal(JSON.parse(readFileSync(backup, "utf8")).jobs.length, 1, "the pre-upgrade ledger precedes planning");
+	assert.equal(JSON.parse(readFileSync(join(root, "collaboration-version.json"), "utf8")).format, 1);
 	const { manifest } = featureForJob(post.home, owner.id)!;
 	assert.equal(manifest.strategy, "collaborative");
 	assert.equal(manifest.target, "trunk");
@@ -105,6 +110,20 @@ test("the single PR owner cannot be a prerequisite for its own contributor", asy
 		} }), /cannot depend on the final delivery owner/);
 	}
 	assert.deepEqual(post.ledger().read().jobs.map(j => j.id), [owner.id]);
+});
+
+test("a recorded single PR cannot acquire a dependency on the lead through another job", async t => {
+	const { post, owner } = await setup(t);
+	await post.pipeline().plan({ jobId: owner.id });
+	const { manifest } = featureForJob(post.home, owner.id)!;
+	const contributor = manifest.members.find(m => m.role === "contributor")!.job_id;
+	const ledger = post.ledger();
+	const other = await ledger.create({ title: "External prerequisite", project: "demo", kind: "research", delivery: "local" });
+	await ledger.addDep(contributor, other.id);
+	await assert.rejects(ledger.addDep(other.id, owner.id), /unplanned feature dependency/);
+	await assert.rejects(ledger.addDep(contributor, owner.id), /unplanned feature dependency/);
+	assert.deepEqual((await ledger.show(other.id)).blocked_by, []);
+	assert.deepEqual((await ledger.show(contributor)).blocked_by, [other.id]);
 });
 
 test("job cap keeps automatic work single and escalates an explicit split exactly once", async t => {
@@ -271,6 +290,7 @@ for (const [count, serial, conflict, dedicated] of [[1, false, false, false], [2
 	test(`one PR with ${count} contributor(s), serial=${serial}, conflict=${conflict}, dedicated=${dedicated}`, { skip, timeout: 120_000 }, async t => {
 		const { owner, post, startOwner, produce } = await featureDelivery(t, count, serial, conflict, dedicated);
 		if (count === 1) await post.registry.update("demo", { workspace: {
+			contribution_validate: [[process.execPath, "-e", "require('fs').readFileSync('ui0.txt')"]],
 			validate: [[process.execPath, "-e", "for(const f of ['lead.txt','ui0.txt']) require('fs').readFileSync(f)"]],
 		} });
 		const before = serial ? undefined : await startOwner();
@@ -297,6 +317,12 @@ for (const [count, serial, conflict, dedicated] of [[1, false, false, false], [2
 		await assertFeatureIntegrated(post.home, post.fleet, owner.id, current.worktree, combined);
 		await assert.rejects(assertFeatureIntegrated(post.home, post.fleet, owner.id, current.worktree, produced[0]!.head), /missing exact/);
 		if (count === 1) {
+			const contributor = produced[0]!;
+			const step = workspaceReceiptPath({ home: post.home, jobId: contributor.id }, "contribution_validate");
+			const check = JSON.parse(readFileSync(step, "utf8"));
+			assert.equal(check.phase, "contribution_validate");
+			assert.equal(check.head, contributor.head);
+			assert.equal(check.outcome, "passed");
 			const validation = workspaceReceiptPath({ home: post.home, jobId: owner.id }, "validate");
 			await verifyForPublication(post.home, post.fleet, owner.id, current.worktree, combined);
 			const receipt = JSON.parse(readFileSync(validation, "utf8"));
@@ -476,4 +502,96 @@ test("Claude's feature tools show planned peers, file parent advice and close qu
 		rows => JSON.stringify(rows).includes("cancelled"), { what: "the report closing the question" });
 	assert.equal(readRunStatus(h.b.home, id).peer_questions, undefined);
 	assert.equal(h.claude.overrun(), 0);
+});
+
+function nativeDelivery(id: string, driver: "codex" | "claude", wait: ScriptStep): ScriptStep[] {
+	return [
+		{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: {
+			job_id: id, model: driver === "codex" ? FAKE_CODEX_REF : FAKE_NATIVE_MODEL, driver, queue: false, when_ready: false,
+		} }] },
+		wait,
+		{ kind: "tool_calls", calls: [{ name: "cp_teardown", args: { job_id: id } }] },
+	];
+}
+
+function verifyContribution(post: CommandPost, id: string, before: Record<string, string>, after: Record<string, string>) {
+	const events = readRunEvents(post.home, id);
+	assert.equal(events.filter(e => e.type === "envelope_received").length, 1);
+	const { manifest, member } = featureForJob(post.home, id)!;
+	const proof = readContribution(post.home, post.fleet, manifest, member);
+	assert.equal(proof.branch, id);
+	assert.notEqual(proof.head, member.base_sha);
+	assert.deepEqual(after, { ...before, [`refs/heads/${id}`]: proof.head });
+	assert.equal(post.fleet.require(id).bound_pr, undefined);
+	return proof.head;
+}
+
+test("Codex resumes a failed contributor on the same lease and publishes the original commit with cp_finish_slice", { skip, timeout: 130_000 }, async t => {
+	const h = await codexWorkerHome(t, { native: { codex_ship: true }, ship: true });
+	const post = h.b.ownPost(new CommandPost({ home: h.b.home, packageRoot: REPO_ROOT }));
+	const { contributor: id } = await planPeers(post);
+	const before = h.originRefs();
+	h.setScript({ turns: [[
+		{ kind: "shell", command: "echo feed > feed.txt" },
+		{ kind: "tool", tool: "git_commit", arguments: { message: "Add feed", paths: ["feed.txt"] } },
+		{ kind: "hold", marker: "committed" },
+	], [
+		{ kind: "tool", tool: "cp_finish_slice", arguments: {} },
+		{ kind: "tool", tool: "report_result", arguments: h.shipReport(id, "local") },
+		{ kind: "message", text: "Reported." },
+	]] });
+	const interrupt = async () => {
+		await waitFor(() => existsSync(join(h.state, "committed")), Boolean, { timeoutMs: 45_000, what: "commit before publication" });
+		const first = post.fleet.require(id);
+		const head = h.git(id, "rev-parse", "HEAD");
+		assert.deepEqual(h.originRefs(), before);
+		assert.ok(first.worker.pid && first.worker.pid > 1);
+		process.kill(first.worker.pid, "SIGKILL");
+		return { lease: first.lease_id ?? first.worktree, head };
+	};
+	const [ends, initial] = await Promise.all([h.run(nativeDelivery(id, "codex", h.awaitEnvelope(id))), interrupt()]);
+	assert.ok(ends.every(e => !e.isError), JSON.stringify([ends, h.lines("tool-results.jsonl")]));
+	const published = h.lines<{ tool: string; result: { success: boolean } }>("tool-results.jsonl")
+		.filter(e => e.tool === "cp_finish_slice");
+	assert.deepEqual(published.map(p => p.result.success), [true]);
+	assert.equal(verifyContribution(post, id, before, h.originRefs()), initial.head);
+	const recovered = post.fleet.require(id);
+	assert.equal(recovered.lease_id ?? recovered.worktree, initial.lease);
+	assert.equal(readRunEvents(post.home, id).filter(e => e.type === "worker_revived").length, 1);
+	const prompts = fakePrompts(h.state);
+	assert.equal(prompts.length, 2);
+	assert.equal(prompts[0]!.threadId, prompts[1]!.threadId);
+	assert.match(prompts[1]!.text, /cp_finish_slice/);
+	assert.doesNotMatch(prompts[1]!.text, /git_push|pr_create/);
+	const tools = fakeThreads(h.state)[0]!.dynamicTools!;
+	assert.ok(tools.includes("cp_finish_slice") && !tools.includes("git_push") && !tools.includes("pr_create"));
+	assert.ok(!h.ghCalls().some(line => line.startsWith("pr create")));
+});
+
+test("Claude contributors cannot push directly or open a PR and publish only their slice with cp_finish_slice", { skip: NATIVE, timeout: 110_000 }, async t => {
+	let id = "";
+	let head = () => "";
+	const h = await nativeWorkerHome(t, [
+		{ kind: "tool_use", calls: [{ name: "Bash", input: { command: "echo feed > feed.txt && git add feed.txt && git commit -qm feed" } }] },
+		{ kind: "tool_use", calls: [{ name: "mcp__picp__git_push", input: {} }] },
+		{ kind: "tool_use", calls: [{ name: "mcp__picp__pr_create", input: { title: "Feed", body: "Feed contribution" } }] },
+		{ kind: "tool_use", calls: [{ name: "mcp__picp__cp_finish_slice", input: {} }] },
+		{ kind: "tool_use", calls: [{ name: "mcp__picp__report_result", input: () => ({
+			job_id: id, kind: "ship", status: "done", summary: "Published feed", branch: id, head_sha: head(),
+		}) }] },
+		{ kind: "text", text: "Reported." },
+	]);
+	const post = h.b.ownPost(new CommandPost({ home: h.b.home, packageRoot: REPO_ROOT }));
+	const { owner, contributor } = await planPeers(post);
+	id = contributor;
+	head = () => git(h.worktree(id), "rev-parse", "HEAD");
+	const before = h.originRefs();
+	const ends = await h.run(nativeDelivery(id, "claude", h.awaitEnvelope(id)));
+	const results = toolResults(h.claude.requests);
+	assert.ok(ends.every(e => !e.isError), JSON.stringify([ends, results]));
+	const refusal = new RegExp(`only ${owner.id} may deliver the PR`);
+	assert.match(results[1] ?? "", refusal);
+	assert.match(results[2] ?? "", refusal);
+	const published = verifyContribution(post, id, before, h.originRefs());
+	assert.match(results[3] ?? "", new RegExp(`Published ${published}`));
 });

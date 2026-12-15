@@ -27,6 +27,8 @@ import {
 	validate,
 } from "./contracts.ts";
 import { awaitingId } from "./awaiting.ts";
+import { noteCombinedMove } from "./combined-receipts.ts";
+import { combinedGate, featureStep } from "./combined-validation.ts";
 import { readLiveReport } from "./supersede.ts";
 import { CheckpointStore } from "./checkpoint.ts";
 import { type CiConfiguredVerdict, ghWorkflowsArgs, readCiConfigured } from "./ci-configured.ts";
@@ -256,6 +258,10 @@ export class Integrator {
 	 * has been touched.
 	 */
 	async advance(request: IntegrateRequest): Promise<IntegrateResult> {
+		return featureStep(this.#options.home, request.jobId, () => this.#advance(request));
+	}
+
+	async #advance(request: IntegrateRequest): Promise<IntegrateResult> {
 		const { fleet } = this.#options;
 		const jobId = request.jobId;
 		const record = fleet.get(jobId);
@@ -310,8 +316,14 @@ export class Integrator {
 		// Forge PR 3: a GitLab MR is observed, never merged; only a merged MR reaches the tail.
 		if (gitlab) {
 			const mr = await observeGitlabMr({ jobId, branch, pr, observer: (this.#options.observer ?? ((ref, at) => changeRequestObserver(this.#options.home, record.project, ref, { run: (dir, bin, args) => this.#run(dir, bin, args), cwd: at })))(pr, cwd) });
-			if (mr.merged && target && mr.base !== target) return this.#write({ jobId, branch, step: "start", next: "surface", facts, reason: "MR landed outside authorized target " + target });
+			noteCombinedMove(this.#options.home, jobId, mr.head, mr.base);
+			if (target && (mr.merged || mr.open) && mr.base !== target) return this.#write({ jobId, branch, step: "start", next: "surface", facts, reason: "MR is outside authorized target " + target });
 			if (mr.merged) return this.#finish({ jobId, branch, cwd, facts: [...facts, mr.fact], prUrl: mr.prUrl, ...(mr.head ? { headSha: mr.head } : {}), base: mr.base, gitlab, request });
+			if (mr.open) {
+				if (!mr.head || !mr.prUrl) return this.#write({ jobId, branch, step: "start", next: "surface", facts, reason: "Cannot verify open MR head" });
+				const stop = await this.#combined({ jobId, branch, head: mr.head, prUrl: mr.prUrl, facts });
+				if (stop) return stop;
+			}
 			return this.#write({ jobId, branch, step: "start", next: mr.next, facts: [...facts, ...mr.facts], ...(mr.prUrl ? { prUrl: mr.prUrl } : {}), ...(mr.head ? { headSha: mr.head } : {}), reason: mr.reason });
 		}
 
@@ -329,11 +341,9 @@ export class Integrator {
 		}
 		const state = (view.value.state ?? "").toUpperCase();
 		const prUrl = view.value.url ?? pr;
-		// Only a real object name is carried forward: everything downstream (the
-		// checkpoint's file name, the record's `head_sha`) is schema-bound to hex, and
-		// a surprising value from gh must degrade to "no head" rather than throw out
-		// of the middle of a merge.
+		// Keep malformed forge values out of schema-bound checkpoint names.
 		const head = hexSha(view.value.headRefOid);
+		noteCombinedMove(this.#options.home, jobId, head, view.value.baseRefName);
 		facts.push(`gh: ${prUrl} is ${state || "in an unknown state"}${head ? ` at ${head.slice(0, 12)}` : ""}`);
 
 		if (target && target !== view.value.baseRefName) {
@@ -558,6 +568,7 @@ export class Integrator {
 				reason: permView.reason,
 			});
 		}
+		noteCombinedMove(this.#options.home, jobId, permView.value.headRefOid, permView.value.baseRefName);
 		if (target && target !== permView.value.baseRefName) return this.#write({ jobId, branch, step: "permit", next: "surface", facts, prUrl, reason: "PR target changed during permission checks" });
 		const permHead = hexSha(permView.value.headRefOid);
 		if (!permHead || !shaMatches(permHead, head)) {
@@ -631,7 +642,7 @@ export class Integrator {
 		});
 		// jje.5: an unreviewed draft is an intentional hold (next: review), never a merge-pending reminder.
 		if (verdict.cause === "draft") return (await this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd })) ?? this.#ready({ jobId, branch, facts, prUrl, head, cwd });
-		const handed = verdict.permission === "permitted" || verdict.permission === "pending" ? await this.#options.handoff?.({ jobId, branch, facts, prUrl, head, project: record.project, base: view.value.baseRefName?.trim() || undefined, at: "permit", verdict: ruleRequiresUpdate ? { ...verdict, cause: "behind" } : verdict, review: () => this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd }), write: (w) => this.#write(w) }) : undefined;
+		const handed = verdict.permission === "permitted" || verdict.permission === "pending" ? await this.#options.handoff?.({ jobId, branch, facts, prUrl, head, project: record.project, base: view.value.baseRefName?.trim() || undefined, at: "permit", verdict: ruleRequiresUpdate ? { ...verdict, cause: "behind" } : verdict, review: async () => (await this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd })) ?? this.#combined({ jobId, branch, facts, prUrl, head }), write: (w) => this.#write(w) }) : undefined;
 		if (handed) return handed; // human_handoff: after green (or positively no) CI, before update-branch/retry/pending; a rule-required update counts as behind, as below
 
 		if (verdict.permission === "pending" && (verdict.cause === "behind" || ruleRequiresUpdate)) {
@@ -735,6 +746,8 @@ export class Integrator {
 			decided_at: isoTimestamp(this.#now()),
 		};
 		const strategy: MergeStrategy = request.strategy ?? "squash";
+		const combined = await this.#combined({ jobId, branch, facts, prUrl, head });
+		if (combined) return combined;
 		const window = this.#reviewWindowWait({ jobId, branch, facts, prUrl, head });
 		if (window) return window;
 		const targetCheck = await this.#targetCheck(jobId, branch, cwd, facts, prUrl, head);
@@ -744,12 +757,7 @@ export class Integrator {
 		const blockedBeforeMerge = this.#deliveryBlocked({ jobId, branch, facts, prUrl, head }) ?? mainRedMoved(facts);
 		if (blockedBeforeMerge) return blockedBeforeMerge;
 		const merged = await this.#run(cwd, "gh", [
-			"pr",
-			"merge",
-			prUrl,
-			`--${strategy === "unknown" ? "squash" : strategy}`,
-			"--match-head-commit",
-			head,
+			"pr", "merge", prUrl, `--${strategy === "unknown" ? "squash" : strategy}`, "--match-head-commit", head,
 		]);
 		if (merged.status !== 0) {
 			return this.#write({
@@ -824,6 +832,7 @@ export class Integrator {
 		const target = record.bound_pr?.base ?? record.base;
 		if (!target) return undefined;
 		const fresh = await this.#viewPr(cwd, prUrl);
+		if (fresh.ok) noteCombinedMove(this.#options.home, jobId, fresh.value.headRefOid, fresh.value.baseRefName);
 		if (fresh.ok && fresh.value.baseRefName === target && fresh.value.headRefName === branch && fresh.value.headRefOid === head) return undefined;
 		return this.#write({ jobId, branch, step: "permit", next: "surface", facts, prUrl, reason: "Unable to verify reviewed head and target " + target + " immediately before merge" });
 	}
@@ -939,6 +948,8 @@ export class Integrator {
 			decided_at: existing.decided_at ?? isoTimestamp(this.#now()),
 		};
 		const strategy: MergeStrategy = request.strategy ?? "squash";
+		const combined = await this.#combined({ jobId, branch, facts, prUrl, head });
+		if (combined) return combined;
 		const window = this.#reviewWindowWait({ jobId, branch, facts, prUrl, head });
 		if (window) return window;
 		const targetCheck = await this.#targetCheck(jobId, branch, cwd, facts, prUrl, head);
@@ -948,12 +959,7 @@ export class Integrator {
 		const blockedBeforeMerge = this.#deliveryBlocked({ jobId, branch, facts, prUrl, head }) ?? input.mainRedMoved(facts);
 		if (blockedBeforeMerge) return blockedBeforeMerge;
 		const merged = await this.#run(cwd, "gh", [
-			"pr",
-			"merge",
-			prUrl,
-			`--${strategy === "unknown" ? "squash" : strategy}`,
-			"--match-head-commit",
-			head,
+			"pr", "merge", prUrl, `--${strategy === "unknown" ? "squash" : strategy}`, "--match-head-commit", head,
 		]);
 		if (merged.status !== 0) {
 			return this.#write({
@@ -1859,6 +1865,10 @@ export class Integrator {
 			? `${jobId}: ${lead}integration held: ${hold.text}. Release the hold before integration continues.`
 			: `${jobId}: ${lead}${hold.text}. Integration waits until the hold can be read or explicitly released.`;
 		return this.#write({ jobId, branch, step: "merge", next: "wait", facts: [...seen.facts, reason], ...(seen.prUrl ? { prUrl: seen.prUrl } : {}), ...(seen.headSha ? { headSha: seen.headSha } : {}), reason });
+	}
+
+	#combined(input: Parameters<typeof combinedGate>[1]) {
+		return combinedGate(this.#options.home, input, (cwd, url) => this.#viewPr(cwd, url), stop => this.#write(stop));
 	}
 
 	/** picp-03o/N3: active work and a live blocked (or unreadable) report are never merged. Re-read before each merge. */

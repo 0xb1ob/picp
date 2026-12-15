@@ -34,6 +34,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
 	type DoctorFinding,
 	ENV_LEDGER_PREFIX,
+	isInside,
 	isSafeLedgerPrefix,
 	LAYOUT,
 	LEDGER_PREFIX_PATTERN,
@@ -98,6 +99,8 @@ export interface ScaffoldReport {
 export interface ScaffoldOptions {
 	home?: string;
 	env?: NodeJS.ProcessEnv;
+	/** Lock acquisition creates the path to state before migrations can safely run. */
+	lockCreatedFrom?: string;
 	/** Skip the ledger step entirely (a home that will never dispatch). */
 	ledger?: boolean;
 	/**
@@ -128,6 +131,10 @@ export function scaffoldHome(options: ScaffoldOptions = {}): ScaffoldReport {
 	for (const [key, dir] of dirs) {
 		const path = join(home, dir);
 		const stepName = `dir.${key}`;
+		if (options.lockCreatedFrom && isInside(path, options.lockCreatedFrom) && isInside(join(home, LAYOUT.parentLock), path)) {
+			steps.push({ step: stepName, action: "created", detail: path });
+			continue;
+		}
 		if (existsSync(path)) {
 			steps.push({ step: stepName, action: "present" });
 			continue;

@@ -121,6 +121,9 @@ function cover(ports: AfterMergePorts, project: string, merged: string, deployId
 }
 
 /** The `MergeStore.afterRecorded` port for a CommandPost; every collaborator is read lazily. */
-export function afterMergeHook(post: { home: string; registry: ProjectRegistry; ledger(): Ledger; mandates: MandateStore; fleet: FleetStore; runs: RunRegistry }): (receipt: MergeReceipt) => Promise<string | undefined> {
-	return (receipt) => afterMergeDeploy({ home: post.home, registry: post.registry, ledger: () => post.ledger(), mandates: post.mandates, fleet: post.fleet, runs: post.runs }, receipt);
+export function afterMergeHook(post: { home: string; registry: ProjectRegistry; ledger(): Ledger; mandates: MandateStore; fleet: FleetStore; runs: RunRegistry; continuation: { onCombinedLanding(id: string): void } }): (receipt: MergeReceipt) => Promise<string | undefined> {
+	return (receipt) => {
+		post.continuation.onCombinedLanding(receipt.job_id);
+		return afterMergeDeploy({ home: post.home, registry: post.registry, ledger: () => post.ledger(), mandates: post.mandates, fleet: post.fleet, runs: post.runs }, receipt);
+	};
 }

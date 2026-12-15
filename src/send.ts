@@ -671,12 +671,12 @@ export class Sender {
 		const plain = request.task === undefined && request.taskFile === undefined && request.model === undefined && request.mode !== "steer";
 		if (!this.#options.wait || !plain) throw new SendError(`${request.jobId} is ${status}; a steer or a task/model promotion is never queued — send again once a slot frees. Nothing was sent.`);
 		const file = join(this.#options.runs.open(request.jobId).runDir, `waiting-send-${request.waitingMessageId}.md`);
-		writeFileSync(file, request.message, { mode: 0o600 });
+		writeFileSync(file, request.message, { mode: 0o600, flag: "wx" });
 		const mode = request.mode === "steer" ? undefined : request.mode;
 		let queued: ReturnType<NonNullable<SenderOptions["wait"]>>;
 		try {
 			queued = this.#options.wait({ kind: "send", job_id: request.jobId, driver, text: status, request: {
-				message_file: file, ...(request.repairStage ? { repair_stage: request.repairStage } : {}), message_id: request.waitingMessageId, correlation_id: request.correlationId, ...(mode ? { mode } : {}), ...(request.purpose ? { purpose: request.purpose } : {}), ...(request.keepRound ? { keep_round: true } : {}) } });
+				message_file: file, ...(request.repairStage ? { repair_stage: request.repairStage } : {}), message_id: request.waitingMessageId, correlation_id: request.correlationId, ...(mode ? { mode } : {}), ...(request.purpose ? { purpose: request.purpose } : {}), ...(request.keepRound === undefined ? {} : { keep_round: request.keepRound }) } });
 		} catch (failure) {
 			rmSync(file, { force: true }); // a draining home or a full queue keeps no body behind
 			throw new SendError(`${request.jobId} is ${status} and was not queued: ${(failure as Error).message}. Nothing was sent.`);

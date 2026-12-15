@@ -26,6 +26,12 @@ export function sliceInstruction(home: string | undefined, jobId: string) {
 		: "\nThis is the single PR owner. After committing your slice call cp_finish_slice with no arguments and end the turn without report_result. A dedicated integrator may start with a clean unchanged tree. Wait for the integration result. Only after integration, validate the combined changes, open one draft PR, and report_result. If blocked, report the blocker.";
 }
 
+export function sliceReviveInstruction(home: string, jobId: string) {
+	const instructions = sliceInstruction(home, jobId);
+	if (!instructions || readIntegration(home, jobId)?.combined) return;
+	return "Your previous run stopped before completing this feature. Continue on the same branch from the existing changes." + instructions;
+}
+
 export function sliceTool(home: string | undefined, jobId: string) {
 	const role = sliceRole(home, jobId);
 	if (!home || !role) return;

@@ -2122,6 +2122,7 @@ the existing npm lockfile check and installation warning.
       { "argv": ["pnpm", "generate"], "cwd": "apps/web", "timeout_seconds": 120 },
       { "argv": ["pnpm", "warm-cache"], "mode": "background", "independent": true }
     ],
+    "contribution_validate": [["pnpm", "lint"]],
     "validate": [["pnpm", "typecheck"], ["pnpm", "test"]]
   }
 }
@@ -2161,6 +2162,12 @@ configuration or changed dependency input invalidates an in-flight attempt.
 A prior receipt never skips setup. Per-step failures use a one-based step
 number in the brief and a zero-based index in the receipt.
 
+For a shared PR, configure optional `contribution_validate` commands for checks
+that make sense on *each isolated slice*. Before accepting a contribution
+the parent runs these checks on its exact pushed commit. Failure prevents
+handoff. Keep checks requiring every slice under `validate` for the lead's
+combined revision. Both use the job's validation receipt and resource queue.
+
 Validation commands are listed in the worker brief. Host callers can run
 `validateWorkspace` from `src/workspace.ts` against a clean checkout and a
 specified commit. Missing checks yield no validation receipt. Validation
@@ -2192,6 +2199,66 @@ After a crash, the new parent records abandoned requests as interrupted
 once the owning parent and any group are gone. The ledger keeps the latest
 100 interruptions. Recovery never replays commands or prompts workers.
 The normal lease preparation or validation path requests fresh permits.
+
+### Combined validation for multi-project features
+
+For a feature spanning registered projects, the operator can set
+`workspace.combined_validate` on one or more projects in
+`data/projects.json`. The syntax matches `validate`. For example, an API
+project with a sibling project named `client` can run the following checks.
+
+```json
+{
+  "workspace": {
+    "setup": [["pnpm", "install", "--frozen-lockfile"]],
+    "validate": [["pnpm", "typecheck"]],
+    "combined_validate": [
+      { "argv": ["pnpm", "check-contract", "../client/contract.json"],
+        "resources": ["integration-db"], "timeout_seconds": 120 }
+    ]
+  }
+}
+```
+
+With no combined checks, the status is `unconfigured` and each PR keeps
+its existing delivery path. Ordinary `validate` commands alone imply no
+cross-project coverage. Combined checks require one PR per distinct project,
+all able to reach the held state before any merge. A plan requiring one member
+to close before another starts must be replanned before dispatch. Feature
+membership and targets come from the immutable ledger manifest and its
+mandate. Only trusted operator configuration supplies commands.
+
+Before an automatic or manual merge, an approved fallback merge or a human
+handoff, integration reads each member's accepted report, PR branch and
+target, then checks the full object IDs against the registered origin.
+It prepares detached sibling checkouts named by project and runs configured
+setup in each. All combined checks run from their own projects with the same
+environment, working-directory, timeout and permit rules as workspace setup.
+Every checkout must retain the selected HEAD and remain clean. The parent
+removes the disposable worktrees when the attempt ends. Workers keep their
+leases and never share these checkouts.
+
+The parent checks the inputs again after testing. A pass applies only to
+that manifest, all remote heads, targets and target tips, reported generations,
+configuration and resource capacities. The next integration step reads CI,
+review, permission and the candidate again. A missing report waits for its
+peer. A failed command identifies the job running it and stops delivery.
+Repair the incompatible member and submit its updated report. An accepted
+report resumes held peers. A changed input requires a fresh combined pass.
+Review, CI and authorization requirements continue separately for each PR.
+
+Repositories merge independently. A later failure can leave partial delivery.
+After a merge, the next check uses the verified merge commit on its intended
+target alongside the remaining pushed heads, even when the forge deleted
+the merged branch. An observed merge is never undone automatically.
+An external human merge cannot be prevented by a local gate.
+
+Each member's `state/runs/<job>/combined-validation.json` records the most
+recent status, selected commits, digest, failed job IDs and reason. The owner
+copy binds the cached pass. Command receipts are `combined-setup.json` and
+`combined-checks.json` beside it. `cp_integrate` includes the result in its
+facts. The dashboard reader is `readCombinedValidation(stateDir, jobId)`.
+An interrupted or unreadable result grants no pass.
 
 ### Dispatch repo map
 
@@ -3398,6 +3465,10 @@ is an **observation**: the store refuses, and writes nothing, for a PR gh does
 not call merged, a merged PR with no merge commit, a PR whose head branch is not
 this job's branch, or a `gh` it cannot run at all.
 
+When dispatch sets an explicit base or binds a PR, the merge must name
+that target. `cp_merged` checks both new observations and stored receipts
+before marking the PR merged or triggering follow-up work.
+
 The ship gate reads it: no branch on origin **and** a receipt whose `head_sha`
 is this HEAD ⇒ pass reason `merged`, whatever the merge strategy was. A receipt
 for a *different* head is a refusal, not a pass — commits made after the merge
@@ -4288,6 +4359,10 @@ marks the parked record `pending` and journals one wake-up per cycle and event;
 closes the ledger, tears nothing down (nothing is held), queues a stacked child's
 merge-and-retarget action, releases armed dispatches and wakes once. Sweep
 failures are journaled once per cause as `recovery` wake-ups and never throw.
+If the team merges into a different branch from the job's explicit target,
+the watch records that observation and raises one `base_changed` wake-up.
+The job stays parked, without a merge receipt or release of dependents.
+A stack base observed only at handoff can still change when its parent lands.
 `cp_integrate status` prints the parked cycle, PR, head, base and pending event,
 and the stack actions the job owes; `cp_integrate stack_ack stack_action:<id>
 disposition:done|disposed` settles one. The viewer shows a parked head's native CI
