@@ -34,7 +34,7 @@ async function setup(t: TestContext, options: { cap?: number; parallel?: number;
 		schema_version: SCHEMA_VERSION, allow: ["mock/*"],
 		rubric: ["planner", "implementer"].map(role => ({ id: role, role, model: worker })),
 	}));
-	const post = new CommandPost({ home: home.path, packageRoot: REPO_ROOT, parentEnv: { ...process.env, ...agent.env } });
+	const post = new CommandPost({ home: home.path, packageRoot: REPO_ROOT, holdsParentLock: () => true, parentEnv: { ...process.env, ...agent.env } });
 	await post.registry.register({ name: "demo", clone_url: repo.remote!, delivery: "pr" });
 	const clone = post.registry.pathOf("demo");
 	execFileSync("git", ["clone", "--quiet", repo.remote!, clone]);

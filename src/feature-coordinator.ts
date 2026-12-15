@@ -14,11 +14,14 @@ import { assertDispatchOpen } from "./drain.ts";
 export class FeatureCoordinator {
 	readonly #post: CommandPost;
 	readonly #claims: JobClaims;
+	readonly #owns: () => boolean;
+	#recovering = false;
 	readonly #notify: (wake: DurableWakeupInput) => void;
 	#driving?: Promise<void>;
 	#again = false;
 
-	constructor(post: CommandPost, claims: JobClaims, notify: (wake: DurableWakeupInput) => void) {
+	constructor(post: CommandPost, claims: JobClaims, notify: (wake: DurableWakeupInput) => void, owns: () => boolean) {
+		this.#owns = owns;
 		this.#post = post;
 		this.#claims = claims;
 		this.#notify = notify;
@@ -33,7 +36,7 @@ export class FeatureCoordinator {
 	/** A settled lead has parked its slice. Keep the session and lease, release only the process. */
 	async finish(id: string): Promise<boolean> {
 		const { home, manager, fleet } = this.#post;
-		if (!existsSync(slicePath(home, id))) return false;
+		if (!this.#owns() || !existsSync(slicePath(home, id))) return false;
 		const current = fleet.require(id);
 		if (!readSlice(home, current) || current.phase !== "waiting" || current.reported_at) return false;
 		await withJobClaim(this.#claims, id, "park", async () => {
@@ -57,8 +60,18 @@ export class FeatureCoordinator {
 		return true;
 	}
 
+	/** Slot callbacks can arrive during reconciliation. Only a successful recovery may resume work. */
+	async reconcile<T>(steps: () => Promise<T>): Promise<T> {
+		this.#recovering = true;
+		const result = await steps();
+		this.#recovering = false;
+		this.wake();
+		return result;
+	}
+
 	/** Restore a checkpoint that reached disk between the last tool invocation and a parent exit. */
 	async recover() {
+		if (!this.#owns()) return;
 		const { fleet, home } = this.#post;
 		for (const job of fleet.list({ phase: "waiting" })) {
 			if (!existsSync(slicePath(home, job.job_id)) || existsSync(join(home, paths.envelopeFile(job.job_id)))) continue;
@@ -68,13 +81,13 @@ export class FeatureCoordinator {
 	}
 
 	wake() {
-		if (this.#post.manager.closing) return;
+		if (this.#recovering || this.#post.manager.closing || !this.#owns()) return;
 		if (this.#driving) { this.#again = true; return; }
 		this.#driving = Promise.resolve().then(async () => {
 			do {
 				this.#again = false;
 				for (const record of this.#post.fleet.list({ phase: "awaiting_contributions" })) {
-					if (this.#post.manager.closing) return;
+					if (this.#recovering || this.#post.manager.closing || !this.#owns()) return;
 					try {
 						await withJobClaim(this.#claims, record.job_id, "resume", () => this.#resume(record), async () => undefined);
 					} catch (error) {
@@ -110,6 +123,7 @@ export class FeatureCoordinator {
 		const issue = await post.ledger().show(id);
 		if (issue.status === "closed" || issue.status === "deferred") throw new Error("feature owner is no longer active");
 		const admit = async () => {
+			if (this.#recovering || !this.#owns() || manager.closing) throw new Error("no active parent to resume lead");
 			assertDispatchOpen(home, "dispatch");
 			const permission = await mandates.assertDispatchAllowed({ jobId: id, project: job.project, kind: "ship",
 				risk: job.routing?.risk ?? manifest.risk, pathHints: binding.member.paths }, fleet.read().jobs);

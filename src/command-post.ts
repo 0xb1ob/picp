@@ -483,7 +483,7 @@ export class CommandPost {
 		});
 		// cp-settle-without-report: the settle boundary, not a parent-side poll.
 		// It shares intake so "did it report?" is answered from disk, once.
-		this.features = new FeatureCoordinator(this, this.#claims, wake => this.#journalDurable(wake));
+		this.features = new FeatureCoordinator(this, this.#claims, wake => this.#journalDurable(wake), () => this.#ownsHome());
 		this.manager.onSlotFree(() => this.features.wake());
 		this.settle = new SettleWatcher({
 			finishSlice: id => this.features.finish(id),
@@ -679,12 +679,7 @@ export class CommandPost {
 	/** Restart intake stamps completed reports and reconciles messages without re-sending uncertain input. */
 	async reconcile(options: ReconcileOptions = {}): Promise<{ report: ReconcileReport; intake: IntakeResult[] }> {
 		// The drain record is cleared even when an earlier step throws: a kept file refuses every start (cp-drain-stale-record).
-		try {
-			return await this.#reconcileSteps(options);
-		} finally {
-			this.drain.startup();
-			this.features.wake();
-		}
+		return this.features.reconcile(() => this.#reconcileSteps(options).finally(() => this.drain.startup()));
 	}
 
 	async #reconcileSteps(options: ReconcileOptions): Promise<{ report: ReconcileReport; intake: IntakeResult[] }> {
