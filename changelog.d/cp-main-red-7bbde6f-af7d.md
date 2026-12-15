@@ -1,0 +1,1 @@
+- Tests: the question-dock e2e (`P19-chat-replies-send`) waits for the options to re-enable after a refused answer instead of reading them in the window before the failure's own status refetch lands (main run 49343812865).
