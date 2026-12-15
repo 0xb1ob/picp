@@ -350,8 +350,9 @@ export async function sendNativeRevive(
 	record: (payload: Record<string, unknown>) => void,
 	kind: JobKind,
 	note?: string,
+	prompt = nativeRevivePrompt(kind),
 ): Promise<string | undefined> {
-	const sent = await worker.send(note ? `${nativeRevivePrompt(kind)}\n\n${note}` : nativeRevivePrompt(kind), "prompt");
+	const sent = await worker.send(note ? `${prompt}\n\n${note}` : prompt, "prompt");
 	record({ receipt: sent.receipt, ...(sent.disposition ? { disposition: sent.disposition } : {}), native_revive: true, ...(sent.error ? { error: sent.error } : {}) });
 	return sent.receipt === "failed" ? `the native worker refused the revive prompt (${sent.error ?? "no error text"})` : undefined;
 }

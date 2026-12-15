@@ -2,6 +2,7 @@
  * Native worker run core (N2 spike, production since N3b): one isolated Claude research-role run through the official
  * Agent SDK `query()` on the user's installed `claude`. src/drivers/claude-worker.ts wraps it for dispatch.
  */
+import { sliceTool, FINISH_SLICE, slicePending } from "../feature-slice.ts";
 import { peerContext, peerDefinitions, peerEnabled, peerRequest } from "../peer-tools.ts";
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -124,6 +125,7 @@ export function normalizeToolCall(toolName: string, input: unknown): NormalizedC
 	if (toolName === "WebFetch") return { name: "fetch_content", input: { url: args.url, prompt: args.prompt } };
 	if (toolName === "WebSearch") return { name: "web_search", input: { query: args.query, allowed_domains: args.allowed_domains, blocked_domains: args.blocked_domains } };
 	if (toolName === TODO_TOOL) return { name: "todo_write", input: {} };
+	if (toolName === `mcp__picp__${FINISH_SLICE}`) return { name: FINISH_SLICE, input: args };
 	if (toolName === REPORT_TOOL) return { name: "report_result", input: args };
 	if (toolName === VERDICT_TOOL) return { name: "report_verdict", input: args };
 	const peer = peerDefinitions.find(spec => toolName === `mcp__picp__${spec.name}`);
@@ -202,7 +204,7 @@ interface ReportState extends VerdictState {
 }
 
 /** picp's `report_result` as an in-process SDK MCP tool: validated, written once, wrong-job refused. */
-function reportServer(job: SpikeJob, state: ReportState, extra: ReturnType<typeof forgeTools> = []) {
+function reportServer(job: SpikeJob, state: ReportState, slice: ReturnType<typeof sliceTool>, extra: ReturnType<typeof forgeTools> = []) {
 	const context: JobContext = {
 		job_id: job.job_id,
 		kind: job.kind,
@@ -224,6 +226,10 @@ function reportServer(job: SpikeJob, state: ReportState, extra: ReturnType<typeo
 	const artifact = job.kind === "ship" && job.artifactPath
 		? ` Details go in your own artifact ${job.artifactPath}, written with Write (no other path outside your worktree is writable); name it as artifact_path.`
 		: "";
+	const finish = slice ? [tool(slice.name, slice.description, {}, async () => {
+		try { return text(await slice.execute(), false); }
+		catch (error) { return text((error as Error).message, true); }
+	})] : [];
 	const report = tool(
 		"report_result",
 		`Finish this job by reporting the envelope (job_id, kind, status, summary, artifact_path, plan_summary). Call it once.${artifact}`,
@@ -267,7 +273,7 @@ function reportServer(job: SpikeJob, state: ReportState, extra: ReturnType<typeo
 			const reply = await peerRequest(name, args);
 			return text(reply.text, !reply.success);
 		})) : [];
-	return createSdkMcpServer({ name: "picp", version: "0.0.0", tools: [report, ...extra, ...peers] });
+	return createSdkMcpServer({ name: "picp", version: "0.0.0", tools: [report, ...finish, ...extra, ...peers] });
 }
 
 export interface SpikeRunOptions {
@@ -401,7 +407,8 @@ async function runInScratch(
 	const mcpHelpers = userServers.length > 0 ? CLAUDE_MCP_HELPER_TOOLS : [];
 	const tools = options.tools ?? [...roleTools(options.job.role, { web }), ...mcpHelpers];
 	// The lockdown expects the role's MCP surface: a reviewer's server holds report_verdict alone.
-	const mcpTools = native === "reviewer" ? [VERDICT_TOOL] : [REPORT_TOOL, ...roleMcpTools(options.job.role)];
+	const slice = native === "implementer" ? sliceTool(hostEnv.CP_HOME, options.job.job_id) : undefined;
+	const mcpTools = native === "reviewer" ? [VERDICT_TOOL] : [REPORT_TOOL, ...roleMcpTools(options.job.role), ...(slice ? [`mcp__picp__${FINISH_SLICE}`] : [])];
 	const peers = peerEnabled(options.job.role);
 	if (peers) mcpTools.push(...peerDefinitions.map(spec => `mcp__picp__${spec.name}`));
 	const forge = native === "reviewer" ? [] : forgeTools(options.job, hostEnv).filter((t) => roleForgeTools(options.job.role).includes(t.name));
@@ -503,7 +510,8 @@ async function runInScratch(
 		proc.stderr.resume();
 		return proc;
 	};
-	const guard = preToolUseHook([...spikeGuards({ ...options.job, tmp: dirs.tmp }, secrets, options.job.role, web), ...(options.extraGuards ?? [])], (tool, reason) => denials.push({ tool, reason }), ready, options.mcp);
+	const parked = () => slice && slicePending(hostEnv.CP_HOME, options.job.job_id) ? "Slice checkpointed, end the turn." : undefined;
+	const guard = preToolUseHook([parked, ...spikeGuards({ ...options.job, tmp: dirs.tmp }, secrets, options.job.role, web), ...(options.extraGuards ?? [])], (tool, reason) => denials.push({ tool, reason }), ready, options.mcp);
 	const preToolUse: HookCallback = !live ? guard : async (hookInput, toolUseId, context) => {
 		const decided = await guard(hookInput, toolUseId, context);
 		if (hookInput.hook_event_name === "PreToolUse") await offer(hookInput.tool_name);
@@ -522,7 +530,7 @@ async function runInScratch(
 		// Binds as allowManagedHooksOnly: settings-file and project hooks never run; picp's SDK callback still does.
 		managedSettings: CHILD_MANAGED_SETTINGS,
 		strictMcpConfig: true,
-		mcpServers: { ...options.mcp?.servers, picp: native === "reviewer" ? verdictServer(options.job, state) : reportServer(options.job, state, forge) },
+		mcpServers: { ...options.mcp?.servers, picp: native === "reviewer" ? verdictServer(options.job, state) : reportServer(options.job, state, slice, forge) },
 		tools: [...tools],
 		// No bare allow rules: they shadow canUseTool, and the PreToolUse hook already allows every guarded call.
 		disallowedTools: ["Agent", "Task", ...(web ? [] : NATIVE_WEB_TOOLS)],
@@ -541,7 +549,7 @@ async function runInScratch(
 				{ hooks: [preToolUse], onFailure: "block" },
 			],
 			// A report already on file (an earlier run's) is one this run cannot replace: nothing to ask for.
-			...(native === "reviewer" ? {} : { Stop: [{ hooks: [stopHook(() => state.accepted !== undefined || existsSync(join(options.job.runDir, ENVELOPE_FILE)), () => liveTasks.size)] }] }),
+			...(native === "reviewer" ? {} : { Stop: [{ hooks: [stopHook(() => state.accepted !== undefined || slicePending(hostEnv.CP_HOME, options.job.job_id) || existsSync(join(options.job.runDir, ENVELOPE_FILE)), () => liveTasks.size)] }] }),
 		},
 		maxTurns: options.maxTurns ?? 12,
 		abortController: abort,

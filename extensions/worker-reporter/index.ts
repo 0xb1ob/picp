@@ -26,6 +26,7 @@
  * have a single writer, the parent.
  */
 
+import { sliceTool, sliceReportRefusal, featurePublicationRefusal, slicePending } from "../../src/feature-slice.ts";
 import { peerContext, peerDefinitions, peerEnabled, peerRequest } from "../../src/peer-tools.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
@@ -186,6 +187,8 @@ export function localChecks(
 	const cwd = context.worktree ?? process.cwd();
 	errors.push(...headShaErrors(envelope, cwd, () => observeHead(cwd)));
 	if (envelope.status !== "done") return errors;
+	const feature = sliceReportRefusal(process.env.CP_HOME, context.job_id);
+	if (feature) errors.push(feature);
 
 	// pi-command-post-uad: any envelope that NAMES an artifact is checked here,
 	// whatever its kind. Intake registers the artifact by stat-and-move and
@@ -536,6 +539,13 @@ export default function (pi: ExtensionAPI): void {
 	const state: ReporterState = { attempts: 0, reported: false };
 	let ciStatusQueries = 0;
 	const enrichEdits = createEditResultEnricher((path) => readFileSync(resolve(process.cwd(), path), "utf8"));
+	const slice = context.role === "implementer" ? sliceTool(process.env.CP_HOME, context.job_id) : undefined;
+	if (slice) pi.registerTool(defineTool({
+		name: slice.name, label: "Finish slice", description: slice.description, parameters: Type.Object({}, { additionalProperties: false }),
+		async execute() {
+			return { content: [{ type: "text", text: await slice.execute() }], details: {} };
+		},
+	}));
 	const patchTool = reporterTools(context.role).includes(APPLY_PATCH_TOOL);
 	if (patchTool) registerApplyPatch(pi, context);
 	if (reporterTools(context.role).includes(WRITE_ARTIFACT_TOOL)) registerWriteArtifact(pi, context);
@@ -546,6 +556,7 @@ export default function (pi: ExtensionAPI): void {
 	// src/ci-wait.ts are refused here, where wording cannot be overridden by the
 	// next brief that asks for a green confirmation.
 	pi.on("tool_call", (event) => {
+		if (slice && slicePending(process.env.CP_HOME, context.job_id)) return { block: true, reason: "Slice checkpointed, end the turn." };
 		if (WORKER_FORBIDDEN_TOOLS.includes(event.toolName)) {
 			return {
 				block: true,
@@ -583,6 +594,11 @@ export default function (pi: ExtensionAPI): void {
 		// Last: only a call every other guard let through is written to the host audit.
 		const host = workerHostGuard(event.toolName, event.input, context.runDir);
 		if (host) return { block: true, reason: host };
+		if (slice && event.toolName === "bash" && typeof event.input.command === "string" &&
+			/\b(?:gh\b[^\n;&|]*\bpr\s+create|glab\b[^\n;&|]*\bmr\s+create|git\b[^\n;&|]*\bpush)\b/.test(event.input.command)) {
+			return featurePublicationRefusal(process.env.CP_HOME, context.job_id, process.cwd())
+				.then(reason => reason ? { block: true as const, reason } : undefined);
+		}
 		return undefined;
 	});
 

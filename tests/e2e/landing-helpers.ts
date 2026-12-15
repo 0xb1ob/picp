@@ -42,7 +42,7 @@ export interface Route {
 	replies: Reply[];
 }
 export interface GhState {
-	prs: Record<string, { number: number; url: string }>;
+	prs: Record<string, { number: number; url: string; baseRefName?: string }>;
 	runs: RunRow[];
 	/** Attempt jobs by run id (or `<id>.<attempt>`); absent: one job mirroring the run, with one `npm test` step. */
 	jobs?: Record<string, Array<Record<string, unknown>>>;
@@ -347,7 +347,7 @@ export async function startStack(t: TestContext, options: { project?: boolean; e
 	const remoteHead = (branch: string) =>
 		execFileSync("git", ["ls-remote", repo.remote as string, `refs/heads/${branch}`], { encoding: "utf8" }).split("\t")[0]?.trim() ?? "";
 	/** A fresh job whose implementer runs `command` (default: commit and push), reports and stands by; resolves once held. */
-	const held = async (title: string, number: number, over: { delivery?: "local"; command?: (branch: string) => string; repair?: boolean; repairGate?: string; before?: string[]; reportUrl?: string; refusal?: RegExp } = {}) => {
+	const held = async (title: string, number: number, over: { base?: string; delivery?: "local"; command?: (branch: string) => string; repair?: boolean; repairGate?: string; before?: string[]; reportUrl?: string; refusal?: RegExp } = {}) => {
 		const job = await post.ledger().create({ title, project: "demo", delivery: over.delivery ?? "pr", kind: "ship" });
 		const prUrl = `https://github.com/example/demo/pull/${number}`;
 		const pr = over.delivery ? {} : { pr_url: over.reportUrl ?? prUrl };
@@ -372,9 +372,9 @@ export async function startStack(t: TestContext, options: { project?: boolean; e
 		const model = provider.addScript(`landing-${job.id}`, steps, { onExhausted: "repeat" });
 		routeNamed(home.path, [model]);
 		agentDir.writeModels(provider);
-		gh.prs[job.id] = { number, url: prUrl };
+		gh.prs[job.id] = { number, url: prUrl, baseRefName: over.base };
 		setGh({});
-		const dispatched = await post.dispatch({ jobId: job.id, task: "Change change.txt and open a PR.", model, fetch: false });
+		const dispatched = await post.dispatch({ jobId: job.id, task: "Change change.txt and open a PR.", model, fetch: !!over.base, base: over.base });
 		assert.equal(dispatched.receipt, "accepted");
 		const record = await waitFor(() => readFleet(home.path).jobs.find((entry) => entry.job_id === job.id), (entry) => over.refusal ? entry?.envelope_correction !== undefined || entry?.phase === "held" : entry?.phase === "held" && entry.reported_at !== undefined, {
 			timeoutMs: 90_000,

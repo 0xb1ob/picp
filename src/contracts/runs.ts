@@ -191,6 +191,9 @@ export const CP_EVENT_KINDS = [
 	"revive_refused",
 	/** A live, idle held author's process was stopped to free a spawn slot (phase and lease kept); `cp_send` restores it. */
 	"held_released",
+	"feature_wait",
+	"feature_resume",
+	"feature_blocked",
 	/** awaiting_merge: the worker was observed closed and the lease returned; the job waits on a team merge. */
 	"awaiting_merge_parked",
 	/** A park stopped before the job was parked: `{ code, message, fix, stage? }`; nothing it had not reached changed. */

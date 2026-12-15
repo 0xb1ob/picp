@@ -17,8 +17,8 @@
  * This module composes; the policy lives in the modules it calls (ledger T9,
  * projects T10, leases T11, preflight T12, routing T13, spawn safety T7).
  */
-import { pinGeneration } from "./checkpoint-history.ts";
 import { resolveFeatureInputs } from "./feature-outputs.ts";
+import { pinGeneration } from "./checkpoint-history.ts";
 import { captureCheckpoint, checkpointRef, deleteCheckpoint } from "./checkpoint-ref.ts";
 import { referencedMaterial } from "./task-references.ts";
 import { recordBaseline } from "./lease-selection.ts";

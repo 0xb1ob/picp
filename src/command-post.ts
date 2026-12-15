@@ -141,6 +141,7 @@ import { QuotaContinuation, type QuotaContinuationOptions } from "./quota-contin
 import { BoundedRecovery } from "./recovery.ts";
 import { RunRegistry } from "./runs.ts";
 import { Sender, type SendRequest, type SendResult } from "./send.ts";
+import { FeatureCoordinator } from "./feature-coordinator.ts";
 import { SettleWatcher, type SettleOutcome } from "./settle.ts";
 import { StatusReporter, type StatusQuery } from "./status.ts";
 import { viewerAddress } from "./viewer/cli.ts";
@@ -270,6 +271,7 @@ export class CommandPost {
 	readonly finalFixCheckpoints: CheckpointStore; // jje.3: one operator-approved fix at the review cap (src/final-fix.ts)
 	readonly failures: FailureMonitor;
 	readonly settle: SettleWatcher;
+	readonly features: FeatureCoordinator;
 	readonly bounds: HardBoundsWatch;
 	readonly quota: QuotaContinuation; // P3: usage-limit continuation intents (src/quota-continuation.ts)
 	/** Bounded recovery without the operator (cur.4.2): one revive/redispatch per class per job, then escalation. */
@@ -431,6 +433,7 @@ export class CommandPost {
 				this.scheduleResults.accepted(result);
 				options.onReported?.(result);
 				this.continuation.onEnvelope(result);
+				this.features.wake();
 			},
 			escalations: () => this.escalations,
 			fail: (jobId, failure) => this.fail(jobId, failure),
@@ -480,7 +483,10 @@ export class CommandPost {
 		});
 		// cp-settle-without-report: the settle boundary, not a parent-side poll.
 		// It shares intake so "did it report?" is answered from disk, once.
+		this.features = new FeatureCoordinator(this, this.#claims, wake => this.#journalDurable(wake));
+		this.manager.onSlotFree(() => this.features.wake());
 		this.settle = new SettleWatcher({
+			finishSlice: id => this.features.finish(id),
 			fleet: this.fleet,
 			runs: this.runs,
 			intake: this.intake,
@@ -677,10 +683,12 @@ export class CommandPost {
 			return await this.#reconcileSteps(options);
 		} finally {
 			this.drain.startup();
+			this.features.wake();
 		}
 	}
 
 	async #reconcileSteps(options: ReconcileOptions): Promise<{ report: ReconcileReport; intake: IntakeResult[] }> {
+		await this.features.recover();
 		const report = await this.fleet.reconcile({ ...options, quotaPending: (jobId) => this.quota.holding(jobId) });
 		this.sender.reconcile(report.entries);
 		const results: IntakeResult[] = [];
@@ -1180,26 +1188,17 @@ export class CommandPost {
 	async tearDown(jobId: string, options: TeardownCallOptions = {}): Promise<TeardownResult> {
 		const result = await this.teardown.teardown(jobId, options);
 		// The exit's slot-free drain ran while the fleet record still held its native slot; the closed record frees it.
-		if (result.torn_down) void this.nativeWait.drain();
+		if (result.torn_down) {
+			void this.nativeWait.drain();
+			this.features.wake();
+		}
 		return result;
 	}
 
-	/**
-	 * Record that a job's PR landed, from what `gh` reports (cp-vk1). The honest
-	 * path out of a squash-merged, head-deleted job: `force` proves nothing and
-	 * says so, while a receipt is evidence the gate can read.
-	 */
 	async recordMerge(request: RecordMergeRequest): Promise<RecordMergeResult> {
 		return this.merges.record(request);
 	}
 
-	/**
-	 * One step of the merge sequence for one PR (cp-uug). Idempotent and
-	 * resumable: it recomputes which step is due from git and `gh` every call, so
-	 * a restarted parent picks up exactly where it stopped and a stale record can
-	 * never re-merge anything. It never decides to merge — the authorization is a
-	 * `CheckpointStore` record a human answers, per PR and per head sha.
-	 */
 	async integrate(request: IntegrateRequest): Promise<IntegrateResult> {
 		return this.continuation.serialize(request.jobId, () => this.#advance(request));
 	}

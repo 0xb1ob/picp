@@ -35,6 +35,7 @@ const refuse = (text: string): ForgeReply => reply(`Refused: ${text}`, true);
 export interface ForgeOptions {
 	hooksOff?: boolean;
 	prDelivery?: boolean;
+	contributionHead?: string;
 }
 
 function recordPr(runDir: string, pr: RecordedPr): void {
@@ -82,6 +83,12 @@ export function forgeWrites(job: ForgeJob, env: NodeJS.ProcessEnv = process.env,
 			// One SHA is scanned and pushed, so a HEAD that moves after the scan is never what lands.
 			const head = await git(["rev-parse", "--verify", "HEAD^{commit}"]);
 			if (!head.ok) return reply(`git_push failed:\n${head.out}`, true);
+			if (options.contributionHead && head.out !== options.contributionHead) return refuse("the verified contribution moved");
+			if (!options.contributionHead && env.CP_HOME) {
+				const { featurePublicationRefusal } = await import("../feature-slice.ts");
+				const refusal = await featurePublicationRefusal(env.CP_HOME, job.job_id, job.worktree, head.out);
+				if (refusal) return refuse(refusal);
+			}
 			const closing = await outgoingRefusal("git_push", git, [head.out]);
 			if (closing) return refuse(closing);
 			if (binding) {
@@ -109,7 +116,12 @@ export function forgeWrites(job: ForgeJob, env: NodeJS.ProcessEnv = process.env,
 			const fetched = await git(["fetch", "origin"]);
 			return reply(fetched.ok ? `Fetched origin.\n${fetched.out}` : `git_fetch failed:\n${fetched.out}`, !fetched.ok);
 		},
-		prCreate(args) {
+		async prCreate(args) {
+			if (env.CP_HOME) {
+				const { featurePublicationRefusal } = await import("../feature-slice.ts");
+				const refusal = await featurePublicationRefusal(env.CP_HOME, job.job_id, job.worktree);
+				if (refusal) return refuse(refusal);
+			}
 			if (binding) return Promise.resolve(reply(`Bound to existing PR: ${binding.url}`, false));
 			const recorded = recordedPr(job.runDir);
 			if (recorded !== undefined) return Promise.resolve(reply(`pr_create already opened this job's PR: ${recorded.url}`, false));
@@ -283,6 +295,11 @@ type Checkpoint = { head: string; pushed: boolean; error?: string } | { error: s
  */
 export async function pushCheckpoint(job: ForgeJob, head: string, env: NodeJS.ProcessEnv, binding: RepairBinding | undefined, hooksOff = false): Promise<Checkpoint> {
 	const git = (args: string[]) => exec("git", [...(hooksOff ? GIT_HOOKS_OFF : []), ...args], job.worktree, env);
+	if (env.CP_HOME) {
+		const { featurePublicationRefusal } = await import("../feature-slice.ts");
+		const refusal = await featurePublicationRefusal(env.CP_HOME, job.job_id, job.worktree, head);
+		if (refusal) return { head, pushed: false, error: refusal };
+	}
 	const closing = await outgoingRefusal("checkpoint push", git, [head]);
 	if (closing) return { head, pushed: false, error: closing };
 	if (binding) {
