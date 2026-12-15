@@ -194,6 +194,7 @@ export function parseStatusArgs(args: string): StatusArgs {
 }
 
 export interface WatchArgs {
+	diff?: number | "list";
 	jobId: string;
 	mode: WatchMode;
 	last: number;
@@ -307,7 +308,7 @@ export interface OutputEntry {
 }
 
 /**
- * `/watch <job-id> [--detailed] [--last N] [--export]`.
+ * `/watch <job-id> [--detailed] [--last N] [--export | --diff [generation]]`.
  *
  * There is no `--follow` here, on purpose: the parent wakes on envelopes and
  * never polls (the ported "inspect once, do not loop" rule), so the parent's
@@ -321,6 +322,13 @@ export function parseWatchArgs(args: string): WatchArgs {
 		const token = tokens[index] as string;
 		if (token === "--detailed") parsed.mode = "detailed";
 		else if (token === "--export") parsed.exportRun = true;
+		else if (token === "--diff") {
+			const next = tokens[index + 1];
+			if (parsed.diff !== undefined) throw new Error("/watch accepts one --diff");
+			if (next === undefined) parsed.diff = "list";
+			else if (/^[1-9]\d{0,8}$/.test(next)) { parsed.diff = Number(next); index += 1; }
+			else throw new Error("/watch <job-id> --diff [positive generation number]");
+		}
 		else if (token === "--last") {
 			const value = Number(tokens[index + 1]);
 			if (!Number.isInteger(value) || value < 0) throw new Error("/watch --last needs a non-negative integer");
@@ -331,14 +339,15 @@ export function parseWatchArgs(args: string): WatchArgs {
 				"/watch does not follow: this session wakes on envelopes, it never polls. Run `tail -f state/runs/<job-id>/events.jsonl` in a terminal.",
 			);
 		} else if (token.startsWith("-")) {
-			throw new Error(`/watch: unknown argument ${JSON.stringify(token)} — usage: /watch <job-id> [--detailed] [--last N] [--export]`);
+			throw new Error(`/watch: unknown argument ${JSON.stringify(token)} — usage: /watch <job-id> [--detailed] [--last N] [--export | --diff [generation]]`);
 		} else if (parsed.jobId === "") {
 			parsed.jobId = token;
 		} else {
 			throw new Error(`/watch: one job id at a time (got ${JSON.stringify(token)} as well)`);
 		}
 	}
-	if (parsed.jobId === "") throw new Error("usage: /watch <job-id> [--detailed] [--last N] [--export]");
+	if (parsed.diff !== undefined && parsed.exportRun) throw new Error("/watch --diff cannot be combined with --export");
+	if (parsed.jobId === "") throw new Error("usage: /watch <job-id> [--detailed] [--last N] [--export | --diff [generation]]");
 	return parsed;
 }
 

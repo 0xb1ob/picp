@@ -17,6 +17,7 @@ import { formatCurationAudit, formatCurationPlan, formatMemoryReport } from "../
 import { formatStatusJson, formatStatusTable } from "../../src/status.ts";
 import { formatRevivePlan, formatReviveResult } from "../../src/revive.ts";
 import { formatMandateDefaults, loadMandateDefaults, setMandateDefault } from "../../src/mandate-defaults.ts";
+import { watchCheckpoints } from "../../src/viewer/checkpoint-diff.ts";
 import { formatRunView } from "../../src/watch.ts";
 import { DRAIN_DEFAULT_TIMEOUT_S, DRAIN_PREFIX, formatDrain, parseDrainArgs, readDrain } from "../../src/drain.ts";
 import { QUOTA_PREFIX, runQuotaCommand } from "../../src/quota-continuation-command.ts";
@@ -224,7 +225,7 @@ export function registerCommands(pi: ExtensionAPI, deps: ExtensionDeps): void {
 	// it: a session export is a whole transcript, and the one thing this session
 	// must not become is a place where other sessions' contents are pasted.
 	pi.registerCommand("watch", {
-		description: "Render a job's run log (state/runs/<job-id>/events.jsonl); no follow, this session never polls",
+		description: "Render a job's run log or inspect code checkpoints with --diff [generation]",
 		handler: async (args, ctx) => {
 			setLive(ctx);
 			let text: string;
@@ -232,7 +233,9 @@ export function registerCommands(pi: ExtensionAPI, deps: ExtensionDeps): void {
 				const parsed = parseWatchArgs(args);
 				const post = commandPost(ctx.modelRegistry);
 				const watcher = post.watcher();
-				if (parsed.exportRun) {
+				if (parsed.diff !== undefined) {
+					text = await watchCheckpoints(post.home, parsed.jobId, parsed.diff);
+				} else if (parsed.exportRun) {
 					const { argv, session_file } = watcher.exportCommand(parsed.jobId);
 					text = `session ${session_file}\nrun: pi ${argv.join(" ")}`;
 				} else {

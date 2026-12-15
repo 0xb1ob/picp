@@ -1,0 +1,1 @@
+- Limit concurrent setup and validation commands with named resource permits. Inspect each ship generation in the dashboard or with `/watch <job-id> --diff`, including after the worktree is returned.

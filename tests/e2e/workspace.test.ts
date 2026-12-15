@@ -123,3 +123,86 @@ test("workspace: untrusted executables, path traversal and implicit background w
 	assert.equal(existsSync(workspaceReceiptPath({ home: b.home, jobId: job.id }, "setup")), false);
 	assert.equal(b.provider.requests("refuse").length, 0);
 });
+
+function permits(home: string) {
+	return JSON.parse(readFileSync(join(home, LAYOUT.state, "resource-permits.json"), "utf8")) as {
+		queue: Array<{ group?: number; granted_at?: string; job: string; request: Array<{ name: string }> }>;
+		interrupted: Array<{ job: string; group?: number }>;
+	};
+}
+
+test("workspace: capacity two, atomic FIFO across overlapping resources, and release on observed exit", options, async (t) => {
+	const b = await dispatchS29(t);
+	const log = join(b.home, "order");
+	const release = join(b.home, "proceed");
+	writeFileSync(join(b.home, LAYOUT.data, "resource-capacities.json"), JSON.stringify({ unity: 2 }));
+	const step = (name: string, ...resources: string[]) => ({
+		mode: "background" as const, independent: true, resources, timeout_seconds: 25,
+		argv: node(`const fs = require("fs"), [name, log, release] = process.argv.slice(1);
+			fs.appendFileSync(log, name);
+			const timer = setInterval(() => {
+				if (fs.existsSync(release)) {
+					fs.appendFileSync(log, name.toUpperCase());
+					clearInterval(timer);
+				}
+			}, 25)`, name, log, release),
+	});
+	await new ProjectRegistry({ home: b.home }).update("demo", { workspace: { setup: [
+		step("a", "unity"), step("b", "unity"), step("c", "unity", "gpu"), step("d", "gpu"), step("e", "other"),
+	] } });
+	const job = await b.ledger.create({ title: "permits", project: "demo", delivery: "local", kind: "ship" });
+	const model = b.provider.addScript("permits", [{ kind: "text", text: "prepared" }]);
+	const work = b.run([dispatch(job.id, model)]);
+	try {
+		await waitFor(() => existsSync(log) ? readFileSync(log, "utf8") : "", (s) => s.length >= 3);
+		assert.deepEqual([...readFileSync(log, "utf8")].sort(), ["a", "b", "e"]);
+		assert.deepEqual(permits(b.home).queue.map((p) => !!p.group), [true, true, false, false, true]);
+		assert.equal(b.provider.requests("permits").length, 0);
+	} finally { writeFileSync(release, "go"); }
+	const [result] = await work;
+	assert.equal(result?.result.details?.receipt, "accepted", JSON.stringify(result));
+	const order = readFileSync(log, "utf8");
+	assert.match(order, /[AB].*c.*C.*d.*D/);
+	assert.deepEqual(permits(b.home).queue, []);
+	assert.ok(receipt(b.home, job.id).steps.every((s) => s.outcome === "passed" && s.permit_id));
+});
+
+test("workspace: after parent death, startup reclaims the exited group and its waiter without replay", options, async (t) => {
+	const b = await dispatchS29(t);
+	const marker = join(b.home, "running");
+	const registry = new ProjectRegistry({ home: b.home });
+	const command = { argv: node('require("fs").appendFileSync(process.argv[1], "x"); setInterval(() => {}, 5000)', marker),
+		resources: ["unity"], mode: "background" as const, independent: true, timeout_seconds: 20 };
+	await registry.update("demo", { workspace: { setup: [command, command] } });
+	const job = await b.ledger.create({ title: "interrupted", project: "demo", delivery: "local", kind: "ship" });
+	const model = b.provider.addScript("interrupted", [{ kind: "text", text: "unexpected" }]);
+	const run = b.run([dispatch(job.id, model)], {}, "Dispatch now", 12_000).catch((error) => String(error));
+	await waitFor(() => existsSync(marker), Boolean);
+	const before = permits(b.home);
+	assert.deepEqual(before.queue.map((p) => !!p.group), [true, false]);
+	process.kill(b.parents[0]!.pid!, "SIGKILL");
+	await b.closeParents();
+	await b.run([]);
+	await waitFor(() => permits(b.home).queue, (rows) => rows.length === 0);
+	assert.deepEqual(permits(b.home).interrupted.map((row) => row.job), [job.id, job.id]);
+	assert.throws(() => process.kill(-before.queue[0]!.group!, 0), { code: "ESRCH" });
+	assert.equal(readFileSync(marker, "utf8"), "x");
+	assert.equal(b.provider.requests("interrupted").length, 0);
+	await run;
+});
+
+test("workspace: a whole-job resource claim excludes a command even with spare capacity", options, async (t) => {
+	const b = await dispatchS29(t);
+	const marker = join(b.home, "unauthorized");
+	writeFileSync(join(b.home, LAYOUT.data, "resource-capacities.json"), JSON.stringify({ host: 2 }));
+	await new ProjectRegistry({ home: b.home }).update("demo", { workspace: { setup: [
+		{ argv: node("require('fs').writeFileSync(process.argv[1], 'ran')", marker), resources: ["host"] },
+	] } });
+	const owner = await b.ledger.create({ title: "host", project: "demo", delivery: "local", kind: "research", labels: ["ops:pull", "resource:host"] });
+	const ship = await b.ledger.create({ title: "host setup", project: "demo", delivery: "local", kind: "ship" });
+	const model = b.provider.addScript("owner", [{ kind: "text", text: "reserved" }]);
+	const [live, refused] = await b.run([dispatch(owner.id, model), dispatch(ship.id, model)]);
+	assert.equal(live?.result.details?.receipt, "accepted", JSON.stringify(live));
+	assert.match(JSON.stringify(refused), /environment failure.*resource:host is leased by live job/);
+	assert.equal(existsSync(marker), false);
+});

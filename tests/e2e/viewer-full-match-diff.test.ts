@@ -62,6 +62,12 @@ function seed(stateDir: string, home: string) {
 	put(LAYOUT.fleetFile, { jobs: [{ job_id: JOB, project: "picp", kind: "ship", delivery: "pr", phase: "held", branch: JOB, dispatched_at: iso(60),
 		receipts: [{ kind: "pr", status: "open", title: "Diff job", url: PR }] }] });
 	envelope(home, shas.base, shas.head);
+	const entries = [shas.base, shas.head].map((sha, generation) => {
+		const ref = `refs/cp-history/${JOB}/${Date.parse(iso(60))}/g${generation}`;
+		git(repo, "update-ref", ref, sha);
+		return { generation, stage: generation ? "implementation" : "dispatch", sha, ref };
+	});
+	put(join(LAYOUT.runs, JOB, "checkpoints.json"), { job: JOB, project: "picp", dispatch: iso(60), entries });
 	// The worker's log: a read with pi's range notice, a read with its "more lines" notice, and an 11-line edit.
 	const worker = join(stateDir, "sessions", `${JOB}.jsonl`), call = (id: string, name: string, args: object, text: string) => [
 		msg(30, { role: "assistant", content: [{ type: "toolCall", id, name, arguments: args }] }),
@@ -165,6 +171,12 @@ test("S7-diff-tab: the pane's Diff labels both shas and renders lines as text; t
 	const gone = await tab.find(".workspace-log-diff-view [role=status]", (s) => s.textContent!.startsWith("Diff unavailable"));
 	assert.match(gone.textContent!, /^Diff unavailable · git could not read the recorded shas: .+ · Files on the forge$/);
 	assert.deepEqual([tab.$$(".workspace-log-diff-view .workspace-log-diff").length, texts(".workspace-log-shas code")[1]], [0, "f".repeat(40)], "no empty diff; the recorded head stays labelled");
+	const compare = await tab.find(".workspace-log-history select");
+	for (const option of compare.querySelectorAll("option")) option.toggleAttribute("selected", option.getAttribute("value") === "1");
+	compare.dispatchEvent(new tab.window.Event("change", { bubbles: true }));
+	await tab.find('[aria-label="Code checkpoint"] .workspace-log-diff-add', (line) => line.textContent === `+${BAIT}`);
+	assert.deepEqual(texts(".workspace-log-shas code"), [shas.base, shas.head]);
+	assert.equal(tab.$$(".workspace-log-diff-view img").length, 0);
 	tab.click(tab.$('.workspace-log-tabs [data-view="details"]')!);
 	await tab.find(".workspace-job .job-transcript");
 	tab.click(tab.$('.workspace-job button[aria-label="Close job"]')!);

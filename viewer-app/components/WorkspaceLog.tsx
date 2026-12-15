@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import type { JobDiffResponse, JobReportResponse, JobResponse, SessionsResponse } from "../../src/viewer/api-types.ts";
+import type { CheckpointDiffResponse, JobDiffResponse, JobReportResponse, JobResponse, SessionsResponse } from "../../src/viewer/api-types.ts";
 import { elapsed, observedTime } from "../format.ts";
 import { composerHref } from "../routes.ts";
 import { JobAsk, JobDetail, JobFiles } from "../screens/JobDetail.tsx";
@@ -48,11 +48,43 @@ function DiffLine({line}: {line: string}) {
  return <div class={`workspace-log-diff-line workspace-log-diff-${kind}`}>{line || " "}</div>;
 }
 
+function Diff({data}: {data: JobResponse}) {
+ const [selected, select] = useState("");
+ const target = `/api/checkpoint-diff?id=${encodeURIComponent(data.job.id)}`;
+ const history = useScreenData<CheckpointDiffResponse>(target, "/api/stream?view=job");
+ const read = useScreenData<CheckpointDiffResponse>(selected ? `${target}&generation=${selected}` : null, "/api/stream?view=job");
+ const options = history.data?.checkpoints.filter(row => row.generation > 0) ?? [];
+ const d = read.data;
+ return <>
+  {options.length > 0 && <label class="workspace-log-history">Compare
+   <select value={selected} onChange={event => select(event.currentTarget.value)}>
+    <option value="">PR · recorded base to head</option>
+    {options.map(row => <option key={row.generation} value={String(row.generation)}>
+     {row.generation} · {row.stage.replaceAll("_", " ")} · {row.sha?.slice(0, 8) ?? "unavailable"}
+    </option>)}
+   </select>
+  </label>}
+  {!selected ? <PullRequestDiff data={data}/> : !d ?
+   <p role="status" class="workspace-log-empty">{read.error ? "Code checkpoint unavailable" : "Loading"}</p>
+   : <section class="workspace-log-diff-view" aria-label="Code checkpoint">
+    <dl class="workspace-log-shas">
+     <div><dt>from</dt><dd><code>{d.base ?? NOT}</code></dd></div>
+     <div><dt>to</dt><dd><code>{d.head ?? NOT}</code></dd></div>
+    </dl>
+    <p class="workspace-log-meta">{selected === "1" ? "Dispatch" : `Generation ${Number(selected) - 1}`} → generation {selected}</p>
+    {d.unavailable ? <p role="status" class="workspace-log-empty">Diff unavailable · {d.unavailable}</p>
+     : !d.text ? <p role="status" class="workspace-log-empty">No changes</p>
+     : <>{d.truncated && <p class="workspace-log-diff-truncated">Truncated · only the first part of the diff is shown</p>}
+      <div class="workspace-log-diff">{d.text.split("\n").map((line, i) => <DiffLine key={i} line={line}/>)}</div></>}
+   </section>}
+ </>;
+}
+
 /**
  * S7's Diff: `/api/diff` of the job's recorded base...head, both full shas labelled. Historical evidence, never the
  * live worktree or PR; unavailable keeps its reason and the forge Files link, truncation is always named.
  */
-function Diff({data}: {data: JobResponse}) {
+function PullRequestDiff({data}: {data: JobResponse}) {
  const read = useScreenData<JobDiffResponse>(`/api/diff?id=${encodeURIComponent(data.job.id)}`, "/api/stream?view=job");
  if (!read.data) return <p role="status" class="workspace-log-empty">{read.error ? "Diff unavailable · the recorded diff could not be read" : "Loading"}</p>;
  const d = read.data, lines = d.text.split("\n");
@@ -112,7 +144,7 @@ export function WorkspaceLog({data, view, onView, initial, worker}: {data: JobRe
    {view !== "details" && <Identity data={data} worker={worker}/>}
    {view === "report" && <Report data={data}/>}
    {view === "files" && <div class="job-links workspace-log-files"><JobFiles data={data}/></div>}
-   {view === "diff" && <Diff data={data}/>}
+   {view === "diff" && <Diff key={data.job.id} data={data}/>}
    {view === "details" && <JobDetail key={`${job.id}:${initial}`} data={data} wide={false} initial={initial} embedded/>}
   </div>
   {view !== "details" && <AskFooter data={data}/>}
