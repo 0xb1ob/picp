@@ -204,7 +204,7 @@ test(CXF2, { skip, timeout: 420_000 }, async (t) => {
 		{ kind: "hold", marker: "held" },
 		{ kind: "shell", command: "mkdir -p src && printf 'export const cxf2 = true;\\n' > src/cxf2.ts" },
 		tool("git_commit", { message: "cxf2", paths: ["src/cxf2.ts"] }), tool("git_push", {}),
-		tool("pr_create", { title: "Fix the parser", body: "Closes #13" }),
+		tool("pr_create", { title: "Fix the parser", body: "Fixes the parser." }),
 		tool("gh_read", { verb: "pr threads" }), reply(101), reply(202), reply(303),
 		resolve("PRRT_a"), resolve("PRRT_b"), resolve("x y"),
 		...[12, 13, 99, 14, 15].map(comment),
