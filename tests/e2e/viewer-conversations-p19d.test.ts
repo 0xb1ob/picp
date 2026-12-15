@@ -649,8 +649,9 @@ test("P19-chat-replies-send: the question dock sends the exact answer once and h
 	assert.deepEqual(pick(await posted(tab, 1), ["kind", "ask_id", "label"]), { kind: "answer", ask_id: id, label: "Keep" });
 	assert.match((await tab.find(".question-dock-card [role=alert]")).textContent!, /^Failed: /);
 	// The busy tab polls the status: a read begun before first.stop() can land after the click as "Session not running"
-	// and hold the options until the refetch the failure itself starts; the options settle, so wait for them (run 49343812865).
-	assert.equal(await until(() => held(tab), (now) => !now, "the options re-enabled"), false, "a failure re-enables the options");
+	// and hold the options until the refetch the failure itself starts; wait for both options, present and enabled.
+	const enabled = () => tab.$$(OPTION).map((b) => [b.textContent!.replace(/Suggested|\d|Paused until Monday|Spends more/g, ""), !b.hasAttribute("disabled")]);
+	assert.deepEqual(await until(enabled, (rows) => rows.length === 2 && rows.every(([, on]) => on), "both options enabled"), [["Keep", true], ["Raise", true]], "a failure re-enables the options");
 	tab = await wide(tab.reopen());
 	tab.click(await tab.find(OPTION, (b) => b.textContent!.startsWith("Raise") && !b.hasAttribute("disabled")));
 	tab.click(await tab.find(".question-dock-send", (b) => b.textContent === "Answer “Raise”"));
