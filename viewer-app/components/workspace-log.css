@@ -56,6 +56,8 @@
 .workspace-log-diff-note, .workspace-log-diff-more { color: var(--dim); }
 .workspace-log-edit { margin-top: 6px; }
 .workspace-log-edit > .workspace-log-diff-line { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.workspace-log-history { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 13px; color: var(--dim); }
+.workspace-log-history select { min-width: 0; max-width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--surface); font: inherit; }
 .workspace-log-shas { display: grid; gap: 2px; margin: 0 0 8px; font-family: var(--font-mono); font-size: 12.5px; line-height: 18px; color: var(--dim); }
 .workspace-log-shas > div { display: flex; gap: 8px; min-width: 0; }
 .workspace-log-shas dt { flex-shrink: 0; width: 36px; }

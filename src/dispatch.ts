@@ -17,6 +17,7 @@
  * This module composes; the policy lives in the modules it calls (ledger T9,
  * projects T10, leases T11, preflight T12, routing T13, spawn safety T7).
  */
+import { pinGeneration } from "./checkpoint-history.ts";
 import { captureCheckpoint, checkpointRef, deleteCheckpoint } from "./checkpoint-ref.ts";
 import { referencedMaterial } from "./task-references.ts";
 import { recordBaseline } from "./lease-selection.ts";
@@ -84,6 +85,7 @@ import type { ResolvedSkill } from "./viewer/skill-catalog.ts";
 import { assertBranchFree, type BindPrInput, bindFromOrigin, type BoundPrFacts, boundPrNote, boundSource, checkoutBoundBranch, prepareBoundHooks } from "./pr-bind.ts";
 import { saveRepairBinding } from "./repair-binding.ts";
 import { atomicWriteJson } from "./json-store.ts";
+import { reserveJobResources } from "./resource-permits.ts";
 import { assertResourcesFree, OPS_PROFILE_NAME, opsRequest } from "./ops-jobs.ts";
 import { withRunExecution } from "./schedule-native.ts";
 import { admitOperatorPick, chosenFields, decisionFields, driverOverrideEvent, driverOverrideOf, type PickRequest, withChosenAs, withOperatorPick, withReplayedAttempt } from "./reroute.ts";
@@ -500,7 +502,9 @@ export class Dispatcher {
 		frozen.commit?.();
 		// --- 4. lease, then everything that can fail must clean up -----------
 		const setup = setupTimer(this.#runs.timing, issue.id, labels.project);
-		const lease = await setup.stage("lease", () => options.leases.acquire(clone, { holder: issue.id, project: labels.project }));
+		const releaseResources = reserveJobResources(options.home, issue);
+		const lease = await setup.stage("lease", () => options.leases.acquire(clone, { holder: issue.id, project: labels.project }))
+			.catch((error) => { releaseResources(); throw error; });
 		let recorder: RunRecorder | undefined;
 		let reservation: (() => void) | undefined;
 		// Only clean up a branch this dispatch created.
@@ -622,7 +626,6 @@ export class Dispatcher {
 					clamped: managed.plan.budgetClamp,
 				});
 			}
-			recorder.cp("checkpoint_captured", checkpoint);
 			if (bound) recorder.cp("pr_bound", { number: bound.number, url: bound.url, head: bound.head, head_sha: bound.headSha, ...(continues ? { continues } : {}), ...(salvaged ? { salvaged } : {}) });
 			recorder.cp("deps_prepared", { outcome: deps.outcome, detail: deps.detail });
 			recorder.cp("original_task_frozen", {
@@ -687,6 +690,7 @@ export class Dispatcher {
 				...(skills.length ? { skills } : {}),
 				routing: recorded,
 			};
+			const publishCheckpoint = kind === "ship" ? await pinGeneration(options.home, record, 0, "sha" in checkpoint ? checkpoint.sha : undefined) : undefined;
 			// A re-dispatch after a failed or finished attempt replaces the old
 			// record: a new worker is a new run, and the fleet holds what is true
 			// now. A *live* record never gets here — preflight promotes instead.
@@ -695,6 +699,8 @@ export class Dispatcher {
 			await options.fleet.add(record);
 			// A native worker reads its fleet identity to resolve exclusions as soon as it receives the brief.
 			try {
+				const retained = publishCheckpoint?.();
+				recorder.cp("checkpoint_captured", { ...checkpoint, ...(retained ? { retained } : {}) });
 				const receipt = await managed.worker.send(brief);
 				if (receipt.receipt === "failed") {
 					throw new DispatchError(`worker for ${issue.id} refused the brief: ${receipt.error ?? "unknown error"}`);
@@ -773,6 +779,8 @@ export class Dispatcher {
 				if (error instanceof Error) error.message += `\nLease return failed: ${(releaseError as Error).message}`;
 			}
 			throw error;
+		} finally {
+			releaseResources();
 		}
 	}
 

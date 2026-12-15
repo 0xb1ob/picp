@@ -4,11 +4,13 @@ import { createHash } from "node:crypto";
 import { createReadStream, lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { paths, type Project, type FleetRecord } from "./contracts.ts";
 import { atomicWriteJson } from "./json-store.ts";
 import { DispatchError } from "./dispatch-error.ts";
 import type { DepsOutcome } from "./worktree-deps.ts";
+import { PermitError, withPermit, type PermitHandle } from "./resource-permits.ts";
 import { ProjectRegistry } from "./projects.ts";
 import { workspaceCommands, workspaceDigest, type WorkspaceCommand, type WorkspacePhase } from "./workspace-config.ts";
 
@@ -25,6 +27,8 @@ export interface WorkspaceInput {
 }
 
 interface Step {
+	resources: string[];
+	permit_id?: string;
 	index: number;
 	mode: WorkspaceCommand["mode"];
 	command_sha256: string;
@@ -95,11 +99,16 @@ function executable(program: string, root: string, clone: string): string {
 	throw new WorkspaceFailure("executable not found on host");
 }
 
-async function runStep(command: WorkspaceCommand, root: string, clone: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
+async function runStep(command: WorkspaceCommand, root: string, clone: string, env: NodeJS.ProcessEnv, permit?: PermitHandle): Promise<string | undefined> {
 	const cwd = localPath(root, command.cwd, true)!;
 	const program = executable(command.argv[0]!, root, clone);
 	return new Promise((resolve) => {
-		const child = spawn(program, command.argv.slice(1), { cwd, env, stdio: "ignore", shell: false, detached: true });
+		const options = { cwd, env, shell: false, detached: true };
+		const args = command.argv.slice(1);
+		const child = permit
+			? spawn(process.execPath, [fileURLToPath(new URL("./permit-runner.ts", import.meta.url))],
+				{ ...options, stdio: ["ignore", "ignore", "ignore", "ipc"] })
+			: spawn(program, args, { ...options, stdio: "ignore" });
 		let failure: string | undefined;
 		const timer = setTimeout(() => {
 			failure = "timeout";
@@ -113,15 +122,38 @@ async function runStep(command: WorkspaceCommand, root: string, clone: string, e
 			}
 		}, command.timeout_seconds * 1000);
 		child.on("error", (error: NodeJS.ErrnoException) => { failure = `spawn failed (${error.code ?? "unknown"})`; });
+		let reported = !permit;
+		if (permit && child.pid) {
+			try {
+				permit.starting(child.pid);
+				child.once("message", (result: { failure: string | null }) => {
+					reported = true;
+					failure ??= result.failure ?? undefined;
+				});
+				child.send({ program, args });
+			} catch (error) {
+				failure = `permit launch: ${describe(error)}`;
+				child.kill("SIGKILL");
+			}
+		}
 		child.once("close", (code, signal) => {
 			clearTimeout(timer);
-			resolve(failure ?? (signal ? `signal ${signal}` : code === 0 ? undefined : `exit ${code}`));
+			if (permit && child.pid) {
+				// A child that daemonizes within our group must not block permit release forever.
+				try {
+					process.kill(-child.pid, "SIGKILL");
+					failure ??= "child process outlived command";
+				} catch (error) {
+					if ((error as NodeJS.ErrnoException).code !== "ESRCH") failure ??= "process group cleanup failed";
+				}
+			}
+			resolve(failure ?? (!reported ? "supervisor interrupted" : signal ? `signal ${signal}` : code === 0 ? undefined : `exit ${code}`));
 		});
 	});
 }
 
 function describe(error: unknown): string {
-	if (error instanceof WorkspaceFailure) return error.message;
+	if (error instanceof WorkspaceFailure || error instanceof PermitError || error instanceof DispatchError) return error.message;
 	return `host check failed (${(error as NodeJS.ErrnoException).code ?? "unknown"})`;
 }
 
@@ -161,8 +193,8 @@ async function runWorkspace(input: WorkspaceInput, phase: WorkspacePhase): Promi
 	const receipt: WorkspaceReceipt = {
 		phase, job_id: jobId, project: project.name, digest, lease_id: leaseId ?? null, head: null, dependencies: {},
 		started_at: new Date().toISOString(), finished_at: "", outcome: "failed",
-		steps: commands.map(({ argv, cwd, timeout_seconds, mode }, index) => ({
-			index, cwd, timeout_seconds, mode, outcome: "skipped", duration_ms: 0,
+		steps: commands.map(({ argv, cwd, timeout_seconds, mode, resources }, index) => ({
+			index, cwd, timeout_seconds, mode, resources, outcome: "skipped", duration_ms: 0,
 			command_sha256: createHash("sha256").update(JSON.stringify(argv)).digest("hex"),
 		})),
 	};
@@ -184,8 +216,11 @@ async function runWorkspace(input: WorkspaceInput, phase: WorkspacePhase): Promi
 		const run = async (step: Step) => {
 			const started = performance.now();
 			try {
-				check();
-				step.detail = await runStep(commands[step.index]!, root, clone, env);
+				step.detail = await withPermit(home, jobId, step.resources, async (permit) => {
+					step.permit_id = permit?.id;
+					check();
+					return runStep(commands[step.index]!, root, clone, env, permit);
+				});
 			} catch (error) {
 				step.detail = describe(error);
 			}

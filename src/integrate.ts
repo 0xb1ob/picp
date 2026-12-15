@@ -127,7 +127,7 @@ export interface LedgerLike {
 }
 
 /** `cp_send`, as the one call this module makes on it; `superseded` is the filed generation it reopened, if any. */
-export type IntegrateSender = (jobId: string, message: string, options?: { finalFix?: true }) => Promise<{ receipt: string; error?: string; superseded?: number }>;
+export type IntegrateSender = (jobId: string, message: string, options?: { finalFix?: true; repairStage?: "ci" | "conflict" }) => Promise<{ receipt: string; error?: string; superseded?: number }>;
 
 export interface IntegratorOptions {
 	home: string;
@@ -1287,7 +1287,7 @@ export class Integrator {
 		let error: string | undefined;
 		this.#resolving.add(input.jobId);
 		try {
-			const outcome = await send(input.jobId, input.message);
+			const outcome = await send(input.jobId, input.message, { repairStage: input.step === "ci" ? "ci" : "conflict" });
 			receipt = outcome.receipt;
 			if (outcome.error) error = outcome.error;
 		} catch (thrown) {

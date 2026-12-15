@@ -227,7 +227,7 @@ export function replayOn(post: ReplayPost): (entry: NativeWaitEntry) => Promise<
 		if (entry.kind === "send") {
 			const message = readFileSync(r.message_file ?? "", "utf8");
 			const sent = await post.sender.send({ jobId: entry.job_id, message, nativeReplay: true, ...(r.mode ? { mode: r.mode } : {}),
-				...(r.purpose ? { purpose: r.purpose } : {}), ...(r.keep_round ? { keepRound: true } : {}) });
+				...(r.purpose ? { purpose: r.purpose, repairStage: r.repair_stage } : {}), ...(r.keep_round ? { keepRound: true } : {}) });
 			if (sent.receipt === "failed") throw new NativeWaitError(sent.error ?? "the worker refused the message");
 			return `send ${sent.receipt}`;
 		}

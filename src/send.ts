@@ -64,6 +64,7 @@ import { inferredRiskGate, recordedProvenance, recordedRisk } from "./risk-warni
 import { OPS_PROFILE_NAME } from "./ops-jobs.ts";
 import { rebuildStatus } from "./run-artifacts.ts";
 import type { RunRegistry } from "./runs.ts";
+import { noteNextGeneration } from "./checkpoint-history.ts";
 import { decideReopen, reopenEnvelopeSlot, restoreEnvelopeSlot, type Supersession, type TaskUpdate, updateFrozenTask } from "./supersede.ts";
 import { type BudgetSource, resolveBudgetSource } from "./worker-manager.ts";
 import { readTaskAddenda, taskAddendaText } from "./task-addenda.ts";
@@ -114,6 +115,7 @@ export interface SendRequest {
 	 * as the mandate's `repair` use before delivery; a ship brief (`task`/`taskFile`) is a `promote` instead.
 	 */
 	purpose?: "repair";
+	repairStage?: "ci" | "conflict";
 	/** A quota continuation resumes its interrupted round: delivery never restarts the hard wall-clock bound. */
 	keepRound?: boolean;
 	/** Internal (the wait queue's replay): a full CLI rethrows its refusal instead of queueing again. */
@@ -511,6 +513,12 @@ export class Sender {
 			runs,
 			jobId: request.jobId,
 			reason: `promoted with a new brief (cp_send ${request.mode ?? "auto"})`,
+		}).then((prior) => {
+			if (prior && record.kind === "ship") {
+				try { noteNextGeneration(home, record, prior.generation + 1, request.purpose ? request.repairStage ?? "review" : undefined); }
+				catch (error) { runs.open(request.jobId).cp("checkpoint_captured", { error: String(error) }); }
+			}
+			return prior;
 		});
 		let superseded = native && mode === "steer" ? undefined : await reopenSlot();
 		// Same invariant from the other side (cp-settle-without-report): a new brief
@@ -612,7 +620,7 @@ export class Sender {
 		let queued: ReturnType<NonNullable<SenderOptions["wait"]>>;
 		try {
 			queued = this.#options.wait({ kind: "send", job_id: request.jobId, driver, text: status, request: {
-				message_file: file, ...(mode ? { mode } : {}), ...(request.purpose ? { purpose: request.purpose } : {}), ...(request.keepRound ? { keep_round: true } : {}) } });
+				message_file: file, ...(request.repairStage ? { repair_stage: request.repairStage } : {}), ...(mode ? { mode } : {}), ...(request.purpose ? { purpose: request.purpose } : {}), ...(request.keepRound ? { keep_round: true } : {}) } });
 		} catch (failure) {
 			rmSync(file, { force: true }); // a draining home or a full queue keeps no body behind
 			throw new SendError(`${request.jobId} is ${status} and was not queued: ${(failure as Error).message}. Nothing was sent.`);

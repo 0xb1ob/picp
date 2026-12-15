@@ -592,7 +592,7 @@ export class CommandPost {
 			projectDir: projectDirResolver(this.registry, this.home),
 			runs: this.runs,
 			send: async (jobId, message, options) => {
-				const result = await this.sender.send({ jobId, message, purpose: "repair", ...(options?.finalFix ? { finalFixOwner: true } : {}) });
+				const result = await this.sender.send({ jobId, message, purpose: "repair", repairStage: options?.repairStage, ...(options?.finalFix ? { finalFixOwner: true } : {}) });
 				return { receipt: result.receipt, ...(result.error ? { error: result.error } : {}), ...(result.superseded ? { superseded: result.superseded.generation } : {}) };
 			},
 			awaiting: () => this.awaiting,

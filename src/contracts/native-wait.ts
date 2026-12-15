@@ -31,6 +31,7 @@ export const NativeWaitRequestSchema = Type.Object(
 		message_file: Type.Optional(Type.String({ minLength: 1 })),
 		mode: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("prompt"), Type.Literal("follow_up")])),
 		purpose: Type.Optional(Type.Literal("repair")),
+		repair_stage: Type.Optional(Type.Union([Type.Literal("ci"), Type.Literal("conflict")])),
 		keep_round: Type.Optional(Type.Boolean()),
 	},
 	{ additionalProperties: false },
