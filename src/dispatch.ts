@@ -69,6 +69,7 @@ import { RunRegistry } from "./runs.ts";
 import type { WorkerManager } from "./worker-manager.ts";
 import type { WorkerProcess } from "./worker-process.ts";
 import { type DriverContext, driverFields, NativeDriverError, holdNativeSlot, liveNativeWorkers, nativeRoom, nativeSpawn, observeNative, resolveDriverRoute } from "./dispatch-driver.ts";
+import { requireWorkspace, workspaceDigest } from "./workspace.ts";
 import { type DepsPorts, prepareNodeDeps } from "./worktree-deps.ts";
 import type { MandateStore } from "./mandate.ts";
 import { workflowHandoff } from "./implementer-exclusions.ts";
@@ -546,10 +547,14 @@ export class Dispatcher {
 				registry: options.registry, git: options.git ?? defaultGit, at: "dispatch", record: (k, p) => pending.push([k, p]),
 				recordNow: (k, p) => { const open = this.#runs.get(issue.id); this.#runs.open(issue.id).cp(k, p); if (!open) this.#runs.close(issue.id); } });
 
-			// A pooled worktree keeps node_modules from its last job: refresh it before the worker starts. Never throws; a failure rides in the brief.
-			// One registry read feeds both the deps note and the frozen snapshot, so they cannot disagree.
-			const required = kind === "ship" ? options.registry.require(labels.project).required_commands ?? null : null;
-			const deps = setup.deps(await setup.stage("deps", () => prepareNodeDeps(lease.path, options.deps, required, delivery === "pr", setup.clock)));
+			const project = options.registry.require(labels.project);
+			const required = kind === "ship" ? project.required_commands ?? null : null;
+			const deps = setup.deps(await setup.stage("deps", async () => {
+				if (!project.workspace) return prepareNodeDeps(lease.path, options.deps, required, delivery === "pr", setup.clock);
+				if (kind !== "ship") return { outcome: "skipped" as const, detail: "project setup runs for ship jobs only" };
+				return requireWorkspace({ home: options.home, jobId: issue.id, project, worktree: lease.path,
+					leaseId: lease.lease_id, expectedHead: "sha" in checkpoint ? checkpoint.sha : undefined });
+			}));
 
 			// --- 5. brief and shared reference snapshot ----------------------
 			const references = await referencedMaterial({ task: frozen.ask ? task.forInference : "", worktree: lease.path, home: options.home,
@@ -585,9 +590,10 @@ export class Dispatcher {
 			for (const [k, p] of pending) recorder.cp(k, p);
 			if (kind === "research") mkdirSync(join(options.home, paths.artifactDir(issue.id)), { recursive: true });
 			reservation = await options.makeRoom?.(issue.id, profile.frontmatter.role).then((made) => (typeof made === "function" ? made : undefined));
-			await options.manager.ready();
-			assertPipelineProjectionReady(options.home, issue.id);
 			let operatorPick: OperatorPickRecord | undefined;
+			await options.manager.ready();
+			if (kind === "ship" && workspaceDigest(options.registry.require(labels.project)) !== workspaceDigest(project)) throw new DispatchError(`${issue.id}: environment failure: workspace configuration changed before spawn`);
+			assertPipelineProjectionReady(options.home, issue.id);
 			const continuation = continuationAdmission(options.mandates, issue.id, options.fleet.read().jobs, "dispatch"); // budget and receipt: one snapshot
 			const managed = observeNative(options.home, options.manager.spawn({
 				budgetLimit: continuation?.budget,
@@ -765,7 +771,12 @@ export class Dispatcher {
 			if (recorder) this.#runs.close(issue.id);
 			if (boundCheckedOut) await safely(() => (options.git ?? defaultGit)(lease.path, ["switch", "--detach"])); // never `branch -D` a bound branch
 			if (branchCreatedHere || boundCheckedOut) await deleteCheckpoint(options.git ?? defaultGit, lease.path, checkpointRef(issue.id));
-			await safely(() => options.leases.release(lease, { ignoreErrors: true }));
+			try {
+				const released = await options.leases.release(lease, { ignoreErrors: true });
+				if (!released.ok && error instanceof Error) error.message += `\nLease return failed: ${released.error}`;
+			} catch (releaseError) {
+				if (error instanceof Error) error.message += `\nLease return failed: ${(releaseError as Error).message}`;
+			}
 			throw error;
 		}
 	}

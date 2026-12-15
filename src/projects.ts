@@ -55,6 +55,7 @@ export interface RegisterInput {
 	delivery?: Delivery;
 	notes?: string;
 	base_branch?: string;
+	workspace?: Project["workspace"];
 	forge?: ForgeConfig;
 	/** Absent or `repo` stores no key (absent means repo). */
 	merge_policy?: MergePolicy;
@@ -348,6 +349,7 @@ export class ProjectRegistry {
 			clone_url: cloneUrl,
 			delivery,
 			registered_at: isoTimestamp(this.#now()),
+			...(input.workspace !== undefined ? { workspace: input.workspace } : {}),
 			...(input.notes !== undefined ? { notes: input.notes } : {}),
 			...(input.base_branch !== undefined ? { base_branch: input.base_branch } : {}),
 			...(input.forge ? { forge: checkedForge(input.name, cloneUrl, input.forge) } : {}),
@@ -551,6 +553,7 @@ export function formatProjects(
 			`    ${project.clone_url}${project.base_branch ? `  base=${project.base_branch}` : ""}`,
 			...(project.reviewer_model ? [`    reviewer model: ${project.reviewer_model}${options.outranks?.(project) ? ` (overrides the reviews rule's ${options.outranks(project)})` : ""}`] : []),
 			...(project.forge ? [`    forge: ${formatForge(project.forge)}`] : []),
+			...(project.workspace ? [`    workspace: ${project.workspace.setup?.length ?? 0} setup, ${project.workspace.validate?.length ?? 0} validation commands (host registry)`] : []),
 			...(project.after_merge_deploy ? [`    after-merge deploy: ${formatAfterMergeDeploy(project.after_merge_deploy)}`] : []),
 		);
 	}

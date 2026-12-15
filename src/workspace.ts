@@ -1,0 +1,249 @@
+/** Host-controlled project preparation. Receipts describe one invocation and never authorize a command. */
+import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream, lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { promisify } from "node:util";
+import { paths, type Project, type FleetRecord } from "./contracts.ts";
+import { atomicWriteJson } from "./json-store.ts";
+import { DispatchError } from "./dispatch-error.ts";
+import type { DepsOutcome } from "./worktree-deps.ts";
+import { ProjectRegistry } from "./projects.ts";
+import { workspaceCommands, workspaceDigest, type WorkspaceCommand, type WorkspacePhase } from "./workspace-config.ts";
+
+export { workspaceCommands, workspaceDigest };
+export type { WorkspaceCommand, WorkspacePhase };
+
+export interface WorkspaceInput {
+	home: string;
+	jobId: string;
+	project: Project;
+	worktree: string;
+	leaseId?: string;
+	expectedHead?: string;
+}
+
+interface Step {
+	index: number;
+	mode: WorkspaceCommand["mode"];
+	command_sha256: string;
+	cwd: string;
+	timeout_seconds: number;
+	outcome: "passed" | "failed" | "skipped";
+	detail?: string;
+	duration_ms: number;
+}
+
+export interface WorkspaceReceipt {
+	phase: WorkspacePhase;
+	job_id: string;
+	project: string;
+	lease_id: string | null;
+	head: string | null;
+	digest: string;
+	dependencies: Record<string, string>;
+	started_at: string;
+	finished_at: string;
+	steps: Step[];
+	outcome: "passed" | "warning" | "failed";
+	error?: string;
+}
+
+const exec = promisify(execFile);
+const HOST_PATH = [dirname(process.execPath), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
+const COMMON_INPUTS = ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "Packages/manifest.json", "ProjectSettings/ProjectVersion.txt"];
+
+class WorkspaceFailure extends Error {}
+
+function localPath(root: string, path: string, directory: boolean, optional = false): string | undefined {
+	if (path === "." && directory) return root;
+	let current = root;
+	for (const part of path.split("/")) {
+		current = join(current, part);
+		const stat = lstatSync(current, { throwIfNoEntry: false });
+		if (!stat && optional) return undefined;
+		if (!stat || stat.isSymbolicLink()) throw new WorkspaceFailure(`missing or linked project path: ${path}`);
+	}
+	const stat = lstatSync(current);
+	if (!(directory ? stat.isDirectory() : stat.isFile()) || !realpathSync(current).startsWith(root + sep)) {
+		throw new WorkspaceFailure(`unsafe project path: ${path}`);
+	}
+	return current;
+}
+
+async function dependencies(project: Project, root: string): Promise<Record<string, string>> {
+	const inputs = new Set(project.workspace?.inputs ?? []);
+	const result: Record<string, string> = Object.create(null);
+	for (const path of new Set([...inputs, ...COMMON_INPUTS])) {
+		const file = localPath(root, path, false, !inputs.has(path));
+		if (!file) continue;
+		const hash = createHash("sha256");
+		for await (const bytes of createReadStream(file)) hash.update(bytes);
+		result[path] = hash.digest("hex");
+	}
+	return result;
+}
+
+function executable(program: string, root: string, clone: string): string {
+	for (const candidate of isAbsolute(program) ? [program] : HOST_PATH.map((path) => join(path, program))) {
+		if (!lstatSync(candidate, { throwIfNoEntry: false })) continue;
+		const resolved = realpathSync(candidate);
+		if (resolved.startsWith(root + sep) || resolved.startsWith(clone + sep)) throw new WorkspaceFailure("project executable refused");
+		return candidate;
+	}
+	throw new WorkspaceFailure("executable not found on host");
+}
+
+async function runStep(command: WorkspaceCommand, root: string, clone: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
+	const cwd = localPath(root, command.cwd, true)!;
+	const program = executable(command.argv[0]!, root, clone);
+	return new Promise((resolve) => {
+		const child = spawn(program, command.argv.slice(1), { cwd, env, stdio: "ignore", shell: false, detached: true });
+		let failure: string | undefined;
+		const timer = setTimeout(() => {
+			failure = "timeout";
+			if (!child.pid) return;
+			try { process.kill(-child.pid, "SIGKILL"); }
+			catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
+					failure = "timeout, process group cleanup failed";
+					child.kill("SIGKILL");
+				}
+			}
+		}, command.timeout_seconds * 1000);
+		child.on("error", (error: NodeJS.ErrnoException) => { failure = `spawn failed (${error.code ?? "unknown"})`; });
+		child.once("close", (code, signal) => {
+			clearTimeout(timer);
+			resolve(failure ?? (signal ? `signal ${signal}` : code === 0 ? undefined : `exit ${code}`));
+		});
+	});
+}
+
+function describe(error: unknown): string {
+	if (error instanceof WorkspaceFailure) return error.message;
+	return `host check failed (${(error as NodeJS.ErrnoException).code ?? "unknown"})`;
+}
+
+async function checkHead(root: string, clone: string, env: NodeJS.ProcessEnv, phase: WorkspacePhase): Promise<string> {
+	const out = await exec("git", ["rev-parse", "--show-toplevel", "--git-common-dir", "--verify", "HEAD^{commit}"], { cwd: root, env, timeout: 15_000 });
+	const [dir, common, head] = out.stdout.trimEnd().split("\n");
+	if (!common || root === clone || realpathSync(resolve(root, common)) !== realpathSync(join(clone, ".git"))) {
+		throw new WorkspaceFailure("expected a linked checkout of the registered project");
+	}
+	if (!dir || realpathSync(dir) !== root || !head || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head)) {
+		throw new WorkspaceFailure("invalid checkout or HEAD");
+	}
+	if (phase === "validate") {
+		const status = await exec("git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal"],
+			{ cwd: root, env, timeout: 30_000 });
+		if (status.stdout) throw new WorkspaceFailure("validation requires a clean checkout of the selected commit");
+	}
+	return head;
+}
+
+export function workspaceReceiptPath(input: Pick<WorkspaceInput, "home" | "jobId">, phase: WorkspacePhase): string {
+	return join(input.home, paths.runDir(input.jobId), phase === "setup" ? "workspace.json" : "workspace-validation.json");
+}
+
+async function runWorkspace(input: WorkspaceInput, phase: WorkspacePhase): Promise<WorkspaceReceipt | undefined> {
+	const { leaseId, jobId, home } = input;
+	const project = structuredClone(input.project);
+	if (!project.workspace || (phase === "validate" && !project.workspace.validate?.length)) return undefined;
+	const file = workspaceReceiptPath(input, phase);
+	const registry = new ProjectRegistry({ home });
+	const digest = workspaceDigest(project);
+	const check = () => {
+		const current = registry.require(project.name);
+		if (current.archived || workspaceDigest(current) !== digest) throw new WorkspaceFailure("workspace configuration changed");
+	};
+	const commands = workspaceCommands(project, phase);
+	const receipt: WorkspaceReceipt = {
+		phase, job_id: jobId, project: project.name, digest, lease_id: leaseId ?? null, head: null, dependencies: {},
+		started_at: new Date().toISOString(), finished_at: "", outcome: "failed",
+		steps: commands.map(({ argv, cwd, timeout_seconds, mode }, index) => ({
+			index, cwd, timeout_seconds, mode, outcome: "skipped", duration_ms: 0,
+			command_sha256: createHash("sha256").update(JSON.stringify(argv)).digest("hex"),
+		})),
+	};
+	// A crash during preparation must not leave the previous lease looking ready.
+	atomicWriteJson(file, { ...receipt, outcome: "running" });
+	let scratch: string | undefined;
+	try {
+		check();
+		const root = realpathSync(input.worktree);
+		const clone = registry.assertCanonicalClone(project.name);
+		scratch = mkdtempSync(join(tmpdir(), "picp-environment-"));
+		const env = {
+			HOME: scratch, TMPDIR: scratch, PATH: HOST_PATH.join(":"), LANG: "en_US.UTF-8", CI: "true",
+			GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat",
+		};
+		receipt.head = await checkHead(root, clone, env, phase);
+		if (input.expectedHead && receipt.head !== input.expectedHead) throw new WorkspaceFailure("HEAD differs from requested commit");
+		receipt.dependencies = await dependencies(project, root);
+		const run = async (step: Step) => {
+			const started = performance.now();
+			try {
+				check();
+				step.detail = await runStep(commands[step.index]!, root, clone, env);
+			} catch (error) {
+				step.detail = describe(error);
+			}
+			step.duration_ms = Math.round(performance.now() - started);
+			step.outcome = step.detail ? "failed" : "passed";
+		};
+		// Only steps explicitly independent of the readiness chain may overlap it. Never outlive the lease.
+		const background = receipt.steps.filter((s) => s.mode === "background").map(run);
+		for (const step of receipt.steps) {
+			if (step.mode === "background") continue;
+			await run(step);
+			if (step.outcome === "failed" && step.mode === "required") {
+				receipt.error = `${phase} step ${step.index + 1} failed: ${step.detail}`;
+				break;
+			}
+		}
+		await Promise.all(background);
+		if (receipt.error) throw new WorkspaceFailure(receipt.error);
+		if (await checkHead(root, clone, env, phase) !== receipt.head) throw new WorkspaceFailure("HEAD changed");
+		if (JSON.stringify(await dependencies(project, root)) !== JSON.stringify(receipt.dependencies)) {
+			throw new WorkspaceFailure("workspace inputs changed");
+		}
+		check();
+		receipt.outcome = receipt.steps.some((step) => step.outcome === "failed") ? "warning" : "passed";
+	} catch (error) {
+		receipt.error = describe(error);
+	} finally {
+		if (scratch) {
+			try { rmSync(scratch, { recursive: true, force: true }); }
+			catch (error) {
+				receipt.outcome = "failed";
+				receipt.error = `${receipt.error ?? phase}: temporary home cleanup failed: ${describe(error)}`;
+			}
+		}
+		receipt.finished_at = new Date().toISOString();
+		atomicWriteJson(file, receipt);
+	}
+	return receipt;
+}
+
+export const prepareWorkspace = (input: WorkspaceInput) => runWorkspace(input, "setup");
+export const validateWorkspace = (input: WorkspaceInput) => runWorkspace(input, "validate");
+
+export async function requireWorkspace(input: WorkspaceInput): Promise<DepsOutcome> {
+	const receipt = await prepareWorkspace(input);
+	if (!receipt || receipt.outcome === "failed") {
+		throw new DispatchError(`${input.jobId}: environment failure: ${receipt?.error ?? "no configuration"}; see ${workspaceReceiptPath(input, "setup")}`);
+	}
+	const warnings = receipt.steps.filter((step) => step.outcome === "failed").map((step) => `step ${step.index + 1}: ${step.detail}`);
+	const detail = `Host workspace setup ${receipt.outcome} (${receipt.steps.length} steps; ${receipt.digest.slice(0, 12)})`;
+	const validate = workspaceCommands(input.project, "validate").map(({ argv, cwd }) => `${JSON.stringify(argv)} in ${cwd}`);
+	const note = [detail, ...warnings, ...(validate.length ? [`Project validation: ${validate.join(", ")}`] : [])].join(". ");
+	return { outcome: receipt.steps.length ? "current" : "skipped", detail, note };
+}
+
+export async function prepareRelaunchWorkspace(home: string, record: FleetRecord): Promise<void> {
+	if (record.kind !== "ship") return;
+	const project = new ProjectRegistry({ home }).get(record.project);
+	if (!project?.workspace) return;
+	await requireWorkspace({ home, jobId: record.job_id, project, worktree: record.worktree, leaseId: record.lease_id });
+}

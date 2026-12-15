@@ -1,0 +1,1 @@
+- Configure project setup and validation in the host registry. Required setup failures stop a ship job before worker launch, and each attempt records its lease, commit, dependencies and command outcomes.
