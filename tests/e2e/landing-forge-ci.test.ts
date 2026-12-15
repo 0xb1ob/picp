@@ -85,7 +85,7 @@ test("landing: skip-only PR CI waits until an executed same-workflow run replace
 			["skip-beside-success", [skip, pr(932, "completed", "success")], { 931: [job(1, "skipped")], 932: [lint, job(3, "skipped")] }],
 			// A cancelled empty same-path run is no replacement, but the green push run of the same workflow is.
 			...(required ? [["cancelled-replacement", [skip, pr(932, "completed", "cancelled"), pr(933, "completed", "success", { event: "push" })], { 931: [job(1, "skipped")], 932: [], 933: [job(4, "success")] }] as Scenario] : []),
-			// The PR replacement ran only lint and a push run of the same workflow passed the test: that resolves the skipped test.
+			// The PR replacement ran only lint; the newest, push run of the same workflow passed the test and resolves it.
 			["push-namesake", [skip, pr(932, "completed", "success"), pr(933, "completed", "success", { event: "push" })], { 931: [job(1, "skipped")], 932: [lint], 933: [job(4, "success")] }],
 			// A later run that executed but skipped the test is kept: an older green test beside it is not enough.
 			["older-green-mixed", [pr(931, "completed", "success"), pr(932, "completed", "success")], { 931: [job(1, "success")], 932: [lint, job(3, "skipped")] }],
@@ -147,6 +147,9 @@ test("landing: a later executed run of the skipped workflow on the same head let
 			["older green, newer skip", [row(931, "push"), row(932, "pull_request")], { 931: [job(1, "success")], 932: [job(2, "skipped")] }, false],
 			["skip, green push, newer all-skipped dispatch", [draft, row(932, "push"), row(933, "workflow_dispatch")], { 931: skipped, 932: green, 933: [job(3, "skipped")] }, false],
 			["skip, green test, newer lint-only run", [draft, row(932, "push"), row(933, "workflow_dispatch")], { 931: skipped, 932: green, 933: [job(3, "success", "lint")] }, false],
+			["skip, dispatch skip, dispatch success", [draft, row(932, "workflow_dispatch"), row(933, "workflow_dispatch")], { 931: skipped, 932: [job(3, "skipped")], 933: [job(4, "success")] }, true],
+			["dispatch-only skipped head", [row(931, "workflow_dispatch")], { 931: skipped }, false],
+			["skip, dispatch success that skipped deploy", [draft, row(932, "workflow_dispatch")], { 931: skipped, 932: [job(3, "success"), job(5, "skipped", "deploy")] }, required],
 			["older green, newer skip, lint-only replacement", [row(931, "push"), row(932, "pull_request"), row(933, "workflow_dispatch")], { 931: [job(1, "success")], 932: [job(2, "skipped")], 933: [job(3, "success", "lint")] }, false],
 		];
 		const rules = { data: { repository: { defaultBranchRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [{ type: "REQUIRED_STATUS_CHECKS", parameters: { requiredStatusChecks: [{ context: "test" }] } }] } } } } };

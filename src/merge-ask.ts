@@ -308,10 +308,10 @@ export interface MergeAskSubject {
 /** Conclusions that mean "this run says the head is fine to merge". */
 export const GREEN_CONCLUSIONS: ReadonlySet<string> = new Set(["success", "neutral", "skipped"]);
 
-/** Addendum (a): a completed green-looking `pull_request` run that skipped every job (`draft`) or some (`mixed`). */
+/** A completed green-looking run of any event that skipped every job (`draft`) or some (`mixed`). */
 function skipKind(run: CiRun): "draft" | "mixed" | undefined {
 	const conclusion = (run.conclusion ?? "").toLowerCase(), skipped = run.jobs?.filter((job) => job.conclusion?.toLowerCase() === "skipped").length ?? 0;
-	if (run.event !== "pull_request" || run.status !== "completed") return undefined;
+	if (run.status !== "completed") return undefined;
 	if (conclusion === "skipped" || (GREEN_CONCLUSIONS.has(conclusion) && run.jobs && skipped === run.jobs.length)) return "draft";
 	return GREEN_CONCLUSIONS.has(conclusion) && skipped ? "mixed" : undefined;
 }
@@ -323,15 +323,18 @@ export function newestRun<T extends CiRun>(runs: readonly T[], head: string, ski
 }
 
 /**
- * Skipping PR runs on `head`: never evidence. A `draft` skip is `superseded` only when the newest same-path run
- * (any event) executed (a job succeeded, none failed); a job the skip listed that it did not run green stays `mixed`.
+ * Skipping runs on `head`: never evidence. An all-skipped run is `superseded` only when the newest same-path run (any event)
+ * executed; a job it listed that run did not run green, or a skip in that run, stays `mixed`. A non-PR skip waits only on a skipped-only head.
  */
 export function prSkips<T extends CiRun>(runs: readonly T[], head: string): { superseded: T[]; outstanding: T[]; mixed: T[] } {
 	const onHead = runs.filter((run) => shaMatches(run.headSha, head)), drafts = onHead.filter((run) => skipKind(run) === "draft");
 	const executed = (run: CiRun | undefined) => !!run && run.headSha.toLowerCase() === head.toLowerCase() && run.status === "completed" && run.conclusion === "success" && !!run.jobs?.some((job) => job.conclusion === "success") && run.jobs.every((job) => job.conclusion === "success" || job.conclusion === "skipped");
 	const superseded = drafts.filter((skip) => { const latest = newestRun(runs, head, skip); return latest !== skip && executed(latest); });
 	const unresolved = superseded.filter((skip) => skip.jobs?.some((job) => !newestRun(runs, head, skip)!.jobs?.some((ran) => ran.name === job.name && ran.conclusion === "success")));
-	return { superseded, outstanding: drafts.filter((skip) => !superseded.includes(skip)), mixed: [...unresolved, ...onHead.filter((run) => skipKind(run) === "mixed")] };
+	const replacements = superseded.map((skip) => newestRun(runs, head, skip)!).filter((run) => skipKind(run) === "mixed");
+	const anyExecuted = onHead.some(executed);
+	const outstanding = drafts.filter((skip) => !superseded.includes(skip) && (skip.event === "pull_request" || !anyExecuted));
+	return { superseded, outstanding, mixed: [...new Set([...unresolved, ...replacements, ...onHead.filter((run) => run.event === "pull_request" && skipKind(run) === "mixed")])] };
 }
 /** The operator-facing wait line for an outstanding skipping PR run. */
 export function skipVetoReason(run: CiRun, head: string): string {
