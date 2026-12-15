@@ -443,10 +443,12 @@ export class WorkerProcess {
 		message: string,
 		mode: "prompt" | "steer" | "follow_up" = "prompt",
 		streamingBehavior?: "steer" | "followUp",
+		messageId?: string,
 	): Promise<{ receipt: SendReceipt; disposition?: string; error?: string }> {
 		try {
-			const response =
-				mode === "steer"
+			const response = messageId
+				? await this.#expectOk(mode, { message, message_id: messageId, ...(streamingBehavior ? { streamingBehavior } : {}) })
+				: mode === "steer"
 					? await this.steer(message)
 					: mode === "follow_up"
 						? await this.followUp(message)

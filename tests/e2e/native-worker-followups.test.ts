@@ -4,6 +4,7 @@
  * HOME's settings file, a temp CLAUDE_CONFIG_DIR per job and no user setting sources. F1–F8 of the N3c task.
  */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -143,6 +144,12 @@ test("F1/F3/F4/F8: a busy send queues until the turn ends, idle sends resume the
 		assert.deepEqual([send?.result.details?.receipt, send?.result.details?.mode], ["queued", "steer"], text(send));
 		assert.match(String(send?.result.details?.native), /^queued for the running Claude query; replay not yet confirmed/);
 	}
+	const receipts = events.filter((event) => event.type === "worker_message").map((event) => event.payload as Record<string, unknown>);
+	for (const sent of [autoSteer, steer, queued, lateAuto]) {
+		const id = sent?.result.details?.message_id;
+		assert.ok(id && receipts.some((row) => row.message_id === id && row.evidence === "Claude echo" && row.state === "recorded"));
+	}
+	assert.ok(receipts.some((row) => row.intent === "steer" && row.state === "rejected"));
 	const steerMarkers = events.filter((event) => event.type === "steer_sent");
 	assert.equal(steerMarkers.length, 2);
 	assert.equal(JSON.stringify(steerMarkers).includes("Steer "), false, "a send marker carries a steer body");
@@ -709,7 +716,9 @@ test("Q6: a stop during the report-slot wait starts no turn and returns the clai
 		const fleet = new FleetStore({ home: h.b.home });
 		await waitFor(() => fleet.get(id)?.reported_at, Boolean, { timeoutMs: 30_000, what: "generation 1 stamped" });
 		const worker = fleet.get(id)!.worker.pid;
-		const parent = Number(/^PPid:\s+(\d+)/m.exec(readFileSync(`/proc/${worker}/status`, "utf8"))?.[1]);
+		const parent = process.platform === "darwin"
+			? Number(execFileSync("ps", ["-p", String(worker), "-o", "ppid="], { encoding: "utf8" }).trim())
+			: Number(/^PPid:\s+(\d+)/m.exec(readFileSync(`/proc/${worker}/status`, "utf8"))?.[1]);
 		// Never this test runner: only the cp parent the worker hangs off is paused (asserted after the run).
 		if (parent !== h.b.parents.at(-1)?.pid || parent === process.pid) throw new Error(`PPid ${parent} is not the cp parent`);
 		paused = parent;
@@ -739,6 +748,9 @@ test("Q6: a stop during the report-slot wait starts no turn and returns the clai
 	// The claim checks lead, so a dropped halted() check fails on the delivered claim, not only on the run count.
 	assert.equal(types.includes("native_followup_delivered"), false, "the claim was marked delivered");
 	assert.deepEqual(queuedFollowUps(runDir()), [queued], "the claim was not returned to the queue");
+	const corrections = events.filter((event) => event.type === "worker_message").map((event) => event.payload as Record<string, unknown>);
+	assert.equal(corrections.at(-1)?.state, "unconfirmed");
+	assert.equal(corrections.at(-1)?.message_id, corrections[0]?.message_id);
 	assert.equal(existsSync(join(runDir(), `${NATIVE_FOLLOWUPS_FILE}.claimed`)), false);
 	assert.equal(types.filter((type) => type === "native_run").length, 1, "a turn started after the stop");
 	// A started turn that throws returns the claim through serve's catch and logs no native_run: only these show it.
@@ -874,7 +886,7 @@ test("H2: a resume that throws returns its claimed sends undelivered, and the ne
 		h.off,
 		h.wait(id, "agent_settled", 1),
 		h.on,
-		h.sh(`cp "${record}" "${record}.kept" && sed -i 's/,"session_id":"[^"]*"//' "${record}"`),
+		h.sh(`cp "${record}" "${record}.kept" && sed -i.bak 's/,"session_id":"[^"]*"//' "${record}"`),
 		tool("cp_send", { job_id: id, message: "Idle send whose resume throws." }),
 		h.wait(id, "process_exit", 1),
 	], h.env)) as Tool[];
@@ -886,6 +898,9 @@ test("H2: a resume that throws returns its claimed sends undelivered, and the ne
 	assert.match((failed.find((event) => event.type === "native_resume_failed")?.payload as { reason?: string } | undefined)?.reason ?? "", /holds no session id/);
 	assert.equal(failed.some((event) => event.type === "native_followup_delivered"), false, "a resume that threw journaled a delivery");
 	assert.deepEqual(queuedFollowUps(runDir), [queued], "the claimed send was lost when the resume threw");
+	const queuedId = queuedSend?.result.details?.message_id;
+	assert.ok(queuedId);
+	assert.equal(JSON.parse(readFileSync(join(runDir, NATIVE_FOLLOWUPS_FILE), "utf8")).message_id, queuedId);
 	await h.b.closeParents();
 	renameSync(`${record}.kept`, record);
 
@@ -901,6 +916,8 @@ test("H2: a resume that throws returns its claimed sends undelivered, and the ne
 	assert.deepEqual(queuedFollowUps(runDir), []);
 	assert.equal(existsSync(join(runDir, `${NATIVE_FOLLOWUPS_FILE}.claimed`)), false);
 	const last = messages(modelCalls(h.claude.requests).at(-1));
+	const records = events.filter((event) => event.type === "worker_message").map((event) => event.payload as Record<string, unknown>);
+	assert.ok(records.some((entry) => entry.message_id === queuedId && entry.state === "recorded" && entry.late));
 	assert.equal(last.split(queued).length - 1, 1, "the queued send reached the model exactly once");
 	assert.ok(last.includes(nativeRevivePrompt("research").slice(0, 40)), "the revive turn delivered it");
 	assert.equal(events.filter((event) => event.type === "envelope_received").length, 2);

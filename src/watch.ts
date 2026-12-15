@@ -206,6 +206,11 @@ function renderOne(event: RunEvent, mode: WatchMode, state: RenderState): string
 					"+",
 					`spawned ${payload.profile ?? "?"} pid=${payload.pid ?? "?"} model=${payload.model ?? "?"}`,
 				);
+			case "worker_message": {
+				const mode = payload.mode ?? payload.intent;
+				return line("→", `${mode} ${payload.message_id} · ${payload.state}${payload.late ? " (late)" : ""}` +
+					(payload.evidence ? ` · ${payload.evidence}` : "") + (payload.correlation_id ? ` · reply to ${payload.correlation_id}` : ""));
+			}
 			case "prompt_sent":
 			case "steer_sent":
 			case "follow_up_sent": {
@@ -451,6 +456,7 @@ export function renderHeader(
 		parts.push(`turns ${status.turns}`, `tools ${status.tool_calls}`);
 		parts.push(`${formatTokens(status.usage.total_tokens)} ${formatCost(status.usage.cost_usd)}`);
 		parts.push(`events ${status.event_count}`);
+		for (const pending of status.pending_messages?.slice(-3) ?? []) parts.push(`${pending.id} ${pending.state}`);
 		parts.push(`last activity ${formatAge(Math.max(0, Math.floor((Date.parse(now) - Date.parse(status.last_activity_at)) / 1000)))} ago`);
 		if (status.current_tool) {
 			const toolSeconds = Math.max(0, Math.floor((Date.parse(now) - Date.parse(status.current_tool.started_at)) / 1000));

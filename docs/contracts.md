@@ -11096,6 +11096,27 @@ promote reopens the slot before the message is delivered. A `delivery:pr` hold
 that takes a small CI fix still answers in its **reply** — nothing forces a
 second envelope — but a worker that was given real work can always file one.
 
+### Tracking worker corrections
+
+Each `cp_send` has a `message_id`. Pass a stable `retry_id` to retrieve the
+same job's receipt after a lost reply. Changing that request under the same
+key is refused. Two identical messages with separate keys remain independent.
+An optional `correlation_id` links related messages. Both input IDs accept
+1–128 letters, digits, dots, underscores, colons or hyphens and start with a letter or digit.
+
+`worker_message` events record the parent, recipient, worker generation,
+intent, timestamps, transport receipt and later evidence. They contain hashes
+instead of message bodies. `queued` or `accepted` describes transport.
+`recorded` means Pi emitted a matching user input, Claude echoed the input
+UUID, or Codex acknowledged the turn input. None proves the worker followed it.
+
+`/watch` and the dashboard job timeline show message state. A refusal is
+`rejected`. Outstanding inputs can become `unconfirmed` on settlement or
+interruption. Shutdown can cancel queued work. Late evidence retains the original
+ID. Recovery never starts a worker to chase a receipt. Only an existing native
+queue with an unsent input can deliver it on an admitted turn. Once submission
+may have started, an absent acknowledgment alone cannot trigger a retry.
+
 ### Authorized task addenda
 
 `cp_job amend` takes `job_id`, `task_file` (or inline `text`), a verbatim

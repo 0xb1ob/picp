@@ -52,6 +52,8 @@ export function registerSendStatusTools(pi: ExtensionAPI, deps: ExtensionDeps): 
 		parameters: Type.Object({
 			job_id: Type.String({ description: "The job whose worker should receive this message" }),
 			message: Type.String({ description: "The new brief, steer or follow-up text" }),
+			retry_id: Type.Optional(Type.String({ description: "Stable request key for this job. Reuse it only to retrieve the same send without sending again." })),
+			correlation_id: Type.Optional(Type.String({ description: "Link related messages, e.g. a reply to a prior message_id." })),
 			mode: Type.Optional(
 				StringEnum(["auto", "prompt", "steer", "follow_up"], {
 					description: "auto: prompt when idle, steer when busy (a Claude CLI or Codex CLI job resumes when idle and steers the running turn when busy, queuing until the turn ends if the CLI cannot take it; once the busy job reported, auto queues a new turn and steer is refused)",
@@ -79,6 +81,8 @@ export function registerSendStatusTools(pi: ExtensionAPI, deps: ExtensionDeps): 
 			const result = await commandPost(tc.registry).send({
 				jobId: params.job_id,
 				message: params.message,
+				...(params.retry_id !== undefined ? { retryId: params.retry_id } : {}),
+				...(params.correlation_id !== undefined ? { correlationId: params.correlation_id } : {}),
 				...(params.mode ? { mode: params.mode as "auto" | "prompt" | "steer" | "follow_up" } : {}),
 				...(params.model ? { model: params.model } : {}),
 				...(params.task ? { task: params.task } : {}),
