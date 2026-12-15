@@ -326,7 +326,7 @@ export class Preflight {
 			}
 		}
 		const baseRef = await this.#git(clone, ["rev-parse", "--verify", "--quiet", `origin/${base}`]);
-		if (baseRef.status !== 0) {
+		if (baseRef.status !== 0 || (request.base && (await this.#git(clone, ["check-ref-format", `refs/heads/${base}`])).status !== 0)) {
 			findings.push({
 				code: "base_missing",
 				level: "fail",
@@ -345,8 +345,8 @@ export class Preflight {
 					message: `primary checkout ${primary} is detached (want ${base})`,
 					fix: `git -C ${primary} switch ${base}`,
 				});
-			} else if (branch !== base && !request.pr) {
-				// A bound job is built from origin/<head> in its lease; the primary is never switched.
+			} else if (branch !== base && !request.pr && !(request.base && branch === await this.#defaultBase(clone))) {
+				// An explicit target can be checked out in the lease while the primary stays on origin's default.
 				findings.push({
 					code: "primary_off_base",
 					level: "fail",

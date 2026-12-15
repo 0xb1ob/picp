@@ -3,6 +3,7 @@
 import { StringEnum } from "./string-enum.ts";
 import { type Static, Type } from "typebox";
 import { ContractError, DELIVERIES, IsoTimestampSchema, isSafeProjectName, JOB_KINDS, JobIdSchema, LEDGER_PREFIX_PATTERN, SCHEMA_VERSION, validate, type ValidationResult } from "./core.ts";
+import { FeatureManifestSchema, featureDigest } from "./feature.ts";
 import { RISKS } from "./routing.ts";
 
 import { REVIEW_ORIGINAL_TASK_MAX_BYTES } from "./reviews.ts";
@@ -111,6 +112,7 @@ export const JobsDocumentSchema = Type.Object(
 		schema_version: Type.Integer({ minimum: 1 }),
 		prefix: Type.String({ pattern: LEDGER_PREFIX_PATTERN }),
 		jobs: Type.Array(JobSchema),
+		features: Type.Optional(Type.Array(FeatureManifestSchema)),
 	},
 	{ additionalProperties: false },
 );
@@ -204,6 +206,26 @@ export function jobsInvariantErrors(doc: JobsDocument, options: { tolerateLegacy
 		for (const blocker of job.blocked_by) {
 			if (blocker === job.id) deps.push(`${job.id} depends on itself`);
 			else if (!seen.has(blocker)) deps.push(`${job.id} is blocked by unknown ${blocker}`);
+		}
+	}
+	const roster = new Set<string>();
+	const byId = new Map(doc.jobs.map(job => [job.id, job]));
+	for (const { digest, ...feature } of doc.features ?? []) {
+		if (featureDigest(feature) !== digest) ids.push(`${feature.owner_id}: feature manifest digest changed`);
+		if (!feature.members.some(member => member.job_id === feature.owner_id)) ids.push(`${feature.owner_id}: missing feature owner`);
+		if (feature.research_id && !seen.has(feature.research_id)) ids.push(`${feature.research_id}: missing feature planner`);
+		for (const member of feature.members) {
+			const job = byId.get(member.job_id);
+			if (!job || roster.has(member.job_id)) ids.push(`${member.job_id}: missing or duplicate feature job`);
+			roster.add(member.job_id);
+			if (!job) continue;
+			const delivery = member.role === "contributor" ? "local" : "pr";
+			if (job.script || ![`project:${member.project}`, `delivery:${delivery}`, "kind:ship"].every(label => job.labels.includes(label))) {
+				ids.push(`${job.id}: feature role or project changed`);
+			}
+			for (const edge of member.depends_on) {
+				if (!job.blocked_by.includes(edge)) deps.push(`${job.id}: required feature dependency ${edge} cannot be removed`);
+			}
 		}
 	}
 	const cycle = findDependencyCycle(doc.jobs);
