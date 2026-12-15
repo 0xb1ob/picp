@@ -230,21 +230,26 @@ async function builtin(name: string, input: Record<string, unknown>, toolUseId: 
 			return done(`Command running in background with ID: ${id}`);
 		}
 		if (name === "Bash" && typeof input.timeout === "number") {
-			// The CLI's timeout handoff: past `timeout` ms the command keeps running in the background; only the result's
-			// tool_use_result says so (no run_in_background in the input).
-			const child = spawn("sh", ["-c", String(input.command ?? "")], { detached: true, stdio: "ignore" });
-			const timedOut = await new Promise<boolean>((settle) => {
-				const timer = setTimeout(() => settle(true), input.timeout as number);
-				child.once("exit", () => { clearTimeout(timer); settle(false); });
+			// The CLI's timeout handoff, simulated: past `timeout` ms the result's tool_use_result alone names a background
+			// task (no run_in_background in the input); the fake kills the command's whole group, so nothing outlives the test.
+			const child = spawn("sh", ["-c", String(input.command ?? "")], { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+			let [stdout, stderr] = ["", ""];
+			child.stdout.on("data", (chunk) => { stdout += String(chunk); });
+			child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+			const ended = await new Promise<{ code: number | null } | { error: Error } | "timeout">((settle) => {
+				const timer = setTimeout(() => settle("timeout"), input.timeout as number);
+				child.once("error", (error) => { clearTimeout(timer); settle({ error }); });
+				child.once("close", (code) => { clearTimeout(timer); settle({ code }); });
 			});
-			if (timedOut) {
-				child.unref();
+			if (ended === "timeout") {
+				try { process.kill(-(child.pid as number), "SIGKILL"); } catch { /* already gone */ }
 				const id = `bash_${toolUseId.slice(-6)}`;
 				bashMeta.set(toolUseId, { stdout: "", stderr: "", interrupted: false, backgroundTaskId: id, timedOutAfterMs: input.timeout });
 				return done(`Command timed out after ${String(input.timeout)}ms and continues in the background with ID: ${id}`);
 			}
-			bashMeta.set(toolUseId, { stdout: "", stderr: "", interrupted: false });
-			return done("");
+			if ("error" in ended) return done(ended.error.message, true);
+			bashMeta.set(toolUseId, { stdout, stderr, interrupted: false });
+			return ended.code === 0 ? done(stdout) : done(`${stdout}${stderr}Exit code ${String(ended.code)}`, true);
 		}
 		if (name === "Bash") {
 			const stdout = execFileSync("sh", ["-c", String(input.command ?? "")], { encoding: "utf8" });

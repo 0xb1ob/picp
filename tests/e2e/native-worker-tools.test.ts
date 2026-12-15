@@ -464,13 +464,13 @@ test("A2: Claude CLI Bash calls pair into timing rows with background handoff ce
 	const sentinel = `cp-sentinel-${Math.random().toString(36).slice(2)}`;
 	const print = "console.log('Command running in background with ID: bash_9')";
 	const scripts = { "test:one": "node -e 0", "test:e2e": `node -e "${print}"`, "test:unit": `node -e "${print}; process.exit(2)"`,
-		build: "node -e \"setTimeout(() => {}, 8000)\"" };
+		build: "node -e \"setTimeout(() => {}, 60000)\"" };
 	const h = await nativeWorkerHome(t, [
 		calls(bash(`npm run test:one -- ${sentinel}`)),
 		calls({ name: "Bash", input: { command: "npm run test:one -- other", run_in_background: true } }),
 		calls(bash("npm run test:e2e")),
-		calls(bash("npm run test:unit")),
-		calls({ name: "Bash", input: { command: "npm run build", timeout: 1500 } }),
+		calls({ name: "Bash", input: { command: "npm run test:unit", timeout: 60_000 } }),
+		calls({ name: "Bash", input: { command: "npm run build", timeout: 5000 } }),
 		calls({ name: REPORT_TOOL, input: () => blocked(id) }),
 		done,
 	], { files: { "package.json": `${JSON.stringify({ name: "demo", private: true, scripts })}\n` } });
