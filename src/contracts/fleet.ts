@@ -221,6 +221,7 @@ export const FleetRecordSchema = Type.Object(
 		/** Dispatch-time HEAD kept at this ref outside refs/heads (src/checkpoint-ref.ts): never pushed, never restored, deleted by teardown. */
 		checkpoint_ref: Type.Optional(Type.String({ pattern: "^refs/cp-checkpoints/[^\\s]+$", maxLength: 300 })),
 		branch: Type.String({ minLength: 1 }),
+		base: Type.Optional(Type.String({ minLength: 1, maxLength: 255 })),
 		/**
 		 * Set only by `cp_dispatch pr`: `branch` is this PR's head branch, which the job did not create;
 		 * integrate never deletes it. `head_sha` is the bind-time head (push guard, intake ancestry, review delta);

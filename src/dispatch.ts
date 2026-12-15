@@ -20,6 +20,7 @@
 import { captureCheckpoint, checkpointRef, deleteCheckpoint } from "./checkpoint-ref.ts";
 import { referencedMaterial } from "./task-references.ts";
 import { recordBaseline } from "./lease-selection.ts";
+import { bindFeatureDispatch, featureBrief, verifyFeatureAdmission } from "./feature-dispatch.ts";
 import { dispatchInputs } from "./dispatch-approved-inputs.ts";
 import { contractRefusal, digestOf } from "./contract-conflicts.ts";
 import { boundedText } from "./approved-inputs.ts";
@@ -306,6 +307,7 @@ export class Dispatcher {
 		const issue = await options.ledger.show(request.jobId);
 		assertPipelineProjectionReady(options.home, issue.id);
 		if (issue.script) throw new DispatchError(`${issue.id}: script jobs use CommandPost.previewDispatch`);
+		request = bindFeatureDispatch(options.home, request);
 		const task = readTask(request);
 		assertDispatchable(issue);
 		const labels = requireJobLabels(issue);
@@ -391,6 +393,7 @@ export class Dispatcher {
 		const labels = requireJobLabels(issue);
 		const kind: JobKind = labels.kind ?? "ship";
 		const delivery: Delivery = labels.delivery;
+		request = bindFeatureDispatch(options.home, request);
 		if (request.attachments?.length) options.registry.require(labels.project);
 		const frozen = dispatchInputs(options.home, options.registry.pathOf(labels.project), request, () => readTask(request), options.fleet.get(issue.id)?.phase === "waiting", issue.description?.trim() || issue.title);
 		const task = frozen.task;
@@ -498,6 +501,7 @@ export class Dispatcher {
 			{ jobId: issue.id, project: labels.project, kind, pathHints: [task.forInference], risk: gate.risk, readOnly, ops, evidence: gate.evidence ? [...inputs.reasons, gate.evidence] : inputs.reasons },
 			options.fleet.read().jobs, task.forInference);
 
+		const pin = verifyFeatureAdmission(options.home, issue, options.mandates, mandateId, options.fleet);
 		frozen.commit?.();
 		// --- 4. lease, then everything that can fail must clean up -----------
 		const setup = setupTimer(this.#runs.timing, issue.id, labels.project);
@@ -517,7 +521,7 @@ export class Dispatcher {
 			// Native drivers guard their own pushes (verifyRepair); a pi worker's git gets the bound pre-push hook.
 			const boundEnv = bound && (!routing.driver || routing.driver === "pi") ? await prepareBoundHooks(options.git ?? defaultGit, lease.path, runDir, bound.head, bound.headSha, true) : {};
 			if (!bound) {
-				await setup.stage("checkout", () => this.#createJobBranch(lease.path, issue.id, base));
+				await setup.stage("checkout", () => this.#createJobBranch(lease.path, issue.id, base, pin));
 				branchCreatedHere = true;
 			}
 
@@ -555,8 +559,9 @@ export class Dispatcher {
 			// --- 5. brief and shared reference snapshot ----------------------
 			const references = await referencedMaterial({ task: frozen.ask ? task.forInference : "", worktree: lease.path, home: options.home,
 				...(request.foreignCi ? { foreignCi: request.foreignCi } : {}) });
+			const featureNote = featureBrief(options.home, issue.id);
 			const boundNote = bound ? `\n\n> ${boundPrNote(bound)}\n` : "";
-			const originalTask = task.forInference + references + boundNote + continuityNote;
+			const originalTask = task.forInference + references + boundNote + continuityNote + featureNote;
 			if (kind === "ship" && delivery === "pr") saveRepairBinding(runDir, bound?.forge === "gitlab" ? null : (bound ?? null));
 			if (kind === "ship") atomicWriteJson(join(options.home, paths.requiredCommandsFile(issue.id)), required);
 			const artifactPath = join(options.home, paths.artifactDir(issue.id), delivery === "board" ? "board.json" : "report.md");
@@ -571,7 +576,7 @@ export class Dispatcher {
 					project: labels.project,
 					kind,
 					delivery,
-					task: task.forBrief + frozen.note + references + continuityNote + (ownership.note ? `\n\n${ownership.note}` : ""),
+					task: task.forBrief + frozen.note + references + continuityNote + featureNote + (ownership.note ? `\n\n${ownership.note}` : ""),
 					artifact_path: artifactPath,
 				},
 			}) + frozen.addenda + boundNote + (deps.note ? `\n\n> ${deps.note}\n` : "") + (startedBy ? `\n\n> ${startedBy}\n` : "") + (skills.length ? `\n\n> ${skillsBriefNote(skills, overridden)}\n` : "") + (siblings.note ? `\n\n${siblings.note}\n` : "") + projectHints(options.home, labels.project, task.forInference) + await repoMap({ task: task.forInference, home: options.home, project: labels.project, worktree: lease.path, git: options.git ?? defaultGit });
@@ -676,6 +681,7 @@ export class Dispatcher {
 				...(lease.lease_id ? { lease_id: lease.lease_id } : {}),
 				...("ref" in checkpoint ? { checkpoint_ref: checkpoint.ref } : {}),
 				...scheduleRecord(issue.labels),
+				...(request.base ? { base } : {}),
 				branch,
 				...(bound ? { bound_pr: { number: bound.number, url: bound.url, base: bound.base, head_sha: bound.headSha, ...(continues ? { continues } : {}) } } : {}),
 				dispatched_at: isoTimestamp(now()), ...(request.queuedAt ? { queued_at: request.queuedAt } : {}),
@@ -781,15 +787,18 @@ export class Dispatcher {
 	 * a run directory and a PR are tied to one job — except for a `cp_dispatch pr`
 	 * job, which checks out the bound PR's head instead (`checkoutBoundBranch`).
 	 */
-	async #createJobBranch(worktree: string, branch: string, base: string): Promise<void> {
+	async #createJobBranch(worktree: string, branch: string, base: string, pin?: string): Promise<void> {
 		const git = this.#options.git ?? defaultGit;
 		const verify = await git(worktree, ["rev-parse", "--verify", "--quiet", `origin/${base}`]);
 		if (verify.status !== 0) {
 			throw new DispatchError(`origin/${base} is missing in ${worktree} — fetch first, or name a base that exists on origin`);
 		}
-		const switched = await git(worktree, ["switch", "--no-track", "-c", branch, `origin/${base}`]);
+		if (pin && (await git(worktree, ["merge-base", "--is-ancestor", pin, `origin/${base}`])).status !== 0) {
+			throw new DispatchError(`${branch}: the feature base is no longer reachable on origin/${base}`);
+		}
+		const switched = await git(worktree, ["switch", "--no-track", "-c", branch, pin ?? `origin/${base}`]);
 		if (switched.status === 0) return;
-		const checkedOut = await git(worktree, ["checkout", "--no-track", "-b", branch, `origin/${base}`]);
+		const checkedOut = await git(worktree, ["checkout", "--no-track", "-b", branch, pin ?? `origin/${base}`]);
 		if (checkedOut.status === 0) return;
 		throw new DispatchError(
 			`cannot create branch ${branch} at origin/${base} in ${worktree}: ${lastLine(switched.stderr) || lastLine(checkedOut.stderr)} — pick a new job id, or re-dispatch with pr <n> when this branch is an open PR's head`,

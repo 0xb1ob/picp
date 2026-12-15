@@ -1,3 +1,5 @@
+import { memberScope } from "./feature-admission.ts";
+import { featureForJob } from "./feature-plan.ts";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { paths } from "./contracts.ts";
@@ -12,6 +14,8 @@ import { type Contract, digestOf, handoffContract, withGoverning } from "./contr
 
 export function dispatchInputs(home: string, clone: string, request: DispatchRequest, load: () => ResolvedTask, live: boolean, scope: string) {
 	const run = join(home, paths.runDir(request.jobId));
+	const feature = featureForJob(home, request.jobId);
+	if (feature) scope = memberScope(feature.manifest, feature.member);
 	const ask = join(run, "ask-question");
 	if (request.askQuestion) {
 		mkdirSync(run, { recursive: true });
@@ -41,7 +45,7 @@ export function dispatchInputs(home: string, clone: string, request: DispatchReq
 		let gateFiles: ReturnType<typeof verifyGeneration> = [];
 		let task: ResolvedTask;
 		if (gate) {
-			const checkpoint = new CheckpointStore(home).get(request.jobId);
+			const checkpoint = new CheckpointStore(home).get(feature?.manifest.owner_id ?? request.jobId);
 			if (checkpoint?.decision !== "approved" || checkpoint.research_id !== gate.jobId || checkpoint.evidence?.[0] !== `approved inputs: ${gate.digest}`) throw new Error(`${request.jobId}: handoff differs from approved checkpoint`);
 			gateFiles = verifyGeneration(join(home, paths.runDir(gate.jobId)), gate.digest);
 			const plan = gateFiles.find(file => file.name === "plan.md");
