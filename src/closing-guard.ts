@@ -13,7 +13,9 @@ const refuse = (text: string): never => {
 };
 
 const LONG: Record<string, string> = { "--title": "t", "--body": "b", "--body-file": "F" };
-const BOOL_SHORT = "dfweh"; // gh pr create|edit's valueless shorthands; every other one takes a value
+// gh pr create|edit's valueless flags; every other flag takes a value (gh itself rejects an unknown one)
+const BOOL_SHORT = "dfweh";
+const BOOL_LONG = /^--(?:draft|fill|fill-first|fill-verbose|web|dry-run|no-maintainer-edit|editor|remove-milestone|help)$/;
 
 /**
  * A `gh pr create|edit` argv's title/body texts (pflag forms: `--body=x`, `-bx`, `-b=x`, `-db x`), else undefined.
@@ -21,8 +23,8 @@ const BOOL_SHORT = "dfweh"; // gh pr create|edit's valueless shorthands; every o
  */
 function prTexts(args: string[], stdin: () => Buffer): { texts: string[]; argv: string[]; input?: Buffer } | undefined {
 	let i = 0;
-	while (/^(?:-R|--repo|--hostname)$/.test(args[i] ?? "")) i += 2;
-	while (/^--(?:repo|hostname)=/.test(args[i] ?? "")) i += 1;
+	// repo selectors before the command: `-R x`, `--repo x`, `--hostname x`, or attached (`-Rx`, `--repo=x`)
+	while (args[i]?.startsWith("-")) i += /^(?:-R|--repo|--hostname)$/.test(args[i]!) ? 2 : 1;
 	if (args[i] !== "pr" || !["create", "edit"].includes(args[i + 1] ?? "")) return undefined;
 	const texts: string[] = [], argv = args.slice(0, i + 2);
 	let input: Buffer | undefined;
@@ -40,22 +42,30 @@ function prTexts(args: string[], stdin: () => Buffer): { texts: string[]; argv: 
 		texts.push(input!.toString("utf8"));
 		argv.push("--body-file", "-");
 	};
-	for (let j = i + 2; j < args.length; j++) {
+	let j = i + 2;
+	const next = (flag: string) => {
+		if (++j >= args.length) refuse(`gh: ${flag} needs a value.`);
+		return args[j]!;
+	};
+	for (; j < args.length; j++) {
 		const arg = args[j]!;
-		const long = /^(--title|--body|--body-file)(?:=([\s\S]*))?$/.exec(arg);
+		if (arg === "--") return { texts, argv: [...argv, ...args.slice(j)], input };
+		const long = /^(--[^=]+)(?:=([\s\S]*))?$/.exec(arg);
 		if (long) {
-			const value = long[2] ?? args[++j] ?? "";
-			take(LONG[long[1]!]!, value, long[2] === undefined ? [arg, value] : [arg]);
+			const valued = long[2] === undefined && !BOOL_LONG.test(arg);
+			const value = valued ? next(arg) : long[2] ?? "";
+			const token = valued ? [arg, value] : [arg];
+			if (LONG[long[1]!]) take(LONG[long[1]!]!, value, token);
+			else argv.push(...token);
 			continue;
 		}
-		if (arg === "--") return { texts, argv: [...argv, ...args.slice(j)], input };
 		const group = /^-([^-][\s\S]*)$/.exec(arg)?.[1];
 		let k = 0;
 		while (group && k < group.length && BOOL_SHORT.includes(group[k]!)) k++;
 		const short = group?.[k];
 		if (!group || short === undefined) { argv.push(arg); continue; }
 		const attached = group.slice(k + 1).replace(/^=/, "");
-		const value = group.length > k + 1 ? attached : args[++j] ?? "";
+		const value = group.length > k + 1 ? attached : next(`-${short}`);
 		if (!"tbF".includes(short)) { argv.push(...(group.length > k + 1 ? [arg] : [arg, value])); continue; }
 		if (k > 0) argv.push(`-${group.slice(0, k)}`);
 		take(short, value, group.length > k + 1 ? [`-${short}${group.slice(k + 1)}`] : [`-${short}`, value]);

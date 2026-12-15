@@ -200,11 +200,9 @@ test(PUSH_CASE, { skip: SKIP, timeout: 300_000 }, async (t) => {
 	assert.equal(refs.includes(`refs/heads/${id}`), false, "nothing was pushed");
 });
 
-// Scenario (snipeclub #304 closed PR #296): in one bash call a pi worker commits a shell-built "fix: #296" and pushes;
-//   the pre-push hook refuses it. Amended to "see #296; follows #296" (beside an unrelated grep for the phrase) it
-//   pushes. `gh pr create --body "$(cat body.md)"` is refused for "Before the fix: #296" and reaches gh for a plain body;
-//   so do attached `-b`/`-F` values, and a plain piped `--body-file /dev/stdin` reaches gh whole. Hooks are disabled
-//   (core.hooksPath=/dev/null) and both guards still run.
+// Scenario (snipeclub #304 closed PR #296), hooks off (core.hooksPath=/dev/null): a one-call commit+push of "fix: #296"
+//   is refused, amended to "see #296; follows #296" it pushes. gh refuses closing text in every argv form ($(cat),
+//   attached -b/-F, after `--add-label -1`, after `-Ro/r`, a missing value); each plain twin reaches gh unchanged.
 test("P8f reporter closing keywords: a pi worker's push and gh never publish a closing phrase; plain references do", { skip: SKIP, timeout: 300_000 }, async (t) => {
 	const bin = mkdtempSync(join(tmpdir(), "cp-p8f-gh-"));
 	t.after(() => rmSync(bin, { recursive: true, force: true }));
@@ -222,10 +220,15 @@ test("P8f reporter closing keywords: a pi worker's push and gh never publish a c
 		`gh pr edit 9 -b'Before the fix: #296'`,
 		`printf 'Resolves #296\\n' > body.md && gh pr edit 9 -Fbody.md`,
 		`printf 'See #296.\\n' | gh pr edit 9 -t'Follows #296' --body-file /dev/stdin`,
+		`gh pr edit 9 --add-label -1 --body 'Before the fix: #296'`,
+		`gh pr edit 9 --add-label -1 --body 'See #296 again.'`,
+		`gh -Ro/r pr edit 9 -b'Fixes #296'`,
+		`gh -Ro/r pr edit 9 -b'Follows #296'`,
+		`gh pr edit 9 --body`,
 	].map((command) => call("bash", { command }));
 	const id = await dispatch(f, "closing", "ship", "pr", (jobId) => [...steps(jobId), HANG]);
-	const ends = (await waitFor(() => toolEnds(join(f.home, paths.eventsFile(id))), (rows) => rows.length >= 7,
-		{ timeoutMs: 90_000, what: `${id}'s seven bash results` })).map((row) => row.text);
+	const ends = (await waitFor(() => toolEnds(join(f.home, paths.eventsFile(id))), (rows) => rows.length >= 12,
+		{ timeoutMs: 90_000, what: `${id}'s twelve bash results` })).map((row) => row.text);
 	const all = ends.join("\n---\n");
 	assert.match(ends[0] ?? "", /Refused: git push \(an outgoing commit message\): \\"fix: #296\\" would close/, all);
 	assert.doesNotMatch(ends[1] ?? "", /Refused/, all);
@@ -234,6 +237,11 @@ test("P8f reporter closing keywords: a pi worker's push and gh never publish a c
 	assert.match(ends[4] ?? "", /Refused: gh pr edit: \\"fix: #296\\" would close/, all);
 	assert.match(ends[5] ?? "", /Refused: gh pr edit: \\"Resolves #296\\" would close/, all);
 	assert.ok((ends[6] ?? "").includes(PR), all);
+	assert.match(ends[7] ?? "", /Refused: gh pr edit: \\"fix: #296\\" would close/, all);
+	assert.ok((ends[8] ?? "").includes(PR), all);
+	assert.match(ends[9] ?? "", /Refused: gh pr edit: \\"Fixes #296\\" would close/, all);
+	assert.ok((ends[10] ?? "").includes(PR), all);
+	assert.match(ends[11] ?? "", /Refused: gh: --body needs a value/, all);
 	const bare = git(id, ["remote", "get-url", "origin"]);
 	const tip = execFileSync("git", ["--git-dir", bare, "log", "--format=%B", `refs/heads/${id}`], { encoding: "utf8" });
 	assert.match(tip, /^see #296; follows #296/, "the plain message reached origin");
@@ -242,7 +250,8 @@ test("P8f reporter closing keywords: a pi worker's push and gh never publish a c
 	const created = log.trim().split("\n").filter((line) => line.startsWith("pr create"));
 	assert.deepEqual(created, ["pr create --title t --body See #296; follows #296."], "only the plain body reached gh");
 	assert.ok(log.includes("pr edit 9 -tFollows #296 --body-file -\nSee #296.\n"), log);
-	assert.doesNotMatch(log, /fix: #296|Resolves #296/i, "no closing text reached gh");
+	assert.ok(log.includes("pr edit 9 --add-label -1 --body See #296 again.\n-Ro/r pr edit 9 -bFollows #296\n"), log);
+	assert.doesNotMatch(log, /\b(?:fix(?:es)?:?|resolves) #296|pr edit 9 --body\n/i, "no closing or synthesized text reached gh");
 });
 
 test("P8f reporter verdicts: a gate reviewer files one schema-valid verdict, over-long items are clamped with the original kept, a malformed verdict is repaired in-run, and an exhausted repair is an operational gate", { skip: SKIP, timeout: 300_000 }, async (t) => {
