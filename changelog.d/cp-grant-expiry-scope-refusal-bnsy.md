@@ -1,0 +1,1 @@
+- Fixed: a post-expiry task addendum no longer permanently refuses `cp_send`, `cp_review` and `cp_mandate continue` once an operator-quote `cp_decide` approves a `scope_expansion` escalation naming the job (or another active grant names it); the refusal now names that remedy.
