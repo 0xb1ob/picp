@@ -1,0 +1,1 @@
+- CI gate: an all-skipped run (draft-time PR skip, or a skipped-only head of any event) is superseded only when the newest run of the same workflow on the head executed, and that run alone proves the skipped jobs; an older green run never clears a newer skip, and a skip alone is never evidence.

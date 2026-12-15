@@ -106,6 +106,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ACTIONS_CI_TIMEOUT_MS, ACTIONS_OVERRUN_GRACE_MS, type ActionsRun, readActionsCi } from "./actions-ci.ts";
 import type { CiConfiguredState } from "./ci-configured.ts";
+import { prSkips, skipVetoReason } from "./ci-skips.ts";
 import {
 	AWAITING_DECISION_MAX_CHARS,
 	type DiffVerdict,
@@ -305,33 +306,10 @@ export interface MergeAskSubject {
 	job_id?: string;
 }
 
+export { newestRun, prSkips, skipVetoReason } from "./ci-skips.ts";
+
 /** Conclusions that mean "this run says the head is fine to merge". */
 export const GREEN_CONCLUSIONS: ReadonlySet<string> = new Set(["success", "neutral", "skipped"]);
-
-/** Addendum (a): a completed green-looking `pull_request` run that skipped every job (`draft`) or some (`mixed`). */
-function skipKind(run: CiRun): "draft" | "mixed" | undefined {
-	const conclusion = (run.conclusion ?? "").toLowerCase(), skipped = run.jobs?.filter((job) => job.conclusion?.toLowerCase() === "skipped").length ?? 0;
-	if (run.event !== "pull_request" || run.status !== "completed") return undefined;
-	if (conclusion === "skipped" || (GREEN_CONCLUSIONS.has(conclusion) && run.jobs && skipped === run.jobs.length)) return "draft";
-	return GREEN_CONCLUSIONS.has(conclusion) && skipped ? "mixed" : undefined;
-}
-
-/**
- * Skipping PR runs on `head`: never evidence. A `draft` skip is `superseded` by an executed same-path PR run on the head
- * (a job succeeded, none failed); while a job it listed has not run green in such a run, it is also `mixed` (unresolved).
- */
-export function prSkips<T extends CiRun>(runs: readonly T[], head: string): { superseded: T[]; outstanding: T[]; mixed: T[] } {
-	const onHead = runs.filter((run) => shaMatches(run.headSha, head) && run.event === "pull_request"), drafts = onHead.filter((run) => skipKind(run) === "draft");
-	const executed = (run: CiRun) => run.headSha.toLowerCase() === head.toLowerCase() && run.status === "completed" && run.conclusion === "success" && !!run.jobs?.some((job) => job.conclusion === "success") && run.jobs.every((job) => job.conclusion === "success" || job.conclusion === "skipped");
-	const superseded = drafts.filter((skip) => !!skip.workflowPath && onHead.some((run) => run.workflowPath === skip.workflowPath && executed(run)));
-	const unresolved = superseded.filter((skip) => skip.jobs?.some((job) => !onHead.some((run) => run.workflowPath === skip.workflowPath && executed(run) && run.jobs!.some((ran) => ran.name === job.name && ran.conclusion === "success"))));
-	return { superseded, outstanding: drafts.filter((skip) => !superseded.includes(skip)), mixed: [...unresolved, ...onHead.filter((run) => skipKind(run) === "mixed")] };
-}
-/** The operator-facing wait line for an outstanding skipping PR run. */
-export function skipVetoReason(run: CiRun, head: string): string {
-	const name = run.workflowPath ?? run.workflowName, what = run.jobs?.some((job) => job.conclusion?.toLowerCase() !== "skipped") ? "a job" : "every job";
-	return `PR CI on ${short(head)}${name ? ` (${name})` : ""} skipped ${what}; a skip is not evidence — waiting for executed CI`;
-}
 
 /** A sha comparison that tolerates the short shas humans and gh both print. */
 export function shaMatches(a: string | undefined, b: string | undefined): boolean {

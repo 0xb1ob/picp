@@ -61,9 +61,9 @@ test("landing: only successful required jobs on the pushed head permit integrati
 });
 
 // Option B (cp-opxv): a draft-guarded PR workflow leaves skip-only runs on the head. A skip is never evidence,
-// with or without required contexts; an executed same-path PR run on the head replaces it, and the required gate alone
-// may pass a replacement that skipped a non-required job.
-test("landing: skip-only PR CI waits until an executed same-workflow PR run replaces it", { skip: SKIP, timeout: 300_000 }, async (t) => {
+// with or without required contexts; a later executed same-path run of any event on the head replaces it,
+// and the required gate alone may pass a replacement that skipped a non-required job.
+test("landing: skip-only PR CI waits until an executed same-workflow run replaces it", { skip: SKIP, timeout: 300_000 }, async (t) => {
 	for (const required of [false, true]) await t.test(required ? "required contexts" : "no required contexts", async (t) => {
 		const s = await startStack(t);
 		const live = await s.held(`skip veto ${required}`, required ? 922 : 921);
@@ -83,24 +83,22 @@ test("landing: skip-only PR CI waits until an executed same-workflow PR run repl
 			// The inverse: the ready run executed lint but skipped the test. Generic CI never counts a skip; the required
 			// gate drops the superseded draft skip and still blocks on the skipped required test.
 			["skip-beside-success", [skip, pr(932, "completed", "success")], { 931: [job(1, "skipped")], 932: [lint, job(3, "skipped")] }],
-			// A cancelled empty same-path run is no replacement, even beside a green push run's namesake job.
+			// A cancelled empty same-path run is no replacement, but the green push run of the same workflow is.
 			...(required ? [["cancelled-replacement", [skip, pr(932, "completed", "cancelled"), pr(933, "completed", "success", { event: "push" })], { 931: [job(1, "skipped")], 932: [], 933: [job(4, "success")] }] as Scenario] : []),
-			// The PR replacement ran only lint and a push run passed the namesake test: the skipped PR test stays unresolved,
-			// with or without declared required checks.
+			// The PR replacement ran only lint; the newest, push run of the same workflow passed the test and resolves it.
 			["push-namesake", [skip, pr(932, "completed", "success"), pr(933, "completed", "success", { event: "push" })], { 931: [job(1, "skipped")], 932: [lint], 933: [job(4, "success")] }],
 			// A later run that executed but skipped the test is kept: an older green test beside it is not enough.
 			["older-green-mixed", [pr(931, "completed", "success"), pr(932, "completed", "success")], { 931: [job(1, "success")], 932: [lint, job(3, "skipped")] }],
 			// W7: the ready run passed the test and skipped a PR-excluded deploy; only the required gate may call that green.
-			// The push namesake and a lint-only PR run stay beside it: the real PR test success resolves the skipped PR test.
-			["deploy-skipped", [skip, pr(932, "completed", "success"), pr(933, "completed", "success", { event: "push" }), pr(934, "completed", "success")], { 931: [job(1, "skipped")], 932: [job(2, "success"), { ...job(3, "skipped"), name: "deploy" }], 933: [job(4, "success")], 934: [{ ...job(5, "success"), name: "lint" }] }],
+			// Older lint-only and push runs stay beside it; the newest run, which passed the test, proves the skipped one.
+			["deploy-skipped", [skip, pr(932, "completed", "success"), pr(933, "completed", "success", { event: "push" }), pr(934, "completed", "success")], { 931: [job(1, "skipped")], 932: [{ ...job(5, "success"), name: "lint" }], 933: [job(4, "success")], 934: [job(2, "success"), { ...job(3, "skipped"), name: "deploy" }] }],
 			...(required ? [] : [["replaced", [skip, pr(932, "completed", "success"), pr(933, "completed", "success", { event: "push" }), pr(934, "completed", "success")], { 931: [job(1, "skipped")], 932: [lint], 933: [job(4, "success")], 934: [job(5, "success")] }] as Scenario]),
 		];
 		const reasons: Record<string, RegExp | undefined> = {
 			"replacement-running": undefined,
 			"older-green-mixed": required ? /required check test not passed/ : /skipped a job; a skip is not evidence/,
-			"skip-beside-success": required ? /required check test not executed by a pull_request run/ : /skipped every job; a skip is not evidence/,
+			"skip-beside-success": required ? /required check test not run green by the newest run/ : /skipped every job; a skip is not evidence/,
 			"deploy-skipped": /skipped a job; a skip is not evidence/,
-			"push-namesake": required ? /required check test not executed by a pull_request run of \.github\/workflows\/ci\.yml; a skip is not evidence/ : /skipped every job; a skip is not evidence/,
 		};
 		for (const [scenario, runs, jobs] of scenarios) {
 			const checks = Object.values(jobs).flat().filter((row) => row.name === "test").map((row) => ({ ...row, head_sha: live.head, app: { id: 15368 } }));
@@ -111,7 +109,7 @@ test("landing: skip-only PR CI waits until an executed same-workflow PR run repl
 				{ match: `/commits/${live.head}/check-runs?`, replies: [json([{ total_count: checks.length, check_runs: checks }])] },
 			] : [] });
 			const result = await s.integrate(live.jobId);
-			if (scenario === "replaced" || (required && scenario === "deploy-skipped")) {
+			if (["replaced", "push-replacement", "push-namesake", "cancelled-replacement"].includes(scenario) || (required && scenario === "deploy-skipped")) {
 				assert.equal(mergedCalls(result.calls).length, 1, `${scenario}: ${result.text}`);
 				assert.ok(result.calls.some((call) => call.includes(`--match-head-commit ${live.head}`)));
 				continue;
@@ -124,6 +122,55 @@ test("landing: skip-only PR CI waits until an executed same-workflow PR run repl
 			assert.deepEqual(mergedCalls(result.calls), [], scenario);
 			assert.equal(s.post.fleet.get(live.jobId)?.phase, "held", `${scenario}: no repair promotion`);
 			assert.equal(new CheckpointStore(s.home, { kind: "merge" }).get(live.jobId, { scope: live.head.slice(0, 12) }), undefined, `${scenario}: no merge checkpoint`);
+		}
+	});
+});
+
+// A draft-time pull_request run skipped every job; a later executed run of the same workflow (dispatch, push or a rerun
+// attempt) supersedes it. An older green run never clears a newer skip, whatever order the list returns them in.
+test("landing: a later executed run of the skipped workflow on the same head lets integration pass CI", { skip: SKIP, timeout: 600_000 }, async (t) => {
+	for (const required of [false, true]) await t.test(required ? "required contexts" : "no required contexts", async (t) => {
+		const s = await startStack(t);
+		const live = await s.held(`skipped draft run superseded ${required}`, required ? 924 : 923);
+		writeWindowPass(s.home, live.jobId, live.head, "2026-01-01T00:00:00Z");
+		const base = { path: ".github/workflows/windows-node.yml", name: "Windows node" };
+		const row = (id: number, event: string, status = "completed", conclusion: string | null = "success", over: Partial<RunRow> = {}) => run(id, live.head, status, conclusion, { ...base, event, ...over });
+		const job = (id: number, conclusion: string, name = "test") => ({ id, name, status: "completed", conclusion });
+		const draft = row(931, "pull_request"), skipped = [job(1, "skipped")], green = [job(2, "success")];
+		type Scenario = [string, RunRow[], Record<string, Array<Record<string, unknown>>>, boolean];
+		const scenarios: Scenario[] = [
+			["skipped only", [draft], { 931: skipped }, false],
+			["later dispatch success", [draft, row(932, "workflow_dispatch")], { 931: skipped, 932: green }, true],
+			["later run still running", [draft, row(932, "workflow_dispatch", "in_progress", null)], { 931: skipped, 932: [] }, false],
+			// Run 932 is one run: attempt 1 skipped the test, attempt 2 ran it; only the attempt-2 jobs prove it.
+			["rerun attempt 2 success", [draft, row(932, "workflow_dispatch", "completed", "success", { run_attempt: 2 })], { 931: skipped, "932.1": [job(3, "skipped")], "932.2": green }, true],
+			["older green, newer skip", [row(931, "push"), row(932, "pull_request")], { 931: [job(1, "success")], 932: [job(2, "skipped")] }, false],
+			["skip, green push, newer all-skipped dispatch", [draft, row(932, "push"), row(933, "workflow_dispatch")], { 931: skipped, 932: green, 933: [job(3, "skipped")] }, false],
+			["skip, green test, newer lint-only run", [draft, row(932, "push"), row(933, "workflow_dispatch")], { 931: skipped, 932: green, 933: [job(3, "success", "lint")] }, false],
+			["skip, dispatch skip, dispatch success", [draft, row(932, "workflow_dispatch"), row(933, "workflow_dispatch")], { 931: skipped, 932: [job(3, "skipped")], 933: [job(4, "success")] }, true],
+			["green push, newer all-skipped dispatch", [row(931, "push"), row(932, "workflow_dispatch")], { 931: green, 932: [job(3, "skipped")] }, false],
+			["two workflows, each green push then all-skipped dispatch", [row(931, "push"), row(932, "workflow_dispatch"), row(933, "push", "completed", "success", { path: ".github/workflows/other.yml", name: "Other" }), row(934, "workflow_dispatch", "completed", "success", { path: ".github/workflows/other.yml", name: "Other" })], { 931: green, 932: [job(3, "skipped")], 933: [job(4, "success", "other")], 934: [job(5, "skipped", "other")] }, false],
+			["dispatch-only skipped head", [row(931, "workflow_dispatch")], { 931: skipped }, false],
+			["skip, dispatch success that skipped deploy", [draft, row(932, "workflow_dispatch")], { 931: skipped, 932: [job(3, "success"), job(5, "skipped", "deploy")] }, required],
+			["older green, newer skip, lint-only replacement", [row(931, "push"), row(932, "pull_request"), row(933, "workflow_dispatch")], { 931: [job(1, "success")], 932: [job(2, "skipped")], 933: [job(3, "success", "lint")] }, false],
+		];
+		const rules = { data: { repository: { defaultBranchRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [{ type: "REQUIRED_STATUS_CHECKS", parameters: { requiredStatusChecks: [{ context: "test" }] } }] } } } } };
+		for (const [scenario, listed, jobs, proceeds] of scenarios) for (const order of ["as listed", "reversed"]) {
+			const runs = order === "as listed" ? listed : [...listed].reverse();
+			const checks = Object.entries(jobs).filter(([key]) => !key.endsWith(".1")).flatMap(([, list]) => list).filter((entry) => entry.name === "test").map((entry) => ({ ...entry, head_sha: live.head, app: { id: 15368 } }));
+			s.setGh({ integration: true, runs, jobs, routes: required ? [
+				{ match: "api graphql", replies: [json(rules)] },
+				{ match: `/commits/${live.head}/status?`, replies: [json([{ sha: live.head, total_count: 0, statuses: [] }])] },
+				{ match: `/commits/${live.head}/check-runs?`, replies: [json([{ total_count: checks.length, check_runs: checks }])] },
+			] : [] });
+			const result = await s.integrate(live.jobId);
+			const label = `${scenario} (${order}): ${result.text}`;
+			if (proceeds) assert.equal(mergedCalls(result.calls).length, 1, label);
+			else {
+				assert.equal(result.record.next, "wait", label);
+				assert.deepEqual(mergedCalls(result.calls), [], label);
+			}
+			if (scenario === "rerun attempt 2 success") assert.ok(result.calls.some((call) => call.includes("runs/932/attempts/2/jobs")), label);
 		}
 	});
 });
