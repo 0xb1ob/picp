@@ -787,27 +787,29 @@ export class Integrator {
 		cwd: string;
 	}): Promise<IntegrateResult | undefined> {
 		const { jobId, branch, facts, prUrl, head } = input;
-		try {
-			await verifyDelivery(this.#options.home, this.#options.fleet, jobId, head);
-		} catch (error) {
-			return this.#write({ jobId, branch, step: "review", next: "surface", facts, prUrl, headSha: head, reason: (error as Error).message });
-		}
+		const cleared = async () => {
+			try {
+				await verifyDelivery(this.#options.home, this.#options.fleet, jobId, head);
+			} catch (error) {
+				return this.#write({ jobId, branch, step: "review", next: "surface", facts, prUrl, headSha: head, reason: (error as Error).message });
+			}
+		};
 		const pass = readReviewPassVerdict(this.#options.home, jobId, head);
 		const target = this.#options.fleet.get(jobId)?.base;
-		if (pass && (!target || pass.target_branch === target)) return undefined;
-		if (this.#flaggedDiffAuthorized(jobId, head)) return undefined;
+		if (pass && (!target || pass.target_branch === target)) return cleared();
+		if (this.#flaggedDiffAuthorized(jobId, head)) return cleared();
 		const short = head.slice(0, 12);
 		const common = { jobId, branch, step: "review" as const, prUrl, headSha: head };
 		// jje.3: at the cap, one operator-approved final fix is the only exit, never a sixth review.
 		const job = this.#options.fleet.get(jobId);
 		const git = (args: readonly string[]) => this.#run(input.cwd, "git", args);
 		const fix = job ? await finalFixGate(this.#options.home, { job, head, prUrl, facts, now: this.#now(), ...(this.#options.send ? { send: this.#options.send } : {}), reread: () => this.#options.fleet.get(jobId), git }) : undefined;
-		if (fix && "admitted" in fix) return undefined;
+		if (fix && "admitted" in fix) return cleared();
 		const promoted = fix?.promoted;
 		if (promoted) this.#event(jobId, "integration_advanced", { step: "review", final_fix: "promoted", capped_head: promoted.capped_head, fix_generation: promoted.fix_generation, decided_by: promoted.decided_by });
 		if (fix) return this.#write({ ...common, next: fix.next, facts: [...facts, fix.fact], reason: fix.reason, ...(fix.resolveError ? { resolveError: fix.resolveError } : {}) });
 		const policy = await policyReviewHold(this.#options.home, { jobId, head, facts });
-		if (policy) return policy === "accepted" ? undefined : this.#write({ ...common, ...policy });
+		if (policy) return policy === "accepted" ? cleared() : this.#write({ ...common, ...policy });
 		return this.#write({
 			...common,
 			next: "review",
