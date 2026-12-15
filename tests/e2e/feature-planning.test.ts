@@ -111,6 +111,20 @@ test("the single PR owner cannot be a prerequisite for its own contributor", asy
 	assert.deepEqual(post.ledger().read().jobs.map(j => j.id), [owner.id]);
 });
 
+test("a recorded single PR cannot acquire a dependency on the lead through another job", async t => {
+	const { post, owner } = await setup(t);
+	await post.pipeline().plan({ jobId: owner.id });
+	const { manifest } = featureForJob(post.home, owner.id)!;
+	const contributor = manifest.members.find(m => m.role === "contributor")!.job_id;
+	const ledger = post.ledger();
+	const other = await ledger.create({ title: "External prerequisite", project: "demo", kind: "research", delivery: "local" });
+	await ledger.addDep(contributor, other.id);
+	await assert.rejects(ledger.addDep(other.id, owner.id), /unplanned feature dependency/);
+	await assert.rejects(ledger.addDep(contributor, owner.id), /unplanned feature dependency/);
+	assert.deepEqual((await ledger.show(other.id)).blocked_by, []);
+	assert.deepEqual((await ledger.show(contributor)).blocked_by, [other.id]);
+});
+
 test("job cap keeps automatic work single and escalates an explicit split exactly once", async t => {
 	const { owner, post } = await setup(t, { cap: 1 });
 	const runner = post.pipeline();
