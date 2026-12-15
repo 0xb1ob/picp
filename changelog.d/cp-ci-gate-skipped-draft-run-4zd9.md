@@ -1,0 +1,1 @@
+- CI gate: a draft-time pull_request run that skipped every job is now superseded by any executed same-workflow run on the same head (a later push, dispatch or rerun attempt), so `cp_integrate` no longer waits forever on the skip; a skip alone is still never evidence.

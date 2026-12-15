@@ -89,9 +89,8 @@ export async function requiredCheckGate(cwd: string, run: CommandRunner, head: s
 	const skips = prSkips(runs, head);
 	const stale = new Set(skips.superseded.flatMap(run => run.jobs.map(job => job.id)));
 	const jobs = runs.filter(r => r.headSha.toLowerCase() === head && !skips.superseded.includes(r)).flatMap(run => run.jobs.map(job => ({ run, job })));
-	// A required job the draft skip listed stays vetoed until a same-path PR run on the head ran it green (not a push).
-	const unproven = (context: string) => skips.superseded.find(skip => skip.jobs.some(job => job.name === context) && !runs.some(r => r.event === "pull_request"
-		&& r.workflowPath === skip.workflowPath && r.headSha.toLowerCase() === head && r.jobs.some(job => job.name === context && job.conclusion === "success")));
+	// A required job the draft skip listed stays vetoed until a same-path run on the head ran it green.
+	const unproven = (context: string) => skips.superseded.find(skip => skip.jobs.some(job => job.name === context) && !runs.some(r => r.workflowPath === skip.workflowPath && r.headSha.toLowerCase() === head && r.jobs.some(job => job.name === context && job.conclusion === "success")));
 	const waiting: string[] = [];
 	const failed = new Set<string>();
 	const failedRuns = new Set<ActionsRun>();
