@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { CommandPost } from "../../src/command-post.ts";
 import { LAYOUT, paths, SCHEMA_VERSION } from "../../src/contracts.ts";
+import { codexWorkerHome, FAKE_CODEX_REF } from "../harness/codex-worker.ts";
+import { nativeWorkerHome, NATIVE } from "../harness/native-worker.ts";
+import { toolResults, FAKE_NATIVE_MODEL } from "../harness/claude-mock-provider.ts";
+import { fakePrompts } from "../harness/codex-mock.ts";
+import { renderEvents } from "../../src/watch.ts";
+import { readWorkerTranscript } from "../../src/viewer/sessions-view.ts";
 import { featureForJob } from "../../src/feature-plan.ts";
 import {
 	COMMAND_POST_EXTENSION, createAgentDir, createScratchHome, createScratchLedger, createScratchRepo, enableTreehouse,
-	git, MockProvider, REPO_ROOT, startPiChild, treehouseAvailable, waitFor,
+	git, MockProvider, readRunEvents, readRunStatus, REPO_ROOT, routeDriver, startPiChild, treehouseAvailable, waitFor,
 } from "../harness/index.ts";
 
 const task = "Build the frontend and backend for the new activity feed.";
@@ -132,6 +138,136 @@ test("a pipeline planner receives the roster, replay reuses jobs, and direct con
 	await assert.rejects(post.startPipeline(request), /already started/);
 	assert.equal(post.ledger().read().jobs.length, 4);
 	assert.equal(post.fleet.read().jobs.length, 1);
+});
+
+async function planPeers(post: CommandPost) {
+	const home = post.home;
+	const owner = await post.ledger().create({ title: "Feed", project: "demo", kind: "ship", delivery: "pr", description: task });
+	const grant = post.mandates.issue({
+		projects: ["demo"], objective: task, expiry: "2099-01-01T00:00:00Z", spend_cap: { usd: 100, tokens: 10_000_000 },
+		job_cap: 3, dispatch_parallelism: 2, ask_on: ["risk:high"],
+	});
+	await post.pipeline().plan({ jobId: owner.id, workers: 2 });
+	const contributor = featureForJob(home, owner.id)!.manifest.members.find(m => m.role === "contributor")!.job_id;
+	return { owner, grant, contributor };
+}
+
+function assertPrivatePeerCall(home: string, id: string, native = true) {
+	const events = readRunEvents(home, id);
+	for (const mode of ["compact", "detailed"] as const) {
+		const log = renderEvents(events, { mode }).join("\n");
+		assert.match(log, /cp_message/);
+		assert.ok(!log.includes("fixture-secret"), mode + " watch exposed a refused message");
+	}
+	assert.ok(!JSON.stringify(events).includes("fixture-secret"), "run events exposed a refused message");
+	const transcript = readWorkerTranscript({ home, stateDir: join(home, LAYOUT.state) }, id);
+	assert.ok(transcript.entries.some(e => e.name?.endsWith("cp_message")), transcript.warning ?? "missing peer tool in Log");
+	assert.ok(!JSON.stringify(transcript).includes("fixture-secret"), "dashboard exposed a refused message");
+	if (native) {
+		const file = readRunStatus(home, id).transcript_file!;
+		assert.ok(!readFileSync(file, "utf8").includes("fixture-secret"), "native log exposed a refused message");
+	}
+}
+
+test("feature peers exchange advisory messages across Codex and Pi without new turns or delegated authority", { skip, timeout: 150_000 }, async t => {
+	const h = await codexWorkerHome(t, { native: { codex_ship: true }, ship: true });
+	const { home, provider, agent } = h.b;
+	const saved = { ...process.env };
+	Object.assign(process.env, h.env);
+	t.after(() => { for (const key of Object.keys(h.env)) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; });
+	const post = h.b.ownPost(new CommandPost({
+		home, packageRoot: REPO_ROOT, holdsParentLock: () => true, parentEnv: { ...process.env, ...agent.env },
+		modelRegistry: () => ({ find: (provider, id) => ({ provider, id }), hasConfiguredAuth: m => `${m.provider}/${m.id}` !== FAKE_CODEX_REF }),
+	}));
+	const { owner, grant, contributor } = await planPeers(post);
+	const answer = { to: contributor, type: "answer", correlation_id: "", message: "Use GET /activity." };
+	const tool = (name: string, args: Record<string, unknown> = {}) => ({ kind: "tool_calls" as const, calls: [{ name, args }] });
+	const until = (file: string) => tool("bash", { command: `for i in $(seq 1 600); do test -f ${file} && break; sleep .1; done` });
+	const model = provider.addScript("pi-lead", [
+		until("ready"), tool("cp_peers"), tool("cp_message", answer), until("revoked"),
+		tool("cp_message", { to: "parent", type: "warning", message: "After revocation. token=fixture-secret" }), { kind: "hang" },
+	]);
+	agent.writeModels(provider);
+	writeFileSync(join(home, LAYOUT.routingFile), JSON.stringify({
+		schema_version: SCHEMA_VERSION, allow: ["mock/*", FAKE_CODEX_REF], rubric: [{ id: "lead", role: "implementer", model }],
+	}));
+	await post.dispatch({ jobId: owner.id, model, fetch: false });
+	await waitFor(() => provider.requests("pi-lead").length, n => n === 1, { timeoutMs: 15_000, what: "Pi model call" });
+	routeDriver(home, "codex", FAKE_CODEX_REF);
+	const ask = { to: owner.id, type: "question", message: "Which endpoint?", retry_id: "feed" };
+	const native = (tool: string, args: Record<string, unknown> = {}) => ({ kind: "tool" as const, tool, arguments: args });
+	const send = (args: Record<string, unknown>) => native("cp_message", { ...ask, ...args });
+	h.setScript({ turns: [[
+		native("cp_peers"), send({ sender: owner.id }), send({ to_generation: 99 }), send({ to: "cp-xxxx" }),
+		send({ message: "token=fixture-secret" }), send({ message: "x".repeat(801) }), send({}), send({}),
+		send({ retry_id: "loop", message: "And which method?" }),
+		{ kind: "hold", marker: "asked" }, native("cp_peers"), { kind: "hold", marker: "read" },
+	]] });
+	await post.dispatch({ jobId: contributor, model: FAKE_CODEX_REF, driver: "codex", fetch: false });
+	const marker = async (file: string) => waitFor(() => existsSync(join(h.state, file)) || h.record(contributor)?.phase === "failed", Boolean,
+		{ timeoutMs: 60_000, what: file });
+	await marker("asked");
+	const replies = () => h.lines<{ tool: string; result: { success: boolean; contentItems: { text: string }[] } }>("tool-results.jsonl")
+		.map(line => ({ ok: line.result.success, text: line.result.contentItems[0]!.text }));
+	const results = replies();
+	assert.deepEqual(results.map(r => r.ok), [true, false, false, false, false, false, true, true, false], JSON.stringify(results));
+	assertPrivatePeerCall(home, contributor);
+	assert.equal(JSON.parse(results[0]!.text).peers[0].job_id, owner.id);
+	const receipt = (index: number) => JSON.parse(results[index]!.text).receipt;
+	answer.correlation_id = receipt(6).message_id;
+	assert.equal(receipt(7).message_id, answer.correlation_id);
+	assert.equal(receipt(7).repeated, true);
+	assert.match(results[8]!.text, /unanswered/);
+	assert.equal(readRunStatus(home, owner.id).peer_questions?.[0]?.id, answer.correlation_id);
+	assert.match(renderEvents(readRunEvents(home, owner.id)).join("\n"), /unanswered/);
+	writeFileSync(join(h.worktree(owner.id), "ready"), "");
+	const messages = () => readRunEvents(home, owner.id).filter(e => e.type === "peer_message").map(e => e.payload as Record<string, unknown>);
+	await waitFor(() => provider.requests("pi-lead").length, n => n >= 4, { timeoutMs: 15_000, what: "Pi reply" });
+	assert.match(JSON.stringify(provider.requests("pi-lead")[1]!.body.messages), /Which endpoint/);
+	assert.equal(messages().filter(m => m.state === "parked" && m.type === "question").length, 1);
+	assert.equal(messages().some(m => m.state === "answered" && m.message_id === answer.correlation_id), true, JSON.stringify(messages()));
+	assert.equal(readRunStatus(home, owner.id).peer_questions, undefined);
+	assert.equal(fakePrompts(h.state).length, 1);
+	await post.send({ jobId: contributor, message: "Continue the existing work.", mode: "steer" });
+	await marker("read");
+	assert.match(replies().at(-1)!.text, /Use GET \/activity/);
+	assert.equal(fakePrompts(h.state).length, 2);
+	post.mandates.revoke(grant.id);
+	writeFileSync(join(h.worktree(owner.id), "revoked"), "");
+	await waitFor(() => provider.requests("pi-lead").length, n => n >= 6, { timeoutMs: 15_000, what: "revocation reply" });
+	assert.match(JSON.stringify(provider.requests("pi-lead").at(-1)?.body.messages), /authority inactive/);
+	assert.equal(messages().some(m => m.to === "parent"), false);
+	assertPrivatePeerCall(home, owner.id, false);
+});
+
+test("Claude's feature tools show planned peers, file parent advice and close questions on report", { skip: NATIVE, timeout: 120_000 }, async t => {
+	let id = "";
+	const h = await nativeWorkerHome(t, [
+		{ kind: "tool_use", calls: [{ name: "mcp__picp__cp_peers", input: {} }] },
+		{ kind: "tool_use", calls: [{ name: "mcp__picp__cp_message", input: { to: "parent", type: "warning", message: "token=fixture-secret" } }] },
+		{ kind: "tool_use", calls: [{ name: "mcp__picp__cp_message", input: { to: "parent", type: "question", message: "Is the endpoint stable?" } }] },
+		{ kind: "tool_use", calls: [{ name: "mcp__picp__report_result", input: () => ({
+			job_id: id, kind: "ship", status: "blocked", summary: "Waiting on the endpoint.", blockers: ["Endpoint stability."],
+		}) }] },
+		{ kind: "text", text: "Reported." },
+	]);
+	const post = h.b.ownPost(new CommandPost({ home: h.b.home, packageRoot: REPO_ROOT }));
+	const { owner, contributor } = await planPeers(post);
+	id = owner.id;
+	const [dispatch] = await h.run([{ kind: "tool_calls", calls: [{ name: "cp_dispatch", args: {
+		job_id: id, model: FAKE_NATIVE_MODEL, driver: "claude", queue: false, when_ready: false,
+	} }] }, h.awaitEnvelope(id)]);
+	assert.notEqual(dispatch?.isError, true, JSON.stringify(dispatch?.result.content));
+	const [peers, refusal, receipt] = toolResults(h.claude.requests);
+	assert.match(refusal ?? "", /without secrets/);
+	assertPrivatePeerCall(h.b.home, id);
+	assert.match(peers ?? "", new RegExp(contributor));
+	assert.match(peers ?? "", /"can_message":false/);
+	assert.match(receipt ?? "", /"state":"filed"/);
+	await waitFor(() => readRunEvents(h.b.home, id).filter(e => e.type === "peer_message").map(e => e.payload),
+		rows => JSON.stringify(rows).includes("cancelled"), { what: "the report closing the question" });
+	assert.equal(readRunStatus(h.b.home, id).peer_questions, undefined);
+	assert.equal(h.claude.overrun(), 0);
 });
 
 test("dispatch hands off only verified committed output and refuses missing or unaccepted producers", { skip }, async t => {

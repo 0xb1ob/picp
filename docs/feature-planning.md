@@ -33,6 +33,24 @@ An active mandate must cover all projects and actions. Use the relevant `mandate
 
 Use `cp_next` and dispatch ready members by job ID without restating the task. A pipeline owner advances through `cp_pipeline advance`. Repeating the same direct plan returns the original roster. Restarting an existing feature pipeline identifies its existing research job. A new task or target cannot silently replace the recorded one.
 
+## Peer advice
+
+Feature implementers on Pi, Codex and Claude can use `cp_peers()` to refresh their roster, see unanswered questions and read the last three exchanged answers. These are temporary working assumptions for this feature alone. Check `can_message` before writing. A worker in another project appears only through explicit membership in the same approved roster. Reviewers and unrelated workers have no peer channel.
+
+For example, the feed view worker can ask the endpoint owner a question using the ID from the roster.
+
+```json
+{"to":"cp-abcd","type":"question","message":"Which endpoint returns the feed?","retry_id":"feed-url"}
+```
+
+Use `type: "answer"` with the question's `message_id` as `correlation_id`. Other types are `finding`, `warning` and `proposal`. Keep each message to one line of up to 800 characters and omit credentials. A retry with the same `retry_id` and content returns the original receipt. Only one question may be open per pair. Repeated text is refused. Each pair has eight messages including a reserved answer, and the whole feature has 128.
+
+The parent identifies the sender from the child process, checks the grant and roster again and binds delivery to the last observed recipient generation. A parked message can appear with an existing model request or tool result. `offered` means the parent returned it to the worker adapter. The model may never read or act on it. Delivery never starts a turn or reopens a report. Use `to: "parent"` to file advice for the parent without waking it. The parent can correlate a separately authorized `cp_send` reply to that question.
+
+See `/watch <job-id>` or dashboard job details for activity and outstanding questions. The parent stores bounded history under `state/feature-messages/<digest>.json`. Advice never changes scope, permission, dependencies, review or project memory. Keep working without waiting for a reply and use normal reporting for blockers.
+
+The run journal and native worker log omit raw peer tool arguments. `/watch` and the dashboard hide those arguments when reading older records and Pi session files too. The parent's validated events show accepted advice. Provider session files retain their own records.
+
 ## Passing data between jobs
 
 Declare outputs on the producer and select them by slice ID on the consumer.

@@ -26,6 +26,7 @@
  * have a single writer, the parent.
  */
 
+import { peerContext, peerDefinitions, peerEnabled, peerRequest } from "../../src/peer-tools.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -517,6 +518,20 @@ export default function (pi: ExtensionAPI): void {
 	const context = loadJobContext();
 	// At session start, before any bash call: a stub `pi.on` in an in-process unit test never fires it.
 	pi.on("session_start", () => installPublishGuards(context.runDir, process.cwd()));
+	if (peerEnabled(context.role)) {
+		for (const spec of peerDefinitions) pi.registerTool(defineTool({
+			...spec, label: spec.name,
+			async execute(_toolCallId, args) {
+				const reply = await peerRequest(spec.name, args);
+				if (!reply.success) throw new Error(reply.text);
+				return { content: [{ type: "text", text: reply.text }], details: {} };
+			},
+		}));
+		pi.on("context", async ({ messages }) => {
+			const content = await peerContext();
+			if (content) return { messages: [...messages, { role: "custom", customType: "cp-advisory", content, display: false, timestamp: Date.now() }] };
+		});
+	}
 	registerWorkerCompactionGuard(pi);
 	const state: ReporterState = { attempts: 0, reported: false };
 	let ciStatusQueries = 0;
