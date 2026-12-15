@@ -85,6 +85,11 @@ export function validateFeature(feature: FeatureRequest, options: ExecutionOptio
 	if (strategy === "independent" && delivery !== "independent") throw new Error("independent work needs independent delivery");
 	if (feature.dedicated && (members.length < 3 || delivery !== "single_pr")) throw new Error("a dedicated integrator requires at least two contributors and one PR");
 	for (const member of members) {
+		// The owner can park early, but its accepted result requires every contributor.
+		if (delivery === "single_pr" && member.slice_id !== owner &&
+			(member.depends_on?.includes(owner) || member.inputs?.some(i => i.from === owner))) {
+			throw new Error(member.slice_id + ": a contributor cannot depend on the final delivery owner");
+		}
 		const outputs = member.outputs ?? [];
 		if (new Set(outputs.map(o => o.name)).size !== outputs.length) throw new Error(`${member.slice_id}: duplicate output`);
 		for (const path of [...(member.paths ?? []), ...outputs.map(o => o.path)]) {

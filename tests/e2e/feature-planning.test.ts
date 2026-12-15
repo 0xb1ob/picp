@@ -92,6 +92,20 @@ test("a parent can classify a small request and record a two-job plan once witho
 	await assert.rejects(post.ledger().removeDep(owner.id, contributor), /feature dependency/);
 });
 
+test("the single PR owner cannot be a prerequisite for its own contributor", async t => {
+	const { post, owner } = await setup(t);
+	for (const edge of [{ depends_on: ["api"] }, { inputs: [{ from: "api", output: "schema" }] }]) {
+		await assert.rejects(post.pipeline().plan({ jobId: owner.id, feature: {
+			feature: "Feed", owner: "api", strategy: "collaborative", delivery: "single_pr",
+			acceptance: ["Render activity"], interfaces: ["Feed"], members: [
+				{ slice_id: "api", responsibility: "API", outputs: [{ name: "schema", path: "schema.json", format: "json" }] },
+				{ slice_id: "web", responsibility: "UI", ...edge },
+			],
+		} }), /cannot depend on the final delivery owner/);
+	}
+	assert.deepEqual(post.ledger().read().jobs.map(j => j.id), [owner.id]);
+});
+
 test("job cap keeps automatic work single and escalates an explicit split exactly once", async t => {
 	const { owner, post } = await setup(t, { cap: 1 });
 	const runner = post.pipeline();
