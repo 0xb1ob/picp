@@ -335,6 +335,8 @@ async function updateOnce(options: UpdateOptions, ports: UpdatePorts, pending: {
 		if (held) return finish("rollback_failed", `${why}; ${held}; nothing stopped, ${short(to)} still runs; the rollback is retried`, { ...patch, phase: "rolling_back", held: true });
 		const stop = await stopFleet();
 		if (stop) ports.log(`rollback: ${stop}; continuing`);
+		const changed = runtimeTransitionRefusal(options.stateDir, from, git);
+		if (changed) return finish("rollback_failed", [changed, await restartUnits()].filter(Boolean).join("; "), patch);
 		const reset = git("reset", "--quiet", "--keep", from);
 		if (reset.status !== 0) return finish("rollback_failed", `${why}; git reset --keep ${short(from)} failed: ${reset.stderr.trim()}`, patch);
 		const failed = (lock ? npmCi() : undefined) ?? (await restartUnits());
@@ -442,6 +444,9 @@ async function updateOnce(options: UpdateOptions, ports: UpdatePorts, pending: {
 	save({ phase: "updating" });
 	const stop = await stopFleet();
 	if (stop) return failBeforeMerge(stop, { from, to });
+	// The drain can overlap the first launch of a versioned parent.
+	const changed = runtimeTransitionRefusal(options.stateDir, to, git);
+	if (changed) return failBeforeMerge(changed, { from, to });
 	const merged = git("merge", "--ff-only", "--quiet", to);
 	if (merged.status !== 0) return failBeforeMerge(`git merge --ff-only ${short(to)} failed: ${merged.stderr.trim()}`, { from, to });
 	const broken = (lock ? npmCi() : undefined) ?? (await restartUnits());
