@@ -124,7 +124,9 @@ export async function captureFeatureOutputs(home: string, record: FleetRecord, e
 	await git(cwd,"merge-base","--is-ancestor",base,head);
 	const changes = (await git(cwd,"diff","--no-renames","--name-only","-z",base,head,"--")).split("\0").filter(Boolean);
 	if (changes.length === 0) throw new Error(id + ": empty contribution");
-	if (member.paths && changes.some(file => !member.paths!.some(p => file === p || file.startsWith(p.replace(/\/$/, "") + "/")))) {
+	// The delivery owner's checkpoint and the final roster-wide diff are verified by the integration gate.
+	const combined = manifest.delivery === "single_pr" && manifest.owner_id === id;
+	if (!combined && member.paths && changes.some(file => !member.paths!.some(p => file === p || file.startsWith(p.replace(/\/$/, "") + "/")))) {
 		throw new Error(id + ": contribution changed a path outside its slice");
 	}
 	await requirePublished(home, member, head);

@@ -5,6 +5,8 @@ import { promisify } from "node:util";
 import { type FleetRecord, paths } from "./contracts.ts";
 import type { FleetStore } from "./fleet.ts";
 import { featureForJob, type FeatureManifest } from "./feature-plan.ts";
+import { exclusionSources } from "./implementer-exclusions.ts";
+import { MandateStore, hitsNeedle } from "./mandate.ts";
 import { readContribution, type Contribution } from "./feature-outputs.ts";
 import { atomicWriteJson } from "./json-store.ts";
 import { ProjectRegistry } from "./projects.ts";
@@ -185,6 +187,19 @@ async function verifyIntegrated(home: string, fleet: FleetStore, jobId: string, 
 		if (!await ancestor(cwd, sha, head)) throw new Error(`${jobId}: missing exact integrated commit ${sha}`);
 	}
 	const record = fleet.require(jobId);
+	const diff = (...range: string[]) => featureGit(cwd, "diff", "--name-only", "--no-renames", "-z", ...range, "--")
+		.then(paths => paths.split("\0").filter(Boolean));
+	const outside = (files: string[], paths: string[]) =>
+		files.some(file => !paths.some(p => p === file || file.startsWith(p.replace(/\/$/, "") + "/")));
+	const own = binding.member.paths;
+	if (own && outside(await diff(manifest.base_sha, progress.checkpoint.head), own)) throw new Error("lead changed paths outside its slice");
+	const files = await diff("origin/" + manifest.target + "..." + head);
+	if (manifest.members.every(m => m.paths) && outside(files, manifest.members.flatMap(m => m.paths ?? []))) {
+		throw new Error("combined change outside the approved feature paths");
+	}
+	for (const source of exclusionSources(new MandateStore(home), jobId, record.project, "ship")) {
+		if (files.some(file => source.paths.some(path => hitsNeedle(file, path)))) throw new Error("combined change excluded by " + source.origin);
+	}
 	const project = new ProjectRegistry({ home }).require(manifest.project);
 	if (project.workspace?.validate?.length) {
 		const path = workspaceReceiptPath({ home, jobId }, "validate");

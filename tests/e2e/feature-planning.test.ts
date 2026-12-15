@@ -195,20 +195,36 @@ const pause: ScriptStep = { kind: "text", text: "slice complete" };
 const shell = (command: string): ScriptStep => ({ kind: "tool_calls", calls: [{ name: "bash", args: { command } }] });
 const change = (name: string, file = name + ".txt") => shell(`echo ${name} > ${file} && git add ${file} && git commit -qm ${name}`);
 
-async function featureDelivery(t: TestContext, count: number, serial: boolean, conflict = false, dedicated = false) {
+async function featureDelivery(t: TestContext, count: number, serial: boolean, conflict = false, dedicated = false, publish = false) {
 	const { owner, post, provider, agent, clone } = await setup(t, { cap: count + 1, parallel: serial ? 1 : 2 });
 	await post.pipeline().plan({ jobId: owner.id, feature: {
 		feature: "Activity feed", strategy: "collaborative", delivery: "single_pr", owner: "lead", dedicated,
 		interfaces: ["Stable feed contract"], acceptance: ["Verify all slices."],
-		members: [{ slice_id: "lead", responsibility: dedicated ? "Integrate the feed" : "Implement API and combine" },
-			...Array.from({ length: count }, (_, i) => ({ slice_id: "ui" + i, responsibility: "Feed view " + i }))],
+		members: [{ slice_id: "lead",
+			...(publish ? { paths: ["lead.txt"], outputs: [{name: "summary", path: "lead.txt", format: "file" as const}] } : {}),
+			responsibility: dedicated ? "Integrate the feed" : "Implement API and combine" },
+			...Array.from({ length: count }, (_, i) => ({ slice_id: "ui" + i, ...(publish ? { paths: ["ui" + i + ".txt"] } : {}), responsibility: "Feed view " + i }))],
 	} });
 	const { manifest } = featureForJob(post.home, owner.id)!;
 	const contributors = manifest.members.filter(m => m.role === "contributor");
+	const url = "https://github.com/example/demo/pull/1";
+	const fixture = join(post.home, "fake-forge");
+	const create = join(fixture, "gh");
+	if (publish) {
+		mkdirSync(fixture);
+		writeFileSync(create, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + JSON.stringify(join(fixture, "calls")) + "\necho " + url + "\n", { mode: 0o700 });
+	}
+	const publishSteps: ScriptStep[] = publish ? [
+		shell("git push -qu origin HEAD && " + JSON.stringify(create) + " pr create --draft --base trunk --head " + owner.id),
+		{ kind: "tool_calls", calls: [{ name: "report_result", args: () => ({
+			job_id: owner.id, kind: "ship", status: "done", summary: "Published feed", branch: owner.id, pr_url: url,
+			head_sha: git(post.fleet.require(owner.id).worktree, "rev-parse", "HEAD"),
+		}) }] },
+	] : [];
 	const leadSteps: ScriptStep[] = [
 		...(dedicated ? [] : [change("lead")]), finish, pause,
 		...(conflict ? [shell("echo resolved > lead.txt && git add lead.txt && git commit -qm resolved"), finish, pause] : []),
-		{ kind: "text", text: "combined" },
+		...publishSteps, { kind: "text", text: "combined" },
 	];
 	const lead = provider.addScript("lead", leadSteps, { onExhausted: "repeat" });
 	const producers = contributors.map(({ job_id, slice_id }) => provider.addScript(slice_id, [
@@ -292,6 +308,24 @@ for (const [count, serial, conflict, dedicated] of [[1, false, false, false], [2
 		if (conflict) assert.equal(readFileSync(join(current.worktree, "lead.txt"), "utf8").trim(), "resolved");
 	});
 }
+
+test("two implementers deliver one combined draft with disjoint paths and a lead output", { skip, timeout: 90_000 }, async t => {
+	const { owner, post, startOwner, produce } = await featureDelivery(t, 1, false, false, false, true);
+	const initial = await startOwner();
+	const contributor = await produce(0);
+	await waitFor(() => post.fleet.require(owner.id), r => r.phase === "held", { timeoutMs: 30_000, what: "combined accepted report" });
+	const lead = post.fleet.require(owner.id);
+	assert.equal(readFileSync(join(post.home, "fake-forge", "calls"), "utf8").trim(), "pr create --draft --base trunk --head " + owner.id);
+	assert.equal(lead.receipts?.filter(r => r.kind === "pr").length, 1);
+	assert.equal(post.fleet.require(contributor.id).receipts?.some(r => r.kind === "pr") ?? false, false);
+	const head = git(initial.worktree, "rev-parse", "HEAD");
+	git(initial.worktree, "merge-base", "--is-ancestor", contributor.head, head);
+	assert.equal(git(initial.worktree, "show", head + ":lead.txt"), "lead");
+	assert.equal(git(initial.worktree, "show", head + ":ui0.txt"), "ui0");
+	assert.equal((await post.ledger().show(owner.id)).status, "in_progress");
+	await post.reconcile();
+	assert.equal(readFileSync(join(post.home, "fake-forge", "calls"), "utf8").trim().split("\n").length, 1);
+});
 
 test("a missing contribution keeps the lead parked until restart observes the verified tip", { skip, timeout: 90_000 }, async t => {
 	const { owner, post, startOwner, produce, clone } = await featureDelivery(t, 2, false);
