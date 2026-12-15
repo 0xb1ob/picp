@@ -275,7 +275,7 @@ export function deriveCiEvents(facts: CiFacts): CiObservation[] {
 	// defers the whole aggregate.
 	const verdict = evaluateMergeAskCi({ branch: facts.branch, head: { sha: head }, runs: facts.runs, optionalSkips: true });
 	if (verdict.ci === "green") {
-		const wake = prSkips(facts.runs, head).mixed.length > 0;
+		const wake = skipWake(facts.runs, head);
 		return [at("ci_green", { reason: wake ? `PR CI on ${head.slice(0, 12)} skipped a job: a continuation wake, not evidence — call cp_integrate; its required-check gate decides` : verdict.reason, conclusion: wake ? "skipped" : "success", ...rerunsOn(facts.runs, head) }, identity)];
 	}
 	if (verdict.ci === "failed") {
@@ -291,6 +291,12 @@ export function deriveCiEvents(facts: CiFacts): CiObservation[] {
 		];
 	}
 	return [];
+}
+
+/** A skipped PR job is unproven by a replacement run; a skip that lists no jobs cannot prove which job ran. */
+function skipWake(runs: readonly CiRun[], head: string): boolean {
+	const skips = prSkips(runs, head);
+	return skips.mixed.length > 0 || skips.superseded.some((run) => !run.jobs?.length);
 }
 
 function sameHead(a: string | undefined, b: string): boolean {
@@ -320,7 +326,7 @@ export function ciStateOf(facts: CiFacts): string {
 	const head = facts.pr?.head_sha?.trim() || facts.head.sha?.trim();
 	if (!head) return "unknown";
 	const ci = evaluateMergeAskCi({ branch: facts.branch, head: { sha: head }, runs: facts.runs, optionalSkips: true }).ci;
-	return ci === "green" && prSkips(facts.runs, head).mixed.length > 0 ? "in_progress" : ci; // a skip only wakes
+	return ci === "green" && skipWake(facts.runs, head) ? "in_progress" : ci; // a skip only wakes
 }
 
 // ---------------------------------------------------------------------------
