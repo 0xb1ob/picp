@@ -17,6 +17,7 @@
  * order); every other grant's result rides along in `others`.
  */
 
+import { featureForJob } from "./feature-plan.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Escalation, type FleetRecord, isoTimestamp, LAYOUT, type Mandate } from "./contracts.ts";
@@ -395,6 +396,11 @@ async function nextForMandate(ports: NextPorts, mandate: Mandate, readyAll: read
 			ready,
 			action: { kind: "wait", reason: `${mandate.id} job cap ${mandate.job_cap} reached \u2014 no new dispatch; covered jobs continue review, repair and merge` },
 		};
+	}
+	const feature = featureForJob(ports.mandates.home, target.id)?.manifest;
+	if (feature?.owner_id === target.id && feature.research_id) {
+		return { mandate: view, ready, action: { kind: "pipeline", job_id: feature.research_id,
+			reason: `cp_pipeline advance ${feature.research_id} for feature owner ${target.id}` } };
 	}
 	const pipeline = ports.pipelines?.get(target.id);
 	return {

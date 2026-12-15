@@ -80,6 +80,7 @@ export const PipelineRecordSchema = Type.Object(
 		research_id: JobIdSchema,
 		ship_id: JobIdSchema,
 		project: Type.String({ minLength: 1 }),
+		base: Type.Optional(Type.String({ minLength: 1, maxLength: 255 })),
 		/** Delivery of the *ship* job; the research job is always `pipeline`. */
 		delivery: DeliverySchema,
 		state: PipelineStateSchema,

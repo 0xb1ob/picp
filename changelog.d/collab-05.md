@@ -1,0 +1,1 @@
+- Added execution advice and immutable feature rosters to direct and pipeline jobs. A shared PR gets one owner, each slice has its own authority and worktree, and serial grants order contributors before the lead.

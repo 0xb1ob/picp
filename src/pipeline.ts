@@ -1,35 +1,6 @@
-/**
- * Pipeline orchestration — research → gate → **checkpoint** → implement.
- *
- * The shape is ported from command-post AGENTS.md §Pipeline, with the parts
- * that were prose ("the parent must remember to…") turned into a small state
- * machine over facts on disk:
- *
- *   two jobs + a dep link                 (the ledger is the operator's view)
- *   state/pipelines/<research-id>.json    (the machine link between them)
- *   the planner's envelope, or its artifact alone (hung-planner recovery)
- *   state/runs/<research-id>/gate-<n>.json           (T20 decides)
- *   state/checkpoints/<ship-id>.json                 (a human authorizes)
- *   state/runs/<ship-id>/task.md                     (the artifact, by path)
- *
- * Three rules earn their place here, and each one is a bug somebody paid for:
- *
- *  1. **Evidence is not authorization.** A gate `pass` says the plan is good.
- *     It never says "ship it". The implementer is not dispatched until a
- *     journaled human decision exists (`Checkpoint`), and the record is written
- *     `pending` *before* anyone is asked, so a crash mid-question cannot look
- *     like a yes.
- *  2. **The parent never reads the artifact.** The hand-off is a path:
- *     `cp_artifact get` copies the body to `state/runs/<ship-id>/task.md` and
- *     dispatch reads it in code (`taskFile`). No body ever enters the parent's
- *     context, and (cp-n7w) none enters the implementer's *brief* either: the
- *     brief names the path and the worker reads it directly, so the
- *     credential guard scanning the brief never sees the artifact's text.
- *  3. **An implementation failure never re-runs the research.** The findings
- *     are not what broke (`mayRerunResearch`, T18); the same brief is
- *     re-dispatched from the same task file.
- */
-
+/** Research, gate, checkpoint and implementation. Each advance resumes from persisted evidence. */
+import { type ExecutionOptions, executionAdvice, featureForPlanner, type FeatureManifest } from "./feature-plan.ts";
+import { featureAnchors, planFeature, type PlanRequest } from "./feature-admission.ts";
 import { recoveryTarget } from "./gate-recovery.ts";
 import { assertHandoffProjectionReady } from "./gate-handoff-store.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -682,10 +653,6 @@ export interface PipelineOptions {
 	review?: () => DiffReviewer;
 	/** Home-wide quality defaults (`data/quality.json`), still off unless set. */
 	qualityDefaults?: QualityConfig;
-	/**
-	 * The registry that makes a reviewer asynchronous (spec 2026-09-05). Absent:
-	 * `advance` behaves as it did, waiting for each verdict inline.
-	 */
 	reviews?: ReviewRuns;
 	/** Promote the planner when the quality pass asks for fixes. */
 	send?: (jobId: string, message: string) => Promise<{ receipt: string; error?: string }>;
@@ -704,7 +671,7 @@ export interface PipelineOptions {
 	enqueue?: (jobId: string, request: QueuedDispatchRequest, driver?: "claude" | "codex") => number;
 }
 
-export interface StartRequest {
+export interface StartRequest extends ExecutionOptions {
 	title: string;
 	project: string;
 	task: string;
@@ -741,6 +708,7 @@ export interface AdvanceOptions {
 }
 
 export interface StartResult {
+	manifest?: FeatureManifest;
 	research_id: string;
 	ship_id: string;
 	record: PipelineRecord;
@@ -859,11 +827,12 @@ export class PipelineRunner {
 		);
 	}
 
-	/**
-	 * Two jobs, dep-linked, and the planner dispatched. The ship job
-	 * is created **blocked**: `cp_job ready` must never offer it before the research
-	 * closes, and that is the ledger's job, not a convention.
-	 */
+	/** Direct jobs record a roster before dispatch. Pipelines freeze it before planning. */
+	plan(request: Omit<PlanRequest, "researchId">) {
+		if (this.store.findByShipId(request.jobId)) throw new PipelineError("a pipeline roster must be bound at start");
+		return planFeature(this.#options, request);
+	}
+
 	async start(request: StartRequest): Promise<StartResult> {
 		const { ledger } = this.#options;
 		const delivery: Delivery = request.delivery ?? "pr";
@@ -886,22 +855,25 @@ export class PipelineRunner {
 			implementer: [request.implementerModel, { ...(request.modelFrom ? { modelFrom: request.modelFrom } : {}), ...(request.implementerOperatorQuote ? { operatorQuote: request.implementerOperatorQuote } : {}) }] });
 
 		const bound = request.run;
+		const split = !bound && !!(executionAdvice(request).feature || (request.workers ?? 1) > 1 || (request.strategy && request.strategy !== "single"));
+		if (bound && (request.feature || (request.workers ?? 1) > 1)) throw new PipelineError("a schedule run cannot enroll extra jobs");
+		const pair = split ? await featureAnchors(this.#options, request, title) : undefined;
 		if (bound && this.store.get(bound.anchorId)) throw new PipelineError(`${bound.anchorId} already started its pipeline (run ${bound.runId})`);
 		// A native run reuses its fired research anchor; a crash after the ship create finds that ship again by title.
-		const research = bound ? await ledger.show(bound.anchorId) : await ledger.create({
+		const research = pair?.research ?? (bound ? await ledger.show(bound.anchorId) : await ledger.create({
 			title: `research: ${title}`,
 			project: request.project,
 			delivery: "pipeline", kind: "research",
 			description: request.task,
 			...(request.risk ? { risk: request.risk } : {}),
 			...(request.slug ? { slug: `${request.slug}-research` } : {}),
-		});
+		}));
 		const shipTitle = bound ? `ship: ${title} (${bound.runId})` : `ship: ${title}`;
 		const found = bound ? ledger.findDuplicate({ title: shipTitle, project: request.project }) : undefined;
 		const run = bound && !found ? bound.runs.run(bound.runId) : undefined;
 		// Admission is checked before the ship exists, so a full or closed run never leaves an orphan ship job.
 		if (run && (run.phase === "closed" || run.members.length >= run.policy.limits.child_jobs)) throw new PipelineError(`${run.id}: cannot admit the ship (closed, or limits.child_jobs reached, anchor included)`);
-		const ship = found ?? await ledger.create({
+		const ship = pair?.ship ?? found ?? await ledger.create({
 			title: shipTitle,
 			project: request.project,
 			delivery,
@@ -912,13 +884,20 @@ export class PipelineRunner {
 			...(bound ? { labels: [`schedule:${bound.scheduleId}`] } : {}),
 		});
 		if (bound) await bound.runs.admitMember(bound.runId, { job_id: ship.id, role: "ship", admitted_at: ship.created_at });
-		await ledger.addDep(ship.id, research.id);
+		if (!pair) await ledger.addDep(ship.id, research.id);
+		const plan = pair ? await planFeature(this.#options, {
+			jobId: ship.id, researchId: research.id, feature: request.feature, task: request.task, base: request.base,
+			workers: request.workers, strategy: request.strategy, mandateId: request.mandateId, scope: request.scope,
+		}) : undefined;
+		const manifest = plan && "manifest" in plan ? plan.manifest : undefined;
+		if (pair && this.store.get(research.id)) throw new PipelineError(`${research.id} already started; use cp_pipeline advance with the existing jobs`);
 
 		const at = this.#now();
 		const record = this.store.write({
 			schema_version: SCHEMA_VERSION,
 			research_id: research.id,
 			ship_id: ship.id,
+			...(request.base ? { base: request.base } : {}),
 			project: request.project,
 			delivery,
 			state: "researching",
@@ -956,9 +935,9 @@ export class PipelineRunner {
 				...(request.model && request.modelFrom ? { model_from: request.modelFrom } : {}), ...(request.operatorQuote ? { operator_quote: request.operatorQuote } : {}),
 				...(request.wallClockSeconds !== undefined ? { wall_clock_seconds: request.wallClockSeconds } : {}) },
 				waitingDriver(error));
-			return { research_id: research.id, ship_id: ship.id, record, queued: { position, waiting } };
+			return { research_id: research.id, ship_id: ship.id, ...(manifest ? { manifest } : {}), record, queued: { position, waiting } };
 		}
-		return { research_id: research.id, ship_id: ship.id, record, dispatch };
+		return { research_id: research.id, ship_id: ship.id, ...(manifest ? { manifest } : {}), record, dispatch };
 	}
 
 	/**
@@ -1263,6 +1242,15 @@ export class PipelineRunner {
 			);
 		}
 
+		const manifest = featureForPlanner(this.#options.home, researchId);
+		if (manifest && (await this.#options.ledger.blockersOf(record.ship_id)).length) {
+			const ready = await this.#options.ledger.ready();
+			const next = manifest.members.find(m => ready.some(job => job.id === m.job_id) && !fleet.get(m.job_id));
+			if (!next) return this.#step(record, "implementing", "wait", "Waiting for the feature dependencies.", { checkpoint });
+			const dispatch = await this.#options.dispatcher().dispatch({ jobId: next.job_id, ...this.#composedRouting(record) });
+			this.store.setState(researchId, "implementing", this.#now());
+			return this.#step(record, "implementing", "wait", `${next.job_id}: feature prerequisite dispatched.`, { dispatch, checkpoint });
+		}
 		// --- 6. hand the artifact over by path, never by context --------------
 		let dispatch: DispatchResult;
 		try {
@@ -1301,6 +1289,7 @@ export class PipelineRunner {
 		assertCurrent?.();
 		if (replacementResearchId === researchId) throw new PipelineError(`reanchor needs a research job different from ${researchId}`);
 		const old = this.store.require(researchId);
+		if (featureForPlanner(this.#options.home, researchId)) throw new PipelineError("an immutable feature roster cannot change planners");
 		if (old.superseded_by && old.superseded_by !== replacementResearchId) {
 			throw new PipelineError(`${researchId} is already superseded by ${old.superseded_by} — reanchor that one instead`);
 		}
@@ -1335,6 +1324,7 @@ export class PipelineRunner {
 			schema_version: SCHEMA_VERSION,
 			research_id: replacementResearchId,
 			ship_id: old.ship_id,
+			...(old.base ? { base: old.base } : {}),
 			project: old.project,
 			delivery: old.delivery,
 			state: "researching",
@@ -1932,6 +1922,7 @@ export class PipelineRunner {
 		await recordAssessedRisk(this.#options.ledger, record.ship_id, routing);
 		return this.#options.dispatcher().dispatch({
 			jobId: record.ship_id,
+			...(record.base ? { base: record.base } : {}),
 			...handoff,
 			...(record.wall_clock_seconds !== undefined ? { wallClockSeconds: record.wall_clock_seconds } : {}),
 			...(record.implementer_model ? { model: record.implementer_model, ...implementerPick(this.#options.home, record) } : {}),
@@ -1942,23 +1933,7 @@ export class PipelineRunner {
 		});
 	}
 
-	/**
-	 * The task's known impact for this pipeline (routing T2), in strict order of
-	 * how much the fact can be trusted:
-	 *
-	 *  1. `record.task_impact` — frozen at `start`, carried across a reanchor.
-	 *  2. the research job's persisted `JobRouting` — for a record written before
-	 *     (1) existed, this IS the effective input its research dispatch was given,
-	 *     provenance included. A trustworthy fleet fact, reused rather than redone.
-	 *  3. the frozen original task on disk (do8.3) — re-assessed from the words the
-	 *     job was dispatched with, never from the planner's rewritten `Goal`.
-	 *
-	 * `undefined` means **nothing was recorded**, which leaves the axis to
-	 * dispatch's own inference over the ship job's title and description (which
-	 * are the original task). That is a different thing from a read that failed: an
-	 * `original-task.md` that exists and cannot be read throws, because "we could
-	 * not look" must never be rendered as "there is no risk".
-	 */
+	/** Prefer start-time routing, then fleet provenance, then the frozen original task. */
 	#taskImpact(record: PipelineRecord): TaskImpact | undefined {
 		if (record.task_impact) return record.task_impact;
 		const routing = this.#options.fleet.get(record.research_id)?.routing;
