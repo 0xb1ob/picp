@@ -1,0 +1,1 @@
+- Check multi-project PRs together with trusted `workspace.combined_validate` commands before merge or handoff. Changed heads, targets, settings and partial delivery require fresh evidence.

@@ -497,6 +497,7 @@ Test files added after the baseline, with the PR that owns them.
 | tests/e2e/dashboard-bench.test.ts | cp-dash-perf-p0-nsoe (PR URL on the branch) | Dashboard perf plan P0 benchmark through `bin/cp-view` and the served app on a seeded home: every plan metric is measured, an idle Chat tab sees live workers' writes as refreshes and fetches, and the metrics in `GATED` or `CP_BENCH_GATE` meet their 5x target |
 | tests/e2e/reviewer-model-request.test.ts | cp-routing-reviewer-ptgk (https://github.com/0xb1ob/picp/pull/1022) | Routing PR-3: with no override a gate runs the reviews row's default unasked (addendum 1); another allowed model on cp_gate/cp_review only on the human's pick (runs on its pinned CLI, spends the review claim); cp_mandate issue/reviewer_model, cp_project and both cp_pipeline panels refuse a model off the default in any cell of their projects/task without the quote |
 | tests/e2e/landing-cap-override.test.ts | cp-review-cap-override-augk (https://github.com/0xb1ob/picp/pull/1023) | Cap override past the 5-review cap through the real cp_integrate, cp_decide and advancePipeline: refused before approval, mandate refused, operator quote merges the exact head, any observed move voids it |
+| tests/e2e/combined-validation.test.ts | codex/collab-09 | Combined checks on exact multi-project PR and landed commits |
 <!-- /manifest:incoming -->
 
 ## Feature-removed

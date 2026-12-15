@@ -26,6 +26,8 @@ import {
 	validate,
 } from "./contracts.ts";
 import { awaitingId } from "./awaiting.ts";
+import { noteCombinedMove } from "./combined-receipts.ts";
+import { combinedGate, featureStep } from "./combined-validation.ts";
 import { readLiveReport } from "./supersede.ts";
 import { CheckpointStore } from "./checkpoint.ts";
 import { type CiConfiguredVerdict, ghWorkflowsArgs, readCiConfigured } from "./ci-configured.ts";
@@ -255,6 +257,10 @@ export class Integrator {
 	 * has been touched.
 	 */
 	async advance(request: IntegrateRequest): Promise<IntegrateResult> {
+		return featureStep(this.#options.home, request.jobId, () => this.#advance(request));
+	}
+
+	async #advance(request: IntegrateRequest): Promise<IntegrateResult> {
 		const { fleet } = this.#options;
 		const jobId = request.jobId;
 		const record = fleet.get(jobId);
@@ -372,6 +378,7 @@ export class Integrator {
 			});
 		}
 
+		noteCombinedMove(this.#options.home, jobId, head, view.value.baseRefName);
 		if (head) voidCapOverrides(this.#options.home, jobId, head); // any observed move voids other heads' cap overrides
 		const deliveryBlocked = this.#deliveryBlocked({ jobId, branch, facts, prUrl, ...(head ? { head } : {}) });
 		if (deliveryBlocked) return deliveryBlocked;
@@ -620,7 +627,7 @@ export class Integrator {
 		});
 		// jje.5: an unreviewed draft is an intentional hold (next: review), never a merge-pending reminder.
 		if (verdict.cause === "draft") return (await this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd })) ?? this.#ready({ jobId, branch, facts, prUrl, head, cwd });
-		const handed = verdict.permission === "permitted" || verdict.permission === "pending" ? await this.#options.handoff?.({ jobId, branch, facts, prUrl, head, project: record.project, base: view.value.baseRefName?.trim() || undefined, at: "permit", verdict: ruleRequiresUpdate ? { ...verdict, cause: "behind" } : verdict, review: () => this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd }), write: (w) => this.#write(w) }) : undefined;
+		const handed = verdict.permission === "permitted" || verdict.permission === "pending" ? await this.#options.handoff?.({ jobId, branch, facts, prUrl, head, project: record.project, base: view.value.baseRefName?.trim() || undefined, at: "permit", verdict: ruleRequiresUpdate ? { ...verdict, cause: "behind" } : verdict, review: async () => (await this.#reviewRequired({ jobId, branch, facts, prUrl, head, cwd })) ?? this.#combined({ jobId, branch, facts, prUrl, head }), write: (w) => this.#write(w) }) : undefined;
 		if (handed) return handed; // human_handoff: after green (or positively no) CI, before update-branch/retry/pending; a rule-required update counts as behind, as below
 
 		if (verdict.permission === "pending" && (verdict.cause === "behind" || ruleRequiresUpdate)) {
@@ -727,6 +734,8 @@ export class Integrator {
 			decided_at: isoTimestamp(this.#now()),
 		};
 		const strategy: MergeStrategy = request.strategy ?? "squash";
+		const combined = await this.#combined({ jobId, branch, facts, prUrl, head });
+		if (combined) return combined;
 		const window = this.#reviewWindowWait({ jobId, branch, facts, prUrl, head });
 		if (window) return window;
 		const heldBeforeMerge = this.#readHold(jobId);
@@ -734,12 +743,7 @@ export class Integrator {
 		const blockedBeforeMerge = this.#deliveryBlocked({ jobId, branch, facts, prUrl, head }) ?? mainRedMoved(facts);
 		if (blockedBeforeMerge) return blockedBeforeMerge;
 		const merged = await this.#run(cwd, "gh", [
-			"pr",
-			"merge",
-			prUrl,
-			`--${strategy === "unknown" ? "squash" : strategy}`,
-			"--match-head-commit",
-			head,
+			"pr", "merge", prUrl, `--${strategy === "unknown" ? "squash" : strategy}`, "--match-head-commit", head,
 		]);
 		if (merged.status !== 0) {
 			return this.#write({
@@ -910,6 +914,8 @@ export class Integrator {
 			decided_at: existing.decided_at ?? isoTimestamp(this.#now()),
 		};
 		const strategy: MergeStrategy = request.strategy ?? "squash";
+		const combined = await this.#combined({ jobId, branch, facts, prUrl, head });
+		if (combined) return combined;
 		const window = this.#reviewWindowWait({ jobId, branch, facts, prUrl, head });
 		if (window) return window;
 		const heldBeforeMerge = this.#readHold(jobId);
@@ -917,12 +923,7 @@ export class Integrator {
 		const blockedBeforeMerge = this.#deliveryBlocked({ jobId, branch, facts, prUrl, head }) ?? input.mainRedMoved(facts);
 		if (blockedBeforeMerge) return blockedBeforeMerge;
 		const merged = await this.#run(cwd, "gh", [
-			"pr",
-			"merge",
-			prUrl,
-			`--${strategy === "unknown" ? "squash" : strategy}`,
-			"--match-head-commit",
-			head,
+			"pr", "merge", prUrl, `--${strategy === "unknown" ? "squash" : strategy}`, "--match-head-commit", head,
 		]);
 		if (merged.status !== 0) {
 			return this.#write({
@@ -1827,6 +1828,10 @@ export class Integrator {
 			? `${jobId}: ${lead}integration held: ${hold.text}. Release the hold before integration continues.`
 			: `${jobId}: ${lead}${hold.text}. Integration waits until the hold can be read or explicitly released.`;
 		return this.#write({ jobId, branch, step: "merge", next: "wait", facts: [...seen.facts, reason], ...(seen.prUrl ? { prUrl: seen.prUrl } : {}), ...(seen.headSha ? { headSha: seen.headSha } : {}), reason });
+	}
+
+	#combined(input: Parameters<typeof combinedGate>[1]) {
+		return combinedGate(this.#options.home, input, (cwd, url) => this.#viewPr(cwd, url), stop => this.#write(stop));
 	}
 
 	/** picp-03o/N3: active work and a live blocked (or unreadable) report are never merged. Re-read before each merge. */

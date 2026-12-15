@@ -58,6 +58,7 @@ import { boardLink } from "./viewer/board-link.ts";
 import { type EscalationStore, raiseLoopExhausted } from "./escalation.ts";
 import type { FleetStore } from "./fleet.ts";
 import { readStatusFile } from "./run-artifacts.ts";
+import { noteCombinedMove } from "./combined-receipts.ts";
 import { pinGeneration } from "./checkpoint-history.ts";
 import { reopenEnvelopeSlot } from "./supersede.ts";
 import type { RunRegistry } from "./runs.ts";
@@ -422,6 +423,7 @@ export class EnvelopeIntake {
 			delete (jobs[index] as Record<string, unknown>).unreported_work;
 		});
 		const checkpoint = publishCheckpoint?.();
+		if (record.kind === "ship") noteCombinedMove(this.#options.home, jobId, envelope.head_sha);
 		runs.open(jobId).markEnvelope({
 			...(checkpoint ? { checkpoint } : {}),
 			status: envelope.status,

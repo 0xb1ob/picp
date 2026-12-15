@@ -23,11 +23,12 @@ const Validation = Type.Object(Command, { additionalProperties: false });
 export const WorkspaceSchema = Type.Object({
 	setup: Type.Optional(Type.Array(Type.Union([Argv, Setup]), { maxItems: 32 })),
 	validate: Type.Optional(Type.Array(Type.Union([Argv, Validation]), { maxItems: 32 })),
+	combined_validate: Type.Optional(Type.Array(Type.Union([Argv, Validation]), { minItems: 1, maxItems: 32 })),
 	inputs: Type.Optional(Type.Array(Path, { maxItems: 64, uniqueItems: true })),
 }, { additionalProperties: false });
 
 type Workspace = Static<typeof WorkspaceSchema>;
-export type WorkspacePhase = "setup" | "validate";
+export type WorkspacePhase = "setup" | "validate" | "combined_validate";
 export interface WorkspaceCommand {
 	argv: string[];
 	resources: string[];
@@ -58,7 +59,7 @@ export function workspaceErrors(spec: Workspace): string[] {
 	for (const [i, file] of (spec.inputs ?? []).entries()) {
 		if (!relativePath(file)) errors.push(`inputs/${i}: expected a repository-relative file`);
 	}
-	for (const phase of ["setup", "validate"] as const) {
+	for (const phase of ["setup", "validate", "combined_validate"] as const) {
 		for (const [i, { argv, cwd, mode }] of commands(spec, phase).entries()) {
 			const program = argv[0]!;
 			const at = `${phase}/${i}`;
@@ -82,6 +83,7 @@ export function workspaceCommands(project: Project, phase: WorkspacePhase): Work
 export function workspaceDigest(project: Project): string {
 	return createHash("sha256").update(JSON.stringify([
 		project.name, project.clone_url, project.registered_at,
-		project.workspace ? [workspaceCommands(project, "setup"), workspaceCommands(project, "validate"), project.workspace.inputs ?? []] : null,
+		project.workspace ? [workspaceCommands(project, "setup"), workspaceCommands(project, "validate"), project.workspace.inputs ?? [],
+			...(project.workspace.combined_validate ? [workspaceCommands(project, "combined_validate")] : [])] : null,
 	])).digest("hex");
 }

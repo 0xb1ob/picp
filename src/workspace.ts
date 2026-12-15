@@ -24,6 +24,7 @@ export interface WorkspaceInput {
 	worktree: string;
 	leaseId?: string;
 	expectedHead?: string;
+	combined?: boolean;
 }
 
 interface Step {
@@ -59,6 +60,10 @@ const HOST_PATH = [dirname(process.execPath), "/opt/homebrew/bin", "/usr/local/b
 const COMMON_INPUTS = ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "Packages/manifest.json", "ProjectSettings/ProjectVersion.txt"];
 
 class WorkspaceFailure extends Error {}
+
+export function workspaceScratch(purpose: "environment" | "combined") {
+	return mkdtempSync(join(realpathSync(tmpdir()), `picp-${purpose}-`));
+}
 
 function localPath(root: string, path: string, directory: boolean, optional = false): string | undefined {
 	if (path === "." && directory) return root;
@@ -166,7 +171,7 @@ async function checkHead(root: string, clone: string, env: NodeJS.ProcessEnv, ph
 	if (!dir || realpathSync(dir) !== root || !head || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head)) {
 		throw new WorkspaceFailure("invalid checkout or HEAD");
 	}
-	if (phase === "validate") {
+	if (phase !== "setup") {
 		const status = await exec("git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal"],
 			{ cwd: root, env, timeout: 30_000 });
 		if (status.stdout) throw new WorkspaceFailure("validation requires a clean checkout of the selected commit");
@@ -174,14 +179,16 @@ async function checkHead(root: string, clone: string, env: NodeJS.ProcessEnv, ph
 	return head;
 }
 
-export function workspaceReceiptPath(input: Pick<WorkspaceInput, "home" | "jobId">, phase: WorkspacePhase): string {
-	return join(input.home, paths.runDir(input.jobId), phase === "setup" ? "workspace.json" : "workspace-validation.json");
+export function workspaceReceiptPath(input: Pick<WorkspaceInput, "home" | "jobId" | "combined">, phase: WorkspacePhase): string {
+	const file = phase === "setup" ? (input.combined ? "combined-setup.json" : "workspace.json")
+		: phase === "validate" ? "workspace-validation.json" : "combined-checks.json";
+	return join(input.home, paths.runDir(input.jobId), file);
 }
 
 async function runWorkspace(input: WorkspaceInput, phase: WorkspacePhase): Promise<WorkspaceReceipt | undefined> {
 	const { leaseId, jobId, home } = input;
 	const project = structuredClone(input.project);
-	if (!project.workspace || (phase === "validate" && !project.workspace.validate?.length)) return undefined;
+	if (!project.workspace || (phase !== "setup" && !project.workspace[phase]?.length)) return undefined;
 	const file = workspaceReceiptPath(input, phase);
 	const registry = new ProjectRegistry({ home });
 	const digest = workspaceDigest(project);
@@ -205,7 +212,7 @@ async function runWorkspace(input: WorkspaceInput, phase: WorkspacePhase): Promi
 		check();
 		const root = realpathSync(input.worktree);
 		const clone = registry.assertCanonicalClone(project.name);
-		scratch = mkdtempSync(join(tmpdir(), "picp-environment-"));
+		scratch = workspaceScratch("environment");
 		const env = {
 			HOME: scratch, TMPDIR: scratch, PATH: HOST_PATH.join(":"), LANG: "en_US.UTF-8", CI: "true",
 			GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat",
@@ -262,6 +269,7 @@ async function runWorkspace(input: WorkspaceInput, phase: WorkspacePhase): Promi
 }
 
 export const prepareWorkspace = (input: WorkspaceInput) => runWorkspace(input, "setup");
+export const validateCombinedWorkspace = (input: WorkspaceInput) => runWorkspace(input, "combined_validate");
 export const validateWorkspace = (input: WorkspaceInput) => runWorkspace(input, "validate");
 
 export async function requireWorkspace(input: WorkspaceInput): Promise<DepsOutcome> {

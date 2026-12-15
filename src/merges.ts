@@ -32,6 +32,7 @@
  * "set by whoever observes the merge", and which nothing set until now.
  */
 
+import { noteCombinedLanding } from "./combined-receipts.ts";
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -296,6 +297,7 @@ export class MergeStore {
 			throw new MergeError(`refusing to write an invalid merge receipt for ${jobId}:\n  ${parsed.errors.join("\n  ")}`);
 		}
 		atomicWriteJson(this.file(jobId), parsed.value);
+		noteCombinedLanding(this.#options.home, parsed.value);
 
 		this.#options.runs?.open(jobId).cp("merge_recorded", {
 			job_id: jobId,
