@@ -97,13 +97,13 @@ export function reviewerUsage(state: ViewerState, jobId: string): Usage | undefi
 }
 
 /** Fleet jobs with each live run total laid over the fleet's, whichever is further along. */
-function usageJobs(state: ViewerState): UsageJob[] {
+export function usageJobs(state: ViewerState, only?: ReadonlySet<string>): UsageJob[] {
 	const out: UsageJob[] = [];
 	const schedules = scheduleMandates(state);
 	for (const job of fleetJobs(state)) {
 		const id = str(job.job_id);
 		const project = str(job.project);
-		if (!id || !isSafeId(id) || !project) continue;
+		if (!id || !isSafeId(id) || !project || (only && !only.has(id))) continue;
 		const fleet = usage(job.usage);
 		// A parked job has no worker: its usage was frozen into the fleet record at release, so no run status overlays it.
 		const live = job.phase === "awaiting_merge" ? undefined : usage(readStatus(state, id)?.usage);

@@ -592,3 +592,21 @@ test("P14e-update-converge: a newer tip or a drain timeout never restarts the bu
 	const updated = await b.run(61);
 	assert.deepEqual([updated?.last_result, updated?.busy_since, b.repo.head()], ["updated", undefined, to], "the next run drains at once and clears the clock");
 });
+
+test("collaboration runtime refuses a legacy update with unfinished jobs before stopping services", async t => {
+	const b = await bench(t);
+	const root = join(b.stateDir, "..");
+	const from = b.repo.head();
+	advanceBase(b.repo, "README.md", "legacy runner\n");
+	const backup = join(root, "before-collaboration-v1");
+	mkdirSync(backup);
+	writeFileSync(join(backup, "snapshot.json"), '{"format":1}');
+	writeFileSync(join(root, "collaboration-version.json"), '{"format":1,"archive":"before-collaboration-v1"}');
+	writeFileSync(join(root, "jobs.json"), JSON.stringify({ jobs: [{ id: "cp-a123", status: "open" }],
+		features: [{ members: [{ job_id: "cp-a123" }] }] }));
+	const result = await b.run();
+	assert.equal(result?.last_result, "failed", last(b));
+	assert.match(result?.detail ?? "", /drain 1 active feature/);
+	assert.equal(b.repo.head(), from);
+	assert.deepEqual(b.calls(), ["daemon health"]);
+});

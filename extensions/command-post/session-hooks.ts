@@ -20,6 +20,8 @@ import { setRunningVersion } from "../../src/drain.ts";
 import { summarizeReconcile } from "../../src/fleet.ts";
 import { formatGuardDecision } from "../../src/guards.ts";
 import { pendingNotice } from "../../src/curation.ts";
+import { prepareCollaborationRuntime } from "../../src/collaboration-runtime.ts";
+import { runtimeRootFor } from "../../src/contracts/layout.ts";
 import { PACKAGE_ROOT } from "../../src/home.ts";
 import { computeInstallNudge } from "../../src/install-nudge.ts";
 import { formatIntake } from "../../src/intake.ts";
@@ -224,6 +226,15 @@ export function registerSessionHooks(pi: ExtensionAPI, s: SessionState, session:
 				const message = `pi-command-post: ${formatParentLock(acquired)}`;
 				if (ctx.hasUI) ctx.ui.notify(message, "error");
 				else process.stderr.write(`${message}\n`);
+				return;
+			}
+			try {
+				prepareCollaborationRuntime(runtimeRootFor(home));
+			} catch (error) {
+				acquired.lock.release();
+				const reason = "Runtime upgrade refused. " + (error as Error).message;
+				if (ctx.hasUI) ctx.ui.notify(reason, "error");
+				else process.stderr.write(reason + "\n");
 				return;
 			}
 			s.parentLock = acquired.lock;

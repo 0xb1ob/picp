@@ -17,6 +17,8 @@ import { formatCurationAudit, formatCurationPlan, formatMemoryReport } from "../
 import { formatStatusJson, formatStatusTable } from "../../src/status.ts";
 import { formatRevivePlan, formatReviveResult } from "../../src/revive.ts";
 import { formatMandateDefaults, loadMandateDefaults, setMandateDefault } from "../../src/mandate-defaults.ts";
+import { collaborationStatus } from "../../src/viewer/feature-status.ts";
+import { resolveStateDir } from "../../src/viewer/sessions.ts";
 import { watchCheckpoints } from "../../src/viewer/checkpoint-diff.ts";
 import { formatRunView } from "../../src/watch.ts";
 import { DRAIN_DEFAULT_TIMEOUT_S, DRAIN_PREFIX, formatDrain, parseDrainArgs, readDrain } from "../../src/drain.ts";
@@ -240,6 +242,8 @@ export function registerCommands(pi: ExtensionAPI, deps: ExtensionDeps): void {
 					text = `session ${session_file}\nrun: pi ${argv.join(" ")}`;
 				} else {
 					text = formatRunView(watcher.render(parsed.jobId, { mode: parsed.mode, last: parsed.last }));
+					const facts = collaborationStatus({ home: post.home, stateDir: resolveStateDir(post.home) }, parsed.jobId);
+					if (facts.length) text += "\n" + facts.join("\n");
 					// cp-9c5: a pointer only — path and byte count, never a body. The
 					// checkpoint's own evidence already carries both; this just saves a
 					// trip to look them up.
