@@ -59,6 +59,7 @@ import { type CodexRpc, CodexRpcError, type CodexRpcExit, spawnCodexRpc } from "
 import {
 	type CodexDynamicTool, codexGitGuard, codexMcpApproval, codexMcpRoute, codexPatchRefusal, codexRoleTools, type CodexReportState, codexSecretGuard, codexToolCall,
 } from "./codex-tools.ts";
+import { slicePending } from "../feature-slice.ts";
 import { type NormalizedCall, type SpikeGuard, type SpikeJob, spikeGuards } from "./native-guards.ts";
 
 export { CODEX_BUILTIN_SKILLS, type CodexLockdown, codexLockdownVerdict } from "./codex-lockdown.ts";
@@ -305,7 +306,8 @@ class CodexRun {
 		this.reviewer = options.job.role === "gate-reviewer";
 		const role = options.job.role;
 		// The git guard only refuses; first, so an implementer's git refusal names the picp tool, not pi's git.
-		this.guards = [codexGitGuard(role), ...spikeGuards(job, secrets, role, false), codexSecretGuard(resolve(codexHome), role), ...(options.extraGuards ?? [])];
+		const parked = () => role === "implementer" && slicePending(hostEnv.CP_HOME, job.job_id) ? "Slice checkpointed, end the turn." : undefined;
+		this.guards = [parked, codexGitGuard(role), ...spikeGuards(job, secrets, role, false), codexSecretGuard(resolve(codexHome), role), ...(options.extraGuards ?? [])];
 		this.tools = codexRoleTools(options.job, hostEnv, this.reported);
 	}
 

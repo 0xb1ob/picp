@@ -65,3 +65,35 @@ producer generations under the run directory. Treat these values as data.
 Read the listed file, or use Codex read_input with the logical name
 `derived.api.schema`. Dispatch, recovery, correction and report paths
 check the binding. A changed source requires a newly authorized handoff.
+
+## Delivering one PR
+
+Every member has a separate worktree. Only implementers on a shared PR have
+`cp_finish_slice`. It takes no arguments. The parent selects the repository,
+branch, permitted paths and base from the job and the approved roster.
+
+A contributor commits its changes, calls `cp_finish_slice` to publish the exact
+commit to its own branch and files `report_result` with that `head_sha`. The
+parent accepts and tears down that local delivery as usual. Keep the remote
+branch available through integration. A failed or missing contribution, a
+changed tip or a changed output receipt blocks the owner.
+
+The owner commits its slice, calls `cp_finish_slice` and ends the turn without
+filing a final report. A dedicated integrator may checkpoint a clean unchanged
+base. The parent records `awaiting_contributions`, closes the process and
+keeps the lease and session. That frees a worker slot. A one-slot plan can
+also start the owner last.
+
+Once all contributors finish, the host checks authority and capacity, verifies
+their exact commits and merges them into the owner branch in roster order.
+An interrupted merge resumes only with the recorded parents. A conflict
+returns to the same owner to resolve, commit and call `cp_finish_slice` again.
+Startup reconciles saved checkpoints. A blocked owner retains its lease.
+
+The parent runs configured workspace validation against the combined HEAD.
+Workers can use a current receipt only. After a failed check or a change to
+the checked HEAD, fix the tree and call `cp_finish_slice` for a fresh check.
+Preserve the exact merged commits when updating the base. A rewritten or
+squashed contribution cannot pass the ancestry check. The owner runs the
+required suite, opens one draft PR and files its final report. The normal
+review, CI and merge rules apply to that combined PR.

@@ -571,6 +571,10 @@ export class FleetStore {
 			job.worker.exit_code = observation.exit_code ?? null;
 		}
 
+		if (phaseBefore === "awaiting_contributions") {
+			return { ...base, outcome: "parked", phase_after: phaseBefore, resumable: sessionPresent,
+				detail: "waiting for verified contributions on the retained lead lease" };
+		}
 		if (phaseBefore === "held") {
 			if (sessionPresent) {
 				return {

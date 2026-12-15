@@ -244,6 +244,10 @@ export class Teardown {
 			artifacts_removed: false,
 		};
 		// Before any git or lease call: a parked job's recorded path is history, possibly another job's lease now.
+		if (record.phase === "awaiting_contributions" && (!options.force || (options.requireAuthorization && !options.authorization))) {
+			return { ...base, failure: { code: "job_parked", message: `${jobId} retains the feature owner lease`,
+				fix: "complete the outstanding contributions before teardown" } };
+		}
 		if (record.phase === "awaiting_merge") {
 			const failure: GateFailure = { code: "job_parked", message: `${jobId} is awaiting a team merge: it holds no lease or worker, and ${record.worktree} may belong to another job`,
 				fix: `nothing to tear down while it waits on the team merge; cp_send ${jobId} resumes it on a fresh lease` };

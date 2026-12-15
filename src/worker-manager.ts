@@ -30,6 +30,7 @@ import {
 	WORKER_REQUIRED_FLAGS,
 	type WorkerProfile,
 } from "./contracts.ts";
+import { sliceRole, FINISH_SLICE } from "./feature-slice.ts";
 import { reporterTools } from "./apply-patch.ts";
 import { assertNotDraining } from "./drain.ts";
 import { PARENT_BUILTIN_TOOLS } from "./session-tools.ts";
@@ -525,7 +526,8 @@ export class WorkerManager {
 			...request.profile,
 			frontmatter: { ...request.profile.frontmatter, tools: [...new Set([...request.profile.frontmatter.tools, ...(optional.tools ?? [])])] },
 		});
-		const unresolvedTools = tools.filter((tool) => ![...PARENT_BUILTIN_TOOLS, ...reporterTools(request.profile.frontmatter.role), ...(optional.tools ?? [])].includes(tool));
+		if (request.profile.frontmatter.role === "implementer" && sliceRole(this.#options.home, request.identity.jobId)) tools.push(FINISH_SLICE);
+		const unresolvedTools = tools.filter((tool) => ![...PARENT_BUILTIN_TOOLS, FINISH_SLICE, ...reporterTools(request.profile.frontmatter.role), ...(optional.tools ?? [])].includes(tool));
 		const extraArgs = [...(request.extraArgs ?? []), ...(optional.flags ?? [])];
 		if (request.brief !== undefined) {
 			assertBriefIsSafe(request.brief, `brief for ${request.identity.jobId}`);

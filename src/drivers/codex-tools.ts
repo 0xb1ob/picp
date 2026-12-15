@@ -2,6 +2,7 @@
  * The Codex planner's, (C6) reviewer's and (C7a) implementer's tools: picp's dynamic tools, the hook's tool vocabulary,
  * the Codex secret and git guards, and the MCP route and approval rules for the operator's servers. SDK-free.
  */
+import { sliceTool, FINISH_SLICE } from "../feature-slice.ts";
 import { derivedFiles } from "../feature-outputs.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -108,7 +109,7 @@ export function codexToolCall(toolName: string, toolInput: unknown): NormalizedC
 	const args = (toolInput !== null && typeof toolInput === "object" ? toolInput : {}) as Record<string, unknown>;
 	if (toolName === "Bash") return { name: "bash", input: { command: args.command } };
 	if (toolName === REPORT_TOOL) return { name: "report_result", input: args };
-	if (toolName === "read_input") return { name: toolName, input: args };
+	if (toolName === FINISH_SLICE || toolName === "read_input") return { name: toolName, input: args };
 	if ((FORGE_TOOL_NAMES as readonly string[]).includes(toolName) || (CODEX_GIT_TOOLS as readonly string[]).includes(toolName)) return { name: toolName, input: args };
 	// C6: the guard vocabulary's own keys (`path`, `pattern`), so reviewerReadGuard checks the raw arguments.
 	if (toolName === VERDICT_TOOL_NAME || (PACKET_TOOL_NAMES as readonly string[]).includes(toolName)) return { name: toolName, input: args };
@@ -291,6 +292,15 @@ function approvedReader(job: SpikeJob): CodexDynamicTool[] {
 export function codexRoleTools(job: SpikeJob, hostEnv: NodeJS.ProcessEnv, report: CodexReportState, forge: ForgeState = processState): CodexDynamicTool[] {
 	if (job.role === "gate-reviewer") return [verdictTool(job, report), ...packetDynamicTools(job.worktree)];
 	const reads = approvedReader(job);
+	const slice = job.role === "implementer" ? sliceTool(hostEnv.CP_HOME, job.job_id) : undefined;
+	if (slice) reads.push({
+		spec: { type: "function", name: slice.name, description: slice.description, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+		async run(args) {
+			if (!args || typeof args !== "object" || Object.keys(args).length) return { text: "No arguments allowed", success: false };
+			try { return { text: await slice.execute(), success: true }; }
+			catch (error) { return { text: (error as Error).message, success: false }; }
+		},
+	});
 	if (job.role === "implementer") return [reportTool(job, report), ...reads, ghReadTool(job, hostEnv, forge), ...implementerForgeTools(job, hostEnv)];
 	return [reportTool(job, report), ...reads, ghReadTool(job, hostEnv, forge), ...plannerForgeTools(job, hostEnv)];
 }
