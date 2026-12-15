@@ -323,8 +323,9 @@ export function newestRun<T extends CiRun>(runs: readonly T[], head: string, ski
 }
 
 /**
- * Skipping runs on `head`: never evidence. An all-skipped run is `superseded` only when the newest same-path run (any event)
- * executed; a job it listed that run did not run green, or a skip in that run, stays `mixed`. A non-PR skip waits only on a skipped-only head.
+ * Skipping runs on `head`: never evidence. An all-skipped run is `superseded` only when the newest same-path run executed;
+ * a job it listed that run did not run green, or a skip in that run, stays `mixed`. A non-PR skip is inert only
+ * beside an executed run of another workflow.
  */
 export function prSkips<T extends CiRun>(runs: readonly T[], head: string): { superseded: T[]; outstanding: T[]; mixed: T[] } {
 	const onHead = runs.filter((run) => shaMatches(run.headSha, head)), drafts = onHead.filter((run) => skipKind(run) === "draft");
@@ -332,8 +333,7 @@ export function prSkips<T extends CiRun>(runs: readonly T[], head: string): { su
 	const superseded = drafts.filter((skip) => { const latest = newestRun(runs, head, skip); return latest !== skip && executed(latest); });
 	const unresolved = superseded.filter((skip) => skip.jobs?.some((job) => !newestRun(runs, head, skip)!.jobs?.some((ran) => ran.name === job.name && ran.conclusion === "success")));
 	const replacements = superseded.map((skip) => newestRun(runs, head, skip)!).filter((run) => skipKind(run) === "mixed");
-	const anyExecuted = onHead.some(executed);
-	const outstanding = drafts.filter((skip) => !superseded.includes(skip) && (skip.event === "pull_request" || !anyExecuted));
+	const outstanding = drafts.filter((skip) => !superseded.includes(skip) && (skip.event === "pull_request" || !onHead.some((run) => run.workflowPath !== skip.workflowPath && executed(run))));
 	return { superseded, outstanding, mixed: [...new Set([...unresolved, ...replacements, ...onHead.filter((run) => run.event === "pull_request" && skipKind(run) === "mixed")])] };
 }
 /** The operator-facing wait line for an outstanding skipping PR run. */
