@@ -114,6 +114,26 @@ test("NO-QR5: the Claude CLI operator reads the kill switch at delivery: off, fl
 	assert.equal(on.calls().length, 0, "switch on: the flagged relays start no turn");
 });
 
+// Scenario (idle watch H8, Claude CLI path): Given a routine wake, an action notice and a warning notice queued
+// while idle, When the Claude CLI operator starts, Then one turn carries all three, each notice in its own message.
+test("NO-H8: the Claude CLI operator takes host notices like pi's: one warning turn carries each notice separately", { timeout: 180_000 }, async (t) => {
+	const notice = (type: "action" | "warning", text: string): BridgeRelay => ({ ...relay(text), ...(type === "action" ? { informational: true } : {}),
+		notice: { key: `noh8:${type}`, type, cause: type === "action" ? "merge" : "fleet_idle", subjects: ["cp-a1"] } });
+	const ids: string[] = [];
+	const op = await nativeOperator(t, [{ kind: "text", text: "NOH8 read" }], { seed: (home) => {
+		const outbox = new OperatorRelayOutbox(operatorRelayOutboxFile(join(home, layoutForHome("multi", home).state)));
+		ids.push(outbox.enqueue({ ...relay("NOH8-ROUTINE answer"), routine: true }, "h"), outbox.enqueue(notice("action", "NOH8-ACTION PR merged"), "h"),
+			outbox.enqueue(notice("warning", "NOH8-WARN ready job and no worker running"), "h"));
+	} });
+	const call = await op.seen("NOH8-WARN");
+	for (const id of ids) await waitFor(() => acks(op.state, id), (types) => types.includes("ack"), { timeoutMs: 30_000, what: `${id} acked` });
+	await new Promise((done) => setTimeout(done, 3_000));
+	assert.equal(op.calls().length, 1, "one turn");
+	const texts = userTexts(call);
+	for (const tag of ["NOH8-ROUTINE", "NOH8-ACTION", "NOH8-WARN"]) assert.equal(texts.filter((text) => text.includes(tag)).length, 1, `${tag} once`);
+	assert.ok(!texts.some((text) => text.includes("NOH8-ACTION") && text.includes("NOH8-WARN")), "each notice in its own message");
+});
+
 /** NO-3's guarded calls against `paths` (filled once the home exists), then a plain reply. */
 const guardScript = (paths: { state: string; settings: string; workspace: string }): ClaudeStep[] => [
 	{ kind: "tool_use", calls: [

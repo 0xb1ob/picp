@@ -15,7 +15,7 @@
  * cp-health and the viewer only read. Transport stays at-least-once; the
  * effect in the operator's context is exactly once per id, against the acks.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type Static, Type } from "typebox";
@@ -54,6 +54,12 @@ const RelaySchema = Type.Object({
 	text: Type.String(),
 	receipt: Type.Object({ level: Type.Union([Type.String(), Type.Null()]), reached: Type.Array(Type.String()) }),
 	paths: Type.Array(Type.String()),
+	notice: Type.Optional(Type.Object({
+		key: Type.String({ minLength: 1, maxLength: 300 }),
+		type: Type.Union(["action", "warning", "resolution"].map((type) => Type.Literal(type))),
+		cause: Type.String({ minLength: 1, maxLength: 80 }),
+		subjects: Type.Array(Type.String({ maxLength: 200 }), { maxItems: 50 }),
+	})),
 });
 
 export const OperatorRelayEntrySchema = Type.Object({
@@ -78,10 +84,11 @@ const globalOwners = globalThis as { [OWNER_KEY]?: string };
 /** This operator process: an emit by another owner (a dead or restarted session) is due again. */
 export const OPERATOR_RELAY_OWNER = (globalOwners[OWNER_KEY] ??= `${process.pid}.${randomUUID().slice(0, 8)}`);
 
-/** `send:<ps-id>`, `esc:<es-id>`, otherwise `<kind>:<uuid>`: one stable id per send outcome and per escalation. */
+/** `send:<ps-id>`, `esc:<es-id>`, `notice:<hash>`, otherwise `<kind>:<uuid>`: one stable id per send, escalation, notice. */
 export function relayIdOf(relay: BridgeRelay): string {
 	if (relay.kind === "send" && relay.sendId) return `send:${relay.sendId}`;
 	if (relay.kind === "escalation" && relay.escalationId) return `esc:${relay.escalationId}`;
+	if (relay.notice) return `notice:${createHash("sha256").update(relay.notice.key).digest("hex").slice(0, 20)}`;
 	return `${relay.kind}:${randomUUID()}`;
 }
 
@@ -235,7 +242,7 @@ export class OperatorRelayOutbox {
 		const file = this.read();
 		const entries = [...file.entries];
 		const base = relayIdOf(relay);
-		const family = base.startsWith("send:") || base.startsWith("esc:") ? entries.filter((entry) => entry.id === base || entry.id.startsWith(`${base}#`)) : [];
+		const family = /^(send|esc|notice):/.test(base) ? entries.filter((entry) => entry.id === base || entry.id.startsWith(`${base}#`)) : [];
 		const latest = family[family.length - 1];
 		let id = base;
 		if (latest) {

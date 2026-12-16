@@ -41,6 +41,7 @@ import { EscalationStore } from "./escalation.ts";
 import { type DrainCause, restartSafety } from "./drain.ts";
 import { EscalationRelayLedger, escalationRelayLedgerFile } from "./escalation-backstop.ts";
 import { runEscalationRelayWatch } from "./escalation-relay-watch.ts";
+import { runIdleWatch } from "./idle-watch.ts";
 import { SINGLE_MODE_REMOVED } from "./mode.ts";
 import { FleetStore, isPidAlive } from "./fleet.ts";
 import { deliverableRelay } from "./relay-scope.ts";
@@ -56,6 +57,10 @@ const RELAY_BACKLOG = 200;
 const MAX_FRAME_CHARS = 1_000_000;
 /** Prune the relay outbox, sweep sends (cp-6fyl B1), confirm acked send outcomes. */
 export const HOST_RELAY_TICK_MS = 60_000;
+/** `CP_HOST_RELAY_TICK_SECONDS` (default 60); the idle watch (src/idle-watch.ts) rides this tick. */
+export function hostRelayTickMs(env: NodeJS.ProcessEnv = process.env): number {
+	return knobMs("CP_HOST_RELAY_TICK_SECONDS", HOST_RELAY_TICK_MS, env);
+}
 /** A Settings `models.parent`/`parent_thinking` change reaches an idle parent within this tick. */
 export const HOST_SETTINGS_TICK_MS = 5_000;
 /** Direct relay of code-raised escalations (`escalation-relay-watch.ts`): 10 s grace + this tick ≤ ~20 s. */
@@ -258,7 +263,8 @@ export async function runParentHost(home: string, modeArg: string, gen: number):
 	// cp-6fyl A1: on disk under a stable id before any frame; the frame is only a poke for a new client.
 	const relayOutbox = new OperatorRelayOutbox(operatorRelayOutboxFile(paths.dir));
 	const relayAcks = new OperatorRelayAcks(operatorRelayAcksFile(paths.dir));
-	const publish = (relay: BridgeRelay): void => {
+	/** The durable relay id; undefined when the outbox write failed and the relay was framed id-less. */
+	const publish = (relay: BridgeRelay): string | undefined => {
 		let relayId: string | undefined;
 		try {
 			relayId = relayOutbox.enqueue(relay, `${process.pid}.${gen}`, relayAcks.fold());
@@ -271,8 +277,17 @@ export async function runParentHost(home: string, modeArg: string, gen: number):
 			if (dropped && !dropped.durable) console.error(`parent host ${process.pid}: relay backlog full; dropped a ${dropped.relay.kind} relay that is not in the outbox`);
 		}
 		for (const socket of subscribers) frame(socket, { relay, ...(relayId ? { relay_id: relayId } : {}) });
+		return relayId;
 	};
 	bridge.onRelay(publish);
+	const idleWatch = (): void => {
+		try {
+			runIdleWatch({ home, publish, fold: () => relayAcks.fold() });
+		} catch (error) {
+			console.error(`parent host ${process.pid}: idle watch failed: ${(error as Error).message}`);
+		}
+	};
+	idleWatch();
 	// Escalations raised by code never reach the bridge relay: relay the open ones directly, after a short grace.
 	const escalationSent = new Set<string>();
 	const escalationTick = setInterval(() => {
@@ -304,7 +319,8 @@ export async function runParentHost(home: string, modeArg: string, gen: number):
 		} catch (error) {
 			console.error(`parent host ${process.pid}: relay tick failed: ${(error as Error).message}`);
 		}
-	}, HOST_RELAY_TICK_MS);
+		idleWatch();
+	}, hostRelayTickMs());
 	relayTick.unref();
 	let queue: Promise<unknown> = Promise.resolve();
 	const gate = () => restartSafety(home, () => new FleetStore({ home }).list());

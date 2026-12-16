@@ -66,6 +66,24 @@ function bridgeHead(text: string): {bridge: NonNullable<SessionEntry["bridge"]>;
  const attrs = m[2] ?? "", field = (key: string) => new RegExp(`(?:^| )${key}=(\\S+)`).exec(attrs)?.[1] ?? null;
  return {bridge:{kind:m[1]!,job:field("job"),id:field("id"),receipt:field("receipt")},rest:nl < 0 ? "" : text.slice(nl + 1)};
 }
+/** A host notice batch (src/idle-watch.ts): `notice=` is the first header attribute, and a batch holds only notices. */
+const NOTICE_HEAD = /^\[cp-bridge \S+ notice=(action|warning|resolution)[ \]]/;
+const NOTICE_WHO = { action: "Recorded", warning: "Needs attention", resolution: "Resolved" } as const;
+/** The batch's notice bodies without relay headers, separators or the retired-relay ids. */
+const noticeSummary = (text: string): string => text.split("\n")
+ .filter(line => !BRIDGE_HEAD.test(line) && line !== "---" && !line.startsWith("retired: ") && line.trim() !== "").join("\n");
+/** `cp_parent` actions that change something: each gets a visible attempt/outcome row, never its arguments. */
+const MUTATING = new Set(["send","ruling","integration_hold","integration_release"]);
+const RECEIPT_LEVELS = new Set(["injected","turn_settled","http_accepted","owner_observed","turn_failed"]);
+/** Fixed wording plus validated ids only: tool output can echo private text, so none of it is copied. */
+function parentAction(action: string, result: string, failed: boolean): string {
+ const level = /^receipt: (\S+)/m.exec(result)?.[1], receipt = level && RECEIPT_LEVELS.has(level) ? level : "unknown";
+ if (action === "ruling") return failed ? "Ruling refused; no decision was recorded (tool result in Activity)" : `Ruling sent to the parent (receipt ${receipt}); pending until the decision is recorded`;
+ if (action === "send") return failed ? "Message to the parent failed (tool result in Activity)" : `Message sent to the parent (receipt ${receipt})`;
+ const job = /^([a-z][a-z0-9]{0,15}-[a-z0-9][a-z0-9-]{0,63}): integration (?:held|hold released)/.exec(result)?.[1] ?? "a job";
+ const what = action === "integration_hold" ? "Integration hold" : "Integration hold release";
+ return failed ? `${what} refused (tool result in Activity)` : `${what} recorded for ${job}`;
+}
 /** `projects/*` directory names, once per read. A missing dir matches nothing. */
 function projectNames(state: ViewerState): Set<string> {
  try { return new Set(readdirSync(join(dirname(state.stateDir),"projects"),{withFileTypes:true}).filter(d => d.isDirectory()).map(d => d.name)); }
@@ -114,6 +132,7 @@ function parseTranscript(state: ViewerState, file: string, sides: {user:string;a
  const keys = new Map<SessionEntry,string>(); // assistant text block → its reply-splits key
  const calls = new Map<string,SessionEntry>();
  const askCalls = new Set<string>(); // cp_parent ask calls: their result names the ask id
+ const mutations = new Map<string,string>(); // cp_parent mutating calls by tool call id → action
  let lastSay: SessionEntry | undefined, blocked: SessionEntry | undefined;
  for (const line of lines.lines) {
   const record = parseObject(line.text);
@@ -135,7 +154,9 @@ function parseTranscript(state: ViewerState, file: string, sides: {user:string;a
    if (!text.trim()) continue;
    const customEntry = entry(`${base}-custom`,at,"system",custom,text);
    customEntry.tag = custom === "cp-bridge" ? "bridge" : "system";
-   if (customEntry.tag === "bridge") { const parsed = bridgeHead(text); if (parsed) { customEntry.bridge = parsed.bridge; customEntry.text = parsed.rest; } }
+   const noticeKind = customEntry.tag === "bridge" ? NOTICE_HEAD.exec(text)?.[1] as keyof typeof NOTICE_WHO | undefined : undefined;
+   if (noticeKind) { customEntry.tag = "notice"; customEntry.who = NOTICE_WHO[noticeKind]; customEntry.text = noticeSummary(text); }
+   else if (customEntry.tag === "bridge") { const parsed = bridgeHead(text); if (parsed) { customEntry.bridge = parsed.bridge; customEntry.text = parsed.rest; } }
    entries.push(customEntry);
    continue;
   }
@@ -155,7 +176,7 @@ function parseTranscript(state: ViewerState, file: string, sides: {user:string;a
      e.name = b.type === "thinking" ? "thinking" : str(b.name) ?? "tool";
      e.summary = b.type === "thinking" ? resultSummary(e.text,false) : "Result not recorded";
      if (e.name === "cp_image") { const job=str(obj(b.arguments)?.job_id); if (job) imageJobs.set(e,job); }
-     if (b.type === "toolCall" && str(b.id)) { calls.set(String(b.id),e); const action=sides === SIDES.you && e.name === "cp_parent" ? obj(b.arguments)?.action : undefined; if (action === "ask") askCalls.add(String(b.id)); }
+     if (b.type === "toolCall" && str(b.id)) { calls.set(String(b.id),e); const action=sides === SIDES.you && e.name === "cp_parent" ? obj(b.arguments)?.action : undefined; if (action === "ask") askCalls.add(String(b.id)); if (typeof action === "string" && MUTATING.has(action)) mutations.set(String(b.id),action); }
      entries.push(e);
     }
    }
@@ -168,6 +189,8 @@ function parseTranscript(state: ViewerState, file: string, sides: {user:string;a
    e.text+=`${call ? "\n\n" : ""}Result\n${text}`; e.failed=message.isError === true; e.summary=resultSummary(text,e.failed);
    if (callId && askCalls.has(callId)) { const id=parseObject(text)?.id; if (isAskId(id)) e.ask_id=id; }
    if (!call) entries.push(e);
+   const action=callId ? mutations.get(callId) : undefined;
+   if (action) { const row=entry(`${base}-action`,at,"system","cp_parent",parentAction(action,text,e.failed)); row.tag="action"; row.failed=e.failed; entries.push(row); mutations.delete(callId!); }
    if (callId) calls.delete(callId);
   } else {
    lastSay=blocked=undefined;
