@@ -10,6 +10,7 @@ import { EscalationStore } from "./escalation.ts";
 import { FleetStore } from "./fleet.ts";
 import { type AckLine, OPERATOR_RELAY_OWNER, OPERATOR_RELAY_PROTOCOL, type OperatorRelayAcks, type OperatorRelayEntry, type OperatorRelayOutbox, pendingRelays, relayIdsOfMessage, relayQuestionsOfMessage } from "./operator-outbox.ts";
 import { ParentSendOutbox, receiptOf } from "./parent-outbox.ts";
+import { episodeOpen } from "./idle-watch.ts";
 
 /** Wakes, errors and relaunch notices older than this arrive headline-only under `stale — do not act`. */
 export const RELAY_STALE_SECONDS = 3_600;
@@ -100,6 +101,8 @@ export function handledWake(home: string, relay: BridgeRelay, queuedAt: string):
 
 /** Recheck at delivery: an escalation no longer open, a send outcome a tool result already returned, or an already-handled wake is retired. */
 export function recheckRelay(home: string, sendsFile: string, relay: BridgeRelay, queuedAt?: string): RelayVerdict {
+	// A notice is never consumed by a send reply or an answered es- id it names: only its own episode retires it.
+	if (relay.notice) return relay.notice.type === "warning" && episodeOpen(home, relay.notice.key) === false ? { discard: "resolved before delivery" } : { deliver: relay };
 	if (relay.kind === "send" && relay.sendId) {
 		try {
 			const entry = new ParentSendOutbox({ file: sendsFile }).get(relay.sendId);
@@ -259,7 +262,7 @@ export class OperatorRelayConsumer {
 				this.#direct.delete(item.id);
 				continue;
 			}
-			const old = ["wake", "error", "relaunch"].includes(item.relay.kind) && at.getTime() - Date.parse(item.queuedAt) > RELAY_STALE_SECONDS * 1_000;
+			const old = !item.relay.notice && ["wake", "error", "relaunch"].includes(item.relay.kind) && at.getTime() - Date.parse(item.queuedAt) > RELAY_STALE_SECONDS * 1_000;
 			(old ? stale : deliver).push({ ...item, relay: verdict.deliver });
 		}
 		const messages = this.#messages(deliver, stale);
@@ -306,7 +309,9 @@ export class OperatorRelayConsumer {
 			rest.push(item);
 			chars += size;
 		}
-		const parts = [rest.filter(quiet), rest.filter((item) => !quiet(item))];
+		// Notices travel in their own messages: the viewer reads a batch's first header, and a routine batch never hides one.
+		const split = (items: Due[]) => [items.filter((item) => !item.relay.notice), items.filter((item) => item.relay.notice)];
+		const parts = [...split(rest.filter(quiet)), ...split(rest.filter((item) => !quiet(item)))];
 		for (const part of parts.filter((each) => each.length > 0)) {
 			const fresh = part.filter((item) => !stale.includes(item));
 			const old = part.filter((item) => stale.includes(item));

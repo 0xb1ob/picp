@@ -83,6 +83,17 @@ export interface BridgeRelay {
 	receipt: BridgeReceipt;
 	/** Paths the main session may read. Never file bodies. */
 	paths: string[];
+	/** A host notice (src/idle-watch.ts): its own `notice:<hash>` id, shown in default Chat; subjects stay here, never top-level. */
+	notice?: RelayNotice;
+}
+
+export interface RelayNotice {
+	/** Stable identity: repeated scans and a restarted host map it to the same relay id. */
+	key: string;
+	/** `action` and `resolution` are history (quiet); a `warning` stays actionable until its episode clears. */
+	type: "action" | "warning" | "resolution";
+	cause: string;
+	subjects: string[];
 }
 
 export interface ParentStartOptions {
@@ -180,6 +191,7 @@ export function formatBridgeRelay(relay: BridgeRelay): string {
 	const tags = [
 		"cp-bridge",
 		relay.kind,
+		relay.notice ? `notice=${relay.notice.type}` : "",
 		relay.sendId ? `send=${relay.sendId}` : "",
 		relay.jobId ? `job=${relay.jobId}` : "",
 		relay.escalationId ? `id=${relay.escalationId}` : "",
