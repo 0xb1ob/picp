@@ -74,13 +74,15 @@ const noticeSummary = (text: string): string => text.split("\n")
  .filter(line => !BRIDGE_HEAD.test(line) && line !== "---" && !line.startsWith("retired: ") && line.trim() !== "").join("\n");
 /** `cp_parent` actions that change something: each gets a visible attempt/outcome row, never its arguments. */
 const MUTATING = new Set(["send","ruling","integration_hold","integration_release"]);
+const RECEIPT_LEVELS = new Set(["injected","turn_settled","http_accepted","owner_observed","turn_failed"]);
+/** Fixed wording plus validated ids only: tool output can echo private text, so none of it is copied. */
 function parentAction(action: string, result: string, failed: boolean): string {
- const first = resultSummary(result,failed), job = /^([A-Za-z0-9][A-Za-z0-9_-]{0,127}): /.exec(result)?.[1] ?? "a job";
- const level = /^receipt: (\S+)/m.exec(result)?.[1] ?? "none";
- if (action === "ruling") return failed ? `Ruling refused: ${first}` : `Ruling sent to the parent (receipt ${level}); pending until the decision is recorded`;
- if (action === "send") return failed ? `Message to the parent failed: ${first}` : `Message sent to the parent (receipt ${level})`;
+ const level = /^receipt: (\S+)/m.exec(result)?.[1], receipt = level && RECEIPT_LEVELS.has(level) ? level : "unknown";
+ if (action === "ruling") return failed ? "Ruling refused; no decision was recorded (tool result in Activity)" : `Ruling sent to the parent (receipt ${receipt}); pending until the decision is recorded`;
+ if (action === "send") return failed ? "Message to the parent failed (tool result in Activity)" : `Message sent to the parent (receipt ${receipt})`;
+ const job = /^([a-z][a-z0-9]{0,15}-[a-z0-9][a-z0-9-]{0,63}): integration (?:held|hold released)/.exec(result)?.[1] ?? "a job";
  const what = action === "integration_hold" ? "Integration hold" : "Integration hold release";
- return failed ? `${what} refused: ${first}` : `${what} recorded for ${job}`;
+ return failed ? `${what} refused (tool result in Activity)` : `${what} recorded for ${job}`;
 }
 /** `projects/*` directory names, once per read. A missing dir matches nothing. */
 function projectNames(state: ViewerState): Set<string> {

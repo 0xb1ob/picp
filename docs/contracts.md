@@ -1663,21 +1663,29 @@ escalations, queue waits (`homeQueueWaits`), run status, drain/update holds and 
 `.unreadable-<ms>` and observation restarts with a warning), and never dispatches. It publishes relays
 with an optional `notice: {key, type: action|warning|resolution, cause, subjects}` under id
 `notice:<sha256(key)[:20]>` (`#n` after an ack, like `esc:`):
-- **action** (quiet): a merge receipt, an answered escalation (choice and `answered_by`), a worker start,
-  a job closed or dropped, each once past a per-source cursor; nothing stamped before the first pass.
+- **action** (quiet): a merge receipt (read from `state/runs/*/merge.json`, so it outlives teardown), an
+  answered escalation (choice and `answered_by`), a worker start, a job closed or dropped, and from each
+  run log a queued prompt/steer/follow-up or a recovery attempt, escalation or failure (fixed wording,
+  never message text or error output), each once past a per-source cursor; nothing before the first pass.
 - **warning** (actionable): covered ready work (`ready`, `worker_slot`, or a cleared `cli_slot`) with no
-  working worker or script for `FLEET_IDLE_MS` (5 min; drain/update hold resets it; a worker with no run
-  status is named unconfirmed), and an owed job (queued, or a live unreported worker) with no tool call,
-  worker start or head move for `JOB_IDLE_MS` (10 min; token counts are not progress). Torn-down and
-  escalated jobs are skipped. An acked warning still open reminds every `REMIND_MS` (30 min).
-- **resolution** (quiet): an episode that cleared after its warning was emitted or acked; an unreadable
-  source never closes an episode.
-The episode is written before its warning, and the operator discards a warning whose episode closed
-before delivery (`resolved before delivery`); notices are never collapsed as stale and travel in their
-own message. The header carries `notice=<type>` first, so the viewer shows the batch as a visible
-system row in default Chat; mutating `cp_parent` calls (send, ruling, integration hold/release) get an
-outcome row without arguments. Compatibility: `notice` is optional and the outbox schema accepts
-extra fields, so an older operator delivers a notice as a plain wake.
+  working worker or script for `FLEET_IDLE_MS` (5 min; drain/update hold resets it; a live worker whose
+  run status is missing or names another pid counts as working, and after 5 min gets its own
+  `status_unknown` warning), and an owed job (queued, or a live unreported worker) with no tool call,
+  worker start or move of its own branch head for `JOB_IDLE_MS` (10 min; a first or re-stamped head and
+  token counts are not progress). Torn-down, closed and escalated jobs are skipped. Subjects are capped
+  at 50; the text keeps the total and the oldest. An acked warning still open reminds every `REMIND_MS`
+  (30 min), refreshing its subjects and evidence without restarting the clock.
+- **resolution** (quiet): an episode that cleared after an operator saw any of its generations; it waits
+  in the projection until the outbox accepts it, across restarts.
+Each source is read on its own: a failing one holds the clocks and episodes that depend on it and raises
+a `source_unreadable` warning until it reads again; a rebuilt projection's `watch_unreadable` warning
+stays open until seen. The episode is written before its warning, and the operator discards a warning
+whose episode closed before delivery (`resolved before delivery`); notices are never collapsed as stale
+and travel in their own message. The header carries `notice=<type>` first, so the viewer shows the batch
+as a visible system row in default Chat; mutating `cp_parent` calls (send, ruling, integration
+hold/release) get an outcome row in fixed wording with a validated receipt level, never tool output.
+Compatibility: `notice` is optional and the outbox schema accepts extra fields, so an older operator
+delivers a notice as a plain wake.
 
 Only the assistant's own messages ever count toward a reply or a wake; the
 user message the bridge injects is never mistaken for one. A turn's last

@@ -4,8 +4,8 @@
  * cp-health entry point. Files are read at their documented paths under the home's runtime dir.
  */
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import "../harness/fake-parent-tracker.ts";
@@ -19,7 +19,9 @@ import { localDay } from "../../src/wake-noise.ts";
 import { pathToFileURL } from "node:url";
 import { MandateStore } from "../../src/mandate.ts";
 import { OPERATOR_ASK_LIST, OPERATOR_DECIDE_LIST, OPERATOR_NOTE, OPERATOR_NOTE_MAX_LINES, OPERATOR_REMOTE_DEVICE_RULE } from "../../src/operator-note.ts";
-import { OperatorRelayOutbox } from "../../src/operator-outbox.ts";
+import { drainFile } from "../../src/drain.ts";
+import { idleWatchFile, type IdleWatchState } from "../../src/idle-watch.ts";
+import { OperatorRelayOutbox, operatorRelayOutboxFile } from "../../src/operator-outbox.ts";
 import { attachParentHost, currentHost, parentHostPaths, type ParentHostClient } from "../../src/parent-host.ts";
 import {
 	CP_BRIDGE_EXTENSION,
@@ -708,7 +710,40 @@ test("P1: a fleet warning queued with no operator survives a host restart, arriv
 	at(90 * 60_000);
 	await sleep(4_000);
 	assert.equal(reminders().length, 0, "no reminder 20 min after the ack");
+	// The operator goes offline; the reminder is still published for its return.
+	await operators.pop()!.close();
+	const turns = provider.requests(script).length;
 	at(102 * 60_000);
 	const [reminder] = await waitFor(reminders, (items) => items.length === 1, { timeoutMs: 30_000, what: "the reminder 32 min after the ack" });
 	assert.equal(reminder!.id, `${warning!.id}#2`, "the reminder continues the episode's id family");
+
+	// The condition clears while the outbox refuses writes: the quiet resolution waits in the projection across a restart.
+	const outboxDir = dirname(operatorRelayOutboxFile(join(home.path, LAYOUT.state)));
+	chmodSync(outboxDir, 0o555);
+	t.after(() => { if (existsSync(outboxDir)) chmodSync(outboxDir, 0o755); });
+	writeFileSync(drainFile(home.path), JSON.stringify({ state: "draining", started_at: isoTimestamp(), deadline: isoTimestamp(), timeout_s: 600, jobs: [] }));
+	const pending = () => Object.keys((JSON.parse(readFileSync(idleWatchFile(home.path), "utf8")) as IdleWatchState).resolutions ?? {});
+	// The fleet episode and the ready job's own (H1) episode were both seen, so both owe a resolution.
+	const held = (await waitFor(pending, (keys) => keys.length === 2, { timeoutMs: 30_000, what: "the resolutions held after a failed enqueue" }))!;
+	assert.ok(held.some((key) => key.startsWith("fleet:")), JSON.stringify(held));
+	process.kill(second.hostPid, "SIGKILL");
+	await waitFor(() => isPidAlive(second.hostPid), (alive) => !alive, { timeoutMs: 15_000, what: "host 2 dead" });
+	(await attachParentHost({ home: home.path, mode: "multi", timeoutMs: 60_000 })).disconnect();
+	await sleep(3_000);
+	assert.deepEqual(pending(), held, "still pending after the restart");
+	chmodSync(outboxDir, 0o755);
+	const resolved = () => files.entries().filter((entry) => (entry.relay as { notice?: { type: string } }).notice?.type === "resolution");
+	const resolutions = (await waitFor(resolved, (items) => items.length === 2, { timeoutMs: 30_000, what: "the resolutions once the outbox is writable" }))!;
+	const resolution = resolutions.find((entry) => entry.relay.text.includes("ready work with no worker running"));
+	assert.match(resolution!.relay.text, /^Resolved: \[alpha\] ready work with no worker running/);
+	await waitFor(pending, (keys) => keys.length === 0, { timeoutMs: 15_000, what: "the pending resolution cleared" });
+
+	// Reconnecting, the stale reminder is discarded and the resolution arrives quietly: no new turn.
+	const back = startPiChild({ cwd: home.path, model, env: { ...agent.env, PI_HOME: home.path, CP_HOME: home.path, CP_MODE: "multi", ...timed },
+		extensions: [CP_BRIDGE_EXTENSION], sessionDir: join(home.path, "operator") });
+	operators.push(back);
+	await waitFor(() => files.rows(), (rows) => rows.some((row) => row.type === "ack" && row.id === resolution!.id), { timeoutMs: 45_000, what: "the resolution acked" });
+	assert.ok(files.rows().some((row) => row.type === "discard" && row.id === reminder!.id), "the reminder resolved before delivery is discarded");
+	await sleep(3_000);
+	assert.equal(provider.requests(script).length, turns, "a resolution starts no turn");
 });
