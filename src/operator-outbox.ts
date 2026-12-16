@@ -84,7 +84,7 @@ const globalOwners = globalThis as { [OWNER_KEY]?: string };
 /** This operator process: an emit by another owner (a dead or restarted session) is due again. */
 export const OPERATOR_RELAY_OWNER = (globalOwners[OWNER_KEY] ??= `${process.pid}.${randomUUID().slice(0, 8)}`);
 
-/** `send:<ps-id>`, `esc:<es-id>`, `notice:<hash>`, otherwise `<kind>:<uuid>`: one stable id per send outcome, escalation and notice. */
+/** `send:<ps-id>`, `esc:<es-id>`, `notice:<hash>`, otherwise `<kind>:<uuid>`: one stable id per send, escalation, notice. */
 export function relayIdOf(relay: BridgeRelay): string {
 	if (relay.kind === "send" && relay.sendId) return `send:${relay.sendId}`;
 	if (relay.kind === "escalation" && relay.escalationId) return `esc:${relay.escalationId}`;

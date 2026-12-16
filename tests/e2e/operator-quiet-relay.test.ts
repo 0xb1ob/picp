@@ -17,6 +17,7 @@ import { FleetStore } from "../../src/fleet.ts";
 import { HEADER_NUDGE } from "../../src/header-guard.ts";
 import { IntegrationHolds } from "../../src/integration-hold.ts";
 import { MandateStore } from "../../src/mandate.ts";
+import { MergeStore } from "../../src/merges.ts";
 import { OperatorRelayAcks, OperatorRelayOutbox, operatorRelayAcksFile, operatorRelayOutboxFile } from "../../src/operator-outbox.ts";
 import { attachParentHost, type ParentHostClient } from "../../src/parent-host.ts";
 import { activityOn, startViewer, type Tab, until } from "../harness/dashboard.ts";
@@ -73,9 +74,9 @@ async function rig(t: TestContext) {
 	const provider = await MockProvider.start();
 	closers.push(() => provider.stop());
 	let operators = 0;
-	const operator = (script: string[]) => {
+	const operator = (script: Array<string | ScriptStep>) => {
 		const name = `op-${++operators}`;
-		const model = provider.addScript(name, script.map((text) => ({ kind: "text" as const, text })), { onExhausted: "repeat" });
+		const model = provider.addScript(name, script.map((step) => (typeof step === "string" ? { kind: "text" as const, text: step } : step)), { onExhausted: "repeat" });
 		const agent = createAgentDir({ provider, settings: { compaction: { enabled: false } } });
 		closers.push(() => agent.cleanup());
 		const child = startPiChild({ cwd: home.path, model, env: { ...agent.env, PI_HOME: home.path, CP_HOME: home.path, CP_MODE: "multi" },
@@ -97,7 +98,14 @@ async function rig(t: TestContext) {
 		return host;
 	};
 	const acks = new OperatorRelayAcks(operatorRelayAcksFile(state));
-	return { home: home.path, ledger, hosts, outbox, entries, entry, wake, parent, operator, acks };
+	/** A bare host (no parent): its relay tick, and with it the idle watch, every second. */
+	const watcher = async () => {
+		closers.push(withEnv({ CP_HOST_RELAY_TICK_SECONDS: "1" }));
+		const host = await attachParentHost({ home: home.path, mode: "multi", timeoutMs: 60_000 });
+		hosts.push(host);
+		return host;
+	};
+	return { home: home.path, ledger, hosts, outbox, entries, entry, wake, parent, operator, acks, watcher };
 }
 
 const others = (tab: Tab) => tab.$$(".session-bubble.session-other");
@@ -286,6 +294,60 @@ test("QR-6: a refreshed escalation is quiet only after an ack recorded its own q
 	assert.deepEqual(delivered(op.child.records()), [[refreshed[0]], [refreshed[1], refreshed[2]]],
 		"only the refresh whose question reached context is quiet; a discard-only, an error-acked or an unacked hand-off triggers");
 	assert.equal(op.requests().length, 1);
+});
+
+/** How many times `text` occurs in the tab. */
+const count = (tab: Tab, text: string) => tab.text().split(text).length - 1;
+
+test("H8a: a verified hand merge shows once in default Chat with no operator turn; an open PR never appears merged", { timeout: 240_000 }, async (t) => {
+	const r = await rig(t);
+	await r.watcher();
+	const merges = new MergeStore({ home: r.home, fleet: new FleetStore({ home: r.home }) });
+	// The forge read at the boundary: the same PR first observed open, then merged outside picp.
+	const pr = { provider: "github" as const, url: "https://github.com/acme/alpha/pull/7", number: 7, source_branch: JOBS.alpha, target_branch: "main", head_sha: "a".repeat(40) };
+	await assert.rejects(merges.recordObserved(JOBS.alpha, { ...pr, state: "open" }, "H8a check"), /not MERGED/);
+	const op = r.operator(["NO-NEWS"]);
+	await sleep(3_000);
+	assert.equal(r.entries().filter((e) => e.relay.notice?.cause === "merge").length, 0, "an open PR publishes nothing");
+	await merges.recordObserved(JOBS.alpha, { ...pr, state: "merged", merge_commit_sha: "b".repeat(40) }, "H8a hand merge");
+	const merged = (await waitFor(() => r.entries().find((e) => e.relay.notice?.cause === "merge"), Boolean, { timeoutMs: 30_000, what: "the merge notice" }))!;
+	await waitFor(() => r.acks.fold(), (fold) => fold.acked.has(merged.id), { timeoutMs: 30_000, what: "the merge notice in context" });
+	await sleep(3_000);
+	assert.equal(op.requests().length, 0, "a recorded action starts no model turn");
+	// pi writes its session file at the first turn: the human's next message, answered NO-NEWS.
+	await op.child.prompt("Anything new?");
+	await op.child.waitForSettled(30_000);
+
+	const viewer = await startViewer(t, { home: r.home });
+	const tab = await viewer.open(OPERATOR);
+	const line = `[alpha] PR merged: ${pr.url} — merge bbbbbbb`;
+	await until(() => count(tab, line), (n) => n > 0, "the merge in default Chat");
+	assert.equal(count(tab, line), 1, "shown once");
+	assert.equal(r.entries().filter((e) => e.relay.notice?.cause === "merge").length, 1, "repeated scans publish it once");
+});
+
+test("H8b: a delegated decision shows its choice and attribution; a refused ruling stays distinguishable", { timeout: 240_000 }, async (t) => {
+	const r = await rig(t);
+	await r.watcher();
+	const store = new EscalationStore({ home: r.home });
+	const esc = await store.raise({ job_ids: [JOBS.beta], kind: "product_ambiguity", question: "H8b ship beta now or hold", options: OPTIONS, recommended: "hold" });
+	await store.answer(esc.id, { answer: "hold", by: "operator (delegated: H8b standing rule)" });
+	const ruling = { id: "h8b-ruling", name: "cp_parent", args: { action: "ruling", es_id: "es-h8bnope", option_id: "approve" } };
+	const op = r.operator([{ kind: "tool_calls", calls: [ruling] }, "That ruling was refused."]);
+	const decided = (await waitFor(() => r.entries().find((e) => e.relay.notice?.cause === "decision"), Boolean, { timeoutMs: 30_000, what: "the decision notice" }))!;
+	await waitFor(() => r.acks.fold(), (fold) => fold.acked.has(decided.id), { timeoutMs: 30_000, what: "the decision notice in context" });
+	assert.equal(op.requests().length, 0, "a recorded decision starts no model turn");
+	await op.child.prompt("Rule approve on es-h8bnope");
+	await waitFor(op.requests, (q) => q.length === 2, { timeoutMs: 30_000, what: "the ruling call and its follow-up" });
+	await op.child.waitForSettled(30_000);
+
+	const viewer = await startViewer(t, { home: r.home });
+	const tab = await viewer.open(OPERATOR);
+	const recorded = `[beta] Decision ${esc.id} (product_ambiguity) recorded: hold — by operator (delegated: H8b standing rule)`;
+	await until(() => count(tab, recorded), (n) => n > 0, "the decision in default Chat");
+	assert.equal(count(tab, recorded), 1, "shown once");
+	assert.equal(count(tab, "Ruling refused: "), 1, "the refused ruling is its own visible row");
+	assert.equal(count(tab, "Ruling sent to the parent"), 0, "never shown as sent");
 });
 
 test("QR-7: a green CI on a held PR wakes an idle operator with no human message; without a hold it stays quiet", { timeout: 240_000 }, async (t) => {

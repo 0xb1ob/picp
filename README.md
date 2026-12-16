@@ -208,6 +208,13 @@ the `cp-parent`/`cp-view` units moves to cp-daemon when you rerun the installer
    plan approval within the mandate, review findings, test failures, merging
    when the repository allows it — the parent decides by itself.
 
+   What happened without you shows in the operator Chat as one-line notices,
+   even with Activity off: **Recorded** (a PR merged, a decision recorded, a
+   worker started, a job closed), **Needs attention** (ready work with no
+   worker running for 5 minutes, or a job without progress for 10 minutes;
+   reminded every 30 minutes while it lasts) and **Resolved**. Nothing to
+   configure; they come from the parent host the service already runs.
+
 The operator session reaches the parent through one tool, `cp_parent`
 (`start`, `send`, `status`, `doctor`, `version`, `drain`, `stop`, …); you just
 ask in words. The parent's own commands (`/status`, `/watch <job-id>`,

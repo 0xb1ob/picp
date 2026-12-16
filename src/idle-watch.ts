@@ -127,7 +127,7 @@ function advance(cursor: Cursor, published: Action[]): Cursor {
 	return { at, seen };
 }
 
-/** A CLI slot wait whose recorded count (`(1/2)`) is already below its limit: the capacity it waited for has cleared. */
+/** A CLI slot wait whose recorded count (`(1/2)`) is below its limit: the capacity it waited for has cleared. */
 const slotCleared = (reason: string): boolean => {
 	const [, used, max] = /\((\d+)\/(\d+)\)/.exec(reason) ?? [];
 	return used !== undefined && Number(used) < Number(max);

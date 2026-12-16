@@ -16,6 +16,8 @@ import { EscalationStore, raiseForGate } from "../../src/escalation.ts";
 import { EscalationRelayLedger, escalationRelayLedgerFile } from "../../src/escalation-backstop.ts";
 import { FleetStore, isPidAlive } from "../../src/fleet.ts";
 import { localDay } from "../../src/wake-noise.ts";
+import { pathToFileURL } from "node:url";
+import { MandateStore } from "../../src/mandate.ts";
 import { OPERATOR_ASK_LIST, OPERATOR_DECIDE_LIST, OPERATOR_NOTE, OPERATOR_NOTE_MAX_LINES, OPERATOR_REMOTE_DEVICE_RULE } from "../../src/operator-note.ts";
 import { OperatorRelayOutbox } from "../../src/operator-outbox.ts";
 import { attachParentHost, currentHost, parentHostPaths, type ParentHostClient } from "../../src/parent-host.ts";
@@ -656,4 +658,57 @@ test("P9-note: the operator note the model sees carries its ask/decide lists, ru
 		"including through delegated or equivalent shell/file operations.");
 	assert.equal(capped.split("\n").filter((line) => line === OPERATOR_REMOTE_DEVICE_RULE).length, 1, "the remote device rule inside the cap");
 	assert.equal(note.split(OPERATOR_REMOTE_DEVICE_RULE).length, 2, "exactly once");
+});
+
+test("P1: a fleet warning queued with no operator survives a host restart, arrives once over an hour later, and reminds only 30 min after its ack", { timeout: 240_000 }, async (t) => {
+	const home = createScratchHome();
+	const { ledger } = createScratchLedger({ home: home.path, knownProjects: ["alpha"] });
+	mkdirSync(join(home.path, "projects", "alpha"), { recursive: true });
+	const job = await ledger.create({ title: "P1 ready work", project: "alpha", kind: "ship", delivery: "local" });
+	new MandateStore(home.path).issue({ projects: ["alpha"], objective: "P1", job_ids: [job.id], expiry: "2099-01-01T00:00:00Z", spend_cap: { usd: 100, tokens: 10_000_000 }, job_cap: 10, ask_on: [] });
+	const provider = await MockProvider.start();
+	const script = "p1-operator";
+	const model = provider.addScript(script, [{ kind: "text", text: "[alpha] ready work is idle; checking cp_next." }], { onExhausted: "repeat" });
+	const agent = createAgentDir({ provider, settings: { compaction: { enabled: false } } });
+	// Host and operator read one clock offset (tests/harness/process-clock.ts), so the ack age is measured consistently.
+	const clock = join(home.path, "clock-offset");
+	writeFileSync(clock, "0");
+	const at = (ms: number) => writeFileSync(clock, String(ms));
+	const timed = { CP_TEST_CLOCK_FILE: clock, NODE_OPTIONS: `--import ${pathToFileURL(join(REPO_ROOT, "tests/harness/process-clock.ts")).href}` };
+	const restore = withEnv({ PI_HOME: home.path, CP_HOME: home.path, CP_MODE: "multi", CP_HOST_RELAY_TICK_SECONDS: "1", ...timed });
+	const operators: PiChild[] = [];
+	t.after(() => teardownHome(home, async () => { for (const child of operators) await child.close(); }, () => agent.cleanup(), () => provider.stop(), restore));
+	const files = relayFiles(home);
+	const fleetWarnings = () => files.entries().filter((entry) => (entry.relay as { notice?: { cause: string } }).notice?.cause === "fleet_idle");
+
+	const first = await attachParentHost({ home: home.path, mode: "multi", timeoutMs: 60_000 });
+	await sleep(2_000);
+	at(6 * 60_000);
+	const [warning] = await waitFor(fleetWarnings, (items) => items.length === 1, { timeoutMs: 30_000, what: "the fleet warning with no operator attached" });
+	assert.match(warning!.id, /^notice:[0-9a-f]{20}$/, "a notice id is derived from its episode key");
+	first.disconnect();
+	process.kill(first.hostPid, "SIGKILL");
+	await waitFor(() => isPidAlive(first.hostPid), (alive) => !alive, { timeoutMs: 15_000, what: "host 1 dead" });
+	at(70 * 60_000);
+	const second = await attachParentHost({ home: home.path, mode: "multi", timeoutMs: 60_000 });
+	second.disconnect();
+	await sleep(3_000);
+	assert.deepEqual(fleetWarnings().map((entry) => entry.id), [warning!.id], "the restarted host keeps the one warning, unduplicated");
+
+	const operator = startPiChild({ cwd: home.path, model, env: { ...agent.env, PI_HOME: home.path, CP_HOME: home.path, CP_MODE: "multi", ...timed },
+		extensions: [CP_BRIDGE_EXTENSION], sessionDir: join(home.path, "operator") });
+	operators.push(operator);
+	await waitFor(() => files.rows(), (rows) => rows.some((row) => row.type === "ack" && row.id === warning!.id), { timeoutMs: 45_000, what: "the original id acked" });
+	await operator.waitForSettled(30_000);
+	const carried = bodies(provider, script).filter((body) => body.includes("ready job and no worker running"));
+	assert.ok(carried.length >= 1, "the warning is actionable after over an hour: it started a turn");
+	assert.equal(occurrences(carried[0]!, "ready job and no worker running"), 1, "in context once");
+
+	const reminders = () => files.entries().filter((entry) => entry.relay.text.includes("Reminder 1:") && (entry.relay as { notice?: { cause: string } }).notice?.cause === "fleet_idle");
+	at(90 * 60_000);
+	await sleep(4_000);
+	assert.equal(reminders().length, 0, "no reminder 20 min after the ack");
+	at(102 * 60_000);
+	const [reminder] = await waitFor(reminders, (items) => items.length === 1, { timeoutMs: 30_000, what: "the reminder 32 min after the ack" });
+	assert.equal(reminder!.id, `${warning!.id}#2`, "the reminder continues the episode's id family");
 });

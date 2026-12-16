@@ -1655,6 +1655,30 @@ more; two operator sessions on one home can both deliver; an append during
 compaction can be lost (at worst one duplicate). Nothing from before the upgrade
 is migrated.
 
+**Idle watch** ([`src/idle-watch.ts`](../src/idle-watch.ts), plan cp-idle-stall-watchdog slices A–C). The
+same parent host runs one bounded pass at startup and on its relay tick (`CP_HOST_RELAY_TICK_SECONDS`,
+default 60); there is no other process, schedule or setting. It reads the fleet, ledger, merge receipts,
+escalations, queue waits (`homeQueueWaits`), run status, drain/update holds and the CI watch, writes only
+`state/idle-watch.json` (cursors, clocks, open episodes; rebuildable, an unreadable one is renamed
+`.unreadable-<ms>` and observation restarts with a warning), and never dispatches. It publishes relays
+with an optional `notice: {key, type: action|warning|resolution, cause, subjects}` under id
+`notice:<sha256(key)[:20]>` (`#n` after an ack, like `esc:`):
+- **action** (quiet): a merge receipt, an answered escalation (choice and `answered_by`), a worker start,
+  a job closed or dropped, each once past a per-source cursor; nothing stamped before the first pass.
+- **warning** (actionable): covered ready work (`ready`, `worker_slot`, or a cleared `cli_slot`) with no
+  working worker or script for `FLEET_IDLE_MS` (5 min; drain/update hold resets it; a worker with no run
+  status is named unconfirmed), and an owed job (queued, or a live unreported worker) with no tool call,
+  worker start or head move for `JOB_IDLE_MS` (10 min; token counts are not progress). Torn-down and
+  escalated jobs are skipped. An acked warning still open reminds every `REMIND_MS` (30 min).
+- **resolution** (quiet): an episode that cleared after its warning was emitted or acked; an unreadable
+  source never closes an episode.
+The episode is written before its warning, and the operator discards a warning whose episode closed
+before delivery (`resolved before delivery`); notices are never collapsed as stale and travel in their
+own message. The header carries `notice=<type>` first, so the viewer shows the batch as a visible
+system row in default Chat; mutating `cp_parent` calls (send, ruling, integration hold/release) get an
+outcome row without arguments. Compatibility: `notice` is optional and the outbox schema accepts
+extra fields, so an older operator delivers a notice as a plain wake.
+
 Only the assistant's own messages ever count toward a reply or a wake; the
 user message the bridge injects is never mistaken for one. A turn's last
 assistant message carrying pi's own `stopReason: "error"` (or a turn with no

@@ -83,7 +83,7 @@ export interface BridgeRelay {
 	receipt: BridgeReceipt;
 	/** Paths the main session may read. Never file bodies. */
 	paths: string[];
-	/** A host notice (src/idle-watch.ts): its own `notice:<hash>` id, shown in default Chat; subjects stay here, never top-level. */
+	/** A host notice (src/idle-watch.ts): its own `notice:<hash>` id, shown in default Chat. */
 	notice?: RelayNotice;
 }
 

@@ -23,6 +23,10 @@ one on a home with a chat channel:
 | health (P3) | `node <app>/src/service/health.ts`, a oneshot, 3 min after the daemon starts then every 5 min | the schedule repeats it |
 | update (P4) | `node <app>/src/service/update.ts`, a oneshot, 10 min after the daemon starts then every 5 min | the schedule repeats it; it survives the `reload` it asks for |
 
+The parent host the parent role supervises also runs the idle watch ([contracts](contracts.md), "Idle watch"): a
+bounded pass at its start and on its 60 s relay tick, so no extra role, schedule or setting. It survives a host
+restart through `state/idle-watch.json`; a pass that throws is logged to `state/parent-host.log` and retried next tick.
+
 The pairing-alert sender pushes a "new device paired" alert to every paired device whether or not the parent is
 running. It runs no agent and holds no parent lock: it sweeps at start and 5 s after each sweep settles, takes the
 one-per-home lease `state/device-notify.lock` (a second sender exits 1 while the holder's pid is alive and still this
